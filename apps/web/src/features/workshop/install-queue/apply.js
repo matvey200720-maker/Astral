@@ -156,7 +156,7 @@ export async function applyWorkshopWork(spec) {
       /* Релиз 1.0.2: слов «на GTA 5 RP это не видно» в уведомлении об установке нет (слово владельца: «все эти плашки поубирать»). В журнал строка пишется по-прежнему, только если RAGE MP найден и работа не шла контейнером и без `rpNote`: след для поддержки. */
       const rage = result?.viaContainer || rpWords ? null : ragePackProblem(spec.key);
       notify(done, "success");
-      if (rage) writeRagePackLog(spec.title, rage.packs);
+      if (rage) writeRagePackLog(spec.title, rage.packs, rage);
     },
     onFailed: (message) => notify(message, "error"),
     /* Движок отказал «Закройте GTA V»: работа ждёт и встанет сама — сказано один раз. */

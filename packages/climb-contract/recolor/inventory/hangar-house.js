@@ -1,9 +1,8 @@
 /*
  * Сгенерировано scripts/prepare-hangar-house-sheets.mjs — руками не править.
  *
- * Опись листов «Дома» внутри ангара: лист → { surface, ref, colour, files, copy? } — поверхность (walls, windows), опорная яркость (светлые плоскости листа, как у стен), средний цвет, файлы нутра,
- * где лист лежит (у листа из общего словаря района — файлы, что на него ссылаются) и copy { file, at } — словарь, откуда лист едет копией.
- * Числа листа стен `gz_v_carshowroom_wall` перенесены из описи прежней комнаты (`origin/main:…/inventory/hangar-room.js`, снято с игры по СЫРОМУ листу — та же мера, что у этого скрипта); сверяет скрипт при следующем прогоне.
+ * Опись листов «Дома» внутри ангара: лист → { surface, ref, colour, files, copy?, split? } — поверхность (walls, windows, roof), опорная яркость (светлые плоскости листа, как у стен), средний цвет, файлы нутра,
+ * где лист лежит (у листа из общего словаря района — файлы, что на него ссылаются), copy { file, at } — словарь, откуда лист едет копией, split { from } — лист-копия части сетки корпуса (крыша).
  * Перегенерировать после обновления игры:
  *   node scripts/prepare-hangar-house-sheets.mjs --game <папка GTA V>   (ключи архивов — переменная MODOVIK_RPF_KEYS_DIR)
  */
@@ -31,6 +30,13 @@ export default Object.freeze({
       ref: 0.4275,
       colour: "#5b6763",
       files: ["ap1_01_c_sthbld3_int.ydr", "hei_ap1_01_c_sthbld3_int.ydr"],
+    },
+    ap1_01_corrugone_aroof: {
+      surface: "roof",
+      ref: 0.7843,
+      colour: "#b6bfb8",
+      files: ["ap1_01_c_sthbld3.ydr", "hei_ap1_01_c_sthbld3.ydr"],
+      split: { from: "ap1_01_corrugone" },
     },
   }),
 });

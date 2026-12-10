@@ -57,11 +57,12 @@ export const zoneDependentRebuild2211 = {
     "Pakete werden über der neuen Arbeit neu aufgebaut",
     "Przebudowujemy pakiety na wierzchu nowej pracy",
   ],
-  "Это может занять 20 минут и больше. Не закрывайте Astral": [
-    "Це може зайняти 20 хвилин і більше. Не закривайте Astral",
-    "This can take 20 minutes or more. Don't close Astral",
-    "Das kann 20 Minuten oder länger dauern. Schließe Astral nicht",
-    "To może potrwać 20 minut lub dłużej. Nie zamykaj Astral",
+  /* 09.12.2026: срока в строке нет — «20 минут и больше» не про каждый ПК и работу; остаток показывает окно по скорости записи. */
+  "Не закрывайте Astral, пока идёт пересборка": [
+    "Не закривайте Astral, поки триває перезбирання",
+    "Don't close Astral while the rebuild is running",
+    "Schließe Astral nicht, solange der Neuaufbau läuft",
+    "Nie zamykaj Astral, dopóki trwa przebudowa",
   ],
   "Сначала собираем файлы пакета": [
     "Спершу збираємо файли пакета",

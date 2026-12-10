@@ -2,7 +2,7 @@ import { ROADS_CONTAINER_MAX_BYTES, roadsCostBytes } from "./roads-update-route.
 
 /*
  * Общий раскладчик ПО ФАЙЛАМ по очереди носителей (21.11.2026; дороги и растительность считают через него, раскладчика в двух местах нет).
- * Носители идут по очереди (сначала `update2.rpf`, потом сам `update.rpf`: контейнеры `x64/astral/…`). Стадия (единица работы: разметка, асфальт, трава города…) «едет», если ВСЯ
+ * Носители идут по очереди вызывающего (`update2.rpf`, при полосах-подпакетах — полосы, сам `update.rpf` — последним, 06.12.2026; без полос — вторым). Стадия (единица работы: разметка, асфальт, трава города…) «едет», если ВСЯ
  * влезла (по файлам, хоть через несколько носителей); иначе откатывается целиком (ни один её файл не назначен) и остаётся «как в игре», а следующая стадия проверяется всё равно.
  * Файл лежит ровно в одном носителе (общий файл двух стадий — один раз, там, где лёг первым); карты и словари одной единицы не обязаны лежать вместе.
  * Бюджет носителя — цена всех его файлов (`roadsCostBytes`: выравнивание и запас на перекраску) не выше `budget`; контейнер носителя (`containerOf(имя)`) — не выше 1 ГиБ.
@@ -15,10 +15,12 @@ const miB = (bytes) => Math.ceil(bytes / MiB);
 /**
  * @param stages   `[{ id, files: [{ name, size }] }]` по порядку важности (первая — первой).
  * @param carriers `[{ id, budget, containerOf(name), limit? }]` по очереди; `budget` — байты цены, `limit` — предел контейнера (по умолчанию 1 ГиБ).
+ * @param orderFor `(имя файла строчными) → [id носителя…] | null` — свой порядок для отдельных файлов (06.12.2026: деревья и цветы растительности держат прежнюю очередь update2 → update.rpf → паки,
+ *                 когда остальным файлам update.rpf стоит последним). Названные носители пробуются первыми в этом порядке, остальные — после них в общей очереди. Нет функции или `null` — общая очередь.
  * @returns `{ stages: [{ id, fits, files, refusal }], assignment: Map имя → id носителя, perCarrier: { id: { count, bytes, cost, budget } } }`;
  *          `refusal` — `null` или `{ code: "carrier-over-budget" | "carrier-container-full", params }`.
  */
-export function placeStagesAcrossCarriers({ stages = [], carriers = [] } = {}) {
+export function placeStagesAcrossCarriers({ stages = [], carriers = [], orderFor = null } = {}) {
   const ids = new Set();
   const lanes = carriers.map((carrier) => {
     if (!carrier?.id || ids.has(carrier.id)) throw new Error(`Носитель ${carrier?.id ?? "?"} назван дважды или без имени.`);
@@ -38,6 +40,13 @@ export function placeStagesAcrossCarriers({ stages = [], carriers = [] } = {}) {
       lanes[index] = ordered[position];
     });
   }
+  /* Очередь для файла: общая (после перестановки паков) или свой порядок `orderFor` — названные носители вперёд, прочие за ними в общей очереди. */
+  const laneOrder = (name) => {
+    const wanted = typeof orderFor === "function" ? orderFor(name) : null;
+    if (!Array.isArray(wanted) || !wanted.length) return lanes;
+    const first = wanted.map((id) => lanes.find((lane) => lane.id === id)).filter(Boolean);
+    return [...first, ...lanes.filter((lane) => !first.includes(lane))];
+  };
   const stageIds = new Set();
   const assignment = new Map();
   const results = [];
@@ -100,7 +109,7 @@ export function placeStagesAcrossCarriers({ stages = [], carriers = [] } = {}) {
         pre.get(name).owners.add(stage.id);
         continue;
       }
-      const lane = lanes.find((candidate) => (!candidate.allows || candidate.allows(name)) && tryPlace(candidate, name, size).fits);
+      const lane = laneOrder(name).find((candidate) => (!candidate.allows || candidate.allows(name)) && tryPlace(candidate, name, size).fits);
       if (lane) pre.set(name, { lane, size, owners: new Set([stage.id]) });
     }
   }
@@ -123,7 +132,7 @@ export function placeStagesAcrossCarriers({ stages = [], carriers = [] } = {}) {
     for (const [name, size] of list) {
       let done = null;
       let reason = "carrier-over-budget";
-      for (const lane of lanes) {
+      for (const lane of laneOrder(name)) {
         /* Старшинство паков (`carrier-seniority.js`): носитель, где файл перекрыт штатным, не пробуется (update2 и update.rpf допустимы всегда). */
         if (lane.allows && !lane.allows(name)) continue;
         const attempt = tryPlace(lane, name, size);

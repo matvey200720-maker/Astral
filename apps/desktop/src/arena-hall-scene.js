@@ -28,6 +28,11 @@ const SHEET_SIDE = 1024;
 /** Y-вверх GLB → Z-вверх игры. */
 const toGame = (x, y, z) => [x, -z, y];
 
+/* Цвет материала, когда конвертер о нём ничего не сказал (белый множитель — «неизвестно»): серый, цвет штатных сцен для такого материала. Это не цвет предмета, а его отсутствие. */
+const UNKNOWN_COLOUR = "#8a8a8a";
+/* Материалы сетки, чей цвет — запасной серый. Отметка живёт здесь, а не в полях материала: форма материала для остальных читателей прежняя. */
+const colourUnknown = new WeakSet();
+
 /** Разбор контейнера GLB: заголовок JSON и двоичный кусок. Бросает на чужом или обрезанном файле. */
 export function readGlb(buffer) {
   const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
@@ -80,7 +85,7 @@ function readAccessor({ json, bin }, index) {
  * лист без альфы — сплошной прямоугольник). Цветом окна они — чёрные плиты и фиолетово-зелёные точки на полу (кресла Tiffany, 27.10.2026), поэтому
  * в сцену не идут.
  */
-const NOT_COLOUR_SHADER = /^decal_(?:normal_only|spec_only|dirt)$/;
+export const NOT_COLOUR_SHADER = /^decal_(?:normal_only|spec_only|dirt)$/;
 
 /*
  * Стекло: шейдера `glass_env` у конвертера в таблице нет — материал зовётся `<unknown:…>|лист`, и GLB не помечает его прозрачным. В кадре стеклянный цилиндр витрины
@@ -173,25 +178,32 @@ export function glbMeshes(buffer) {
       const material = json.materials?.[primitive.material] || {};
       const texture = material.pbrMetallicRoughness?.baseColorTexture?.index;
       const image = Number.isInteger(texture) ? json.textures?.[texture]?.source : null;
+      /* Карта нормалей детали (`hall-normal-sheets.js`): изображение GLB с готовым листом (WebP без потерь); у материала без неё поля нет. */
+      const normalTexture = material.normalTexture?.index;
+      const normalImage = Number.isInteger(normalTexture) ? json.textures?.[normalTexture]?.source : null;
       const factor = material.pbrMetallicRoughness?.baseColorFactor || [1, 1, 1, 1];
       const hex = (value) => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, "0");
+      /* Без цвета в материале конвертер оставляет белый — «ничего не известно»; белым трава с шейдером, которого
+         нет в таблице, выжигала кадр, а серый — цвет штатных сцен для такого материала. */
+      const unknown = factor[0] >= 0.999 && factor[1] >= 0.999 && factor[2] >= 0.999;
+      const surface = {
+        image: Number.isInteger(image) ? image : null,
+        /* Имя листа в игре: материал у конвертера зовётся «шейдер|лист». */
+        texture: String(material.name || "").includes("|") ? String(material.name).split("|").slice(1).join("|").toLowerCase() : null,
+        alpha: alphaOf(material),
+        doubleSided: Boolean(material.doubleSided),
+        colour: unknown ? UNKNOWN_COLOUR : `#${hex(factor[0])}${hex(factor[1])}${hex(factor[2])}`,
+        /* Имя материала у конвертера — «шейдер|лист»: свечение узнаётся по шейдеру. */
+        emissive: /^[^|]*emissive/i.test(String(material.name || "")),
+        ...(Number.isInteger(normalImage) ? { normalImage } : {}),
+      };
+      if (unknown) colourUnknown.add(surface);
       meshes.push({
         positions,
         normals,
         uvs,
         indices: readAccessor(glb, primitive.indices),
-        material: {
-          image: Number.isInteger(image) ? image : null,
-          /* Имя листа в игре: материал у конвертера зовётся «шейдер|лист». */
-          texture: String(material.name || "").includes("|") ? String(material.name).split("|").slice(1).join("|").toLowerCase() : null,
-          alpha: alphaOf(material),
-          doubleSided: Boolean(material.doubleSided),
-          /* Без цвета в материале конвертер оставляет белый — «ничего не известно»; белым трава с шейдером, которого
-             нет в таблице, выжигала кадр, а серый — цвет штатных сцен для такого материала. */
-          colour: factor[0] >= 0.999 && factor[1] >= 0.999 && factor[2] >= 0.999 ? "#8a8a8a" : `#${hex(factor[0])}${hex(factor[1])}${hex(factor[2])}`,
-          /* Имя материала у конвертера — «шейдер|лист»: свечение узнаётся по шейдеру. */
-          emissive: /^[^|]*emissive/i.test(String(material.name || "")),
-        },
+        material: surface,
       });
     }
   };
@@ -320,8 +332,11 @@ async function sheetOf(png, options, cell = null) {
  * превью. `uvFirstFrame(stem)` — первый кадр клипа развёртки модели (`[x, y, z, x', y', z']`, `arena-hall-cover.js`): у экрана-раскладки берётся его клетка листа (`atlasCell`).
  * `keepSolids` — вернуть ещё и сетки деталей в мире (`solids`: `{ stem, positions, indices, doubleSided, blend }`): по ним главный процесс
  * выбирает ракурсы на звезду автора (`arena-view-plan.js`); в сцену и в ответ окну они не идут.
+ * `skipBare` (по умолчанию да) — материал, что просил лист по имени и не получил ни картинки, ни цвета, в сцену не идёт (не красится серым), а счёт и имена — в `stats.skipped`.
+ * Фасад «снаружи» зовёт с `false`: у его деталей (`sp1_10_*`) 40 материалов листа не получают — их словари и словари-родители карта подбирает иначе, чем пак зала, — и пропуск оставил бы
+ * в площади дыру вместо прежней серой плиты. Что с ними делать, решает отдельная работа над фасадом.
  */
-export async function hallScene({ manifest, readPiece, lamps = null, origin = [0, 0, 0], partOf = () => "hall", embeddedOf = null, surround = null, modSheets = null, keepSolids = false, uvFirstFrame = null, neutral = false }) {
+export async function hallScene({ manifest, readPiece, lamps = null, origin = [0, 0, 0], partOf = () => "hall", embeddedOf = null, surround = null, modSheets = null, keepSolids = false, uvFirstFrame = null, neutral = false, skipBare = true }) {
   const byPiece = new Map();
   for (const place of manifest?.placements || []) {
     if (!byPiece.has(place.piece)) byPiece.set(place.piece, []);
@@ -332,15 +347,27 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
   const textures = [];
   const textureIndex = new Map();
   const sheets = [];
+  /* Карты нормалей: лист каждой — один раз на деталь и номер изображения GLB; записи `textures[]` с `normal: true` и индекс `normal` у материала ставятся в самом конце
+     (после листов диффуза и окружения), поэтому номера записей диффуза остаются прежними. */
+  const normalSheets = new Map();
+  const normalOfMaterial = new Map();
   const meshes = [];
   const partIds = [];
   const solids = [];
   const named = new Map();
-  /* `own*` — то же у деталей автора (его файл или его словарь у модели игры): пропажа в моде, а не в игре. */
-  const stats = { pieces: 0, missing: 0, meshes: 0, decalOnly: 0, untextured: 0, untexturedNames: [], ownMissing: [], ownUntextured: [] };
-  /* Лист, который материал просит по имени, а картинки у него нет (словарь не пришёл, лист не прочитан): поверхность в кадре серая — «пропавшая текстура». */
+  /* Листы мода, чья картинка — встроенная в его же модель: имя листа в `named` (миниатюра редактора) показывает её, а не одноимённый лист игры у другой детали. */
+  const namedFromMod = new Set();
+  /* `own*` — то же у деталей автора (его файл или его словарь у модели игры): пропажа в моде, а не в игре.
+     `skipped` — что не нарисовано: материал просил лист по имени, картинки нет, цвета у конвертера нет тоже (серая заглушка). Такая поверхность не красится серым и в сцену не идёт:
+     сколько материалов (`materials`), сеток деталей (`meshes`), деталей целиком (`pieces`) и их имена (`names`: `деталь|лист`). */
+  const stats = {
+    pieces: 0, missing: 0, meshes: 0, decalOnly: 0, untextured: 0, untexturedNames: [], ownMissing: [], ownUntextured: [],
+    skipped: { materials: 0, meshes: 0, pieces: 0, names: [] },
+  };
+  /* Лист, который материал просит по имени, а картинки у него нет (словарь не пришёл, лист не прочитан): раньше поверхность в кадре была серая — «пропавшая текстура». */
   const untextured = new Set();
   const ownUntextured = new Set();
+  const skipped = new Set();
 
   for (const piece of manifest?.pieces || []) {
     const places = byPiece.get(piece.index) || [];
@@ -357,6 +384,8 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
       stats.decalOnly += 1;
       continue;
     }
+    /* Деталь, которую поставщик назвал пустой уже по ответу конвертера (`readPiece` пометил её пустышкой), — не пропажа. */
+    if (!model && piece.stub) continue;
     if (!model?.meshes.length) {
       stats.missing += 1;
       if (piece.overlay || piece.retextured) stats.ownMissing.push(String(piece.stem).toLowerCase());
@@ -412,10 +441,25 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
       }
       /* Лист самого мода: его имя в игре и пометка остаются у материала (отдельные материалы у разных листов). */
       const sheet = modSheets && mesh.material.texture && modSheets.has(mesh.material.texture) ? mesh.material.texture : null;
-      const spec = `${sheet ? `s:${sheet}|` : ""}${texture ?? "none"}|${mesh.material.alpha}|${mesh.material.doubleSided ? 1 : 0}|${mesh.material.emissive ? 1 : 0}|${texture === null ? mesh.material.colour : ""}`;
+      /* Лист просили по имени, картинки нет и цвета нет: серая заливка вместо листа — брак. Не рисуется, остальное зала на месте; имя — в `stats.skipped` и в журнал.
+         Лист мода (`sheet`) остаётся: редактор красит его по имени, и цвет там — выбор автора. Материал с настоящим цветом конвертера (свечение) тоже остаётся. */
+      if (skipBare && texture === null && !sheet && mesh.material.texture && mesh.material.texture !== "flat" && colourUnknown.has(mesh.material)) {
+        skipped.add(`${resource}|${mesh.material.texture}`);
+        stats.skipped.meshes += 1;
+        continue;
+      }
+      /* Карта нормалей материала: готовый WebP из GLB (лист, не WebP — не лист). */
+      const normalBytes = Number.isInteger(mesh.material.normalImage) ? model.images[mesh.material.normalImage] : null;
+      const normal = normalBytes && normalBytes.length > 12 && normalBytes.toString("latin1", 8, 12) === "WEBP" ? mesh.material.normalImage : null;
+      const spec = `${sheet ? `s:${sheet}|` : ""}${texture ?? "none"}|${mesh.material.alpha}|${mesh.material.doubleSided ? 1 : 0}|${mesh.material.emissive ? 1 : 0}|${texture === null ? mesh.material.colour : ""}${normal === null ? "" : `|n${normal}`}`;
       const key = `${resource}|${spec}`;
       if (!materialIndex.has(key)) {
         materialIndex.set(key, materials.length);
+        if (normal !== null) {
+          const normalKey = `${resource}|${normal}`;
+          if (!normalSheets.has(normalKey)) normalSheets.set(normalKey, { resource, label: `n${normal}`, bytes: new Uint8Array(normalBytes) });
+          normalOfMaterial.set(materials.length, normalKey);
+        }
         materials.push({
           id: key,
           group: "hall",
@@ -429,12 +473,24 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
         });
         if (sheet && texture !== null) {
           const entry = textures[texture];
-          const known = named.get(sheet) || { name: sheet, key: `set:${entry.set}/${entry.resource}/${entry.texture}`, uses: 0 };
+          const at = `set:${entry.set}/${entry.resource}/${entry.texture}`;
+          const known = named.get(sheet) || { name: sheet, key: at, uses: 0 };
+          /* Лист, зашитый в модель мода (`e_…`), — настоящий лист автора; игровой лист с тем же именем у другой детали миниатюру не занимает (`xj_v_polishedconc`: пол оболочки и плита лобби). */
+          if (/^e_/.test(entry.texture) && !namedFromMod.has(sheet)) {
+            namedFromMod.add(sheet);
+            known.key = at;
+          }
           known.uses += 1;
           named.set(sheet, known);
         }
       }
       local.push({ ...mesh, material: materialIndex.get(key) });
+    }
+    /* Все сетки детали остались без листа: рисовать нечего — деталь в сцену не идёт (она уже не «деталь в зале»). */
+    if (!local.length) {
+      stats.pieces -= 1;
+      stats.skipped.pieces += 1;
+      continue;
     }
     const id = partOf(piece.stem);
     if (!partIds.includes(id)) partIds.push(id);
@@ -451,6 +507,8 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
   stats.untextured = untextured.size;
   stats.untexturedNames = [...untextured].sort();
   stats.ownUntextured = [...ownUntextured].sort();
+  stats.skipped.names = [...skipped].sort();
+  stats.skipped.materials = skipped.size;
 
   /* Окружение (дороги, земля, кварталы): своя часть, листы — записи игры, их картинки приезжают вместе с запросом окну. */
   if (surround?.meshes?.length) {
@@ -473,6 +531,19 @@ export async function hallScene({ manifest, readPiece, lamps = null, origin = [0
     partIds.push("surround");
     for (const mesh of surround.meshes) meshes.push({ ...mesh, material: mesh.material + base, part: partIds.length - 1 });
   }
+
+  /* Карты нормалей: запись в `textures[]` (вид листа для окна — `normal: true`) и номер записи у материала; ключ листа в ответе — как у остальных листов зала. */
+  const normalAt = new Map();
+  for (const [index, normalKey] of normalOfMaterial) {
+    if (!normalAt.has(normalKey)) {
+      const { resource, label, bytes } = normalSheets.get(normalKey);
+      normalAt.set(normalKey, textures.length);
+      textures.push({ name: `h:${resource}:${label}`, set: "hall", resource, texture: label, normal: true });
+      sheets.push({ key: `set:hall/${resource}/${label}`, bytes });
+    }
+    materials[index].normal = normalAt.get(normalKey);
+  }
+  if (normalAt.size) stats.normals = normalAt.size;
 
   const boxes = partIds.map(() => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
   for (const mesh of meshes) {

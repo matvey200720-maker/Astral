@@ -10,6 +10,28 @@ const words = (text) => text.trim().split(/\s+/);
 
 export const SCENE_LIGHT = Object.freeze(Object.fromEntries([["ambient", 4.8], ["direct", 0.38], ["albedo", 0.2], ["groundShare", 0.38]]));
 
+/*
+ * Свет сцены таймцикла (квартал печи и мастерской «Таймциклы», город в шейдере неба) — по строению
+ * `directional.fxc` игры (common.rpf, проходы направленного света):
+ *   солнце = Lcol · A · NL — без деления на π;
+ *   окружение = A · AO · (естественное по нормали + направленное · sat(dot(к солнцу, n))), без π;
+ *   AO = 4 · x⁴ (x — затенение G-буфера × SSAO), под открытым небом x = 1 → 4 — литерал шейдера;
+ *   всё × globalScalars3.z — общий множитель, тот же, что у купола неба.
+ * Lcol, цвета окружения и globalScalars3.z игра кладёт из кода, их числа видны только в снимке
+ * графическим отладчиком. До него — одна общая шкала `scale` (ДО ОТЛАДЧИКА): 0,45 — при ней освещённая
+ * солнцем земля (нормаль вверх) штатного CLEAR в 13:00 остаётся той же яркости, что при прежних 0,38/4,8.
+ * Ламберт three (альбедо/π) снимается множителем π у ламп (`blockLighting`).
+ * `SCENE_LIGHT` выше — прежняя шкала окна предпросмотра и образцов погоды, эта правка их не трогает.
+ */
+const GAME_LIGHT_SCALE = 0.45; // ДО ОТЛАДЧИКА: globalScalars3.z и отображение таймцикла в Lcol из кода игры
+const GAME_OPEN_SKY_AO = 4; // directional.fxc: AO = 4·x⁴, открытое небо x = 1
+export const GAME_SCENE_LIGHT = Object.freeze({
+  scale: GAME_LIGHT_SCALE,
+  openSkyAo: GAME_OPEN_SKY_AO,
+  direct: GAME_LIGHT_SCALE,
+  ambient: GAME_LIGHT_SCALE * GAME_OPEN_SKY_AO,
+});
+
 const CURVE_ROWS = [["scale", -106.2], ["power", 0.007], ["offset", 104.7]];
 
 export const GAME_EXPOSURE_CURVE = Object.freeze(Object.fromEntries(CURVE_ROWS));
@@ -73,6 +95,9 @@ const STATE_FIELDS = [
   ["s", "cloudGenDensityOffset", "sky_cloud_gen_density_offset", 0],
   ["c3", "smallCloudColour", "sky_small_cloud_col", [0.85, 0.87, 0.9]],
   ["s", "smallCloudDensity", "sky_small_cloud_density_mult", 0.3],
+  ["s", "smallCloudDensityBias", "sky_small_cloud_density_bias", 0],
+  ["s", "smallCloudDetailStrength", "sky_small_cloud_detail_strength", 0.5],
+  ["s", "smallCloudDetailScale", "sky_small_cloud_detail_scale", 1.2],
   ["c4a", "fogColour", "fog_col", [0.5, 0.55, 0.6], "fog_col_a", 1],
   ["c3", "fogNearColour", "fog_near_col", [0.5, 0.55, 0.6]],
   ["c3", "fogEastColour", "fog_east_col", [0.5, 0.55, 0.6]],
@@ -94,6 +119,8 @@ const STATE_FIELDS = [
   ["s", "ambientUpIntensity", "light_natural_amb_up_intensity", 1],
   ["c3", "ambientDownColour", "light_natural_amb_down_col", [0.25, 0.26, 0.3]],
   ["s", "ambientDownIntensity", "light_natural_amb_down_intensity", 1],
+  ["c3", "directionalAmbientColour", "light_directional_amb_col", [1, 1, 1]],
+  ["s", "directionalAmbientIntensity", "light_directional_amb_intensity", 0],
   ["c3", "artificialColour", "light_artificial_ext_up_col", [1, 0.6, 0.25]],
   ["s", "artificialIntensity", "light_artificial_ext_up_intensity", 0],
   ["special", "tonemap"],
@@ -130,10 +157,12 @@ const STATE_KEY_ORDER = words(`
   cloudMidColour cloudShadowColour cloudBaseStrength cloudShadowStrength cloudDensity
   cloudDensityBias cloudStrength cloudOverallColour cloudHdr cloudFadeout cloudEdgeStrength
   cloudOffset cloudGenFrequency cloudGenScale cloudGenThreshold cloudGenSoftness
-  cloudGenDensityOffset smallCloudColour smallCloudDensity fogColour fogNearColour fogEastColour
+  cloudGenDensityOffset smallCloudColour smallCloudDensity smallCloudDensityBias smallCloudDetailStrength
+  smallCloudDetailScale fogColour fogNearColour fogEastColour
   fogMoonColour fogSunPower fogMoonPower fogFalloff fogAlpha fogHazeColour fogHazeDensity
   fogHazeAlpha fogDensity fogHdr fogHazeHdr horizonTintScale lightDirColour lightDirIntensity
-  ambientUpColour ambientUpIntensity ambientDownColour ambientDownIntensity artificialColour
+  ambientUpColour ambientUpIntensity ambientDownColour ambientDownIntensity directionalAmbientColour
+  directionalAmbientIntensity artificialColour
   artificialIntensity tonemap bloomIntensity bloomThreshold exposure exposureMin exposureMax
   saturation
 `);
@@ -299,10 +328,35 @@ const SKY_STEPS = [
   },
 ];
 
-export function resolveSkyState({ document, project, weather, region = "GLOBAL", hour = 12 }) {
-  const source = findRegion(document, region) ?? document?.regions?.[0] ?? null;
-  const regionName = source?.name || region;
-  const read = makeReader({ source, project, weather, region: regionName, hour });
+/*
+ * Смесь двух регионов, как у игры (`region-place.js`): GLOBAL + (URBAN − GLOBAL) × сила. Числа погоды
+ * смешиваются до своих кривых (квадрат цвета неба и прочее) — так же, как кадры часов. Ряда в URBAN
+ * нет — берётся число GLOBAL.
+ */
+function blendReader(baseRead, urbanRead, strength) {
+  return (parameter, fallback = 0) => {
+    const global = baseRead(parameter, fallback);
+    const urban = urbanRead(parameter, global);
+    return strength >= 1 ? urban : global + (urban - global) * strength;
+  };
+}
+
+/**
+ * Небо и свет погоды на час.
+ * `urban` — сила региона URBAN в месте кадра (`urbanStrength`), 0…1: 0 — один регион `region`, как
+ * прежде; больше нуля — к нему подмешивается URBAN файла, при 1 игра берёт URBAN целиком.
+ */
+export function resolveSkyState({ document, project, weather, region = "GLOBAL", hour = 12, urban = 0 }) {
+  const base = findRegion(document, region) ?? document?.regions?.[0] ?? null;
+  const strength = Math.min(Math.max(Number(urban) || 0, 0), 1);
+  const urbanSource = strength > 0 && document ? findRegion(document, "URBAN") : null;
+  const readerOf = (source) => makeReader({ source, project, weather, region: source?.name || region, hour });
+  let read = readerOf(base);
+  let regionName = base?.name || region;
+  if (urbanSource && urbanSource !== base) {
+    read = blendReader(read, readerOf(urbanSource), strength);
+    if (strength >= 1) regionName = urbanSource.name;
+  }
   const ctx = { read, hour, regionName, sunHdr: 1 };
   const out = {};
   SKY_STEPS.forEach((step) => step(ctx, out));

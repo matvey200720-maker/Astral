@@ -2,8 +2,8 @@
  * Сборка вида острова в файлы игры.
  *
  * Вход — проект неба (вид плюс прежние точечные правки) и чистая база игрока:
- * все файлы погоды, weather.xml, cloudkeyframes.xml, clouds.xml и наборы
- * бликов объектива (`lens-flare.js`). Выход — готовые файлы для
+ * все файлы погоды, weather.xml, cloudkeyframes.xml, clouds.xml, наборы
+ * бликов объектива (`lens-flare.js`) и файлы снежных частиц (`snow.js`). Выход — готовые файлы для
  * `install-rpf-patch` и отчёт о том, что в них изменилось.
  *
  * Файлов погоды семнадцать, и не все лежат в `update.rpf`: снег, метель и
@@ -22,9 +22,9 @@ import {
 } from "./keyframe-xml.js";
 import { applyProject } from "./project.js";
 import { findWeather } from "./samples.js";
-import { LOOK_WEATHERS, lookWeatherEdits } from "./look-apply.js";
+import { LOOK_WEATHERS, lookWeatherEdits, resolveWeatherPlan } from "./look-apply.js";
 import { lookCloudKeyframesPlan, lookWeatherXmlPlan } from "./look-plan.js";
-import { normalizeLook } from "./look.js";
+import { hexToLinear, normalizeLook } from "./look.js";
 import { parseWeatherTypes, patchWeatherCycles, patchWeatherTypes } from "./weather-xml.js";
 import {
   parseCloudHats,
@@ -35,6 +35,15 @@ import { cloudTemplateReport, findCloudTemplate, writeCloudTemplate } from "./cl
 import { CLOUD_SIZE_AVAILABLE, cloudSizeIsNeutral, patchCloudHatSize } from "./cloud-size.js";
 import { CLEAR_CLOUD_SETTING } from "./look-plan.js";
 import { LENS_FLARE_FILES, quietLensFlareXml } from "./lens-flare.js";
+import {
+  SNOW_EMITTER_FILES,
+  SNOW_RENDER_FILES,
+  SNOW_VIEW_WEATHERS,
+  patchSnowEmitter,
+  patchSnowGravity,
+  patchSnowRender,
+  patchSnowViewTypes,
+} from "./snow.js";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -49,6 +58,7 @@ export const SKY_ARCHIVE_PATHS = Object.freeze({
   cloudKeyframes: "update:/common/data/cloudkeyframes.xml",
   clouds: "update:/common/data/clouds.xml",
   lensFlare: (file) => `update:/common/data/${file}`,
+  snowParticle: (file) => `update:/common/data/levels/gta5/weather/${file}`,
 });
 
 /** Откуда эти файлы читать: копия в `update.rpf`, иначе базовая. */
@@ -67,6 +77,7 @@ export const SKY_BASE_SOURCES = Object.freeze({
   ],
   clouds: ["update:/common/data/clouds.xml", "common:/data/clouds.xml"],
   lensFlare: (file) => [`update:/common/data/${file}`, `common:/data/${file}`],
+  snowParticle: (file) => [`update:/common/data/levels/gta5/weather/${file}`, `common:/data/levels/gta5/weather/${file}`],
 });
 
 function fileOut({ kind, id, file, target, inUpdate, text, details }) {
@@ -90,7 +101,8 @@ function fileOut({ kind, id, file, target, inUpdate, text, details }) {
  * `bases.timecycles` — `{ [тип]: { xml, inUpdate } }`; `bases.weather`,
  * `bases.cloudKeyframes` — `{ xml, inUpdate }`; `bases.clouds` — `{ xml,
  * inUpdate }` (номера шапок и место готового неба облаков);
- * `bases.lensFlares` — `{ [файл]: { xml, inUpdate } }` (`LENS_FLARE_FILES`).
+ * `bases.lensFlares` — `{ [файл]: { xml, inUpdate } }` (`LENS_FLARE_FILES`);
+ * `bases.snowParticles` — так же по файлам `SNOW_PARTICLE_FILES`.
  * Любого из них может не быть: у старых сборок нет хеллоуинских типов, у
  * Enhanced — половины всего. Чего нет, то не собирается и попадает в
  * `missing`.
@@ -298,6 +310,12 @@ export function compileSkyLook({ project, bases }) {
         skipped.push(`weather.xml: ${error?.message || error}`);
       }
     }
+    /* Падающий снег (`snow.js`): скорость падения — `gravity` снежных частиц, видимость — туман типов, ставших снегопадом или метелью. */
+    if (look.snowfall) {
+      if (look.weather.snow || look.weather.blizzard) weatherXml = patchSnowGravity(weatherXml, look.snowfall.speed).xml;
+      const hazy = LOOK_WEATHERS.filter((item) => SNOW_VIEW_WEATHERS.includes(resolveWeatherPlan(item.id, look.weather)?.base)).map((item) => item.id);
+      weatherXml = patchSnowViewTypes(weatherXml, hazy, look.snowfall.visibility).xml;
+    }
     if (weatherXml !== bases.weather.xml) {
       files.push(
         fileOut({
@@ -362,6 +380,31 @@ export function compileSkyLook({ project, bases }) {
           details: { elements: quiet.elements, silenced: quiet.changed },
         }),
       );
+    }
+  }
+
+  /*
+   * Хлопья и позёмка (`snow.js`): цвет и непрозрачность — в файлах отрисовки, скорость и густота — в испускателях. Пишется только то, что
+   * меняется; при выключенных и снеге, и метели — ничего. Нетронутые файлы установка вернёт игроку сама, как наборы бликов.
+   */
+  const snowfall = look.snowfall;
+  if (snowfall && (look.weather.snow || look.weather.blizzard)) {
+    const render = { tint: hexToLinear(snowfall.colour) || [1, 1, 1], opacity: snowfall.opacity };
+    const groups = [];
+    if (snowfall.colour || snowfall.opacity !== 1) groups.push([SNOW_RENDER_FILES, (xml) => patchSnowRender(xml, render)]);
+    if (snowfall.speed !== 1 || snowfall.density !== 1) groups.push([SNOW_EMITTER_FILES, (xml) => patchSnowEmitter(xml, snowfall)]);
+    for (const [names, patch] of groups) {
+      for (const file of names) {
+        const base = bases?.snowParticles?.[file];
+        if (!base?.xml) {
+          missing.push(file);
+          continue;
+        }
+        const patched = patch(base.xml);
+        skipped.push(...patched.missing.map((tag) => `${file}: нет <${tag}>`));
+        if (!patched.changed) continue;
+        files.push(fileOut({ kind: "snow", id: file, file, target: SKY_ARCHIVE_PATHS.snowParticle(file), inUpdate: base.inUpdate, text: patched.xml }));
+      }
     }
   }
 

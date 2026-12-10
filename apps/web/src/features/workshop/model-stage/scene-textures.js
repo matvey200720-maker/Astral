@@ -86,6 +86,56 @@ const images = new Map();
 const sizes = new Map();
 let cachedBytes = 0;
 
+/*
+ * Лист своего источника байтами (п.2 ведущей 04.12, память «Снаружи»: 2223 картинки, 1324 МБ RGBA в окне держали текстуры кадра и после загрузки на видеокарту).
+ * Источник отвечает `{ webp }` (`projectSheetSource`), кэш окна держит эти байты (учёт — их длина), а каждый вызов `loadSceneImage` получает свою картинку
+ * из них (`decodeSheetBytes`). Кадр закрывает свою после загрузки на видеокарту (`sheet-release.js`), и это не трогает ни кэш, ни другой кадр: повторный
+ * вход — и «открыть редактор заново» после потери контекста WebGL — распаковывает полный лист из тех же байтов, источник не спрашивается. Картинке из байтов
+ * они приписаны (`sheetBytesOf`): по ним кадр восстанавливает её, когда снимает лист с видеокарты. Опыт `sheet-images` (`stage-exp.js`) — прежний путь:
+ * байты сразу распаковываются в одну общую картинку кэша, к ней ничего не приписано, кадр её не отпускает.
+ */
+const ownBytes = new WeakMap();
+const isBuffer = (value) => value instanceof ArrayBuffer || Object.prototype.toString.call(value) === "[object ArrayBuffer]";
+const isSheetBytes = (value) => Boolean(value) && typeof value === "object" && !(value.width > 0) && (isBuffer(value.webp) || ArrayBuffer.isView(value.webp));
+const plainBitmap = (webp) => createImageBitmap(new Blob([webp], { type: "image/webp" }));
+
+/** WebP-байты, из которых распакована картинка листа (`decodeSheetBytes`), или `null`. */
+export const sheetBytesOf = (image) => (image && typeof image === "object" && ownBytes.get(image)) || null;
+
+/** Своя картинка листа из байтов WebP: тот же вызов `createImageBitmap`, что у источника интерьеров прежде (без параметров). */
+export function decodeSheetBytes(webp) {
+  return plainBitmap(webp).then((bitmap) => {
+    if (bitmap && typeof bitmap === "object") ownBytes.set(bitmap, webp);
+    return bitmap;
+  });
+}
+
+/* Ответ кэша вызывающему: байты — своя картинка из них; не распаковались — листа нет, и запись уходит из кэша (следующий вызов спросит источник заново). */
+function opened(key, promise) {
+  return promise.then((value) => {
+    if (!isSheetBytes(value)) return value;
+    return decodeSheetBytes(value.webp).then(
+      (bitmap) => {
+        if (stageMarksOn()) noteImageLoaded(key, bitmap, "image", "own", null, cacheView);
+        return bitmap;
+      },
+      () => {
+        if (images.get(key) === promise) {
+          if (sizes.has(key)) cachedBytes -= sizes.get(key);
+          sizes.delete(key);
+          images.delete(key);
+        }
+        return null;
+      },
+    );
+  });
+}
+/* Источник умеет отдавать байты (`source.bytes`): только у его листов в кэше бывают байты, и только они отдаются вызывающему своей картинкой (`opened`). */
+const bytesSource = (source) => Boolean(source) && typeof source.bytes === "function";
+const bytesAsked = (source) => bytesSource(source) && !stageExperiments().has("sheet-images");
+/* Ответ байтами без вопроса байтами (опыт `sheet-images`, источник без `bytes`) — сразу в одну картинку кэша, как прежде (`projectSheetSource` до п.2). */
+const legacySheet = (value) => (isSheetBytes(value) ? plainBitmap(value.webp).catch(() => null) : value);
+
 function touch(key) {
   const value = images.get(key);
   images.delete(key);
@@ -270,11 +320,53 @@ export function textureKey(entry, size = 512) {
   return "";
 }
 
+/*
+ * Имя листа для отчёта кадра о ненайденных листах (`orbit-stage.js: missingSheets`, проп `onMissingSheets` у `ModelStage`): ключ источника без размера — один лист в двух размерах остаётся одним листом.
+ * Карта нормалей и блеска — свой лист (пометка `|normal` / `|specular`), как у ключа кэша.
+ */
+export function sheetName(entry) {
+  if (!entry) return "";
+  if (entry.file) return `file:${entry.file}`;
+  const suffix = entry.normal ? "|normal" : entry.specular ? "|specular" : "";
+  if (entry.set) return `set:${entry.set}/${entry.resource}/${entry.texture}${suffix}`;
+  if (entry.game) return `game:${entry.game}/${entry.texture}${suffix}`;
+  return "";
+}
+
 /** Можно ли вообще получить лист записи в этом окне. */
 export function textureAvailable(entry) {
   if (!entry) return false;
   if (entry.file) return true;
   return typeof desktopHost()?.readWorkshopTextures === "function";
+}
+
+/**
+ * Листы заранее (07.12, места зон: `zones-world.js`): листы игры `[{ entry, size }]` читаются в кэш Astral Desktop на диске — тем же запросом, что у
+ * кадра (`sendBatch`: те же поля, поэтому и ключ кэша тот же), но с `warm`: читатель байтов не возвращает, а готовые листы не читает вовсе, и пачка идёт
+ * после пачек кадра (`workshop-textures.js`). Кэш окна и счёт заставки (`owed`) не трогаются: лист окну понадобится, только когда место откроют.
+ * Пачки — по одной и мелкие (`WARM_BATCH`), пока `alive()`: человек выбрал место — идущая пачка дочитывается, и её хвост не задерживает его сборку
+ * (замер 07.12: пачка в 20 больших листов дочитывалась 8,5 с). Со сжатыми листами (`astral.sheets.bcn.v1`) кадр просит блоки — у них свой кэш, заранее
+ * не читается. Ответ — сколько листов отправлено.
+ */
+const WARM_BATCH = 4;
+export async function warmSceneSheets(list, { alive = () => true } = {}) {
+  if (typeof desktopHost()?.readWorkshopTextures !== "function" || sheetsBcnEnabled()) return 0;
+  const wanted = list.filter(({ entry, size }) => entry?.game && !images.has(textureKey(entry, size)));
+  if (!wanted.length) return 0;
+  const root = await gameRootOnce();
+  if (!root) return 0;
+  wanted.sort((a, b) => (sourceOf(a) < sourceOf(b) ? -1 : sourceOf(a) > sourceOf(b) ? 1 : 0));
+  let sent = 0;
+  for (let at = 0; at < wanted.length && alive(); at += WARM_BATCH) {
+    const batch = wanted.slice(at, at + WARM_BATCH);
+    try {
+      await readWorkshopTextures({ gameRoot: root, warm: true, textures: batch.map(({ entry, size }) => ({ game: entry.game, name: entry.texture, size, ...mapFlag(entry) })) });
+    } catch {
+      return sent;
+    }
+    sent += batch.length;
+  }
+  return sent;
 }
 
 /* Файл-источник просьбы: листы одного файла идут в одной пачке. */
@@ -444,10 +536,33 @@ async function loadFile(url) {
  * Свой источник листов (15.10): окно-съёмщик частей редукса получает листы
  * сцены вместе с запросом — листы мода поверх листов игры
  * (`apps/desktop/src/part-sheets.js`), моста Astral Desktop у него нет.
- * `source(entry)` → ImageBitmap | null; ключ — `sheetSourceKey`. Смена
- * источника забывает листы игры и наборов: у следующего мода они свои.
+ * `source(entry)` → ImageBitmap | null | undefined; ключ — `sheetSourceKey`.
+ * `null` — листа нет, `undefined` — «не мой»: лист идёт читателю игры (`askSource`).
+ * Смена источника забывает листы игры и наборов: у следующего мода они свои.
  */
 let sheetSource = null;
+/* Источник, объявивший себя читателем (`{ owes: true }`): просьбы к нему — долг читателя (`readerOwes`), и заставка ждёт их, как листы игры. */
+let sheetSourceOwes = false;
+/* Просьбы нынешнему источнику без ответа и номер источника: смена снимает долг прежнего разом, а его поздний ответ долг не трогает. */
+let sourceDebt = 0;
+let sourceTurn = 0;
+
+function forgiveSourceDebt() {
+  owed = Math.max(0, owed - sourceDebt);
+  sourceDebt = 0;
+  sourceTurn += 1;
+}
+
+function borrowForSource() {
+  const turn = sourceTurn;
+  owed += 1;
+  sourceDebt += 1;
+  return () => {
+    if (turn !== sourceTurn) return;
+    owed = Math.max(0, owed - 1);
+    sourceDebt = Math.max(0, sourceDebt - 1);
+  };
+}
 
 /*
  * Листы игры — с текстурами поставленных модов (16.10): правку арены
@@ -477,8 +592,14 @@ export function sheetSourceKey(entry) {
   return "";
 }
 
-export function setSceneSheetSource(source) {
+/*
+ * `owes` по умолчанию — слово самого источника (`source.owes`): источник, что ждёт читателя игры (`projectSheetSource`), говорит это сам, и заставка
+ * в любом редакторе ждёт его молчание `READER_STALL_MS`, а не `STALL_MS` (ведущая 04.12.2026). Явный `owes` у вызова главнее.
+ */
+export function setSceneSheetSource(source, { owes = Boolean(source?.owes) } = {}) {
+  forgiveSourceDebt();
   sheetSource = typeof source === "function" ? source : null;
+  sheetSourceOwes = Boolean(sheetSource && owes);
   for (const key of [...images.keys()]) {
     if (key.startsWith("file:")) continue;
     if (sizes.has(key)) cachedBytes -= sizes.get(key);
@@ -489,9 +610,44 @@ export function setSceneSheetSource(source) {
 }
 
 /**
+ * Снять источник листов, только если он всё ещё тот, что поставил зовущий. Источник один на окно: предпросмотр арены в каталоге
+ * (`features/catalog/preview/arena-preview-hall.js`) уходит, а редактор арены уже мог поставить свой, — чужой остаётся, и кэш листов
+ * редактора не чистится заново.
+ */
+export function releaseSceneSheetSource(source) {
+  if (sheetSource !== source) return false;
+  setSceneSheetSource(null);
+  return true;
+}
+
+/* Лист игры — читателем окна (`readWorkshopTextures`); без Astral Desktop читать нечем. */
+function readerImage(entry, size) {
+  return textureAvailable(entry) ? requestDesktop(entry, size) : Promise.resolve(null);
+}
+
+/*
+ * Ответ своего источника на запись листа. Картинка — лист его; `null` — листа нет и спрашивать больше не у кого (источник «глотает всё»: так ведёт себя зал арены, чьи листы он несёт
+ * сам, и печь обложек, чей запрос уже содержит и листы игры); `undefined` — «не мой лист»: он идёт обычному читателю игры, как будто источника нет. Так предпросмотр мест каталога
+ * (`features/catalog/preview/place-preview.js`) отдаёт свои листы автора, а листы игры оставляет читателю окна. Источник ставят и снимают снаружи, поэтому сам он здесь не читается дважды:
+ * ссылка берётся один раз на запись (снятый посреди ожидания источник не ломает уже начатый лист). Источник, что умеет отдавать байты (`source.bytes(entry)` → `{ webp }`, интерьеры,
+ * п.2 ведущей 04.12), спрашивается ими: кэш держит байты, вызывающий получает свою картинку из них (`opened`). Опыт `sheet-images` — прежний вопрос, картинкой.
+ */
+function askSource(source, entry, size) {
+  const repay = sheetSourceOwes && source === sheetSource ? borrowForSource() : null;
+  const ask = bytesAsked(source) ? source.bytes : source;
+  return Promise.resolve()
+    .then(() => ask(entry))
+    .catch(() => null)
+    .then((image) => {
+      repay?.();
+      return image === undefined ? readerImage(entry, size) : image;
+    });
+}
+
+/**
  * Картинка листа (ImageBitmap) или `null` — обещание из кэша окна.
  * `size` — сторона, до которой уменьшить лист игры (у файлов поставки —
- * как есть).
+ * как есть). Лист своего источника байтами — своя картинка на каждый вызов (`opened`).
  */
 export function loadSceneImage(entry, size = 512) {
   const key = textureKey(entry, size);
@@ -500,9 +656,12 @@ export function loadSceneImage(entry, size = 512) {
     noteImageCall(key, frameCall ? "frame" : "", loadSceneImage);
     frameCall = false;
   }
+  /* Байты в кэше бывают только у листов своего источника: остальные записи отдаются как прежде, тем же обещанием. */
+  const own = !entry.file && bytesSource(sheetSource);
+  const asked = bytesAsked(sheetSource);
   if (images.has(key)) {
     touch(key);
-    return images.get(key);
+    return own ? opened(key, images.get(key)) : images.get(key);
   }
   noteReread(key);
   const pending = entry.file
@@ -512,29 +671,26 @@ export function loadSceneImage(entry, size = 512) {
         return null;
       })
     : sheetSource
-      ? Promise.resolve()
-          .then(() => sheetSource(entry))
-          .catch(() => null)
-      : textureAvailable(entry)
-        ? requestDesktop(entry, size)
-        : Promise.resolve(null);
+      ? askSource(sheetSource, entry, size).then((image) => (asked ? image : legacySheet(image)))
+      : readerImage(entry, size);
   const promise = pending.then((image) => {
     /* Неудача не остаётся в кэше: следующая сцена спросит заново. */
     if (!image) {
       if (images.get(key) === promise) images.delete(key);
       return image;
     }
+    const bytesOnly = isSheetBytes(image);
     if (images.get(key) === promise && !sizes.has(key)) {
-      const bytes = Math.max(1, (image.width || 0) * (image.height || 0) * 4);
+      const bytes = Math.max(1, bytesOnly ? image.webp.byteLength : (image.width || 0) * (image.height || 0) * 4);
       sizes.set(key, bytes);
       cachedBytes += bytes;
       trim();
     }
-    if (stageMarksOn()) noteImageLoaded(key, image, "image", entry.file ? "file" : sheetSource ? "own" : "reader", promise, cacheView);
+    if (stageMarksOn() && !bytesOnly) noteImageLoaded(key, image, "image", entry.file ? "file" : sheetSource ? "own" : "reader", promise, cacheView);
     return image;
   });
   images.set(key, promise);
-  return promise;
+  return own ? opened(key, promise) : promise;
 }
 
 /** Выключатель сжатых листов: `localStorage["astral.sheets.bcn.v1"] === "1"` (по умолчанию выключен). */
@@ -606,6 +762,8 @@ export function forgetSceneImages() {
   frameCall = false;
   queue = [];
   owed = 0;
+  sourceDebt = 0;
+  sourceTurn += 1;
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = 0;
   gameRoot = null;

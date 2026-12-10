@@ -23,12 +23,46 @@ export const PACKAGE_FILE_DEFAULTS = Object.freeze({
   minFileBytes: 64 * 1024 * 1024,
   connections: 6,
   blockBytes: 4 * 1024 * 1024,
-  blockRetries: 4,
-  retryDelayMs: 800,
+  /* Повторы блока: пока `blockRetries` нуль, пауза растёт по `retryBackoffMs` (последняя повторяется), а сумма пауз не выше `retryBudgetMs`;
+     положительные `blockRetries` и `retryDelayMs` — прежняя схема «N попыток, пауза × номер» (нужна тестам и узким местам). */
+  blockRetries: 0,
+  retryDelayMs: 0,
+  retryBackoffMs: Object.freeze([1000, 2000, 4000, 8000, 15000]),
+  retryBudgetMs: 60000,
   stallTimeoutMs: 30000,
+  /* Порог скорости: за каждые `slowWindowMs` ожидания сети должно прийти не меньше `slowMinBytes` (16 КиБ за 30 с, ~0,5 КиБ/с — на два порядка ниже самой плохой честной сети). Ноль — не следить. */
+  slowWindowMs: 30000,
+  slowMinBytes: 16 * 1024,
   writeBytes: DISK_BLOCK_BYTES,
   carefulBytes: CAREFUL_MIN_BYTES,
 });
+
+/*
+ * Части (08.12.2026, `cdn-gate.js`): CDN отдаёт одному соединению ~0,85 МБ/с, поэтому блоками Range качается файл от 1 МиБ, на файл до 8 соединений,
+ * а файлов сразу до `PARTS_LANES`; сколько соединений всего — держит общий шлюз процесса. `PACKAGE_FILE_DEFAULTS` — прежние пороги
+ * (`ASTRAL_CDN_PARTS=0`), их не трогаем: выключатель обязан давать прежнюю закачку байт в байт.
+ */
+export const PACKAGE_FILE_PARTS = Object.freeze({
+  minFileBytes: 1024 * 1024,
+  connections: 8,
+  /* Файл с известной суммой пишется сразу в обрывок `<файл>.<sha>.part`, а не во временный со случайным именем: Astral закрыли посреди
+     закачки — начало файла остаётся на диске, и следующий запуск просит у CDN только недостающее (ведущая 08.12: «докачка .part переживает
+     перезапуск Astral»). Байты ложатся по порядку, поэтому обрывок — всегда верное начало файла; сумма сверяется по всему файлу. */
+  partFromStart: true,
+});
+export const PARTS_LANES = 8;
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+
+/** Блок частей по размеру файла: мелкий режется на восемь (256 КиБ – 1 МиБ, кратно 64 КиБ), крупный — по 2 и 4 МиБ (меньше запросов). */
+export function partsBlockBytes(size) {
+  if (!(size > 0) || size < 32 * MIB) {
+    const eighth = Math.ceil((Number(size) || 0) / 8 / (64 * KIB)) * 64 * KIB;
+    return Math.min(MIB, Math.max(256 * KIB, eighth));
+  }
+  return size < 256 * MIB ? 2 * MIB : 4 * MIB;
+}
 
 const SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
 const HIRE_POLL_MS = 250;
@@ -51,6 +85,9 @@ const NETWORK_MARKERS = [
 
 const defaultFetch = (url, init) => fetch(url, init);
 const UNSUPPORTED = Symbol("range-unsupported");
+const MISMATCH = Symbol("checksum-mismatch");
+/* Из какого источника пришёл принятый ответ блока. */
+const responseSource = new WeakMap();
 
 // ---------- Ошибки и их распознавание ----------
 
@@ -64,6 +101,7 @@ function resetError(message) {
 
 const stalledError = () => resetError("fetch failed: данные не приходят слишком долго");
 const cutShortError = () => resetError("fetch failed: поток оборвался раньше конца");
+const tooSlowError = () => resetError("fetch failed: источник отдаёт данные слишком медленно");
 const httpError = (file, status) => new Error(`Не удалось скачать ${file.source}: HTTP ${status}`);
 
 function isNetworkError(error) {
@@ -80,6 +118,22 @@ function isRetryableBlockError(error) {
   return /HTTP (?:5\d\d|429)/.test(String(error?.message));
 }
 
+/* Источник не отдаёт файл: у зеркала это повод перейти к следующему; без зеркал 404 остаётся отказом. */
+const isMissingError = (error) => /HTTP 404\b/.test(String(error?.message));
+
+/**
+ * Пауза перед повтором номер `retryNumber` (с единицы) или `null`, если повторов больше нет. `sleptMs` — сколько уже ждали.
+ * Без `blockRetries`: 1, 2, 4, 8, 15, 15… с, пока сумма пауз не превысит `retryBudgetMs`.
+ */
+export function retryPause(settings, retryNumber, sleptMs = 0) {
+  const fixed = Number(settings.blockRetries) || 0;
+  if (fixed > 0) return retryNumber < fixed ? (Number(settings.retryDelayMs) || 0) * retryNumber : null;
+  const steps = Array.isArray(settings.retryBackoffMs) && settings.retryBackoffMs.length ? settings.retryBackoffMs : PACKAGE_FILE_DEFAULTS.retryBackoffMs;
+  const budget = Number.isFinite(Number(settings.retryBudgetMs)) && settings.retryBudgetMs !== undefined && settings.retryBudgetMs !== null ? Number(settings.retryBudgetMs) : PACKAGE_FILE_DEFAULTS.retryBudgetMs;
+  const pause = Number(steps[Math.min(retryNumber - 1, steps.length - 1)]) || 0;
+  return sleptMs + pause <= budget ? pause : null;
+}
+
 // ---------- Мелкие помощники ----------
 
 async function removeQuietly(file) {
@@ -89,6 +143,16 @@ async function removeQuietly(file) {
 async function statOrNull(file) {
   try {
     return await fs.stat(file);
+  } catch {
+    return null;
+  }
+}
+
+/* Запись файла на томе: том, номер, размер, время правки и смены записи. Поменять байты и вернуть всё это прежним снаружи нельзя (время смены ставит сама система). */
+async function partStamp(file) {
+  try {
+    const stat = await fs.stat(file, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   } catch {
     return null;
   }
@@ -111,10 +175,15 @@ function rangeHeaders(range) {
   return { Accept: "application/octet-stream", Range: range, "Accept-Encoding": "identity" };
 }
 
-// Читает тело ответа кусками; сторож тишины и отмена закрывают чтение.
-async function pumpBody(body, { signal, stallTimeoutMs }, onChunk) {
+/* Читает тело ответа кусками; сторож тишины, сторож скорости и отмена закрывают чтение.
+   Скорость меряется по времени ожидания сети (запись на диск и пауза загрузки не считаются): набрались `slowWindowMs`, а байт меньше `slowMinBytes` — сбой источника.
+   `remaining()` — сколько ещё ждать до конца; хвост не больше порога под отказ не попадает. */
+async function pumpBody(body, { signal, stallTimeoutMs, slowWindowMs, slowMinBytes, remaining }, onChunk) {
   const reader = body.getReader();
   const watchStall = Number.isFinite(stallTimeoutMs) && stallTimeoutMs > 0;
+  const watchSlow = Number.isFinite(slowWindowMs) && slowWindowMs > 0 && Number.isFinite(slowMinBytes) && slowMinBytes > 0;
+  let waited = 0;
+  let gotBytes = 0;
   let stalled = false;
   let timer = null;
   const closeReader = () => {
@@ -136,12 +205,26 @@ async function pumpBody(body, { signal, stallTimeoutMs }, onChunk) {
         }, stallTimeoutMs);
       }
       let step;
+      const readStart = Date.now();
       try {
         step = await reader.read();
       } finally {
         disarm();
       }
       if (step.done) break;
+      if (watchSlow && !signal?.aborted) {
+        waited += Date.now() - readStart;
+        gotBytes += step.value.length;
+        if (waited >= slowWindowMs) {
+          const left = typeof remaining === "function" ? remaining() : Infinity;
+          if (gotBytes < slowMinBytes && left > slowMinBytes) {
+            closeReader();
+            throw tooSlowError();
+          }
+          waited = 0;
+          gotBytes = 0;
+        }
+      }
       await paceDownload(step.value.length, { signal });
       await onChunk(step.value);
     }
@@ -194,9 +277,11 @@ class Wakeups {
 // ---------- Файл, в который пишется загрузка ----------
 
 class DownloadSink {
-  constructor({ filePath, resumed, careful, bufferBytes, signal, place, startBytes }) {
+  constructor({ filePath, resumed, fresh = false, careful, bufferBytes, signal, place, startBytes }) {
     this.filePath = filePath;
     this.resumed = resumed;
+    /* Пишется с нуля поверх прежнего (обрывок, которого не хватило для докачки). */
+    this.fresh = fresh;
     this.careful = careful;
     this.startBytes = startBytes;
     this.diskBytes = 0;
@@ -209,7 +294,7 @@ class DownloadSink {
   }
 
   async open() {
-    const mode = this.resumed ? "a" : "wx";
+    const mode = this.resumed ? "a" : this.fresh ? "w" : "wx";
     const flags = this.careful ? carefulWriteFlags(mode) : mode;
     this.handle = await fs.open(this.filePath, flags);
     this.writer = createBlockWriter(this.handle, {
@@ -261,9 +346,16 @@ class DownloadSink {
 // ---------- Одна загрузка файла ----------
 
 class PackageDownload {
-  constructor({ file, targetUrl, destination, signal, budget, onBytes, parallel, fetchImpl, carry }) {
+  constructor({ file, targetUrl, mirrorUrls = [], destination, signal, budget, onBytes, parallel, fetchImpl, carry }) {
     this.file = file;
-    this.targetUrl = targetUrl;
+    /* Источники: основной адрес и зеркала из разрешения на скачивание (без повторов); без зеркал источник один. */
+    this.sources = [targetUrl, ...(Array.isArray(mirrorUrls) ? mirrorUrls : [])].filter((url, at, all) => all.findIndex((other) => String(other) === String(url)) === at);
+    this.sourceIndex = Number.isInteger(carry?.sourceIndex) && carry.sourceIndex < this.sources.length ? carry.sourceIndex : 0;
+    this.served = new Set();
+    /* Негодные для этого файла источники (сумма не сошлась) и те, чьи байты лежат в текущем начале файла; живут между попытками в `carry`. */
+    this.bad = carry ? (carry.bad ??= new Set()) : new Set();
+    this.contrib = new Set();
+    this.charged = 0;
     this.destination = destination;
     this.signal = signal;
     this.budget = budget;
@@ -280,6 +372,29 @@ class PackageDownload {
     this.sink = null;
   }
 
+  get targetUrl() {
+    return this.sources[this.sourceIndex];
+  }
+
+  /**
+   * Источник `failedIndex` не отдал файл (обрыв, 5xx, 429, а у зеркал и 404): переход к следующему, ещё не пробованному в этом круге (`tried`).
+   * `true` — адрес сменён (или уже сменён соседним потоком), повторять сразу, без паузы.
+   */
+  switchSource(error, failedIndex, tried) {
+    if (this.sources.length < 2 || !(isRetryableBlockError(error) || isMissingError(error))) return false;
+    tried.add(failedIndex);
+    let next = -1;
+    const usable = (index) => !tried.has(index) && !this.bad.has(index);
+    if (this.sourceIndex !== failedIndex && usable(this.sourceIndex)) next = this.sourceIndex;
+    for (let step = 1; next < 0 && step < this.sources.length; step += 1) {
+      const candidate = (failedIndex + step) % this.sources.length;
+      if (usable(candidate)) next = candidate;
+    }
+    if (next < 0) return false;
+    this.sourceIndex = next;
+    return true;
+  }
+
   async run() {
     if (this.knownSize > this.budget.maxFileBytes || this.budget.total + this.knownSize > this.budget.maxTotalBytes) {
       throw sizeError();
@@ -287,14 +402,57 @@ class PackageDownload {
     throwIfAborted(this.signal);
     await this.pickResumePoint();
 
-    let outcome;
-    try {
-      outcome = await this.transfer();
-    } catch (error) {
-      await this.keepOrDiscard(error);
-      throw error;
+    for (;;) {
+      let outcome;
+      try {
+        outcome = await this.transfer();
+      } catch (error) {
+        await this.keepOrDiscard(error);
+        /* Следующая попытка снаружи начнёт с другого источника: этот только что оборвался. */
+        if (this.carry) {
+          this.switchSource(error, this.sourceIndex, new Set());
+          this.carry.sourceIndex = this.sourceIndex;
+        }
+        throw error;
+      }
+      try {
+        const done = await this.complete(outcome);
+        return this.sources.length > 1 ? { ...done, servedBy: [...this.served].sort().map((index) => this.sources[index]) } : done;
+      } catch (error) {
+        if (!error?.[MISMATCH] || !this.restartFromNextSource()) throw error;
+      }
     }
-    return this.complete(outcome);
+  }
+
+  /* Бюджет считает свои байты, чтобы отмена загрузки с нуля не трогала чужие. */
+  charge(bytes) {
+    this.budget.total += bytes;
+    this.charged += bytes;
+  }
+
+  /**
+   * Сумма не сошлась: источники, чьи байты легли в файл, негодны для него. Файл качается заново с нуля со следующего ещё не негодного;
+   * `false` — таких нет (каждый источник пробуется за файл один раз), и отказ остаётся.
+   */
+  restartFromNextSource() {
+    this.bad.add(this.sourceIndex);
+    for (const index of this.contrib) this.bad.add(index);
+    let next = -1;
+    for (let step = 1; next < 0 && step <= this.sources.length; step += 1) {
+      const candidate = (this.sourceIndex + step) % this.sources.length;
+      if (!this.bad.has(candidate)) next = candidate;
+    }
+    if (next < 0) return false;
+    this.sourceIndex = next;
+    if (this.carry) this.carry.sourceIndex = next;
+    this.budget.total -= this.charged;
+    this.charged = 0;
+    this.offset = 0;
+    this.hash = createHash("sha256");
+    this.sink = null;
+    this.served = new Set();
+    this.contrib = new Set();
+    return true;
   }
 
   // З-3: откуда продолжать и каков хэш уже лежащего начала.
@@ -308,12 +466,17 @@ class PackageDownload {
       }
     }
     if (!this.hash && this.offset === 0 && file.sha256) this.hash = createHash("sha256");
-    if (carry) carry.hash = null;
+    this.contrib = new Set(this.offset > 0 ? carry?.contrib : []);
+    if (carry) {
+      carry.hash = null;
+      carry.stamp = null;
+    }
   }
 
   async hashOfStart(offset) {
     const { carry, partPath } = this;
-    if (carry?.hash && carry.bytes === offset) return carry.hash;
+    /* Хэш из памяти годится, только если `.part` с прошлой попытки не трогали: запись на томе та же. Иначе начало читается с диска. */
+    if (carry?.hash && carry.bytes === offset && carry.stamp && carry.stamp === (await partStamp(partPath))) return carry.hash;
     const hash = createHash("sha256");
     const handle = await fs.open(partPath, carefulReadFlags());
     let total = 0;
@@ -352,9 +515,12 @@ class PackageDownload {
 
   async openSink(offset) {
     const resumed = offset > 0;
+    /* `partFromStart` (части, `PACKAGE_FILE_PARTS`): с нуля — тоже в обрывок, чтобы закрытие Astral не теряло скачанное. */
+    const direct = !resumed && Boolean(this.partPath) && this.settings.partFromStart === true;
     const sink = new DownloadSink({
-      filePath: resumed ? this.partPath : stagingName(this.destination),
+      filePath: resumed || direct ? this.partPath : stagingName(this.destination),
       resumed,
+      fresh: direct,
       careful: this.careful,
       bufferBytes: this.knownSize > 0 ? Math.min(this.settings.writeBytes, this.knownSize) : this.settings.writeBytes,
       signal: this.signal,
@@ -374,10 +540,21 @@ class PackageDownload {
       headers.Range = `bytes=${this.offset}-`;
       headers["Accept-Encoding"] = "identity";
     }
-    const response = await this.fetchImpl(this.targetUrl, { redirect: "error", headers, signal: this.signal });
-    if (!response.ok || !response.body) {
-      await response.body?.cancel().catch(() => {});
-      throw httpError(file, response.status);
+    const tried = new Set();
+    let response;
+    for (;;) {
+      const usedIndex = this.sourceIndex;
+      try {
+        response = await this.fetchImpl(this.sources[usedIndex], { redirect: "error", headers, signal: this.signal });
+        if (!response.ok || !response.body) {
+          await response.body?.cancel().catch(() => {});
+          throw httpError(file, response.status);
+        }
+        this.served.add(usedIndex);
+        break;
+      } catch (error) {
+        if (!this.switchSource(error, usedIndex, tried)) throw error;
+      }
     }
 
     if (resuming) {
@@ -385,6 +562,7 @@ class PackageDownload {
       if (!(response.status === 206 && range && range.start === this.offset)) {
         this.offset = 0;
         this.hash = file.sha256 ? createHash("sha256") : null;
+        this.contrib.clear();
       }
     }
     const offset = this.offset;
@@ -396,12 +574,16 @@ class PackageDownload {
 
     await this.openSink(offset);
     const { sink, budget, hash } = this;
-    budget.total += offset;
+    this.charge(offset);
+    const usedIndex = this.sourceIndex;
     let fileBytes = offset;
-    await pumpBody(response.body, { signal: this.signal, stallTimeoutMs: settings.stallTimeoutMs }, async (chunk) => {
+    const watch = { signal: this.signal, stallTimeoutMs: settings.stallTimeoutMs, slowWindowMs: settings.slowWindowMs, slowMinBytes: settings.slowMinBytes, remaining: () => (declared > 0 ? declared - fileBytes : Infinity) };
+    await pumpBody(response.body, watch, async (chunk) => {
       fileBytes += chunk.length;
-      budget.total += chunk.length;
-      if (fileBytes > budget.maxFileBytes || budget.total > budget.maxTotalBytes) throw sizeError();
+      this.charge(chunk.length);
+      this.contrib.add(usedIndex);
+      /* Размер из подписанного манифеста известен: лишний байт — отказ сразу, не дожидаясь конца потока. */
+      if (fileBytes > budget.maxFileBytes || budget.total > budget.maxTotalBytes || (this.knownSize > 0 && fileBytes > this.knownSize)) throw sizeError();
       hash?.update(chunk);
       await sink.append(chunk);
       this.onBytes?.(fileBytes, declared, offset);
@@ -422,6 +604,7 @@ class PackageDownload {
     }
     const keepable =
       Boolean(this.expectedHash) && !cancelled && error?.message !== SIZE_MESSAGE && sink.writtenBytes > 0;
+    if (this.carry) this.carry.contrib = keepable ? new Set(this.contrib) : new Set();
     if (!keepable) {
       await removeQuietly(sink.filePath);
       if (cancelled && this.partPath) await removeQuietly(this.partPath);
@@ -438,6 +621,7 @@ class PackageDownload {
     if (this.carry && sink.writer.pending === 0) {
       this.carry.hash = this.hash;
       this.carry.bytes = sink.writtenBytes;
+      this.carry.stamp = await partStamp(this.partPath);
     }
   }
 
@@ -447,7 +631,8 @@ class PackageDownload {
     const digest = hash ? hash.digest("hex") : null;
     if (file.sha256 && digest !== file.sha256) {
       await removeQuietly(sink.filePath);
-      throw new Error(`Контрольная сумма загруженного файла не совпала: ${file.source}`);
+      if (this.partPath) await removeQuietly(this.partPath);
+      throw Object.assign(new Error(`Контрольная сумма загруженного файла не совпала: ${file.source}`), { [MISMATCH]: true });
     }
     try {
       await renameWithRetry(sink.filePath, this.destination);
@@ -534,10 +719,24 @@ class BlockTransfer {
     this.d.onBytes?.(Math.min(this.received, this.size), this.size, this.offset);
   }
 
+  // Запрос блока: отказ источника (обрыв, 5xx, 429, у зеркал 404) переводит на следующий, пока есть не пробованные.
   async requestBlock(index, isProbe = false) {
     const { d } = this;
+    const tried = new Set();
+    for (;;) {
+      const usedIndex = d.sourceIndex;
+      try {
+        return await this.requestBlockFrom(index, isProbe, usedIndex);
+      } catch (error) {
+        if (!d.switchSource(error, usedIndex, tried)) throw error;
+      }
+    }
+  }
+
+  async requestBlockFrom(index, isProbe, sourceIndex) {
+    const { d } = this;
     const { start, end } = this.blockRange(index);
-    const response = await d.fetchImpl(d.targetUrl, {
+    const response = await d.fetchImpl(d.sources[sourceIndex], {
       redirect: "error",
       headers: rangeHeaders(`bytes=${start}-${end}`),
       signal: this.innerSignal,
@@ -561,6 +760,8 @@ class BlockTransfer {
       await response.body.cancel().catch(() => {});
       throw new Error(`Не удалось скачать ${d.file.source}: сервер вернул не тот блок`);
     }
+    d.served.add(sourceIndex);
+    responseSource.set(response, sourceIndex);
     return response;
   }
 
@@ -571,7 +772,8 @@ class BlockTransfer {
     const length = end - start + 1;
     const block = Buffer.allocUnsafe(length);
     let filled = 0;
-    await pumpBody(response.body, { signal: this.innerSignal, stallTimeoutMs: d.settings.stallTimeoutMs }, (chunk) => {
+    const { stallTimeoutMs, slowWindowMs, slowMinBytes } = d.settings;
+    await pumpBody(response.body, { signal: this.innerSignal, stallTimeoutMs, slowWindowMs, slowMinBytes, remaining: () => length - filled }, (chunk) => {
       if (filled + chunk.length > length) throw cutShortError();
       block.set(chunk, filled);
       filled += chunk.length;
@@ -579,20 +781,39 @@ class BlockTransfer {
       this.report();
     });
     if (filled !== length) throw cutShortError();
+    if (responseSource.has(response)) d.contrib.add(responseSource.get(response));
     return block;
   }
 
   // Первая попытка может взять уже принятый ответ; повторы всегда спрашивают сервер заново.
+  // Отказ источника при зеркалах — сразу к следующему; когда круг пройден, пауза растёт: 1, 2, 4, 8, 15, 15… с (`retryPause`).
   async fetchWithRetries(index, firstResponse = null) {
-    const { settings } = this.d;
-    const attempts = Math.max(1, Number(settings.blockRetries) || 1);
-    for (let attempt = 1; ; attempt += 1) {
+    const { d } = this;
+    const { settings } = d;
+    const tried = new Set();
+    let pending = firstResponse;
+    let slept = 0;
+    let retryNumber = 0;
+    for (;;) {
+      const usedIndex = d.sourceIndex;
       try {
-        const response = attempt === 1 && firstResponse !== null ? firstResponse : await this.requestBlock(index);
+        const response = pending !== null ? pending : await this.requestBlock(index);
+        pending = null;
         return await this.readBlock(index, response);
       } catch (error) {
-        if (attempt >= attempts || this.innerSignal.aborted || !isRetryableBlockError(error)) throw error;
-        await sleepAbortable(settings.retryDelayMs * attempt, this.innerSignal);
+        pending = null;
+        if (this.innerSignal.aborted) throw error;
+        if (d.switchSource(error, usedIndex, tried)) continue;
+        if (!isRetryableBlockError(error)) throw error;
+        retryNumber += 1;
+        const pause = retryPause(settings, retryNumber, slept);
+        if (pause === null) {
+          if (!(Number(settings.blockRetries) > 0)) error.retriesExhausted = true;
+          throw error;
+        }
+        tried.clear();
+        slept += pause;
+        await sleepAbortable(pause, this.innerSignal);
         throwIfAborted(this.innerSignal);
       }
     }
@@ -610,8 +831,9 @@ class BlockTransfer {
       while (this.ready.has(this.nextToWrite)) {
         const next = this.ready.get(this.nextToWrite);
         this.ready.delete(this.nextToWrite);
-        this.d.hash?.update(next);
+        /* Хэш растёт только после записи блока: при сбое записи он не уходит дальше диска. */
         await this.d.sink.writeBlock(next);
+        this.d.hash?.update(next);
         this.nextToWrite += 1;
         this.wakeups.wake();
       }
@@ -672,7 +894,7 @@ class BlockTransfer {
     const { d } = this;
     throwIfAborted(d.signal);
     await d.openSink(this.offset);
-    d.budget.total += this.offset;
+    d.charge(this.offset);
     const wanted = () => connectionCount(d.settings.connections);
 
     const initial = Math.min(wanted(), this.count);
@@ -697,7 +919,7 @@ class BlockTransfer {
     throwIfAborted(d.signal);
     if (this.innerSignal.aborted) throw new DOMException("This operation was aborted", "AbortError");
     this.report(true);
-    d.budget.total += this.size - this.offset;
+    d.charge(this.size - this.offset);
     await d.sink.seal();
     return { fileBytes: this.size, declared: this.size };
   }
@@ -708,6 +930,7 @@ class BlockTransfer {
 export async function fetchPackageFile({
   file,
   targetUrl,
+  mirrorUrls = [],
   destination,
   signal,
   budget,
@@ -716,19 +939,35 @@ export async function fetchPackageFile({
   fetchImpl = defaultFetch,
   carry = null,
 }) {
-  return new PackageDownload({ file, targetUrl, destination, signal, budget, onBytes, parallel, fetchImpl, carry }).run();
+  return new PackageDownload({ file, targetUrl, mirrorUrls, destination, signal, budget, onBytes, parallel, fetchImpl, carry }).run();
 }
 
-export async function fetchPackageFileWithRetry(options, { retries = 2, delayMs = 1500, onRetry = null } = {}) {
-  const carry = { hash: null, bytes: 0 };
+/**
+ * Файл с повторами при обрыве. Без `retries` и `delayMs` — пауза растёт 1, 2, 4, 8, 15, 15… с, всего до `budgetMs` (60 с), повторяются обрыв, тишина, 5xx и 429;
+ * `.part` остаётся, и повтор идёт с его конца. С `retries` или `delayMs` — прежнее «N раз, пауза × номер» (только обрыв связи).
+ */
+export async function fetchPackageFileWithRetry(options, { retries, delayMs, onRetry = null, backoffMs, budgetMs } = {}) {
+  const carry = { hash: null, bytes: 0, sourceIndex: 0 };
+  const fixed = retries !== undefined || delayMs !== undefined;
+  const plan = { blockRetries: 0, retryBackoffMs: backoffMs, retryBudgetMs: budgetMs };
+  let slept = 0;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await fetchPackageFile({ ...options, carry });
     } catch (error) {
-      if (!(attempt < retries) || options.signal?.aborted || !isNetworkError(error)) throw error;
-      const retryNumber = attempt + 1;
-      if (onRetry) onRetry(retryNumber);
-      await pauseBeforeRetry(delayMs * retryNumber, options.signal);
+      if (options.signal?.aborted || error?.retriesExhausted) throw error;
+      let pause;
+      if (fixed) {
+        if (!(attempt < (retries ?? 2)) || !isNetworkError(error)) throw error;
+        pause = (delayMs ?? 1500) * (attempt + 1);
+      } else {
+        if (!isRetryableBlockError(error)) throw error;
+        pause = retryPause(plan, attempt + 1, slept);
+        if (pause === null) throw error;
+      }
+      if (onRetry) onRetry(attempt + 1);
+      await pauseBeforeRetry(pause, options.signal);
+      slept += pause;
     }
   }
 }

@@ -28,6 +28,8 @@
  *   }
  */
 
+import { torsoFit, torsoRefusal } from "./torso-fit.js";
+
 /* Пустышка: у настоящей вещи сотни вершин, у пустышки — одна плашка (4
    вершины) далеко от тела (x, z ≈ 2,4–4,9 м). */
 const MIN_VERTICES = 12;
@@ -90,6 +92,8 @@ const SLEEVE_WORDS = Object.freeze({ none: "без рукавов", short: "ко
  */
 export function shapeFit(source, target) {
   if (!source || !target || source.placeholder || target.placeholder) return "unknown";
+  /* Торс игры под вещью-целью (`hides`) закрывает руку дальше, чем доходит рукав вещи: на руке останется дыра (`torso-fit.js`). Главнее классов кроя — и у женских вещей, у которых классов нет. */
+  if (torsoFit(source, target) === "no") return "no";
   if (!source.sleeve || !target.sleeve) return "unknown";
   if (source.sleeve !== target.sleeve) return "no";
   if (Boolean(source.hood) !== Boolean(target.hood)) return "no";
@@ -99,6 +103,7 @@ export function shapeFit(source, target) {
 /** Почему нельзя — словами для строки списка (пусто, если можно). */
 export function shapeRefusal(source, target) {
   if (shapeFit(source, target) !== "no") return "";
+  if (torsoFit(source, target) === "no") return torsoRefusal(source, target);
   if (source.sleeve !== target.sleeve)
     return `У вещи на сервере ${SLEEVE_WORDS[target.sleeve]}, а у твоей — ${SLEEVE_WORDS[source.sleeve]}: руки под ней будут чужие и «забагаются».`;
   return target.hood

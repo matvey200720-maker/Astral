@@ -1,4 +1,8 @@
-import { isCatalogBundle, variantSiblings } from "../../../catalog-utils.js";
+import {
+  catalogModsById,
+  isCatalogBundle,
+  variantSiblings,
+} from "../../../catalog-utils.js";
 import { componentsOf } from "./component-choices.js";
 import { REDUX_BASE_SLOT } from "./component-groups.js";
 
@@ -20,7 +24,8 @@ export function partsComponentCount(parts = []) {
 /** Компонентов у сборки: состав `includedModIds`, пакеты берутся из `mods` (все записи каталога, а не только выставленные на полки). */
 export function bundleComponentCount(bundle, mods = []) {
   if (!bundle?.includedModIds?.length) return 0;
-  const byId = new Map(mods.map((mod) => [mod.id, mod]));
+  /* Справочник id — один на массив каталога: раздел «Редуксы» считает так каждую группу (perf-catalog-ui-0912). */
+  const byId = catalogModsById(mods);
   return partsComponentCount(
     bundle.includedModIds.map((id) => byId.get(id)).filter(Boolean),
   );
@@ -31,7 +36,7 @@ export function bundleComponentCount(bundle, mods = []) {
  * Группа без сборки (одни части) — 0: счёта нет, карточка считает части сама.
  */
 export function reduxGroupComponentCount(group, mods = []) {
-  const byId = new Map(mods.map((mod) => [mod.id, mod]));
+  const byId = catalogModsById(mods);
   const lead = [group?.packId, group?.leadId]
     .map((id) => byId.get(id))
     .find((mod) => isCatalogBundle(mod));

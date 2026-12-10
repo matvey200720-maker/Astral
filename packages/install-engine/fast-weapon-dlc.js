@@ -6,7 +6,8 @@ import {
   composeDirectDlcRegistry,
   expectedManagedHostSha256,
 } from "./registry-composers.js";
-import { reachedByOwnNativeChanges } from "./native-history.js";
+import { reachedByOwnNativeChanges, rewoundToOwnAncestor } from "./native-history.js";
+import { preAstralHashes } from "./pristine-baseline.js";
 import { activeBaseline } from "./storage-state.js";
 
 export const FAST_WEAPON_DLC_NAME = "astral_weapons";
@@ -30,12 +31,14 @@ async function ownUpdateArchive(target, updatePath, sha256File) {
   if (!expected) return false;
   const live = await sha256File(updatePath);
   if (live === expected) return true;
-  if ([resource?.original?.sha256, resource?.pristine?.sha256].includes(live)) return false;
-  return reachedByOwnNativeChanges({
-    gameRoot: target.gameRoot,
-    known: [expected, resource?.compositionBase?.liveSha256],
-    live,
-  });
+  /* Архив «до Astral» — и копия до лечения сдвига громкости (`healedFrom`, `pristine-shift.js`). */
+  if (preAstralHashes(resource).includes(live)) return false;
+  const known = [expected, resource?.compositionBase?.liveSha256];
+  return (
+    (await reachedByOwnNativeChanges({ gameRoot: target.gameRoot, known, live })) ||
+    /* Снятие в «Библиотеке» перемотало работы мастерской назад: архив наш, просто раньше по цепочке (04.12.2026). */
+    rewoundToOwnAncestor({ gameRoot: target.gameRoot, known, live })
+  );
 }
 
 export async function fastWeaponHostReady(

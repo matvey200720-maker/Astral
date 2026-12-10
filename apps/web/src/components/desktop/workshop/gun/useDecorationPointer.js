@@ -65,6 +65,8 @@ export function useDecorationPointer({
 
   function onPointerDown(event) {
     if (!active || event.button !== 0 || loading) return;
+    /* Мышь на стрелке ручек своей модели (`gun-decoration-gizmo.js`): щелчок — ручкам. */
+    if (scene.current?.gizmoBusy?.()) return;
     if (armed) {
       const hit = scene.current?.pickSurface(event.clientX, event.clientY);
       if (!hit) return;

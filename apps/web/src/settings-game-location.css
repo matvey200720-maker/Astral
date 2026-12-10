@@ -447,3 +447,12 @@
   color: var(--astral-warning);
   vertical-align: -0.15em;
 }
+
+/* «Режим и вторая папка вместе»: два выхода рядом с предупреждением (28.11.2026). */
+.settings-both-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 8px;
+}

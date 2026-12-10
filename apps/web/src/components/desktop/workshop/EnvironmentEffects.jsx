@@ -42,6 +42,7 @@ import {
   effectsAreOff,
   familyChanged,
   familyIsRemoved,
+  findBurstSet,
   findEnvironmentFamily,
   fireIsRemoved,
 } from "@modovik/ptfx-studio";
@@ -187,7 +188,7 @@ const frames =(sheet) =>
  * на мастерскую: ЛКМ — вокруг, колесо — ближе, щелчок ПКМ — полёт.
  * `onFailure` — WebGL не завёлся: сцена вернётся к листу.
  */
-function EnvironmentFlame({ scene, light, environment, family, sheet = "", onStatus, onFailure, barExtra = null }) {
+function EnvironmentFlame({ scene, light, environment, family, sheet = "", muzzleBurst = null, onStatus, onFailure, barExtra = null }) {
   useTr();
   const canvasRef = useRef(null);
   const sceneRef = useRef(null);
@@ -234,6 +235,10 @@ function EnvironmentFlame({ scene, light, environment, family, sheet = "", onSta
   useEffect(() => {
     sceneRef.current?.setBase(scene, light);
   }, [scene, light]);
+  /* Вылет при выстреле — после базы: клон собирается из её выгрузок. */
+  useEffect(() => {
+    sceneRef.current?.setMuzzleBurst(muzzleBurst);
+  }, [muzzleBurst, scene]);
   useEffect(() => {
     sceneRef.current?.setFamily(family);
   }, [family]);
@@ -301,6 +306,8 @@ export function EnvironmentStage({
   /* Эффекты игры для объёмного кадра (`base.environmentScene`) и свет. */
   scene = null,
   light = null,
+  /* Вылет при выстреле для кадра вспышек: `{ burst, impact, coreTextures, rate, sprite, upload }`. */
+  muzzleBurst = null,
 }) {
   useTr();
   const copy = useEffectsCopy();
@@ -401,6 +408,7 @@ export function EnvironmentStage({
             environment={environment}
             family={family}
             sheet={onlySheet}
+            muzzleBurst={muzzleBurst}
             onStatus={setFlame}
             onFailure={() => setFlameFailed(true)}
             barExtra={
@@ -415,6 +423,10 @@ export function EnvironmentStage({
           {`${copy.liveHead(metaLabel, effect)}${
             settings?.enabled && familyChanged(settings) ? tr(" под твоей правкой — так он и встанет в игру") : tr(" — как в игре")
           }${family === "muzzle" ? tr(" · очередью из ствола") : ""}${
+            family === "muzzle" && muzzleBurst?.burst
+              ? tr(" · с вылетом «{0}»").replace("{0}", tr(findBurstSet(muzzleBurst.burst.set)?.label || ""))
+              : ""
+          }${
             onlySheet ? tr(" · в кадре только лист {0}: {1}").replace("{0}", String(familyTextures.indexOf(onlySheet) + 1)).replace("{1}", onlySheet) : ""
           }${
             onlySheet && flame.textures?.length && !flame.textures.includes(onlySheet.toLowerCase()) ? tr("; сам эффект его не рисует — лист показан частицами эффекта") : ""

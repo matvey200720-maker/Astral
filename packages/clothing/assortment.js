@@ -142,7 +142,16 @@ function previewOf(value) {
 function optionalFields(input) {
   const extra = {};
   const sleeve = input.shape?.sleeve;
-  if (SLEEVES.includes(sleeve)) extra.shape = { sleeve, hood: input.shape.hood === true };
+  /* `hides` — до какого вылета по X (м) игра прячет руку под этой вещью своим торсом (`game-torsos.json`, `torso-fit.js`): у женских вещей крою по классам верить рано, а торс известен. */
+  const hides = input.shape?.hides;
+  const shape = {};
+  if (SLEEVES.includes(sleeve)) Object.assign(shape, { sleeve, hood: input.shape.hood === true });
+  if (Number.isFinite(hides) && hides >= 0 && hides <= 1) {
+    shape.hides = hides;
+    /* `guess` — торс не прочитан по мете, а оценён по крою самой вещи игры (базовая игра, меты нет). */
+    if (input.shape.guess === true) shape.guess = true;
+  }
+  if (Object.keys(shape).length) extra.shape = shape;
 
   const glove = input.glove;
   if ([glove?.start, glove?.size, glove?.index].every(isSlotNumber)) {

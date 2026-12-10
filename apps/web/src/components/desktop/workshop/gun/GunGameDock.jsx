@@ -4,7 +4,7 @@ import Button from "../../../ui/Button.jsx";
 import { verifyWeaponSkin } from "../../../../api.js";
 import { detectLegacyGame } from "../../../../features/workshop/install-queue/game-root.js";
 import { tr, useTr } from "../../../../locales/ui.js";
-import { trKey } from "./gun-copy.js";
+import { fill, trKey } from "./gun-copy.js";
 
 /*
  * «Куда поставить» и «дошло ли до игры» (ТЗ 06.10.2026, вечер, задача 2) —
@@ -24,7 +24,8 @@ const STATES = Object.freeze({
   missing: trKey("нет в игре"),
 });
 
-export default function GunGameDock({ title, image = "", model, installed, own = false }) {
+/* `donor` — вид модели другого ствола на этом («Пулемёт», «Выбрать из другого ганпака»): она встаёт в игру вместо его модели. */
+export default function GunGameDock({ title, image = "", model, installed, own = false, donor = "" }) {
   useTr();
   const [check, setCheck] = useState({ status: "idle" });
   const running = useRef(0);
@@ -68,9 +69,11 @@ export default function GunGameDock({ title, image = "", model, installed, own =
         <span>
           <b>{title}</b>
           <small>
-            {own
-              ? tr("Штатный ствол игры · своя модель встанет вместо его модели")
-              : tr("Штатный ствол игры · скин заменит его вид")}
+            {donor
+              ? fill(tr("Штатный ствол игры · модель «{name}» встанет вместо его модели"), { name: donor })
+              : own
+                ? tr("Штатный ствол игры · своя модель встанет вместо его модели")
+                : tr("Штатный ствол игры · скин заменит его вид")}
           </small>
         </span>
       </div>

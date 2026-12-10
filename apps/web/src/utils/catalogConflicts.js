@@ -1,4 +1,4 @@
-import { isKeptMod, keptModIds, replacedConflicts, standsByParts } from "./plan-keeps.js";
+import { replacedConflicts } from "./plan-keeps.js";
 
 const weaponSlots = {
   "tactical-arsenal": [
@@ -89,13 +89,22 @@ export const conflictingMods = (mod, ids, mods) => {
 };
 
 /**
- * Что сменит установка мода каталога: моды, чьи записи в игре он займёт
- * (`plan.conflicts`, кроме работ мастерской — они остаются под модом,
- * Т-107b), и моды той же части игры (`conflictingMods`). Каждый — один раз.
+ * Что сменит установка мода каталога: моды, чьи записи или слоты в игре он
+ * займёт, — их называет план движка (`plan.conflicts`, кроме работ
+ * мастерской — они остаются под модом, Т-107b). Каждый — один раз.
+ *
+ * Догадка по категории каталога (`conflictingMods`) к замене не идёт
+ * (журнал игрока 06.12.2026): «LS 2.0 — Rainbow» (небо, слот `sky-rainbow`)
+ * и «vanilla v2 Timecycle» оба в категории «timecycle», окно называло
+ * Rainbow к замене, а движок заменяет только мод с общими записями или
+ * слотом и отвергал установку: «Пакет не объявляет конфликт с модификацией
+ * ls-2-0-rainbow-mapping-…» (`stage-package.js`), каждый раз. Без общих
+ * записей оба мода стоят в игре вместе; общие — движок назовёт сам, и
+ * новый встанет вместо старого («новый мод старше», 18.11.2026).
+ * Сводки до установки (сборка, страница мода) по-прежнему считают по
+ * категории — там плана движка ещё нет.
  */
 export function planConflicts(plan, mod, ids, mods) {
-  /* Работа, у которой остаются слоты, каких нет у нового мода (ганпак из трёх стволов и новый на один), не заменяется: новая ложится слоем (`plan-keeps.js`). */
-  const kept = keptModIds(plan);
   const exact = replacedConflicts(plan)
     .filter((item) => !item.stack)
     .map((item) => {
@@ -107,6 +116,5 @@ export function planConflicts(plan, mod, ids, mods) {
       return { ...known, id: known?.id || item.modId, fileCount: item.fileCount };
     })
     .filter((item) => item.id);
-  const visual = conflictingMods(mod, ids, mods).filter((item) => !isKeptMod(kept, item) && !standsByParts(item, ids));
-  return [...new globalThis.Map([...exact, ...visual].map((item) => [item.id, item])).values()];
+  return [...new globalThis.Map(exact.map((item) => [item.id, item])).values()];
 }

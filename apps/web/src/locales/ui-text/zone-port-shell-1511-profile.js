@@ -421,11 +421,11 @@ export const zonePortShell1511Profile = {
     "30, 100, 365 dni z Astral",
   ],
   "Адвент 2026": ["Адвент 2026", "Advent 2026", "Advent 2026", "Adwent 2026"],
-  "Открой все 24 окна адвент-календаря": [
-    "Відкрий усі 24 віконця адвент-календаря",
-    "Open all 24 windows of the advent calendar",
-    "Öffne alle 24 Türchen des Adventskalenders",
-    "Otwórz wszystkie 24 okienka kalendarza adwentowego",
+  "Открой все 31 окно адвент-календаря": [
+    "Відкрий усі 31 віконце адвент-календаря",
+    "Open all 31 windows of the advent calendar",
+    "Öffne alle 31 Türchen des Adventskalenders",
+    "Otwórz wszystkie 31 okienek kalendarza adwentowego",
   ],
   "Сохранять пока нечего: имя меняется на сайте": [
     "Зберігати поки нічого: ім’я змінюється на сайті",

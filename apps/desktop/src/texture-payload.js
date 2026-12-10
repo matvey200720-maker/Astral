@@ -91,8 +91,11 @@ function halveMask(mask, width, height) {
  * остальные остаются байт в байт как в игре — на каждом уровне. Иначе
  * правка одного здания в атласе квартала (SLOD) пережимала бы весь квартал
  * чужим кодеком: соседние дома вдали теряли бы чёткость без всякой правки.
+ *
+ * `alphaData` — сжатые байты той же текстуры в игре: перекраска, что не трогает прозрачность, берёт из них альфа-блоки DXT3/DXT5 байт в
+ * байт на каждом уровне (повторное сжатие чуть меняло бы альфу наклеек и теней).
  */
-export function texturePayload(texture, rgba, { original = null, originalData = null } = {}) {
+export function texturePayload(texture, rgba, { original = null, originalData = null, alphaData = null } = {}) {
   const blockBytes = BLOCK_BYTES[texture.format] || 0;
   const keep = Boolean(
     blockBytes && original && original.length === rgba.length && originalData && originalData.length === Number(texture.bytes?.length ?? texture.bytes),
@@ -106,6 +109,10 @@ export function texturePayload(texture, rgba, { original = null, originalData = 
     const encoded = encodeLevel(texture.format, level.rgba, level.width, level.height);
     if (offset + encoded.length > out.length)
       throw new Error(`Текстура ${texture.name}: уровни длиннее самой текстуры.`);
+    /* Блок DXT3/DXT5 — 16 байт, первые восемь — прозрачность. */
+    if (blockBytes === 16 && alphaData?.length === out.length)
+      for (let at = 0; at < encoded.length; at += 16)
+        encoded.set(alphaData.subarray(offset + at, offset + at + 8), at);
     if (keep) {
       /* Блок без изменённых текселей — прежние байты игры (они уже в `out`). */
       const columns = Math.max(1, Math.ceil(level.width / 4));

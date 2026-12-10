@@ -62,7 +62,7 @@ function whenNearScreen(element, callback) {
  * `onResult(drawn)` — снимок нарисован или его нет (обложке — показать
  * схему вместо пустой плашки).
  */
-export default function SceneThumb({ scene, look, lookKey, frame, parts = null, objects = null, prepare = null, sceneKey = "", onResult = null, className = "" }) {
+export default function SceneThumb({ scene, look, lookKey, frame, parts = null, hidden = null, objects = null, prepare = null, sceneKey = "", onResult = null, className = "" }) {
   const canvasRef = useRef(null);
   /* Печь обложек ждёт снимок, а не снимает пустую плашку (`cover-oven.jsx`). */
   const [waiting, setWaiting] = useState(Boolean(scene || sceneKey));
@@ -91,7 +91,7 @@ export default function SceneThumb({ scene, look, lookKey, frame, parts = null, 
       onResult?.(drawn);
     };
     const stop = whenNearScreen(canvas, () => {
-      sceneThumbUrl({ url: scene, look, frame, parts, objects, prepare, sceneKey, key: lookKey, width, height, signal: gone?.signal }).then(async (url) => {
+      sceneThumbUrl({ url: scene, look, frame, parts, hidden, objects, prepare, sceneKey, key: lookKey, width, height, signal: gone?.signal }).then(async (url) => {
         if (cancelled) return;
         if (!url) {
           done(false);

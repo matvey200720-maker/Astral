@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "../../../closed-part/part-17.js";
 import { REDUX_BASE_SLOT, groupKeyOf, isReduxBase, workSlotsOf } from "./component-groups.js";
 
 /*

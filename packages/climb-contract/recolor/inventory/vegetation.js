@@ -2512,6 +2512,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ap1_lod_slod4_children.ydd",
+   "at": "x64l.rpf:levels/gta5/_cityw/airport_01/airport.rpf/ap1_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04b_2",
+    "slod_prop_tree_eng_oak_01"
+   ]
+  },
+  {
    "name": "apa_ch2_04_props_lod.ytd",
    "at": "update:dlc_patch/mpapartment/x64/levels/gta5/_hills/cityhills_02/ch2_04.rpf/apa_ch2_04_props_lod.ytd",
    "patched": true,
@@ -2830,6 +2839,16 @@ export default Object.freeze({
     "slod_prop_tree_eucalip_01_3",
     "slod_prop_tree_pine_02",
     "slods_big_oak"
+   ]
+  },
+  {
+   "name": "bh1_lod_slod3_children.ydd",
+   "at": "x64l.rpf:levels/gta5/_cityw/beverly_01/beverly.rpf/bh1_lod_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01c",
+    "slod_prop_tree_eucalip_01_3",
+    "slod_prop_veg_crop_tr_01"
    ]
   },
   {
@@ -3152,6 +3171,19 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ch1_09_arc007_slod1_children.ydd",
+   "at": "x64n.rpf:levels/gta5/_hills/cityhills_01/cityhills_01.rpf/ch1_09_arc007_slod1_children.ydd",
+   "patched": false,
+   "textures": [
+    "nxg_im_plam_02",
+    "nxg_im_plam_03",
+    "nxg_im_plam_04",
+    "nxg_im_plam_05",
+    "nxg_im_plam_06",
+    "prop_im_branches_04"
+   ]
+  },
+  {
    "name": "ch1_09_props_lod.ytd",
    "at": "x64n.rpf:levels/gta5/_hills/cityhills_01/ch1_09.rpf/ch1_09_props_lod.ytd",
    "patched": false,
@@ -3459,6 +3491,23 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ch1_lod_slod3a_children.ydd",
+   "at": "x64n.rpf:levels/gta5/_hills/cityhills_01/cityhills_01.rpf/ch1_lod_slod3a_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01c",
+    "slods_big_oak"
+   ]
+  },
+  {
+   "name": "ch1_lod_slod3b_children.ydd",
+   "at": "x64n.rpf:levels/gta5/_hills/cityhills_01/cityhills_01.rpf/ch1_lod_slod3b_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod2_veg_02"
+   ]
+  },
+  {
    "name": "ch2_01_props_lod.ytd",
    "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/ch2_01.rpf/ch2_01_props_lod.ytd",
    "patched": false,
@@ -3608,6 +3657,22 @@ export default Object.freeze({
     "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
     "slod_prop_tree_cypress_01slod_prop_tree_cypress_01_a",
     "slod_prop_tree_lficus_04_2"
+   ]
+  },
+  {
+   "name": "ch2_03c_slod1_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_03c_slod1_children.ydd",
+   "patched": false,
+   "textures": [
+    "nxg_im_branches_23",
+    "nxg_im_branches_36",
+    "nxg_im_branches_41b",
+    "nxg_im_branches_43",
+    "nxg_im_branches_44",
+    "nxg_im_plam_05",
+    "nxg_im_plam_06",
+    "prop_bush_large_improp_bush_large_im_a",
+    "prop_im_branches_04"
    ]
   },
   {
@@ -3865,6 +3930,17 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ch2_lod2_slod3_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod2_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_med_01a",
+    "slod_prop_palm_sm_01d",
+    "slod_prop_tree_birch_04",
+    "slod_prop_tree_cedar_03_b"
+   ]
+  },
+  {
    "name": "ch2_lod3_s2a_children.ytd",
    "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod3_s2a_children.ytd",
    "patched": false,
@@ -3954,6 +4030,20 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ch2_lod3_slod3_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod3_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_birch_04",
+    "slod_prop_tree_cedar_03_b",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
+    "slod_prop_tree_cypress_01slod_prop_tree_cypress_01_a",
+    "slod_prop_tree_eucalip_01_3",
+    "slod_prop_tree_jacada_01",
+    "slod_prop_tree_lficus_04_2"
+   ]
+  },
+  {
    "name": "ch2_lod4_s2.ytd",
    "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/ch2_lod4.rpf/ch2_lod4_s2.ytd",
    "patched": false,
@@ -4025,6 +4115,33 @@ export default Object.freeze({
     "slod_prop_tree_eng_oak_01",
     "slod_prop_tree_eucalip_01_3",
     "slod_prop_tree_pine_02",
+    "slod_prop_w_r_cedar_03"
+   ]
+  },
+  {
+   "name": "ch2_lod4_s3a_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod4_s3a_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_birch_04"
+   ]
+  },
+  {
+   "name": "ch2_lod4_s3b_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod4_s3b_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_cedar_03_b"
+   ]
+  },
+  {
+   "name": "ch2_lod4_s3c_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod4_s3c_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04b_2",
+    "slod_prop_tree_cedar_03",
+    "slod_prop_tree_eucalip_01_3",
     "slod_prop_w_r_cedar_03"
    ]
   },
@@ -4126,6 +4243,15 @@ export default Object.freeze({
     "slod_prop_tree_jacada_01",
     "slod_prop_tree_pine_02",
     "slods_big_oak"
+   ]
+  },
+  {
+   "name": "ch2_lod_slod3_children.ydd",
+   "at": "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02.rpf/ch2_lod_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01e",
+    "slod_prop_tree_pine_01"
    ]
   },
   {
@@ -4885,6 +5011,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "ch3_lod_789_12_slod3_children.ydd",
+   "at": "x64p.rpf:levels/gta5/_hills/cityhills_03/cityhills_03.rpf/ch3_lod_789_12_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01d",
+    "slod_prop_palm_sm_01e"
+   ]
+  },
+  {
    "name": "ch3_lod_rock_b_slod2_children.ytd",
    "at": "x64p.rpf:levels/gta5/_hills/cityhills_03/cityhills_03.rpf/ch3_lod_rock_b_slod2_children.ytd",
    "patched": false,
@@ -5449,6 +5584,21 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs1_lod2_01_7_slod3_children.ydd",
+   "at": "x64q.rpf:levels/gta5/_hills/country_01/country_01.rpf/cs1_lod2_01_7_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod2_veg_02",
+    "slod_prop_bush_lrg_04b_2",
+    "slod_prop_tree_birch_04",
+    "slod_prop_tree_cedar_03_b",
+    "slod_prop_tree_cedar_04",
+    "slod_prop_tree_pine_01",
+    "slod_prop_w_r_cedar_04",
+    "slods_big_oak"
+   ]
+  },
+  {
    "name": "cs1_lod2_09_slod2_children.ytd",
    "at": "x64q.rpf:levels/gta5/_hills/country_01/country_01.rpf/cs1_lod2_09_slod2_children.ytd",
    "patched": false,
@@ -5857,6 +6007,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs1_lod_08_slod3_children.ydd",
+   "at": "x64q.rpf:levels/gta5/_hills/country_01/country_01.rpf/cs1_lod_08_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_eucalip_01_3",
+    "slod_prop_tree_pine_01"
+   ]
+  },
+  {
    "name": "cs1_lod_14_slod2_children.ytd",
    "at": "update/x64/dlcpacks/patchday3ng/dlc.rpf:x64/levels/gta5/_hills/country_01/country_01.rpf/cs1_lod_14_slod2_children.ytd",
    "patched": true,
@@ -5967,6 +6126,15 @@ export default Object.freeze({
     "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
     "slod_prop_w_r_cedar_03",
     "slod_prop_w_r_cedar_04"
+   ]
+  },
+  {
+   "name": "cs1_lod_16_slod3_children.ydd",
+   "at": "x64q.rpf:levels/gta5/_hills/country_01/country_01.rpf/cs1_lod_16_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_cedar_03",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a"
    ]
   },
   {
@@ -6583,6 +6751,14 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs2_lod2_slod3_10a_children.ydd",
+   "at": "x64r.rpf:levels/gta5/_hills/country_02/country_02.rpf/cs2_lod2_slod3_10a_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_w_r_cedar_04"
+   ]
+  },
+  {
    "name": "cs2_lod_06_slod2_children.ytd",
    "at": "x64r.rpf:levels/gta5/_hills/country_02/country_02.rpf/cs2_lod_06_slod2_children.ytd",
    "patched": false,
@@ -6700,6 +6876,14 @@ export default Object.freeze({
     "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
     "slod_prop_tree_eng_oak_01",
     "slod_prop_tree_pine_02"
+   ]
+  },
+  {
+   "name": "cs2_lod_5_9_slod3_children.ydd",
+   "at": "x64r.rpf:levels/gta5/_hills/country_02/country_02.rpf/cs2_lod_5_9_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04d"
    ]
   },
   {
@@ -7160,6 +7344,14 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs3_lod_2_slod3_children.ydd",
+   "at": "x64s.rpf:levels/gta5/_hills/country_03/country_03.rpf/cs3_lod_2_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01e"
+   ]
+  },
+  {
    "name": "cs3_lod_3_slod2_children.ytd",
    "at": "x64s.rpf:levels/gta5/_hills/country_03/country_03.rpf/cs3_lod_3_slod2_children.ytd",
    "patched": false,
@@ -7317,6 +7509,14 @@ export default Object.freeze({
     "slod_prop_bush_lrg_04d",
     "slod_prop_palm_med_01a",
     "slod_prop_tree_birch_04"
+   ]
+  },
+  {
+   "name": "cs3_lod_s3_06b_children.ydd",
+   "at": "x64s.rpf:levels/gta5/_hills/country_03/country_03.rpf/cs3_lod_s3_06b_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_med_01a"
    ]
   },
   {
@@ -7561,6 +7761,14 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs4_lod_01_slod3_children.ydd",
+   "at": "x64t.rpf:levels/gta5/_hills/country_04/country_04.rpf/cs4_lod_01_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01e"
+   ]
+  },
+  {
    "name": "cs4_lod_02_slod2_children.ytd",
    "at": "x64t.rpf:levels/gta5/_hills/country_04/country_04.rpf/cs4_lod_02_slod2_children.ytd",
    "patched": false,
@@ -7576,6 +7784,16 @@ export default Object.freeze({
   {
    "name": "cs4_lod_02_slod3.ytd",
    "at": "x64t.rpf:levels/gta5/_hills/country_04/cs4_lod.rpf/cs4_lod_02_slod3.ytd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01e",
+    "slod_prop_tree_birch_04",
+    "slod_prop_tree_eng_oak_01"
+   ]
+  },
+  {
+   "name": "cs4_lod_02_slod3_children.ydd",
+   "at": "x64t.rpf:levels/gta5/_hills/country_04/country_04.rpf/cs4_lod_02_slod3_children.ydd",
    "patched": false,
    "textures": [
     "slod_prop_palm_sm_01e",
@@ -7802,6 +8020,14 @@ export default Object.freeze({
     "slod2_veg_02slod2_veg_02_a",
     "slod_prop_bush_lrg_04b_2",
     "slod_prop_w_r_cedar_03"
+   ]
+  },
+  {
+   "name": "cs5_lod_1_4_slod3_children.ydd",
+   "at": "x64t.rpf:levels/gta5/_hills/country_05/country_05.rpf/cs5_lod_1_4_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_cedar_02"
    ]
   },
   {
@@ -8249,6 +8475,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "cs6_lod_slod3_01_children.ydd",
+   "at": "x64u.rpf:levels/gta5/_hills/country_06/country_06.rpf/cs6_lod_slod3_01_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_plant_flower_01",
+    "slod_prop_plant_flower_02"
+   ]
+  },
+  {
    "name": "dt1_lod_01_02_09_10_children.ytd",
    "at": "x64i.rpf:levels/gta5/_citye/downtown_01/downtown.rpf/dt1_lod_01_02_09_10_children.ytd",
    "patched": false,
@@ -8341,6 +8576,18 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "dt1_lod_slod3_children.ydd",
+   "at": "x64i.rpf:levels/gta5/_citye/downtown_01/downtown.rpf/dt1_lod_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_01c",
+    "slod_prop_bush_med_03_l1",
+    "slod_prop_palm_sm_01d",
+    "slod_prop_plant_group_01",
+    "slod_prop_plant_group_02"
+   ]
+  },
+  {
    "name": "dt1_lod_slod4.ytd",
    "at": "x64i.rpf:levels/gta5/_citye/downtown_01/dt1_lod.rpf/dt1_lod_slod4.ytd",
    "patched": false,
@@ -8381,6 +8628,17 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "hei_bh1_lod_slod3_children.ydd",
+   "at": "update:dlc_patch/mpheist/x64/levels/gta5/_cityw/beverly_01/beverly.rpf/hei_bh1_lod_slod3_children.ydd",
+   "patched": true,
+   "textures": [
+    "slod_prop_palm_med_01a",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
+    "slod_prop_tree_cypress_01slod_prop_tree_cypress_01_a",
+    "slod_prop_tree_eng_oak_01"
+   ]
+  },
+  {
    "name": "hei_ch1_06e_props_ch1_06e_orig_props_lod.ytd",
    "at": "update:dlc_patch/mpheist/x64/levels/gta5/_hills/cityhills_01/ch1_06e.rpf/hei_ch1_06e_props_ch1_06e_orig_props_lod.ytd",
    "patched": true,
@@ -8413,6 +8671,19 @@ export default Object.freeze({
     "slod_prop_tree_eng_oak_01",
     "slod_prop_tree_pine_02",
     "slods_big_oak"
+   ]
+  },
+  {
+   "name": "hei_ch1_09_arc007_slod1_children.ydd",
+   "at": "update:dlc_patch/mpheist/x64/levels/gta5/_hills/cityhills_01/cityhills_01.rpf/hei_ch1_09_arc007_slod1_children.ydd",
+   "patched": true,
+   "textures": [
+    "nxg_im_plam_02",
+    "nxg_im_plam_03",
+    "nxg_im_plam_04",
+    "nxg_im_plam_05",
+    "nxg_im_plam_06",
+    "prop_im_branches_04"
    ]
   },
   {
@@ -8528,6 +8799,14 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "hei_ch3_lod_789_12_slod3_children.ydd",
+   "at": "update:dlc_patch/mpheist/x64/levels/gta5/_hills/cityhills_03/cityhills_03.rpf/hei_ch3_lod_789_12_slod3_children.ydd",
+   "patched": true,
+   "textures": [
+    "slod_prop_palm_sm_01e"
+   ]
+  },
+  {
    "name": "hei_ch3_lod_newcasino_slod2_children.ytd",
    "at": "update:dlc_patch/mpheist/x64/levels/gta5/_hills/cityhills_03/cityhills_03.rpf/hei_ch3_lod_newcasino_slod2_children.ytd",
    "patched": true,
@@ -8535,6 +8814,15 @@ export default Object.freeze({
     "slod2_veg_02slod2_veg_02_a",
     "slod_prop_bush_lrg_04b_2",
     "slod_prop_palm_sm_01e"
+   ]
+  },
+  {
+   "name": "hei_cs1_lod_16_slod3_children.ydd",
+   "at": "update/x64/dlcpacks/mpheist/dlc.rpf:x64/levels/gta5/_hills/country_01/country_01.rpf/hei_cs1_lod_16_slod3_children.ydd",
+   "patched": true,
+   "textures": [
+    "slod_prop_tree_cedar_03",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a"
    ]
   },
   {
@@ -8738,6 +9026,14 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "hw1_lod_slod4_children.ydd",
+   "at": "x64j.rpf:levels/gta5/_citye/hollywood_01/hollywood.rpf/hw1_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "slods_big_oak"
+   ]
+  },
+  {
    "name": "hw1_props_lod.ytd",
    "at": "x64j.rpf:levels/gta5/_citye/hollywood_01/hw1_rd.rpf/hw1_props_lod.ytd",
    "patched": false,
@@ -8935,6 +9231,24 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "id1_lod_slod4_children.ydd",
+   "at": "x64j.rpf:levels/gta5/_citye/indust_01/indust_01.rpf/id1_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04c2",
+    "slod_prop_palm_sm_01c",
+    "slod_prop_palm_sm_01d"
+   ]
+  },
+  {
+   "name": "id1_props_combozz08_22_lod.ydr",
+   "at": "x64j.rpf:levels/gta5/_citye/indust_01/id1_rd.rpf/id1_props_combozz08_22_lod.ydr",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04b_cpwt"
+   ]
+  },
+  {
    "name": "id1_props_lod.ytd",
    "at": "x64j.rpf:levels/gta5/_citye/indust_01/id1_props.rpf/id1_props_lod.ytd",
    "patched": false,
@@ -9113,6 +9427,23 @@ export default Object.freeze({
     "slod_prop_veg_crop_tr_01",
     "slod_prop_veg_crop_tr_02",
     "slods_big_oak"
+   ]
+  },
+  {
+   "name": "id2_lod_slod4_children.ydd",
+   "at": "x64j.rpf:levels/gta5/_citye/indust_02/indust_02.rpf/id2_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "prop_bush_med_07_l1_test",
+    "slod_prop_bush_lrg_01",
+    "slod_prop_bush_lrg_02",
+    "slod_prop_bush_med_05_l1",
+    "slod_prop_palm_sm_01d",
+    "slod_prop_plant_group_05b",
+    "slod_prop_plant_group_05c",
+    "slod_prop_skunk_bush_01",
+    "slod_prop_tree_birch_03bslod_prop_tree_birch_03b_a",
+    "slod_prop_tree_mquite_01"
    ]
   },
   {
@@ -9706,6 +10037,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "sc1_lod_slod4_children.ydd",
+   "at": "x64k.rpf:levels/gta5/_citye/scentral_01/scentral.rpf/sc1_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_palm_sm_01d",
+    "slod_prop_tree_olive_01"
+   ]
+  },
+  {
    "name": "sc1_props_lod.ytd",
    "at": "x64k.rpf:levels/gta5/_citye/scentral_01/sc1_rd.rpf/sc1_props_lod.ytd",
    "patched": false,
@@ -9858,6 +10198,15 @@ export default Object.freeze({
    ]
   },
   {
+   "name": "sm_lod_slod3_children.ydd",
+   "at": "update/x64/dlcpacks/patchday27ng/dlc.rpf:x64/levels/gta5/_cityw/santamon_01/santamon.rpf/sm_lod_slod3_children.ydd",
+   "patched": true,
+   "textures": [
+    "slod_prop_palm_sm_01c",
+    "slod_prop_tree_jacada_01"
+   ]
+  },
+  {
    "name": "sm_lod_slod4.ytd",
    "at": "x64m.rpf:levels/gta5/_cityw/santamon_01/sm_lod.rpf/sm_lod_slod4.ytd",
    "patched": false,
@@ -9950,6 +10299,14 @@ export default Object.freeze({
    "patched": false,
    "textures": [
     "slod_prop_bush_lrg_04b_2",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a"
+   ]
+  },
+  {
+   "name": "sp1_lod_slod4_children.ydd",
+   "at": "x64m.rpf:levels/gta5/_cityw/sanpedro_01/sanpedro.rpf/sp1_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
     "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a"
    ]
   },
@@ -10059,6 +10416,14 @@ export default Object.freeze({
     "slod_prop_palm_sm_01e",
     "slod_prop_tree_birch_04",
     "slod_prop_tree_eng_oak_01"
+   ]
+  },
+  {
+   "name": "ss1_lod_slod3_children.ydd",
+   "at": "x64l.rpf:levels/gta5/_citye/sunset/sunset.rpf/ss1_lod_slod3_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_tree_eucalip_01_3"
    ]
   },
   {
@@ -10263,6 +10628,18 @@ export default Object.freeze({
     "slod_prop_tree_birch_04",
     "slod_prop_tree_eng_oak_01",
     "slod_prop_tree_jacada_01"
+   ]
+  },
+  {
+   "name": "vb_lod_slod4_children.ydd",
+   "at": "x64m.rpf:levels/gta5/_cityw/venice_01/venice.rpf/vb_lod_slod4_children.ydd",
+   "patched": false,
+   "textures": [
+    "slod_prop_bush_lrg_04c2",
+    "slod_prop_palm_sm_01d",
+    "slod_prop_tree_cedar_s_04slod_prop_tree_cedar_s_04_a",
+    "slod_prop_tree_cypress_01slod_prop_tree_cypress_01_a",
+    "slod_prop_tree_lficus_04_2"
    ]
   },
   {

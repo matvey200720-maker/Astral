@@ -119,6 +119,8 @@ export function createPlaceModelsLayer({
   const entries = new Map();
   let selected = "";
   let editable = false;
+  /* Размер выбранной вещи не меняется (штатная модель игры): ни ручек, ни клавиши T. */
+  let fixedSize = false;
   /* Режим «щелчком по стене» (11.11.2026): следующий щелчок по поверхности ставит выбранную модель на неё — `handlers.onPlace`. */
   let placing = false;
   let handlers = {};
@@ -264,13 +266,16 @@ export function createPlaceModelsLayer({
     onOutline(entry ? entry.mesh : null);
   }
 
-  /** Выбранная модель (`""` — нет), можно ли её тянуть, род ручек. */
-  function setSelection(id, { canEdit = true, mode = null, placing: place = false } = {}) {
+  /** Выбранная модель (`""` — нет), можно ли её тянуть, род ручек; `fixedSize` — размер не меняется. */
+  function setSelection(id, { canEdit = true, mode = null, placing: place = false, fixedSize: fixed = false } = {}) {
     selected = id || "";
     editable = Boolean(canEdit);
     placing = Boolean(place) && editable && Boolean(selected);
     canvas.style.cursor = placing ? "crosshair" : "";
     if (mode) gizmo.setMode(mode);
+    fixedSize = Boolean(fixed);
+    gizmo.setFixedSize(fixedSize);
+    if (fixedSize && gizmo.mode === "scale") gizmo.setMode("place");
     refreshSelection();
     invalidate();
   }
@@ -874,7 +879,7 @@ export function createPlaceModelsLayer({
        S не уводила в масштаб, а летела назад (полёт включают сами W A S D). */
     if (isFlying() || event.ctrlKey) return;
     const modes = { KeyG: "move", KeyR: "rotate", KeyT: "scale" };
-    if (modes[event.code]) {
+    if (modes[event.code] && !(fixedSize && modes[event.code] === "scale")) {
       event.preventDefault();
       /* Та же клавиша второй раз — снова «Ставить». */
       const next =

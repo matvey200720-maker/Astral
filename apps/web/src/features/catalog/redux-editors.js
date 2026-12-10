@@ -58,6 +58,8 @@ const SHELF_EDITOR = invert(
     "fire-explosions": "explosions",
     "wheel-smoke": "vehicle-smoke drift-smoke",
     shops: "interior gas-stations",
+    /* Гирлянды и листопад деревьев — в «Растительности», отдельной полки «Деревья» нет (06.12.2026): моды прежней полки стоят у неё. */
+    vegetation: "trees",
   },
   " ",
 );

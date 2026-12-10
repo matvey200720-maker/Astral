@@ -335,10 +335,12 @@ export async function planAwcEntry({
     if (budget) await fs.writeFile(`${output}.json`, JSON.stringify({ budget, dropped: extraDrop }));
     return { output, budget, dropped: extraDrop };
   };
-  const cached = async (fingerprint, extraDrop = []) => {
+  /* `needBudget`: замер без описи (`.json` рядом) о размере банка не говорит — это не попадание, а повод перемерить. Опись — не часть банка: уборка кэша могла убрать её, оставив `.awc` (29.11.2026, тикет «Помощник не назвал размер собранного банка»). */
+  const cached = async (fingerprint, extraDrop = [], { needBudget = false } = {}) => {
     const output = outputOf(fingerprint);
     if (!(await fresh(output))) return null;
     const sidecar = await fs.readFile(`${output}.json`, "utf8").then(JSON.parse, () => null);
+    if (needBudget && !sidecar?.budget) return null;
     return { output, budget: sidecar?.budget || null, dropped: sidecar?.dropped || extraDrop };
   };
   try {
@@ -411,14 +413,21 @@ export async function planAwcEntry({
       }
     };
     const measureKey = keyOf({ measure: [ceiling.bytes, ceiling.header, ceiling.metadata] });
-    let measured = await cached(measureKey);
+    let measured = await cached(measureKey, [], { needBudget: true });
     if (!measured) {
       measured = await build(measureKey, { limits: ceiling }).catch(async (error) => {
         if (!error.slotRefusal) throw error;
         throw slotBudgetError(entry, error, { catalog, raisable: true, raiseOff: !raiseEnabled, ...(catalog ? await slotFitFact(fitsAlone) : {}) });
       });
     }
-    if (!measured.budget) throw new Error(`Помощник не назвал размер собранного банка ${entry}: слот сверить нечем.`);
+    /* Размер не назван и после честной пересборки: слот сверить нечем, банк в игру не отдаём. Метка семейства — для окна (`utils/installFailure.js`, `sound-slot-unmeasured`). */
+    if (!measured.budget)
+      throw Object.assign(
+        new Error(
+          `Не удалось сверить звуковой банк ${entry} со слотом памяти игры: Astral не получил размер собранного банка. Звуки не записаны, игра не тронута. Повторите установку; если повторяется — снимите пак звуков и поставьте его заново.`,
+        ),
+        { code: "sound-slot-unmeasured", entry },
+      );
     if (budgetFits(measured.budget, written)) return { ...measured, need: null };
 
     /* 2. Мёртвые дорожки: убрать из банка столько, сколько нужно, чтобы он вошёл в записанный слот. */

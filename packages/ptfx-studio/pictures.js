@@ -34,6 +34,40 @@ const petals = (count, distance, radius) =>
   });
 
 /*
+ * Снежинка: три луча через центр и «ёлочка» у каждого конца луча. Линии, а не
+ * заливка, как у знака доллара: белый цвет даёт правило клона.
+ */
+const snowflakeStrokes = () => {
+  const round = (value) => Math.round(value * 100) / 100;
+  const reach = 9.6;
+  const point = (direction, along, across) => {
+    const normal = [-direction[1], direction[0]];
+    return [
+      round(12 + direction[0] * along + normal[0] * across),
+      round(12 + direction[1] * along + normal[1] * across),
+    ];
+  };
+  const strokes = [];
+  for (let arm = 0; arm < 3; arm += 1) {
+    const angle = (arm * Math.PI) / 3 - Math.PI / 2;
+    const forward = [Math.cos(angle), Math.sin(angle)];
+    const start = point(forward, -reach, 0);
+    const end = point(forward, reach, 0);
+    strokes.push(`M${start[0]} ${start[1]}L${end[0]} ${end[1]}`);
+    for (const sign of [1, -1]) {
+      const direction = [forward[0] * sign, forward[1] * sign];
+      const left = point(direction, reach * 0.56, reach * 0.24);
+      const tip = point(direction, reach * 0.82, 0);
+      const right = point(direction, reach * 0.56, -reach * 0.24);
+      strokes.push(
+        `M${left[0]} ${left[1]}L${tip[0]} ${tip[1]}L${right[0]} ${right[1]}`,
+      );
+    }
+  }
+  return strokes;
+};
+
+/*
  * `fill` — залитые контуры, `stroke` — линии (знак доллара), `detail` —
  * тёмные детали поверх заливки (сердцевина цветка): цвет каймы, а не значка.
  */
@@ -104,6 +138,11 @@ export const IMPACT_PICTURE_SHAPES = Object.freeze({
       "M3 19.6 4.4 21l5.3-5.3-1.4-1.4z",
       "M21 19.6 19.6 21l-5.3-5.3 1.4-1.4z",
     ],
+  }),
+  /* Снежинка нужна вылету при выстреле; в списке картинок попаданий её нет. */
+  snowflake: glyph("snowflake", {
+    stroke: snowflakeStrokes(),
+    strokeWidth: 2.2,
   }),
 });
 

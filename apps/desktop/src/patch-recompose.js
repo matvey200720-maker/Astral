@@ -48,6 +48,25 @@ export function registerPatchRecomposer(kind, recompose) {
   recomposers.set(kind, recompose);
 }
 
+/*
+ * Вид → редактор, что регистрирует его пересборку при загрузке (03.12.2026). Редакторы грузятся лениво: без таблицы работа,
+ * чей редактор в этом запуске не открывали, возвращалась прежним патчем. Запись нужна каждому `registerPatchRecomposer`
+ * (сторож — `tests/patch-recompose-owners.test.js`).
+ */
+export const PATCH_RECOMPOSER_OWNERS = Object.freeze({
+  "blip-icons": () => import("./blip-icons-customizer.js"),
+  gps: () => import("./gps-customizer.js"),
+  "group-markers": () => import("./group-markers-customizer.js"),
+  "kill-effect": () => import("./kill-effect-customizer.js"),
+  "lamp-studio": () => import("./lamp-studio.js"),
+  reticle: () => import("./reticle-customizer.js"),
+  "screen-hits": () => import("./screen-hits-customizer.js"),
+  "sky-author": () => import("./timecycle-customizer.js"),
+  "target-hp": () => import("./target-hp-customizer.js"),
+  "tree-leaves": () => import("./tree-leaves.js"),
+  "wheel-smoke": () => import("./wheel-smoke.js"),
+});
+
 /** Записка пересборки рядом с патчем. */
 export async function writeRecomposeSidecar(directory, { kind, ...data }) {
   await fs.writeFile(
@@ -73,7 +92,8 @@ export async function readRecomposeSidecar(directory) {
 
 /**
  * Свежий патч той же работы поверх нынешнего архива или `null`, если
- * пересобирать нечего: записки нет, вид не зарегистрирован. Ошибка
+ * пересобирать нечего: записки нет, вид не зарегистрирован и редактора у
+ * него нет. Редактор вида ещё не загружен — догружается здесь. Ошибка
  * пересборки не глушится — вызывающий решает, ставить ли прежний патч.
  */
 export async function recomposePatch(
@@ -82,6 +102,8 @@ export async function recomposePatch(
 ) {
   const sidecar = await readRecomposeSidecar(directory);
   if (!sidecar) return null;
+  if (!recomposers.has(sidecar.kind) && Object.hasOwn(PATCH_RECOMPOSER_OWNERS, sidecar.kind))
+    await PATCH_RECOMPOSER_OWNERS[sidecar.kind]();
   const recompose = recomposers.get(sidecar.kind);
   if (!recompose) return null;
   const result = await recompose({

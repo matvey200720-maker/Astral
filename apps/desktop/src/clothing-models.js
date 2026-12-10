@@ -658,11 +658,41 @@ export function readGameLooks() {
 }
 
 /*
- * Крой вещей игры по описи — для «Замены»: `component|папка|номер` →
- * `{ sleeve, hood }` (только мужской персонаж и только то, что известно).
+ * Торсы под верхами игры (`resources/clothing/game-torsos.json`, `scripts/build-game-torsos.mjs`, 09.12.2026): какой торс `uppr` игра ставит под каждый верх (магазинные меты
+ * дополнений, `forcedComponents`) и до какого вылета по X он прячет руку. Заменёнка меняет только файл верха, торс остаётся прежним — короткий рукав на месте длинного оставляет
+ * руку голой. Нет таблицы — `null`: вещи без торса проверяются как раньше, по крою.
  */
-export async function gameShapeIndex(shapes = null) {
+let torsosPromise = null;
+export function readGameTorsos() {
+  if (!torsosPromise)
+    torsosPromise = (async () => {
+      const candidates = [
+        process.env.ASTRAL_CLOTHING_RESOURCES && path.join(process.env.ASTRAL_CLOTHING_RESOURCES, "game-torsos.json"),
+        process.resourcesPath && path.join(process.resourcesPath, "clothing", "game-torsos.json"),
+        path.resolve(moduleDirectory, "../../../resources/clothing/game-torsos.json"),
+      ].filter(Boolean);
+      for (const candidate of candidates) {
+        try {
+          const parsed = JSON.parse(await fs.readFile(candidate, "utf8"));
+          if (parsed?.tops && typeof parsed.tops === "object") return parsed;
+        } catch {
+          /* нет таблицы — торс вещи неизвестен, вещь не отсеивается */
+        }
+      }
+      return null;
+    })();
+  return torsosPromise;
+}
+
+/*
+ * Крой вещей игры по описи — для «Замены»: `component|папка|номер` →
+ * `{ sleeve, hood, hides }`. Рукав и капюшон — только то, что известно по моделям; `hides` — вылет по X (м), до которого торс игры под этой вещью прячет руку:
+ * есть и у женских вещей (торс известен по магазинной мете, а классы кроя у них не сняты).
+ * `torsos` — таблица торсов (`readGameTorsos`); при описи, переданной вызывающим (тесты), своя таблица не читается.
+ */
+export async function gameShapeIndex(shapes = null, torsos = undefined) {
   const items = shapes || (await readGameShapes());
+  const table = torsos === undefined ? (shapes ? null : await readGameTorsos()) : torsos;
   const index = new Map();
   for (const [key, shape] of Object.entries(items)) {
     if (!shape?.sleeve) continue;
@@ -672,6 +702,21 @@ export async function gameShapeIndex(shapes = null) {
     const match = /^([a-z_]+?)_(\d{3})(?:_[ur])?\.ydd$/i.exec(model);
     if (!match || !folder) continue;
     index.set(`${match[1].toLowerCase()}|${folder}|${Number(match[2])}`, { sleeve: shape.sleeve, hood: Boolean(shape.hood) });
+  }
+  for (const [key, entry] of Object.entries(table?.tops || {})) {
+    const [, folder, number] = key.split("|");
+    const hides = entry?.[1];
+    if (!folder || !Number.isInteger(Number(number)) || !Number.isFinite(hides)) continue;
+    const at = `jbib|${folder}|${Number(number)}`;
+    index.set(at, { ...(index.get(at) || {}), hides });
+  }
+  /* Верхи без магазинной меты (базовая игра): торс оценён по крою самой вещи при переписи (`guess`), вещь помечена — окно скажет, что торс не прочитан, а оценён. */
+  for (const [key, hides] of Object.entries(table?.guess || {})) {
+    const [, folder, number] = key.split("|");
+    if (!folder || !Number.isInteger(Number(number)) || !Number.isFinite(hides)) continue;
+    const at = `jbib|${folder}|${Number(number)}`;
+    if (Number.isFinite(index.get(at)?.hides)) continue;
+    index.set(at, { ...(index.get(at) || {}), hides, guess: true });
   }
   return index;
 }
@@ -1193,10 +1238,13 @@ async function buildGameModel(
 /*
  * Какой файл пакета — модель вещи. В пакете одежды бывают обе фигуры
  * персонажа; мастерская берёт мужскую — на неё и одета витрина каталога.
+ * На женской фигуре (`gender: "female"`) — женскую, если она есть в пакете (01.12.2026: на женщину надевалась мужская голова «Spiderman Body · вещи»).
  */
-export function pickPackageModel(files) {
+export function pickPackageModel(files, gender = "male") {
   const models = files.filter((file) => /\.ydd$/i.test(file));
+  const female = gender === "female" ? models.find((file) => /mp_f_freemode_01/i.test(file)) : null;
   return (
+    female ||
     /* Мужская — по имени файла (`mp_m_freemode_01^jbib_005_u.ydd`) или по папке пакета (`payload/mp_m_freemode_01/jbib_005_u.ydd`): у пакета с двумя фигурами первым в манифесте бывает женский файл. */
     models.find((file) => /mp_m_freemode_01/i.test(file)) ||
     models[0] ||
@@ -1219,6 +1267,10 @@ function ownTextures(files, model) {
       .toLowerCase()
       .startsWith(`${owner}${component}_diff_${number}_`.toLowerCase()),
   );
+  /* Сначала — из папки самой модели (01.12.2026): у пакета с обеими фигурами имена совпадают (`head_diff_000_a_whi.ytd` в `mp_f_freemode_01` и в `mp_m_freemode_01`), и мужской голове шла женская текстура. */
+  const folderOf = (file) => path.posix.dirname(String(file).replaceAll("\\", "/")).toLowerCase();
+  const near = own.filter((file) => folderOf(file) === folderOf(model));
+  if (near.length) return near;
   return own.length ? own : all;
 }
 
@@ -1234,11 +1286,14 @@ export function pickPackageTextures(files, model) {
 export function packageColourTextures(files, model) {
   const colours = new Map();
   for (const file of ownTextures(files, model)) {
-    const letter = /_diff_\d{3}_([a-z])(?:_[a-z]{3})?\.ytd$/i.exec(path.basename(file))?.[1]?.toLowerCase();
+    const letter = letterOfTexture(file);
     if (letter && !colours.has(letter)) colours.set(letter, file);
   }
   return colours;
 }
+
+/** Буква расцветки по имени файла текстуры: `…_diff_005_c_uni.ytd` → `c`; без буквы — пусто. */
+export const letterOfTexture = (file) => /_diff_\d{3}_([a-z])(?:_[a-z]{3})?\.ytd$/i.exec(path.basename(String(file || "")))?.[1]?.toLowerCase() || "";
 
 /*
  * Компонент вещи по имени её файла: `…^jbib_005_u.ydd` → `jbib`,
@@ -1261,9 +1316,9 @@ export function componentOfModelFile(file) {
  * Что из пакета нужно, чтобы показать вещь одного цвета (28.10.2026, живая проверка: «3D» на холодном пакете в 20 МБ — 25 с, а нужны модель и текстуры цвета, ~4 МБ):
  * модель, файл выбранного цвета и первая текстура (лицо вещи, если цвет — заглушка). Цвет не назван — модель и первые четыре, как прежде. Нет модели в манифесте — пакет целиком.
  */
-export function neededPackageFiles(manifest, colour = "") {
+export function neededPackageFiles(manifest, colour = "", gender = "male") {
   const sources = (manifest?.files || []).filter((file) => file?.source && file.action !== "delete").map((file) => file.source);
-  const model = pickPackageModel(sources);
+  const model = pickPackageModel(sources, gender);
   if (!model) return null;
   const letter = /^[a-z]$/.test(String(colour || "")) ? String(colour) : "";
   const faces = pickPackageTextures(sources, model);
@@ -1277,9 +1332,9 @@ export function neededPackageFiles(manifest, colour = "") {
  * Остальные расцветки (без выбора — ещё три, по 1,5–2 МБ каждая) нужны, только если эта текстура заглушка: их догружает `catalogMoreFiles`, а не каждый щелчок.
  * Вещь без текстур в манифесте — одна модель.
  */
-export function firstPackageFiles(manifest, colour = "") {
+export function firstPackageFiles(manifest, colour = "", gender = "male") {
   const sources = (manifest?.files || []).filter((file) => file?.source && file.action !== "delete").map((file) => file.source);
-  const model = pickPackageModel(sources);
+  const model = pickPackageModel(sources, gender);
   if (!model) return null;
   const letter = /^[a-z]$/.test(String(colour || "")) ? String(colour) : "";
   const faces = pickPackageTextures(sources, model);
@@ -1301,7 +1356,8 @@ async function inDownloadTurn(key, run) {
   }
 }
 
-export async function catalogClothingFiles(input, context, deps, { textureOnly = false, first = false } = {}) {
+/* `gender` — пол фигуры, на которую надевают: у пакета с обеими фигурами берётся модель её пола (`pickPackageModel`). */
+export async function catalogClothingFiles(input, context, deps, { textureOnly = false, first = false, gender = "male" } = {}) {
   const manifest = input?.manifest;
   const id = String(manifest?.id || "");
   const version = String(manifest?.version || "");
@@ -1311,9 +1367,9 @@ export async function catalogClothingFiles(input, context, deps, { textureOnly =
     ...clothingArchiveTools(deps.stateDir),
     ...(deps.tools || {}),
   };
-  const all = neededPackageFiles(manifest, input?.colour);
+  const all = neededPackageFiles(manifest, input?.colour, gender);
   /* `first` — персонаж: сначала модель и одна текстура, остальное — `catalogMoreFiles`, если первая оказалась заглушкой. */
-  const firstFiles = first && all ? firstPackageFiles(manifest, input?.colour) : null;
+  const firstFiles = first && all ? firstPackageFiles(manifest, input?.colour, gender) : null;
   const only = firstFiles || all;
   const downloaded = await inDownloadTurn(`${id}@${version}`, () => downloadPackageFiles(input, deps, resolved, context, only));
   const files = (downloaded?.manifest?.files || manifest.files || [])
@@ -1322,7 +1378,7 @@ export async function catalogClothingFiles(input, context, deps, { textureOnly =
     .filter((file) =>
       file.startsWith(path.resolve(downloaded.packageRoot) + path.sep),
     );
-  const model = pickPackageModel(files);
+  const model = pickPackageModel(files, gender);
   /* Перекраска штатной вещи несёт одни расцветки — модель у неё в игре (`catalog-retexture-model.js`): тот, кто готов взять её там, просит `textureOnly`. */
   if (!model && textureOnly && files.some((file) => /\.ytd$/i.test(file)))
     return { id, version, model: null, textures: pickPackageTextures(files, null), colours: packageColourTextures(files, null) };
@@ -1358,34 +1414,71 @@ function downloadPackageFiles(input, deps, resolved, context, only) {
 }
 
 /** Остальные файлы вещи (расцветки), когда первая текстура оказалась заглушкой: те, что уже лежат на диске, не качаются. */
-export function catalogMoreFiles(input, context, deps) {
+export function catalogMoreFiles(input, context, deps, { gender = "male" } = {}) {
   const resolved = { ...clothingArchiveTools(deps.stateDir), ...(deps.tools || {}) };
   const manifest = input?.manifest;
-  const only = neededPackageFiles(manifest, input?.colour);
+  const only = neededPackageFiles(manifest, input?.colour, gender);
   return inDownloadTurn(`${manifest?.id}@${manifest?.version}`, () => downloadPackageFiles(input, deps, resolved, context, only));
+}
+
+/* Одна расцветка из файла: картинка или причина, по которой её нет — файл нечитаем (`unreadable`) или это заглушка-шахматка (`stub`). */
+async function readSheetPicture(texture) {
+  let picture;
+  try {
+    picture = colourPicture(await fs.readFile(texture), { inflateRaw: inflateRawNode });
+  } catch {
+    return { picture: null, why: "unreadable" };
+  }
+  if (!picture) return { picture: null, why: "unreadable" };
+  return isStubPicture(picture) ? { picture: null, why: "stub" } : { picture };
 }
 
 /* Лицо вещи каталога — первая расцветка, которая не заглушка. */
 export async function catalogPicture(textures) {
-  for (const texture of textures || [])
-    try {
-      const picture = colourPicture(await fs.readFile(texture), {
-        inflateRaw: inflateRawNode,
-      });
-      if (!isStubPicture(picture)) return picture;
-    } catch {
-      /* нечитаемая расцветка — следующая */
-    }
+  for (const texture of textures || []) {
+    const { picture } = await readSheetPicture(texture);
+    if (picture) return picture;
+  }
   return null;
+}
+
+/**
+ * Картинка для модели вещи каталога: выбранная расцветка (`letter` — буква пакета) или лицо вещи (`letter` пуст).
+ * `lost` — когда на модели не та расцветка, что просили: `{ letter, why }`, где `why` — `no-file` (в пакете нет файла буквы), `stub` (файл признан шахматкой-заглушкой)
+ * или `unreadable` (не прочитался). Раньше такая расцветка молча заменялась первой (09.12.2026: белая плитка, чёрная модель) — теперь о подмене знают журнал и окно.
+ * Без буквы подмена — когда первая текстура пакета не годится и взята следующая: тогда `lost` называет букву первой расцветки (плитка «Цвет 1» не совпадает с моделью);
+ * если годной картинки нет вовсе, подмены нет — `lost` пуст.
+ * `read` — чтение одного файла, тест подставляет своё.
+ */
+export async function catalogColourPicture({ letter = "", colours = null, textures = [] } = {}, read = readSheetPicture) {
+  let lost = null;
+  if (letter) {
+    const file = colours?.get?.(letter);
+    if (!file) lost = { letter, why: "no-file" };
+    else {
+      const own = await read(file);
+      if (own.picture) return { picture: own.picture, lost: null };
+      lost = { letter, why: own.why };
+    }
+  }
+  let firstFailed = null;
+  for (const [index, texture] of (textures || []).entries()) {
+    const face = await read(texture);
+    if (face.picture) return { picture: face.picture, lost: lost || (!letter && firstFailed ? firstFailed : null) };
+    if (index === 0 && letterOfTexture(texture)) firstFailed = { letter: letterOfTexture(texture), why: face.why };
+  }
+  /* Ни одной годной картинки: подменять нечем — у вещи без выбора `lost` пуст (сравнивать не с чем), у выбранной буквы остаётся причина. */
+  return { picture: null, lost };
 }
 
 /*
  * Версия сборки вещей каталога: js1 — та же JS-сборка с показом, что у
  * вещей игры (кепка козырьком к зрителю, перчатки парой). Прежние GLB
  * нативного конвертера показывали вещь как в файле. js2 — листы нормалей BC5
- * у вещей нативной сборки декодируются верно (12.10.2026).
+ * у вещей нативной сборки декодируются верно (12.10.2026). js3 — лист с прозрачным фоном больше не шахматка (`looksLikeChecker`, 09.12.2026): GLB, собранные
+ * с подменой белой расцветки соседней тёмной, лежат на дисках людей под ключом js2 и без смены версии остались бы навсегда.
  */
-const CATALOG_BUILD = "js2";
+const CATALOG_BUILD = "js3";
 
 /* Разобранные модели каталога в памяти Desktop: вещь и показ → `{ shape, drawable }`. */
 const parsedCatalogModels = new Map();
@@ -1435,6 +1528,8 @@ export async function readCatalogClothingModel(input, context, deps) {
   /* Крой вещи каталога — как у вещи игры, по её модели (фикс 5). */
   const shapeFile = `${cached}.shape.json`;
   let shape = bytes ? await fs.readFile(shapeFile, "utf8").then(JSON.parse).catch(() => null) : null;
+  /* На модели не та расцветка, что просили (`catalogColourPicture`): такой GLB на диск не кладётся — ответ повторит подмену и в окне пометит плитку, а не запомнит её навсегда. */
+  let colourLost = null;
   if (!bytes) {
     const { model, textures, colours } = await catalogClothingFiles(
       input,
@@ -1444,7 +1539,9 @@ export async function readCatalogClothingModel(input, context, deps) {
     );
     if (!model) {
       /* Перекраска штатной вещи: модель — из игры игрока, расцветка — мода (`catalog-retexture-model.js`). */
-      const picture = (colour && colours?.get(colour) && (await catalogPicture([colours.get(colour)]))) || (await catalogPicture(textures));
+      const chosen = await catalogColourPicture({ letter: colour, colours, textures });
+      colourLost = chosen.lost;
+      const picture = chosen.picture;
       const built = await (resolved.retextureModel || retextureModule.retextureGameModel)({ target: retexture, picture, slot, tools: resolved, stateDir: deps.stateDir, context });
       bytes = built.bytes;
       shape = built.shape;
@@ -1466,8 +1563,10 @@ export async function readCatalogClothingModel(input, context, deps) {
       }
       shape = parsed.shape;
       const { drawable } = parsed;
-      /* Выбранная расцветка; нет такой буквы в пакете — первая, как у вещи без выбора. */
-      const picture = (colour && colours?.get(colour) && (await catalogPicture([colours.get(colour)]))) || (await catalogPicture(textures));
+      /* Выбранная расцветка; нет такой буквы в пакете или файл не годится — первая, но об этом знают журнал и окно (`colourLost`, 09.12.2026). */
+      const chosen = await catalogColourPicture({ letter: colour, colours, textures });
+      colourLost = chosen.lost;
+      const picture = chosen.picture;
       if (drawable?.meshes.length)
         bytes = Buffer.from(
           await clothingModelGlb(drawable, picture, {
@@ -1478,6 +1577,8 @@ export async function readCatalogClothingModel(input, context, deps) {
       /* не прочлось на JS — нативный движок ниже */
     }
     if (!bytes) {
+      /* Запасная сборка берёт первые текстуры пакета: выбранной буквы она не знает. */
+      if (colour) colourLost = { letter: colour, why: "unsupported" };
       const work = path.join(
         deps.stateDir,
         "clothing-models",
@@ -1497,8 +1598,10 @@ export async function readCatalogClothingModel(input, context, deps) {
         await fs.rm(work, { recursive: true, force: true }).catch(() => {});
       }
     }
-    await atomicWrite(cached, bytes);
-    if (shape?.sleeve) await atomicWrite(shapeFile, Buffer.from(JSON.stringify({ sleeve: shape.sleeve, hood: Boolean(shape.hood) }))).catch(() => {});
+    if (!colourLost) {
+      await atomicWrite(cached, bytes);
+      if (shape?.sleeve) await atomicWrite(shapeFile, Buffer.from(JSON.stringify({ sleeve: shape.sleeve, hood: Boolean(shape.hood) }))).catch(() => {});
+    }
   }
   if (bytes.length > MAX_MODEL_BYTES)
     throw refusal(
@@ -1510,5 +1613,7 @@ export async function readCatalogClothingModel(input, context, deps) {
     size: bytes.length,
     bytes: asArrayBuffer(bytes),
     ...(shape?.sleeve ? { shape: { sleeve: shape.sleeve, hood: Boolean(shape.hood) } } : {}),
+    /* Только когда подмена была: ответ без неё прежний байт в байт. */
+    ...(colourLost ? { colourLost } : {}),
   };
 }

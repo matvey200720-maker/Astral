@@ -28,7 +28,7 @@ import { callNativeEngine } from "./native-engine.js";
 import { deepLinkFromArgs, dispatchDeepLink, pendingDeepLink, registerAstralProtocol, rememberStartupDeepLink } from "./deep-link.js";
 import {
   broadcastChannels,
-  broadcastCloudCatalog,
+  cloudCatalogFeed,
   broadcastOptimizationProgress,
   broadcastUpdates,
   broadcastVanillaStatus,
@@ -39,6 +39,7 @@ import { createUpdateService } from "./updates/index.js";
 import { catalogPublicKey } from "./catalog-key.js";
 import { createDesktopRockstarDelivery } from "./rockstar-delivery-desktop.js";
 import { createWorkshopOperations, guardGameWrites } from "./workshop-operations.js";
+import { diskFullExplainer } from "./disk-space.js";
 import { registerDesktopShellIpc } from "./desktop-shell-ipc.js";
 import { lazyAppIcon, registerAppIconIpc } from "./app-icon.js";
 import { registerSystemFontsIpc } from "./system-fonts.js";
@@ -72,7 +73,7 @@ import {
   legacyRuntimeGuard,
 } from "./legacy-runtime-guard.js";
 import { desktopShooters } from "./service-shooters.js";
-import { appWindow, applyTitlebarTheme, raiseAppWindow } from "./app-window.js";
+import { appWindow, applyTitlebarTheme, raiseAppWindow, serverInteriorsArguments } from "./app-window.js";
 import { applyGpuPreference, guardStartup, guardWindow } from "./startup-guards.js";
 import { showStartupFailure } from "./startup-failure-words.js";
 import { createAppPresence, registerAppPresenceIpc } from "./app-presence.js";
@@ -119,6 +120,7 @@ const workshopOperations = createWorkshopOperations({
     void storageManager?.settle();
   },
   beforeWrite: () => storageManager?.makeRoomForGameWrite(), // место в бюджете «Хранилища» до записи
+  explainFailure: diskFullExplainer(() => desktopStorage().installOptions()), // диск кончился посередине — словами, а не сырым `ENOSPC`
 });
 let localApiServer = null;
 let localWebUrl = "";
@@ -352,7 +354,7 @@ function createWindow({ splash = false } = {}) {
         ...(demoMode ? ["--astral-demo=1"] : []),
         ...(localDeveloperMode ? ["--astral-local-developer=1"] : []),
         ...(localFirstRunQaMode ? ["--astral-local-first-run-qa=1"] : []),
-        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []),
+        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []), ...serverInteriorsArguments({ channel: ownBranch, packaged: app.isPackaged }), // «Интерьеры серверов»: alpha, release и dev
       ],
     },
   });
@@ -388,7 +390,7 @@ function openAppWindow(win) {
         /\/$/,
         "",
       );
-  bindRenderer(win.webContents, webUrl);
+  bindRenderer(win.webContents, webUrl, { shell });
   cancelPendingLoginWhenWindowReturns(win, cloudAuth);
   const launchQuery = demoMode
     ? "?demo=1"
@@ -411,11 +413,9 @@ function openAppWindow(win) {
 }
 
 function registerIpc() {
-  onIpc(IPC.SET_TITLEBAR_THEME, (event, value) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    applyTitlebarTheme(win, value);
-  });
-  registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth: cloudAuth, dialog });
+  onIpc(IPC.SET_TITLEBAR_THEME, (event, value) =>
+    trusted(event, () => applyTitlebarTheme(BrowserWindow.fromWebContents(event.sender), value)));
+  registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth: cloudAuth, dialog, catalogFeed: cloudCatalogFeed });
   startupRecovery.register({ IPC, handleIpc, trusted });
   windowAttention.register({ handleIpc, trusted });
   /*
@@ -441,14 +441,16 @@ function registerIpc() {
     operations: workshopOperations,
     installOptions: () => desktopStorage().installOptions(),
     trimBuildMemory: () => desktopStorage().trimBuildMemory(),
-    /* Подпись каталога и хосты пакетов — вещи каталога в мастерской одежды
-       скачиваются тем же доверенным путём, что и при установке. */
+    /* Подпись каталога и хосты пакетов — вещи каталога в мастерской одежды скачиваются тем же доверенным путём, что и при установке. */
     catalogPackages: () => ({
       publicKey: catalogPublicKey,
-      allowedHosts:
-        app.isPackaged && !localDevelopmentBuild ? downloadHostAllowlist : null,
+      allowedHosts: app.isPackaged && !localDevelopmentBuild ? downloadHostAllowlist : null,
       allowInsecureLocalhost: !app.isPackaged || localDevelopmentBuild,
     }),
+    /* Оптика автора части «Прицел на снайперку» — тем же путём: разрешение облака, подписанный пакет, sha256 (`reticle-sniper-author.js`). */
+    sniperAuthorFile: (link) => import("./reticle-sniper-author.js").then(({ sniperAuthorFileFor }) => sniperAuthorFileFor({ link, auth: cloudAuth, catalog: workshopDeps.catalogPackages(), installOptions: () => desktopStorage().installOptions(), log: (level, message) => appLog.record({ level, source: "part-files", message }) })),
+    /* Файлы автора части («большой режим») читает главный процесс: `part-author-source.js`. */
+    partAuthorFiles: (side, origin, tolerant) => import("./part-author-source.js").then(({ partAuthorFilesFor }) => partAuthorFilesFor({ side, origin, tolerant, auth: cloudAuth, catalog: workshopDeps.catalogPackages(), installOptions: () => desktopStorage().installOptions(), log: (level, message) => appLog.record({ level, source: "part-files", message }) })), arenaModGrant: (modId) => cloudAuth.downloadGrant(modId), arenaModCatalogKey: catalogPublicKey, // правка листов мода арены: манифест — у каталога по id мода, ключ — тот же catalogPublicKey, ставится при первом обращении (`arena-mod-key.js`)
   };
   rockstar.register({ trusted, safeInput, dialog, operations: workshopOperations });
   registerAppPresenceIpc({ IPC, handleIpc, trusted, presence });
@@ -566,7 +568,7 @@ else {
     dispatchDeepLink(url);
   });
   app.whenReady().then(async () => {
-    guardStartup(app, reportProcessGone, () => workshopOperations.describe()?.title || "", Menu, reportHang);
+    guardStartup(app, reportProcessGone, () => workshopOperations.describe()?.title || "", Menu, reportHang, { busy: () => workshopOperations.isBusy() || activeOperations.size > 0, flushStorage: () => { session.defaultSession?.flushStorageData?.(); void session.defaultSession?.cookies?.flushStore?.().catch(() => {}); } }); // выход: без операции ожидание чужой работы дольше 3 с обрывается (`guardExit`)
     /* Данные записала более новая ветка — окно «данные новее», запуск стоит: ничего не читаем и не пишем. */
     if (!installChannel && (await channels.blockIfDataNewer())) return;
     /* Скачанное обновление готово: хелпер покажет экран обновления, а лаунчер выйдет, не открывая окна. */
@@ -580,7 +582,8 @@ else {
       let betaWebLoading = null;
       let shellToken = "";
       if (betaGate) {
-        const unlocked = await betaGuard.start({ app, safeStorage, dialog, shell, BrowserWindow, powerMonitor, log: (entry) => appLog.record({ source: "beta", ...entry }) });
+        /* Журнал стартует здесь же, а не позже (desktop-auth): иначе записи защиты лежат в памяти, и «Выйти» в окне «Нужен интернет» уносит причину с собой. */
+        const unlocked = await betaGuard.start({ app, safeStorage, dialog, shell, BrowserWindow, powerMonitor, log: (entry) => appLog.start({ userData: app.getPath("userData"), appVersion: app.getVersion() }).record({ source: "beta", ...entry }) });
         if (!unlocked.ok) return;
         if (installChannel) return void app.exit(await updates.installChannelFromCli(installChannel));
         /* Проверка pak идёт в потоке (beta/pak-scan.js) и не ждёт API: импорт сервера (~0,6 с) начинается сразу (холодный старт 31.10.2026). */
@@ -610,7 +613,7 @@ else {
           : localDevelopmentBuild
             ? localWebUrl
             : "",
-        onCatalogUpdate: broadcastCloudCatalog,
+        onCatalogUpdate: cloudCatalogFeed.announce,
       });
       const { recoverVanillaSessions, recoverLibraryRemoval, registerDeferred } =
         registerIpc();
@@ -624,7 +627,7 @@ else {
          как раз на первых вызовах ядра (вход, состояние установок). */
       const loadDeferred = lazyWorkshopIpc({ registerDeferred, expectIpc, settleIpc, IPC, appLog });
       openAppWindow(win).then(() => setTimeout(loadDeferred, 1200));
-      void updates.start(); void import("./engine-file-check.js").then(({ checkEngineFile }) => checkEngineFile({ ...nativeContext(), log: (entry) => appLog.record(entry) })).catch(() => {}); void import("./game-crash/boot.js").then(({ bootGameCrashJournal }) => bootGameCrashJournal({ app, appLog, discoverGames, installOptions: () => desktopStorage().installOptions() })); void Promise.all([import("./carriers-start-guard.js"), import("./install-state-ipc.js")]).then(([{ bootCarrierFocusGuard }, { guardCarriersAllGames }]) => bootCarrierFocusGuard({ app, run: guardCarriersAllGames, busy: () => activeOperations.size > 0 || workshopOperations.isBusy(), gameRunning: gameProcessRunning, log: (entry) => appLog.record(entry) })).catch(() => {}); void import("./clothing-registration-boot.js").then(({ bootClothingRegistrationKeeper }) => bootClothingRegistrationKeeper({ app, appLog, discoverGames, installOptions: () => desktopStorage().installOptions(), busy: () => activeOperations.size > 0 || workshopOperations.isBusy(), gameRunning: gameProcessRunning, remember: (result) => startupRecovery.recordClothing(result) })); // журнал падений игры (docs/GAME-CRASH-LOG.md); страж регистрации DLC одежды (clothing-registration-heal.js)
+      void updates.start(); void import("./engine-file-check.js").then(({ checkEngineFile }) => checkEngineFile({ ...nativeContext(), log: (entry) => appLog.record(entry) })).catch(() => {}); void import("./game-crash/boot.js").then(({ bootGameCrashJournal }) => bootGameCrashJournal({ app, appLog, discoverGames, installOptions: () => desktopStorage().installOptions() })); void Promise.all([import("./carriers-start-guard.js"), import("./install-state-ipc.js")]).then(([{ bootCarrierFocusGuard }, { guardCarriersAllGames, carrierGuardFilesChanged }]) => bootCarrierFocusGuard({ app, run: guardCarriersAllGames, busy: () => activeOperations.size > 0 || workshopOperations.isBusy(), changed: carrierGuardFilesChanged, gameRunning: () => gameProcessRunning({}), log: (entry) => appLog.record(entry) })).catch(() => {}); void import("./clothing-registration-boot.js").then(({ bootClothingRegistrationKeeper }) => bootClothingRegistrationKeeper({ app, appLog, discoverGames, installOptions: () => desktopStorage().installOptions(), busy: () => activeOperations.size > 0 || workshopOperations.isBusy(), gameRunning: gameProcessRunning, remember: (result) => startupRecovery.recordClothing(result) })); // журнал падений игры (docs/GAME-CRASH-LOG.md); страж регистрации DLC одежды (clothing-registration-heal.js)
       setTimeout(loadDeferred, 6000);
       void import("./clothing-index-warm.js").then(({ startMainClothingIndexWarmup }) => startMainClothingIndexWarmup({ discoverGames, installOptions: () => desktopStorage().installOptions(), busy: () => activeOperations.size > 0 || workshopOperations.isBusy(), gameRunning: () => gameProcessRunning({ executable: "GTA5.exe" }), nativeContext, record: (entry) => appLog.record({ source: "clothing-index", ...entry }) })); // оглавление одежды игры заранее, в потоке чтения (docs/perf/wear-index.md)
       try {

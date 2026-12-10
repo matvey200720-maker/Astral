@@ -32,6 +32,13 @@ export default function MinimapCover({
   state = null,
   /* Радар мода под полосами (обложка каталога, `minimap-radar-field.js`). */
   radarSrc = "",
+  /* Стрелка игрока и значок севера из `minimap.gfx` автора вместо своих: только строгий путь печи обложек. */
+  gameMarks = false,
+  /* Кадр «в момент попадания» (маршрут «Цвета HUD» печи): вспышка урона из `minimap.gfx` поверх радара; `hitSrc` — её окрашенная картинка из словаря игры. */
+  hitFlash = false,
+  hitSrc = "",
+  /* Контуры цифр шрифта игры: только кадр печи, у которого библиотека шрифтов игры в заявке. */
+  digitGlyphs = null,
 }) {
   const project = useMemo(
     () => readStudioProject(projectId, state),
@@ -44,7 +51,7 @@ export default function MinimapCover({
   const [assetUrls] = useMinimapAssetUrls(project, config);
   /* Вид полос из `minimap.gfx` мода: разбор кладёт его в снимок рядом с
      проектом. У такой обложки не демо-значения, а состояние, в каком стоит
-     кадр автора (`MINIMAP_LOOK_STATE`: HP 75, брони нет). */
+     кадр автора (`MINIMAP_LOOK_STATE`: HP 100, броня 50). */
   const look = project?.minimapLook?.version === 1 ? project.minimapLook : null;
   const demo = useMemo(
     () => (look ? { ...MINIMAP_COVER_DEMO, ...look.state } : MINIMAP_COVER_DEMO),
@@ -59,6 +66,10 @@ export default function MinimapCover({
       still
       assetUrls={assetUrls}
       radarSrc={radarSrc}
+      gameMarks={gameMarks}
+      hitFlash={hitFlash}
+      hitSrc={hitSrc}
+      digitGlyphs={digitGlyphs}
     />
   );
 }

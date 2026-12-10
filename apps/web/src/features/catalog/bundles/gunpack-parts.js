@@ -3,6 +3,7 @@ import { recordDesktopCatalogDownload } from "../../telemetry/index.js";
 import { buildBlockedNotice } from "../../builds/logic.js";
 import { packGuns } from "../../library/pack-card-model.js";
 import { isGunpackPack } from "../../library/gunpack-state.js";
+import { isPrizeGunpack } from "../prize-pack.js";
 import { getCloudDownloadGrant, planLocalPackage } from "./bundle-api.js";
 import { MAX_BATCH_PACKAGES, enqueueBatch, prepareBatch } from "./batch-install.js";
 
@@ -15,7 +16,8 @@ import { MAX_BATCH_PACKAGES, enqueueBatch, prepareBatch } from "./batch-install.
  * Пакет пака — все стволы и ВСЕ обвесы; пакет ствола — только подходящие ему по таблице игры (`attachmentFitsWeapon`). Свои обвесы автора, которых нет в таблице, едут лишь в пакете пака:
  * их несёт служебная запись «прочее ганпака» (`apps/desktop/src/gunpack-extras.js`). Окно считает, что в неё идёт (`packRemainder`), главный процесс собирает пакет из подписанных файлов пака.
  *
- * Не раскладывается (`"legacy"` — ход прежний, пак одной записью): нет части состава в каталоге, пак больше предела пачки, «прочее» не годится в пакет ганпака (файл не из потока оружия,
+ * Не раскладывается (`"legacy"` — ход прежний, пак одной записью): призовой пак адвента (ставится только целиком,
+ * `prize-pack.js`), нет части состава в каталоге, пак больше предела пачки, «прочее» не годится в пакет ганпака (файл не из потока оружия,
  * тот же файл у ствола с другим содержимым). Модуль ленивый: оболочка берёт его по `import()` из `effects-install-run.js`, в стартовый кусок он не входит (потолок `main-*.js`).
  */
 
@@ -101,7 +103,7 @@ async function signedPackOf(pack, region) {
  */
 export async function installGunpackParts(pack, shell) {
   const { game, mods, installed, region, notify, language } = shell;
-  if (!isGunpackPack(pack) || !game || shell.demoMode) return "legacy";
+  if (!isGunpackPack(pack) || isPrizeGunpack(pack) || !game || shell.demoMode) return "legacy";
   const guns = packGuns(pack, mods);
   /* Состав неполон (части нет в каталоге) или не из стволов — по частям нельзя: потерялись бы стволы пака. */
   if (guns.length !== pack.includedModIds.length || guns.some((gun) => !gun?.domain?.weapon?.model || gun.domain.weapon.pack)) return "legacy";

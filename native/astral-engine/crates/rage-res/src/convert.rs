@@ -374,6 +374,7 @@ fn mesh_set(item: &Drawable, used: &[usize]) -> Vec<MeshData> {
             material: used.iter().position(|&index| index == mesh.shader_index),
             joints: glued.joints.filter(|_| skinned),
             weights: glued.weights.filter(|_| skinned),
+            ..MeshData::default()
         });
     }
     set
@@ -469,6 +470,12 @@ pub(crate) struct Welded {
     pub(crate) colours: Option<Vec<f32>>,
     pub(crate) joints: Option<Vec<u16>>,
     pub(crate) weights: Option<Vec<f32>>,
+    /// Только у `weld_with(.., extra = true)`.
+    pub(crate) uvs1: Option<Vec<f32>>,
+    pub(crate) uvs2: Option<Vec<f32>>,
+    pub(crate) tangents: Option<Vec<f32>>,
+    /// Только у `weld_terrain`: второй набор цвета (веса слоёв земли).
+    pub(crate) colours1: Option<Vec<f32>>,
     pub(crate) indices: Vec<u16>,
 }
 
@@ -490,9 +497,11 @@ fn vertex_key(
     mesh: &Mesh,
     colours: Option<&[f32]>,
     skin: Option<(&[u16], &[f32])>,
+    extra: bool,
+    second_colour: bool,
     at: usize,
-) -> [u32; 20] {
-    let mut words: Vec<u32> = Vec::with_capacity(20);
+) -> Vec<u32> {
+    let mut words: Vec<u32> = Vec::with_capacity(28);
     let floats = |values: &[f32], width: usize| -> Vec<u32> {
         lane(values, at, width)
             .iter()
@@ -513,20 +522,49 @@ fn vertex_key(
         words.extend(lane(joints, at, 4).iter().map(|&v| u32::from(v)));
         words.extend(floats(weights, 4));
     }
-    let mut key = [0u32; 20];
-    key[..words.len()].copy_from_slice(&words);
-    key
+    // Вторая и третья развёртки и касательная — только когда их просят отдать (шерсть травы):
+    // у прочих мешей они склейку не задевают.
+    if extra {
+        for (values, width) in [(&mesh.uvs1, 2), (&mesh.uvs2, 2), (&mesh.tangents, 4)] {
+            if let Some(values) = values {
+                words.extend(floats(values, width));
+            }
+        }
+    }
+    // Второй набор цвета — только у земли (`weld_terrain`): там в нём веса слоёв.
+    if second_colour {
+        if let Some(values) = &mesh.colours1 {
+            words.extend(floats(values, 4));
+        }
+    }
+    words
 }
 
 pub(crate) fn weld(mesh: &Mesh, with_colours: bool) -> Welded {
+    weld_with(mesh, with_colours, false)
+}
+
+/// Склейка; с `extra` вершины с разной второй или третьей развёрткой или касательной не склеиваются,
+/// а сами эти потоки попадают в результат.
+pub(crate) fn weld_with(mesh: &Mesh, with_colours: bool, extra: bool) -> Welded {
+    weld_streams(mesh, with_colours, extra, false)
+}
+
+/// Склейка для земли: как `weld_with(.., true, true)`, и вершины с разными весами слоёв
+/// (второй набор цвета) тоже не склеиваются, а сам набор попадает в результат.
+pub(crate) fn weld_terrain(mesh: &Mesh) -> Welded {
+    weld_streams(mesh, true, true, true)
+}
+
+fn weld_streams(mesh: &Mesh, with_colours: bool, extra: bool, second_colour: bool) -> Welded {
     let count = mesh.vertex_count();
     let colours = mesh.colours.as_deref().filter(|_| with_colours);
     let skin = mesh.joints.as_deref().zip(mesh.weights.as_deref());
 
-    let mut first_of: HashMap<[u32; 20], usize> = HashMap::new();
+    let mut first_of: HashMap<Vec<u32>, usize> = HashMap::new();
     let mut canonical: Vec<usize> = Vec::with_capacity(count);
     for at in 0..count {
-        let key = vertex_key(mesh, colours, skin, at);
+        let key = vertex_key(mesh, colours, skin, extra, second_colour, at);
         canonical.push(*first_of.entry(key).or_insert(at));
     }
 
@@ -577,6 +615,14 @@ pub(crate) fn weld(mesh: &Mesh, with_colours: bool) -> Welded {
             out
         }),
         weights: mesh.weights.as_deref().map(|v| gather(v, 4)),
+        uvs1: mesh.uvs1.as_deref().filter(|_| extra).map(|v| gather(v, 2)),
+        uvs2: mesh.uvs2.as_deref().filter(|_| extra).map(|v| gather(v, 2)),
+        tangents: mesh.tangents.as_deref().filter(|_| extra).map(|v| gather(v, 4)),
+        colours1: mesh
+            .colours1
+            .as_deref()
+            .filter(|_| second_colour)
+            .map(|v| gather(v, 4)),
         indices,
     }
 }

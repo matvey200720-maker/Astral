@@ -45,13 +45,14 @@ export function bloodColourOfTint(tint) {
   return "#" + digits.join("");
 }
 
-const SIDES = [
+/* Стороны, чтение клеток и слой для правила открыты и запасному выбору обложки (`blood-cover-pick.js`); выбор зоны редактора от этого не меняется. */
+export const SIDES = [
   { id: "front", section: "entry" },
   { id: "back", section: "exit" },
 ];
 
 /** Что играет в клетках документа: правило и тон; слова таблицы разбираются один раз на запись. */
-function readGrid(doc) {
+export function readGrid(doc) {
   const rowCache = new Map();
   const recordCache = new Map();
   const tintColumns = [BLOODFX_FIELD.tintRed, BLOODFX_FIELD.tintGreen, BLOODFX_FIELD.tintBlue];
@@ -78,7 +79,7 @@ function readGrid(doc) {
 }
 
 /** Слой редактора для правила: сначала вариант крови, потом шаблон без выборки частиц. */
-function layerForRule(zoneId, rule, side) {
+export function layerForRule(zoneId, rule, side) {
   const asBlood = () => {
     const variant = BLOOD_VARIANTS.find((candidate) => bloodDonor(zoneId, candidate.id) === rule);
     return variant ? { ...defaultImpactLayer(zoneId), placement: side, variant: variant.id } : null;

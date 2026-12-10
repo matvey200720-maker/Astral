@@ -19,6 +19,8 @@ codes!(
     COLOUR1 = 5,
     UV0 = 6,
     UV1 = 7,
+    UV2 = 8,
+    TANGENT = 14,
 );
 
 codes!(

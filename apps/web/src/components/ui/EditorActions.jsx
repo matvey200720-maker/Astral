@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import {
   ArrowUUpLeft,
   ArrowUUpRight,
   Check,
   DotsThree,
+  Trash,
   Warning,
   X,
 } from "./icons.jsx";
 import Button from "./Button.jsx";
 import CompareHold from "./CompareHold.jsx";
 import MenuButton from "./MenuButton.jsx";
+import { EditorRemovalContext } from "./editor-removal-context.js";
 import { requestDownloadsPanel } from "../../features/downloads/open-requests.js";
 import { currentUiLanguage, tr, useTr } from "../../locales/ui.js";
 import { dataLangOf } from "../desktop/catalog/data-lang.js";
@@ -279,6 +281,17 @@ function ApplyButton({ apply }) {
   );
 }
 
+/* Пункт «⋯», что снимает работу открытого редактора из игры тем же окном, что строка библиотеки (`editor-removal-context.js`). */
+const STANDING_REMOVAL = "standing-removal";
+
+/* Своё снятие редактора («Снять из игры» с откатом по его записи): значение `rollback…` или та же подпись — второго пункта рядом не нужно. */
+const hasOwnRemoval = (more) =>
+  (more || []).some(
+    (option) =>
+      String(option?.value || "").startsWith("rollback") ||
+      (typeof option?.label === "string" && [tr("Снять из игры"), tr("Снимаем из игры…")].includes(option.label)),
+  );
+
 export default function EditorActions({
   onUndo = null,
   canUndo = false,
@@ -296,6 +309,21 @@ export default function EditorActions({
   compare = null,
 }) {
   useTr();
+  const removal = useContext(EditorRemovalContext);
+  const standing = Boolean(removal?.available) && !hasOwnRemoval(more);
+  const options = standing
+    ? [
+        ...(more || []),
+        ...(more?.length ? [{ separator: true }] : []),
+        {
+          value: STANDING_REMOVAL,
+          label: removal.busy ? tr("Снимаем из игры…") : tr("Снять из игры"),
+          icon: <Trash />,
+          danger: true,
+          disabled: Boolean(removal.busy),
+        },
+      ]
+    : more;
   return (
     <>
       {onUndo && (
@@ -322,7 +350,7 @@ export default function EditorActions({
       )}
       {compare && <CompareHold active={compare.active} onChange={compare.onChange} />}
       {children}
-      {more?.length > 0 && (
+      {options?.length > 0 && (
         /* Кнопка стоит у правого края полосы действий: меню раскрывается
            влево, иначе его правый край уходит под обрез страницы. */
         <MenuButton
@@ -333,8 +361,8 @@ export default function EditorActions({
           trailing={null}
           icon={<DotsThree />}
           menuClassName="editor-more-menu"
-          options={more}
-          onSelect={onMore}
+          options={options}
+          onSelect={(action) => (action === STANDING_REMOVAL ? removal?.ask?.() : onMore?.(action))}
         />
       )}
       {apply && <ApplyButton apply={apply} />}

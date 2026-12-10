@@ -11,6 +11,8 @@ import {
   preparationCopyFor,
 } from "./preparation-copy.js";
 import { writeWindowLog } from "../features/app-errors/report.js";
+import { isGameRunningRefusal } from "../utils/game-running.js";
+import { startGameExitWait } from "./game-exit-wait.js";
 
 /*
  * Подготовка игры к установке модов: пять шагов от поиска установки до
@@ -41,6 +43,10 @@ function preparationSteps(language) {
 
 /* Отказ подготовки чинится сам, как только его причина ушла: игру закрыли, Steam докачал, сеть вернулась. */
 const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000];
+/* Круг «игра закрылась по проверке → подготовка → отказ «игра запущена» → ждём» (процесс из отказа проверка записи не считает блокирующим, независимое чтение 27.11.2026):
+   после стольких кругов подряд — пауза, всё реже, и строка в журнал; успех или другой отказ начинают счёт заново. */
+const EXIT_LOOP_LIMIT = 3;
+const EXIT_LOOP_PAUSES_MS = [30_000, 120_000, 300_000, 600_000];
 
 export function usePreparationFlow({
   account,
@@ -61,7 +67,8 @@ export function usePreparationFlow({
   onRebuiltShells = null,
 }) {
   const preparationRun = useRef("");
-  const retryRef = useRef({ timer: null, failures: 0 });
+  /* `stopWait` — ожидание выхода игры (`game-exit-wait.js`); `waitLogged` — строка «ждём выхода игры» в журнале одна на ожидание. */
+  const retryRef = useRef({ timer: null, failures: 0, stopWait: null, waitLogged: false, exitLoops: 0, loopLogged: false });
   const prepareRef = useRef(null);
   const sharedFarPlatesRef = useRef(onSharedFarPlates);
   sharedFarPlatesRef.current = onSharedFarPlates;
@@ -81,11 +88,31 @@ export function usePreparationFlow({
       if (!force && preparationRun.current === target.id) return;
       preparationRun.current = target.id;
       window.clearTimeout(retryRef.current.timer);
+      retryRef.current.stopWait?.();
+      retryRef.current.stopWait = null;
       const retrying = retryRef.current.failures > 0;
       const scheduleRetry = () => {
         const delay = RETRY_DELAYS_MS[Math.min(retryRef.current.failures, RETRY_DELAYS_MS.length - 1)];
         retryRef.current.failures += 1;
         retryRef.current.timer = window.setTimeout(() => void prepareRef.current?.(target, { force: true, releaseStockHold }), delay);
+      };
+      /* Игра запущена: таймером не стучимся, а ждём, пока её закроют (`game-exit-wait.js`). */
+      const waitForGameExit = () => {
+        retryRef.current.stopWait = startGameExitWait({
+          gameId: target.id,
+          onClosed: () => {
+            retryRef.current.stopWait = null;
+            /* Ожидание кончилось «можно менять игру»; если подготовка тут же откажет снова «игра запущена», это круг — считаем. */
+            retryRef.current.exitLoops += 1;
+            void prepareRef.current?.(target, { force: true, releaseStockHold });
+          },
+          onTrouble: (error) =>
+            writeWindowLog({
+              level: "warn",
+              source: "preparation",
+              message: `Подготовка GTA V: спросить главный процесс, закрыта ли игра, не выходит (${String(error?.message ?? error).split(/\r?\n/)[0].slice(0, 200)}); спрашиваю реже`,
+            }),
+        });
       };
       if (demoMode) {
         setPreparation({
@@ -162,9 +189,10 @@ export function usePreparationFlow({
             step.id === "game" ? { ...step, detail: copyDetail } : step,
           );
         if (actual.id && actual.id !== target.id && actual.rockstarCopy?.copy?.id) {
-          preparationRun.current = actual.id;
+          /* `preparationRun` остаётся на оригинале, пока окно не перешло на копию: иначе эффект ниже (он идёт при смене `game`) видел бы оригинал «не готовым» и запускал вторую подготовку (cg-arena10/11: две подготовки разом, вторая 2 минуты, «Установить» всё это время отвечало «Подожди»). */
           setGames(await detectInstallations().catch(() => found));
           onSwitchGame?.(actual.id);
+          preparationRun.current = actual.id;
         }
         /* Места мастерской переехали в пакет мест (фикс 1 ТЗ 06.10.2026):
            записи установок — на новые id. */
@@ -235,6 +263,9 @@ export function usePreparationFlow({
           return;
         }
         retryRef.current.failures = 0;
+        retryRef.current.waitLogged = false;
+        retryRef.current.exitLoops = 0;
+        retryRef.current.loopLogged = false;
         setPreparation({
           status: "ready",
           progress: 100,
@@ -244,9 +275,32 @@ export function usePreparationFlow({
         });
       } catch (error) {
         preparationRun.current = "";
-        scheduleRetry();
-        /* Исходная причина — в журнал окна (док человеку говорит общее «Astral повторит сам»): первая строка. */
-        writeWindowLog({ level: "warn", source: "preparation", message: `Подготовка GTA V не удалась: ${String(error?.message ?? error).split(/\r?\n/)[0].slice(0, 300)}` });
+        const firstLine = String(error?.message ?? error).split(/\r?\n/)[0].slice(0, 300);
+        if (isGameRunningRefusal(error) && retryRef.current.exitLoops >= EXIT_LOOP_LIMIT) {
+          /* Круг: проверка записи говорит «игра закрыта», а подготовка отказывает «игра запущена» (отказ называет процесс, который проверка блокирующим не считает).
+             Не стучимся каждые пять секунд: пауза всё длиннее и одна строка в журнал. */
+          const pause = EXIT_LOOP_PAUSES_MS[Math.min(retryRef.current.exitLoops - EXIT_LOOP_LIMIT, EXIT_LOOP_PAUSES_MS.length - 1)];
+          retryRef.current.exitLoops += 1;
+          retryRef.current.timer = window.setTimeout(() => void prepareRef.current?.(target, { force: true, releaseStockHold }), pause);
+          if (!retryRef.current.loopLogged) {
+            retryRef.current.loopLogged = true;
+            writeWindowLog({ level: "warn", source: "preparation", message: `Подготовка GTA V: проверка считает игру закрытой, а подготовка отказывает «игра запущена» ${EXIT_LOOP_LIMIT} раза подряд (${firstLine}); повторяю реже, с паузой от ${pause / 1000} с` });
+          }
+        } else if (isGameRunningRefusal(error)) {
+          /* Одна строка на ожидание, а не на каждый опрос: игра идёт часами. */
+          waitForGameExit();
+          if (!retryRef.current.waitLogged) {
+            retryRef.current.waitLogged = true;
+            writeWindowLog({ level: "warn", source: "preparation", message: `Подготовка GTA V ждёт, пока закроют игру: ${firstLine}` });
+          }
+        } else {
+          retryRef.current.waitLogged = false;
+          retryRef.current.exitLoops = 0;
+          retryRef.current.loopLogged = false;
+          scheduleRetry();
+          /* Исходная причина — в журнал окна (док человеку говорит общее «Astral повторит сам»): первая строка. */
+          writeWindowLog({ level: "warn", source: "preparation", message: `Подготовка GTA V не удалась: ${firstLine}` });
+        }
         setPreparation({
           status: "error",
           progress: 0,
@@ -258,7 +312,13 @@ export function usePreparationFlow({
     [demoMode, game, language, localFirstRunQaMode, setGames, onSwitchGame],
   );
   prepareRef.current = prepareGame;
-  useEffect(() => () => window.clearTimeout(retryRef.current.timer), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(retryRef.current.timer);
+      retryRef.current.stopWait?.();
+    },
+    [],
+  );
   useEffect(() => {
     if (!bootstrapped || !onboardingComplete || !account || !game) return;
     prepareGame(game);

@@ -98,7 +98,7 @@ export {
   blankOverlay,
   tattooPackDraft,
   targetNameOfFile,
-} from "./worker.js";
+} from "./closed-part/part-01.js";
 export { shotRequestOf } from "./shot-request.js";
 export { overlayGender, overlayOfPath, overlayOnSkin } from "./overlays.js";
 export {

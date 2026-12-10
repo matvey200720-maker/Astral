@@ -66,6 +66,7 @@ import {
   readKillEffectState,
   sanitizeDesktopErrorMessage,
 } from "../../../api.js";
+import { pickLegacy } from "../../../features/workshop/install-queue/game-root.js";
 import { useInstallRecord } from "../../../features/workshop/useInstallRecord.js";
 import {
   REPLACING_INSTALL_STEPS,
@@ -123,9 +124,6 @@ import {
   killCopyFor,
 } from "./kill-lang.js";
 
-/* Пауза между повторами: килл длится доли секунды, и без паузы предпросмотр
-   превращается в мигание, по которому ничего не оценить. */
-const REPLAY_GAP_MS = 900;
 const MAX_HISTORY = 60;
 /* Снимок работы — на этой миллисекунде после выстрела (та же, что у штатной плитки: `scripts/stock-covers-live/recipes.mjs`). */
 const KILL_COVER_MOMENT_MS = 400;
@@ -840,8 +838,10 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
 
   /*
    * Проигрывание. Килл длится доли секунды, и по стоп-кадру его не оценить,
-   * поэтому по умолчанию эффект идёт по кругу с паузой между повторами —
-   * ровно так человек видит его в бою.
+   * поэтому по умолчанию эффект идёт по кругу. Паузы между повторами нет
+   * (владелец 09.12: «без паузы»): эффект кончился — сразу следующий килл,
+   * поэтому круг ровно по длине шкалы. Раньше между повторами стояло 900 мс
+   * пустой стены.
    *
    * Сам цикл кадров и его часы — в `KillEffectPlayback.jsx`: он пишет
    * положение в хранилище, а холст и шкала рисуются из него напрямую.
@@ -851,7 +851,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
     playhead,
     playback,
     runId,
-    loopMs: timelineMs + REPLAY_GAP_MS,
+    loopMs: timelineMs,
     endMs: timelineMs,
     stageRef,
     onFinish: finishOnce,
@@ -876,7 +876,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
     };
   }, [scrubTo]);
 
-  /* Снимок работы (`frame-shot.js`): момент, где вспышка раскрылась, и с эффектом, а не между повторами на пустом кадре; потом всё как было. */
+  /* Снимок работы (`frame-shot.js`): момент, где вспышка раскрылась, и с эффектом, а не на стыке круга, где сила вспышки у нуля; потом всё как было. */
   const coverBack = useRef(null);
   coverBack.current = { playback, comparing };
   useEffect(
@@ -902,11 +902,8 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) =>
-            item?.path &&
-            String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});
@@ -1499,6 +1496,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
             <FxKillFrameStage
               project={project}
               playhead={playhead}
+              playback={playback}
               bypass={comparing}
               markerSequence={markerSequence}
               view={frameView || undefined}

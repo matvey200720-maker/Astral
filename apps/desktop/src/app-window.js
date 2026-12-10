@@ -1,6 +1,9 @@
 import { BrowserWindow } from "electron";
 import { isServiceWindow } from "./service-windows.js";
 
+/* Ключ окна «Интерьеры серверов» (alpha и dev) — через модуль окна: у `main.js` предел строк (verify-web-architecture). */
+export { serverInteriorsArguments } from "./server-interiors-flag.js";
+
 const OVERLAY_CLEAR = "rgba(0, 0, 0, 0)";
 const OVERLAY_HEIGHT = 40;
 

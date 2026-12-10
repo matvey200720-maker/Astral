@@ -1,6 +1,7 @@
 // Присутствие Astral в системе: автозапуск, закрытие в трей, выбор видеокарты и слова системных окон.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { mainWatchdog } from "./main-watchdog.js";
 import { releaseVersionFor } from "./updates/display-version.js";
 import { createRageMpStatus, registerRageMpStatusIpc } from "./rage-mp-status.js";
 
@@ -32,7 +33,7 @@ function vocabulary({ title, message, detail, resume, stop, openAround, quit, as
   };
 }
 
-// Слова окна закрытия, пока идёт пересборка пакета поверх работы (22.11.2026): растительность над дорогами собирается до 20 минут и больше, и «обычно меньше минуты» было бы неправдой.
+// Слова окна закрытия, пока идёт пересборка пакета поверх работы (22.11.2026): растительность над дорогами собирается долго, и «обычно меньше минуты» было бы неправдой; срок не называем (09.12.2026: «20 минут и больше» не про каждый ПК и не про каждую работу).
 // `what` — что пересобирается (винительный падеж, с «поверх чего»): набор → { roads | removal | other }; `unknown` — общая формулировка для неизвестного набора.
 function rebuildVocabulary({ message, detail, what }) {
   const phrase = ({ set, base } = {}) => {
@@ -63,7 +64,7 @@ const WORDS = {
     openAround: ["Открыть ", ""],
     quit: "Выйти",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL пересобирает ${what} — это может занять 20 минут и больше.`,
+      message: (what) => `ASTRAL пересобирает ${what}.`,
       detail:
         "Закрытие прервёт запись в архив GTA V посреди пересборки. Astral вернёт файлы из резервной копии при следующем запуске, но игру до этого запускать нельзя, а пересборку придётся запустить заново. Безопаснее дождаться завершения.",
       what: {
@@ -88,7 +89,7 @@ const WORDS = {
     openAround: ["Відкрити ", ""],
     quit: "Вийти",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL перезбирає ${what} — це може зайняти 20 хвилин і більше.`,
+      message: (what) => `ASTRAL перезбирає ${what}.`,
       detail:
         "Закриття перерве запис в архів GTA V посеред перезбирання. Astral поверне файли з резервної копії під час наступного запуску, але гру до цього запускати не можна, а перезбирання доведеться запустити заново. Безпечніше дочекатися завершення.",
       what: {
@@ -113,7 +114,7 @@ const WORDS = {
     openAround: ["Open ", ""],
     quit: "Quit",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL is rebuilding ${what} — this can take 20 minutes or more.`,
+      message: (what) => `ASTRAL is rebuilding ${what}.`,
       detail:
         "Closing will interrupt the write to the GTA V archive in the middle of the rebuild. Astral will restore the files from a backup on the next launch, but the game must not be started until then, and the rebuild will have to be started again. It is safer to wait for it to finish.",
       what: {
@@ -138,7 +139,7 @@ const WORDS = {
     openAround: ["", " öffnen"],
     quit: "Beenden",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL baut ${what} neu auf — das kann 20 Minuten oder länger dauern.`,
+      message: (what) => `ASTRAL baut ${what} neu auf.`,
       detail:
         "Schließen unterbricht das Schreiben ins GTA-V-Archiv mitten im Neuaufbau. Astral stellt die Dateien beim nächsten Start aus einer Sicherung wieder her, aber bis dahin darf das Spiel nicht gestartet werden, und der Neuaufbau muss erneut gestartet werden. Sicherer ist es, das Ende abzuwarten.",
       what: {
@@ -163,7 +164,7 @@ const WORDS = {
     openAround: ["Otwórz ", ""],
     quit: "Zakończ",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL przebudowuje ${what} — to może potrwać 20 minut lub dłużej.`,
+      message: (what) => `ASTRAL przebudowuje ${what}.`,
       detail:
         "Zamknięcie przerwie zapis do archiwum GTA V w trakcie przebudowy. Astral przywróci pliki z kopii zapasowej przy następnym uruchomieniu, ale do tego czasu nie wolno uruchamiać gry, a przebudowę trzeba będzie uruchomić od nowa. Bezpieczniej poczekać do końca.",
       what: {
@@ -188,7 +189,7 @@ const WORDS = {
     openAround: ["Ouvrir ", ""],
     quit: "Quitter",
     rebuild: rebuildVocabulary({
-      message: (what) => `ASTRAL reconstruit ${what} — cela peut prendre 20 minutes ou plus.`,
+      message: (what) => `ASTRAL reconstruit ${what}.`,
       detail:
         "La fermeture interrompra l’écriture dans l’archive de GTA V au milieu de la reconstruction. Astral restaurera les fichiers depuis une sauvegarde au prochain lancement, mais il ne faut pas lancer le jeu d’ici là, et la reconstruction devra être relancée. Il est plus prudent d’attendre la fin.",
       what: {
@@ -523,12 +524,22 @@ class SystemPresence {
     }
   }
 
+  /*
+   * Системное окно синхронное: главный поток стоит, пока человек не ответит. Это его время на ответ, а не замирание
+   * (03.12.2026: команде уходили отчёты «главный процесс стоял 7,2 с» со стеком этого вопроса) — сторож главного
+   * потока и наблюдатель на время окна на паузе.
+   */
+  #askSystem(win, question) {
+    const dialog = this.#dialog;
+    return this.#hooks.watchdog.pauseWhile(() => dialog.showMessageBoxSync(win, question));
+  }
+
   #systemQuestion(id) {
     const ask = this.#ask;
     const win = this.#win;
     if (!ask || ask.id !== id || ask.shown || !win || win.isDestroyed()) return;
     const words = presenceWords(this.#language.value).ask;
-    const reply = this.#dialog.showMessageBoxSync(win, {
+    const question = {
       type: "question",
       title: words.title,
       message: words.message(this.#downloadsCount() || 1),
@@ -537,7 +548,8 @@ class SystemPresence {
       defaultId: 0,
       cancelId: 2,
       noLink: true,
-    });
+    };
+    const reply = this.#askSystem(win, question);
     // Если свой вопрос всё же успел появиться позже, он закрывается: решение уже принято.
     try {
       this.#hooks.sendCloseAsk?.(win, { id, dismiss: true });
@@ -590,12 +602,11 @@ class SystemPresence {
 
   #handleClose(win, event) {
     const { isBusy, onQuitVetoed } = this.#hooks;
-    const dialog = this.#dialog;
     if (!this.#leaving && this.preferences().closeToTray && this.#tuckAway(win, event)) return;
     if (this.#consent) return;
     if (isBusy()) {
       event.preventDefault();
-      if (dialog.showMessageBoxSync(win, this.#interruptQuestion()) === 1) {
+      if (this.#askSystem(win, this.#interruptQuestion()) === 1) {
         this.#consent = true;
         win.close();
         return;
@@ -627,12 +638,13 @@ export function createAppPresence({
   Menu,
   nativeImage,
   iconPath,
+  watchdog = mainWatchdog,
 }) {
   const core = new SystemPresence({
     app,
     platform,
     dialog,
-    hooks: { gpuAtStart, isBusy, describeBusy, describeRebuild, onQuitVetoed, downloads, sendCloseAsk, askShownMs },
+    hooks: { gpuAtStart, isBusy, describeBusy, describeRebuild, onQuitVetoed, downloads, sendCloseAsk, askShownMs, watchdog },
     trayKit: { Tray, Menu, nativeImage, iconPath, app },
   });
   app.on("before-quit", () => core.markLeaving());

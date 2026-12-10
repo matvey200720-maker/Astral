@@ -17,7 +17,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { rageRoots, serverFolders } from "../server-clothing.js";
 
 export const PROJECT_IDS = Object.freeze(["majestic", "gta5rp"]);
@@ -54,12 +54,29 @@ export async function readSources(stateDir) {
   }
 }
 
+/*
+ * Список читается и пишется целиком, а писателей несколько (папка человека, пакеты CDN, наборы серверов): правки одного хранилища идут по
+ * очереди, иначе две одновременные теряют источник и падают на общем временном файле («Сервер не смог отдать интерьер», 28.11.2026).
+ */
+const turns = new Map();
+function inTurn(stateDir, work) {
+  const key = path.resolve(stateDir).toLowerCase();
+  const done = (turns.get(key) ?? Promise.resolve()).then(work);
+  turns.set(key, done.catch(() => {}));
+  return done;
+}
+
 async function writeSources(stateDir, sources) {
   const file = fileOf(stateDir);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const staged = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(staged, JSON.stringify({ version: STORE_VERSION, sources }, null, 2));
-  await fs.rename(staged, file);
+  const staged = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(staged, JSON.stringify({ version: STORE_VERSION, sources }, null, 2));
+    await fs.rename(staged, file);
+  } catch (error) {
+    await fs.rm(staged, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -89,15 +106,17 @@ export async function discoverCaches({ env = process.env } = {}) {
 export async function addSource(stateDir, { project, folder, kind = "folder", gameRoot = "" }) {
   if (!PROJECT_IDS.includes(project)) throw new SourceError("bad-project", "Неизвестный проект.");
   const resolved = await checkFolder(folder, { gameRoot, stateDir });
-  const sources = await readSources(stateDir);
-  const id = idOf(project, resolved);
-  const known = sources.find((item) => item.id === id);
-  if (known) return known;
-  if (sources.filter((item) => item.project === project && item.kind !== "astral").length >= SOURCES_LIMIT)
-    throw new SourceError("too-many", `Источников у проекта уже ${SOURCES_LIMIT} — уберите ненужные.`);
-  const added = { id, project, kind: kind === "rage-cache" ? "rage-cache" : "folder", path: resolved, label: path.basename(resolved), added: new Date().toISOString() };
-  await writeSources(stateDir, [...sources, added]);
-  return added;
+  return inTurn(stateDir, async () => {
+    const sources = await readSources(stateDir);
+    const id = idOf(project, resolved);
+    const known = sources.find((item) => item.id === id);
+    if (known) return known;
+    if (sources.filter((item) => item.project === project && item.kind !== "astral").length >= SOURCES_LIMIT)
+      throw new SourceError("too-many", `Источников у проекта уже ${SOURCES_LIMIT} — уберите ненужные.`);
+    const added = { id, project, kind: kind === "rage-cache" ? "rage-cache" : "folder", path: resolved, label: path.basename(resolved), added: new Date().toISOString() };
+    await writeSources(stateDir, [...sources, added]);
+    return added;
+  });
 }
 
 /**
@@ -107,21 +126,44 @@ export async function addSource(stateDir, { project, folder, kind = "folder", ga
  */
 export async function ensureAstralSource(stateDir, project) {
   if (!PROJECT_IDS.includes(project)) throw new SourceError("bad-project", "Неизвестный проект.");
-  const sources = await readSources(stateDir);
-  const known = sources.find((item) => item.project === project && item.kind === "astral");
-  if (known) return known;
-  const root = cdnRootOf(stateDir, project);
-  const added = { id: idOf(project, root), project, kind: "astral", path: root, label: "Astral", added: new Date().toISOString() };
-  await writeSources(stateDir, [...sources, added]);
-  return added;
+  return inTurn(stateDir, async () => {
+    const sources = await readSources(stateDir);
+    const known = sources.find((item) => item.project === project && item.kind === "astral");
+    if (known) return known;
+    const root = cdnRootOf(stateDir, project);
+    const added = { id: idOf(project, root), project, kind: "astral", path: root, label: "Astral", added: new Date().toISOString() };
+    await writeSources(stateDir, [...sources, added]);
+    return added;
+  });
+}
+
+/**
+ * «Интерьеры серверов»: папка набора, что главный процесс сам распаковал из ответа сервера (`server-interiors/remote-source.js`), встаёт
+ * источником проекта без выбора человеком. Папка лежит в хранилище Astral, поэтому `checkFolder` (он такие отвергает) не зовётся.
+ */
+export async function addServerPackSource(stateDir, { project, folder }) {
+  if (!PROJECT_IDS.includes(project)) throw new SourceError("bad-project", "Неизвестный проект.");
+  const resolved = path.resolve(String(folder || ""));
+  if (!(await fs.stat(resolved).catch(() => null))?.isDirectory()) throw new SourceError("not-found", "Такой папки нет.");
+  return inTurn(stateDir, async () => {
+    const sources = await readSources(stateDir);
+    const id = idOf(project, resolved);
+    const known = sources.find((item) => item.id === id);
+    if (known) return known;
+    const added = { id, project, kind: "folder", path: resolved, label: path.basename(path.dirname(resolved)), added: new Date().toISOString(), server: true };
+    await writeSources(stateDir, [...sources, added]);
+    return added;
+  });
 }
 
 /** Убирает источник из списка. Саму папку не трогает; источник «Астрал» не убирается (пакеты — через `removeFetched`). */
 export async function removeSource(stateDir, id) {
-  const sources = await readSources(stateDir);
-  if (sources.find((item) => item.id === id)?.kind === "astral") throw new SourceError("astral-source", "Это пакеты, скачанные из каталога Astral: уберите нужные в блоке «Из каталога Astral».");
-  const left = sources.filter((item) => item.id !== id);
-  if (left.length === sources.length) return false;
-  await writeSources(stateDir, left);
-  return true;
+  return inTurn(stateDir, async () => {
+    const sources = await readSources(stateDir);
+    if (sources.find((item) => item.id === id)?.kind === "astral") throw new SourceError("astral-source", "Это пакеты, скачанные из каталога Astral: уберите нужные в блоке «Из каталога Astral».");
+    const left = sources.filter((item) => item.id !== id);
+    if (left.length === sources.length) return false;
+    await writeSources(stateDir, left);
+    return true;
+  });
 }

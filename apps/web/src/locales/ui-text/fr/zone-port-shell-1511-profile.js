@@ -124,8 +124,8 @@ export const frZonePortShell1511Profile = {
   Старожил: "Vétéran",
   "30, 100, 365 дней с Astral": "30, 100, 365 jours avec Astral",
   "Адвент 2026": "Avent 2026",
-  "Открой все 24 окна адвент-календаря":
-    "Ouvrez les 24 cases du calendrier de l’Avent",
+  "Открой все 31 окно адвент-календаря":
+    "Ouvrez les 31 cases du calendrier de l’Avent",
   "Сохранять пока нечего: имя меняется на сайте":
     "Rien à enregistrer pour l’instant\u00a0: le nom se modifie sur le site",
 };

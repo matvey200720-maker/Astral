@@ -28,6 +28,14 @@ const MSG_NEIGHBORS = "Сборка килл-эффекта задела сос�
 
 const isKillModifier = (modifier) => modifier.name.toLowerCase() === KILL_MODIFIER_NAME;
 
+/*
+ * Основа — `timecycle_mods_4.xml` из игры игрока, а там бывает лишний `</modifier>` (сборки на основе Грустного редукса, журнал тестера
+ * 27.11.2026): игра такой файл читает, строгий разбор отвечал «7:13: unexpected close tag.», и мастерская килл-эффекта не открывалась и не
+ * собиралась. Разбор терпит то же, что слияние (`repairStrayCloseTags`, `timecycle-merge.js`). Текст файла, кроме нашего элемента, не меняется:
+ * лишний тег остаётся, где был, и игра его читает, как прежде; только запасная пересборка файла из модификаторов его не пишет.
+ */
+const LENIENT = { repairStrayCloseTags: true };
+
 /** "число число" -> [первое, второе]; null, если первое не конечное. */
 function parseValuePair(text) {
   const [firstPart, secondPart] = text.trim().split(/\s+/);
@@ -40,7 +48,7 @@ function parseValuePair(text) {
 // ---------------------------------------------------------------- текущее состояние файла
 
 export function readKillEffectBase(baseXml) {
-  const { modifiers } = parseTimecycleModifierXml(baseXml);
+  const { modifiers } = parseTimecycleModifierXml(baseXml, LENIENT);
   const kill = modifiers.find(isKillModifier);
   if (!kill) return { present: false, empty: true, fields: [], modifiers: modifiers.length };
 
@@ -166,16 +174,97 @@ export function compileVisualSettings({ baseText, project }) {
 
 // ---------------------------------------------------------------- timecycle_mods_4.xml
 
-// Весь элемент килл-модификатора вместе с отступом и одним переводом строки после него.
-// Атрибуты не забирают «/» самозакрытого тега (вычищенный редуксом килл бывает `<modifier … />`,
-// и иначе замена съела бы следующий модификатор), имя — в любых кавычках, как у разборщика.
-const TAG_BODY = "(?:[^>/]|/(?!>))*";
-const KILL_ELEMENT = new RegExp(
-  `[ \\t]*<modifier\\s${TAG_BODY}name=(["'])${KILL_MODIFIER_NAME}\\1${TAG_BODY}(?:/>|>[\\s\\S]*?</modifier>)[ \\t]*(?:\\r?\\n)?`,
-  "gi",
-);
-const ROOT_CLOSE_WITH_INDENT = /[ \t]*<\/timecycle_modifier_data\s*>/g;
+/*
+ * Файл автора части каталога — чужой текст до 4 МиБ, а сборка идёт в главном процессе, поэтому ни один поиск здесь не должен расти
+ * быстрее длины текста. Прежние регулярные выражения (`[ \t]*<…`, `(?:[^>/]|/(?!>))*`, `[\s\S]*?</modifier>`) на длинных сериях пробелов и
+ * на множестве `<modifier ` без `>` работали за квадратичное время; теперь границы тянутся вручную, а повторные поиски запоминаются.
+ * Найденные места те же, что у прежних выражений (сверка — `kill-effect-linear-0312.test.js`).
+ */
+const KILL_NAME_ATTR = new RegExp(`name=(["'])${KILL_MODIFIER_NAME}\\1`, "gi");
+const MODIFIER_OPEN = /<modifier/gi;
+const MODIFIER_CLOSE = /<\/modifier>/gi;
+const TAG_END = /\/>|>/g;
+const ROOT_CLOSE_LITERAL = "</timecycle_modifier_data";
+const MODIFIER_OPEN_LENGTH = "<modifier".length;
+const MODIFIER_CLOSE_LENGTH = "</modifier>".length;
 const FIRST_INDENT = /\n([ \t]+)<modifier/;
+
+const isBlankAt = (xml, at) => xml[at] === " " || xml[at] === "\t";
+const isSpaceAt = (xml, at) => at < xml.length && /\s/.test(xml[at]);
+
+/** Поиск «не раньше at» с памятью: при растущем at каждый участок текста читается один раз. */
+function rememberedFinder(pattern, xml) {
+  let from = -1;
+  let found = null;
+  return (at) => {
+    if (from >= 0 && at >= from && (found === null || found.index >= at)) return found;
+    pattern.lastIndex = at;
+    found = pattern.exec(xml);
+    from = at;
+    return found;
+  };
+}
+
+/*
+ * Элементы килл-модификатора по порядку: {index, length, tagAt}. Элемент — с отступом перед тегом и одним переводом строки после.
+ * Атрибуты не забирают «/» самозакрытого тега (вычищенный редуксом килл бывает `<modifier … />`, и иначе замена съела бы следующий
+ * модификатор), имя — в любых кавычках, как у разборщика. Тег кончается на первом `>` или `/>`: имя обязано стоять до него.
+ */
+export function* killElementMatches(xml) {
+  const findTagEnd = rememberedFinder(TAG_END, xml);
+  const findName = rememberedFinder(KILL_NAME_ATTR, xml);
+  const findClose = rememberedFinder(MODIFIER_CLOSE, xml);
+  let matchedUntil = 0;
+  for (let searchFrom = 0; ; ) {
+    MODIFIER_OPEN.lastIndex = searchFrom;
+    const open = MODIFIER_OPEN.exec(xml);
+    if (!open) return;
+    const tagAt = open.index;
+    searchFrom = tagAt + 1;
+    const attrsAt = tagAt + MODIFIER_OPEN_LENGTH + 1;
+    if (!isSpaceAt(xml, attrsAt - 1)) continue;
+    const tagEnd = findTagEnd(attrsAt);
+    if (!tagEnd) continue;
+    const name = findName(attrsAt);
+    if (!name || name.index + name[0].length > tagEnd.index) continue;
+    let end;
+    if (tagEnd[0] === "/>") {
+      end = tagEnd.index + 2;
+    } else {
+      const close = findClose(tagEnd.index + 1);
+      if (!close) continue;
+      end = close.index + MODIFIER_CLOSE_LENGTH;
+    }
+    while (isBlankAt(xml, end)) end += 1;
+    if (xml[end] === "\r" && xml[end + 1] === "\n") end += 2;
+    else if (xml[end] === "\n") end += 1;
+    let start = tagAt;
+    while (start > matchedUntil && isBlankAt(xml, start - 1)) start -= 1;
+    matchedUntil = end;
+    searchFrom = end;
+    yield { index: start, length: end - start, tagAt };
+  }
+}
+
+/** Закрытия корня `</timecycle_modifier_data>` по порядку, с отступом перед ними. */
+export function rootCloseMatches(xml) {
+  const matches = [];
+  let matchedUntil = 0;
+  for (let from = 0; ; ) {
+    const tagAt = xml.indexOf(ROOT_CLOSE_LITERAL, from);
+    if (tagAt < 0) return matches;
+    from = tagAt + 1;
+    let end = tagAt + ROOT_CLOSE_LITERAL.length;
+    while (isSpaceAt(xml, end)) end += 1;
+    if (xml[end] !== ">") continue;
+    end += 1;
+    let start = tagAt;
+    while (start > matchedUntil && isBlankAt(xml, start - 1)) start -= 1;
+    matchedUntil = end;
+    from = end;
+    matches.push({ index: start, length: end - start, tagAt });
+  }
+}
 
 // Разборщик комментарии пропускает, значит и место правки в них искать нельзя.
 function commentSpans(xml) {
@@ -189,12 +278,33 @@ function commentSpans(xml) {
   }
 }
 
-function matchesOutsideComments(pattern, xml) {
+// Комментарии идут по порядку и не пересекаются: место в них ищется двоичным поиском.
+function insideComment(spans, at) {
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const [start, end] = spans[middle];
+    if (at < start) high = middle - 1;
+    else if (at >= end) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+function firstKillElementOutsideComments(xml) {
   const spans = commentSpans(xml);
-  return [...xml.matchAll(pattern)].filter((match) => {
-    const tagAt = match.index + match[0].indexOf("<");
-    return !spans.some(([start, end]) => tagAt >= start && tagAt < end);
-  });
+  for (const match of killElementMatches(xml)) {
+    if (!insideComment(spans, match.tagAt)) return match;
+  }
+  return undefined;
+}
+
+function lastRootCloseOutsideComments(xml) {
+  const spans = commentSpans(xml);
+  return rootCloseMatches(xml)
+    .filter((match) => !insideComment(spans, match.tagAt))
+    .at(-1);
 }
 
 const spliceText = (text, at, length, insert) => text.slice(0, at) + insert + text.slice(at + length);
@@ -220,9 +330,9 @@ function placeKillModifier(baseXml, document, fields) {
 
   if (killIndex >= 0) {
     // Первый килл в тексте вне комментариев — тот же, что первый у разборщика.
-    const [element] = matchesOutsideComments(KILL_ELEMENT, baseXml);
+    const element = firstKillElementOutsideComments(baseXml);
     if (element) {
-      return { xml: spliceText(baseXml, element.index, element[0].length, node), expected: document.modifiers.length };
+      return { xml: spliceText(baseXml, element.index, element.length, node), expected: document.modifiers.length };
     }
     const modifiers = document.modifiers.map((modifier, index) =>
       index === killIndex ? killDocumentEntry(fields) : modifier,
@@ -232,7 +342,7 @@ function placeKillModifier(baseXml, document, fields) {
   }
 
   // Настоящее закрытие корня — последнее вне комментариев.
-  const rootClose = matchesOutsideComments(ROOT_CLOSE_WITH_INDENT, baseXml).at(-1);
+  const rootClose = lastRootCloseOutsideComments(baseXml);
   if (rootClose) {
     return { xml: spliceText(baseXml, rootClose.index, 0, node), expected: document.modifiers.length + 1 };
   }
@@ -245,9 +355,11 @@ function buildKillModifier(baseXml, document, fields) {
   const previous = document.modifiers.find(isKillModifier);
   const { xml, expected } = placeKillModifier(baseXml, document, fields);
 
-  const reread = parseTimecycleModifierXml(xml);
+  const reread = parseTimecycleModifierXml(xml, LENIENT);
   const written = reread.modifiers.find(isKillModifier);
   if (!written || written.fields.length !== fields.length) throw new Error(MSG_NOT_REREAD);
+  /* Лишних тегов не больше, чем в основе: свою поломку сборка не прячет за терпимостью (меньше — пересборка из модификаторов их не пишет). */
+  if ((reread.repairedCloseTags || 0) > (document.repairedCloseTags || 0)) throw new Error(MSG_NOT_REREAD);
   if (reread.modifiers.length !== expected) throw new Error(MSG_NEIGHBORS);
 
   return {
@@ -260,7 +372,7 @@ function buildKillModifier(baseXml, document, fields) {
 }
 
 export function compileKillModifierXml({ baseXml, project }) {
-  const document = parseTimecycleModifierXml(baseXml);
+  const document = parseTimecycleModifierXml(baseXml, LENIENT);
   const fields = resolveKillEffectFields(project);
   return buildKillModifier(baseXml, document, fields);
 }
@@ -275,7 +387,7 @@ function fileEntry(file, target, text) {
 export function compileKillEffectProject({ project, timecycleXml, visualSettingsText }) {
   if (!timecycleXml) throw new Error(MSG_NO_TIMECYCLE);
   const fields = resolveKillEffectFields(project);
-  const document = parseTimecycleModifierXml(timecycleXml);
+  const document = parseTimecycleModifierXml(timecycleXml, LENIENT);
   const modifier = buildKillModifier(timecycleXml, document, fields);
 
   const files = [fileEntry(KILL_MODIFIER_FILE, KILL_MODIFIER_ARCHIVE_PATH, modifier.xml)];

@@ -29,6 +29,37 @@ export function mayShowCatalog({
   return catalog.source === CLOSED_CATALOG_SOURCE;
 }
 
+/**
+ * Подарки календаря проходят мимо заморозки (баг #0015, 3.12.2026): человек забрал приз — его пак должен быть в каталоге
+ * («Уникальные», библиотека) сразу, а не после перезапуска. Главный процесс после «Забрать» присылает каталог с новым подарком
+ * (`adventGift`, `apps/desktop/src/advent-gifts.js`), и заморозка его откладывала — подарок появлялся только на следующий день.
+ *
+ * Ответ — показанный каталог с новыми подарками пришедшего, как их подмешивает главный процесс (`mixGifts`): сначала подарки,
+ * потом прежний список, недостающие разделы — в конец. Остальной каталог стоит на месте. Новых подарков нет — `null`.
+ */
+export function withNewGifts(shown, incoming) {
+  if (!shown?.mods || !incoming?.mods?.length) return null;
+  const have = new Set(shown.mods.map((mod) => mod.id));
+  // Карты «Витрины недели» (`weeklyPick`, 05.12.2026) — так же: открылась новая неделя или вернулся буст — моды видны сразу.
+  const gifts = incoming.mods.filter(
+    (mod) => (mod?.adventGift || mod?.weeklyPick) && !have.has(mod.id),
+  );
+  if (!gifts.length) return null;
+  const known = new Set(
+    (shown.categories || []).map((category) => category.id),
+  );
+  const added = (incoming.categories || []).filter(
+    (category) => !known.has(category.id),
+  );
+  return {
+    ...shown,
+    ...(added.length && {
+      categories: [...(shown.categories || []), ...added],
+    }),
+    mods: [...gifts, ...shown.mods],
+  };
+}
+
 /** Каталог пуст: ни одного мода (закрытый каталог, гость). */
 export const isEmptyCatalog = (catalog) => !catalog?.mods?.length;
 

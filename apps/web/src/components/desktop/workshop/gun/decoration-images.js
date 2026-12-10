@@ -81,22 +81,24 @@ export async function decorationPng(decoration) {
 
 /**
  * PNG логотипов и голограмм для установки: `{ images: { [id]: data-URL },
- * missing }` — картинки, которой нет на этом компьютере (код работы с
- * чужого), в игру не едут, и окно говорит об этом.
+ * missing, missingModels }` — картинки, которой нет на этом компьютере (код работы с
+ * чужого), в игру не едут, и окно говорит об этом. `missingModels` — те из них, что
+ * своя модель .glb: о ней окно говорит своими словами, а не «картинки нет».
  */
 export async function decorationImagesFor(decorations) {
   const images = {};
   const missing = [];
+  const missingModels = [];
   for (const decoration of decorations) {
     if (!artworkKey(decoration)) continue;
     try {
       images[decoration.id] =
         decoration.kind === "model" ? await attachedModelDataUrl(decoration.source) : await decorationPng(decoration);
     } catch {
-      missing.push(decoration.id);
+      (decoration.kind === "model" ? missingModels : missing).push(decoration.id);
     }
   }
-  return { images, missing };
+  return { images, missing: [...missing, ...missingModels], missingModels };
 }
 
 /** Картинки логотипов и голограмм для кадра: `Map(id → картинка)`. */

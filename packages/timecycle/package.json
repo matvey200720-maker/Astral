@@ -10,7 +10,8 @@
     "./package.json": "./package.json",
     "./compile-look.js": "./compile-look.js",
     "./parameter-names.js": "./parameter-names.js",
-    "./sky-assets.js": "./sky-assets.js"
+    "./sky-assets.js": "./sky-assets.js",
+    "./snow-ground.js": "./snow-ground.js"
   },
   "dependencies": {
     "saxes": "^6.0.0"

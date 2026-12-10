@@ -14,6 +14,7 @@
  * мастерская пишет прямой схемой слоя Astral — в настоящий `update.rpf`.
  */
 
+import { useEffect } from "react";
 import { chooseGameInstallation, detectInstallations } from "../../../api.js";
 
 const isLegacy = (item) =>
@@ -56,6 +57,43 @@ export function resolveGameTarget(installations = [], id = "") {
   return preferLinkedCopy(installations, installations.find((item) => item?.id === id) || installations[0] || null);
 }
 
+/**
+ * Игра для установки после подготовки: подготовка из Rockstar Games Launcher собирает вторую папку, и окно переходит на неё (`usePreparationFlow`), а вызов установки, начатый до этого,
+ * держит прежнюю игру. Берётся свежий список и то же правило, что у окна (`resolveGameTarget`); поиск отказал — прежняя игра.
+ */
+export async function settledInstallGame(detect, game) {
+  try {
+    const found = await detect();
+    return (Array.isArray(found) && found.length ? resolveGameTarget(found, game?.id) : null) || game;
+  } catch {
+    return game;
+  }
+}
+
+/**
+ * Игра установки каталога на ЛЮБОМ старте `install()` (арена 03.12.2026): у оригинала из Rockstar Games Launcher вторая папка могла появиться, пока окно держало оригинал (подготовка собирает её, а список игр
+ * и выбор отстают, нет `rockstarCopy` в ответе, два вызова подготовки разом). Тогда игра — свежий список по правилу окна (`resolveGameTarget`), и окно переходит на неё (`refresh(id)`) раньше, чем
+ * строка встанет в очередь: очередь пишет в игру окна на момент запуска. Не Rockstar-оригинал — прежняя игра, без поиска. `hold` — игра удержана штатной (`stockHold`): поиск делается всегда.
+ */
+export async function installTargetOf(game, hold, detect, refresh) {
+  if (!hold && !(game?.rockstarLauncher && !game.linkedCopy)) return game;
+  const target = await settledInstallGame(detect, game);
+  if (target?.id && target.id !== game?.id) await Promise.resolve(refresh?.(target.id)).catch(() => {});
+  return target;
+}
+
+/**
+ * Окно держит оригинал, а вторая папка Rockstar уже в списке (переход после подготовки не дошёл или опоздал): выбор идёт на вторую папку тем же правилом, что при старте. `off` — демо, предпросмотр
+ * до регистрации или работающая очередь (игру под ней не меняем).
+ */
+export function useLinkedCopyFollow({ games, selectedId, select, off = false }) {
+  useEffect(() => {
+    if (off || !selectedId) return;
+    const target = resolveGameTarget(games, selectedId);
+    if (target?.id && target.id !== selectedId && target.linkedCopy) select(target.id);
+  }, [games, off, select, selectedId]);
+}
+
 /** Куда ставить из найденного: выбранная (её вторая папка, если есть), вторая папка, первая Legacy. */
 export function pickLegacy(installations = [], selected = selectedTargetId()) {
   const legacy = installations.filter((item) => item?.path && isLegacy(item));
@@ -86,6 +124,21 @@ export async function locateLegacyGame(known = "") {
   const path = chosen?.path || chosen?.game?.path || "";
   if (!path)
     throw new Error("Папка GTA V Legacy не выбрана — устанавливать некуда.");
+  if (!isLegacy(chosen?.game || chosen))
+    throw new Error("Выберите установку GTA V Legacy для Majestic или GTA5RP.");
+  return path;
+}
+
+/**
+ * Окно выбора папки по просьбе человека (без поиска): путь выбранной установки Legacy. Папка регистрируется в Astral
+ * самим окном выбора.
+ * @returns {Promise<string>} путь к игре или пусто, если окно закрыли
+ * @throws если выбрана не Legacy
+ */
+export async function chooseLegacyFolder() {
+  const chosen = await chooseGameInstallation();
+  const path = chosen?.path || chosen?.game?.path || "";
+  if (!path) return "";
   if (!isLegacy(chosen?.game || chosen))
     throw new Error("Выберите установку GTA V Legacy для Majestic или GTA5RP.");
   return path;

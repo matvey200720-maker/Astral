@@ -131,6 +131,11 @@
     30% 40% / 260% auto;
 }
 
+/* Свой цвет подложки — из палитры Astral (`--climb-backdrop` кладёт сцена). */
+.climb-set.is-custom .ui-choice-media {
+  background: var(--climb-backdrop);
+}
+
 .climb-set-tile.is-hidden .ui-choice-media > * {
   opacity: 0.3;
 }

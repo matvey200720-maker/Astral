@@ -47,6 +47,12 @@ export const treesReserveOf = (spill) => (Number.isFinite(spill?.treesReserveByt
 export const CARRIER_GRASS_CITY_RESERVE_BYTES = 1536 * 1024 * 1024;
 const packLanesExist = (lanes) => lanes.some((lane) => carrierSubjectToSeniority(lane.id));
 
+/**
+ * Стоит ли update.rpf в очереди раскладки последним (06.12.2026): да, когда среди включённых носителей есть полоса-подпакет (`registration: "pack-sub"`) — режим RP с полосами; иначе update.rpf
+ * второй, сразу после update2, как было. Один ответ для дорог (`placeOnce`) и растительности (`vegetationSpillCarriers`).
+ */
+export const updateLastInQueue = (enabledIds = []) => enabledIds.some((id) => CARRIERS.find((carrier) => carrier.id === id)?.registration === "pack-sub");
+
 /** Свободно в носителе: предел минус настоящая длина файла (не меньше нуля). */
 export const carrierFreeBytes = (carrier, length) => Math.max(0, carrier.limitBytes - Math.max(0, Number(length) || 0));
 
@@ -109,6 +115,7 @@ function placeOnce({ stages = [], lengths = {}, reclaim = {}, enabled = [], spil
   const on = new Set(enabled);
   const allowed = seniorityAllows(overlap);
   const queue = CARRIERS.filter((carrier) => on.has(carrier.id)).sort((a, b) => CARRIER_QUEUE.indexOf(a.id) - CARRIER_QUEUE.indexOf(b.id));
+  const updateLast = updateLastInQueue(queue.map((carrier) => carrier.id));
   const lanes = [];
   const spillLane = spill
     ? { id: ROADS_SPILL_CARRIER, budget: Math.max(0, roadsBudgetBytes({ updateLength: spill.updateLength, reclaimBytes: spill.updateReclaimBytes ?? 0 }) - (level.trees ? treesReserveOf(spill) : 0)), containerOf: roadsLaneContainerOf(ROADS_SPILL_CARRIER) }
@@ -120,10 +127,15 @@ function placeOnce({ stages = [], lengths = {}, reclaim = {}, enabled = [], spil
     /* Запас нужен, когда у словарей и моделей растительности есть другие носители (update.rpf или пакет); у одного update2 без второго носителя растительности через него всё равно не поставить, запас не держится. */
     const reserve = level.maps && carrier.id === "update2" && (spillLane || queue.length > 1) ? mapsReserveOf(spill, queue.some((item) => item.registration === "pack-sub")) : 0;
     lanes.push({ id: carrier.id, budget: Math.max(0, carrier.limitBytes - Math.max(0, length - own) - reserve), containerOf: roadsLaneContainerOf(carrier.id), allows: carrierSubjectToSeniority(carrier.id) ? (name) => allowed(carrier.id, name) : null });
-    /* Второй носитель — сам update.rpf — сразу после update2: очередь update2, update, штатные пакеты. */
-    if (carrier.id === "update2" && spillLane) lanes.push(spillLane);
+    /* Без полос-подпакетов сам update.rpf — второй носитель, сразу после update2: очередь update2, update, штатные пакеты (как было). */
+    if (carrier.id === "update2" && spillLane && !updateLast) lanes.push(spillLane);
   }
-  if (spillLane && !lanes.includes(spillLane)) lanes.unshift(spillLane);
+  /* С полосами-подпакетами update.rpf — ПОСЛЕДНИМ (06.12.2026, слово владельца «надо, чтобы всё влезало», да ведущей): дороги идут update2 → полосы → update.rpf и не занимают update.rpf, пока есть
+     место в полосах. В update.rpf живёт то, чему больше некуда: одежда RP, ганпаки, арены, деревья (журнал игрока 06.12: дороги оставили 0,44 ГБ, броня +413 МБ, следующая вещь — «too large for the RPF7»). */
+  if (spillLane && !lanes.includes(spillLane)) {
+    if (updateLast) lanes.push(spillLane);
+    else lanes.unshift(spillLane);
+  }
   /* Хозяева по порядку подключения (сухой план srv 21.11.2026): чем позже пак, тем меньше имён он проигрывает; пак с меньшим числом запретных файлов (старшинство, `allows`) идёт в очереди раньше. Остальные
      полосы (update2, update.rpf) держат своё место, паки — в своих слотах (запас травы города ниже берётся уже с последнего в этом порядке); равенство — прежний порядок таблицы. */
   const stageNames = [...new Set(stages.flatMap((stage) => (stage.files || []).map((file) => String(file.name).toLowerCase())))];

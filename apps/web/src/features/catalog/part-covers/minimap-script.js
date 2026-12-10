@@ -54,7 +54,14 @@ const isRegister = (value) => typeof value?.register === "number";
 
 const isPaletteName = (value) => typeof value === "string" && value.startsWith(PALETTE_PREFIX);
 
-const paletteTriple = (name) => (Object.hasOwn(HUD_PALETTE, name) ? [...HUD_PALETTE[name]] : null);
+const paletteTriple = (name, table) => (Object.hasOwn(table, name) ? [...table[name]] : null);
+
+/** Палитра игры, поверх неё — цвета, названные частью `hudcolor.dat` (`{ HUD_COLOUR_X: [r, g, b] }`); без них — палитра игры как есть. */
+const paletteWith = (hud) => {
+  if (!hud || typeof hud !== "object") return HUD_PALETTE;
+  const named = Object.entries(hud).filter(([name, rgb]) => isPaletteName(name) && Array.isArray(rgb) && rgb.length === 3 && rgb.every((channel) => Number.isFinite(channel)));
+  return named.length ? { ...HUD_PALETTE, ...Object.fromEntries(named.map(([name, rgb]) => [name, [...rgb]])) } : HUD_PALETTE;
+};
 
 const DIGIT_SIDES = new Map([
   ["currentHealthValue", "health"],
@@ -149,18 +156,26 @@ function constructedColour(tape, at) {
   return classAt !== undefined && tape.isOp(classAt + 1, OP_NEW) ? { rgb: [...WHITE], hud: null } : null;
 }
 
-const paletteColour = (hud) => ({ rgb: paletteTriple(hud), hud });
+const paletteColour = (hud, table) => ({ rgb: paletteTriple(hud, table), hud });
 
-// Цвет члена: побеждает последняя запись; записи SETUP_HEALTH_ARMOUR идут после остальных.
-function memberColour(tape, name, palette) {
+/*
+ * Цвет члена один к одному с игрой (28.11.2026, байт-код AVM1 и кадры игры): `Colourise(цель, this.colourX)` ставит цели цвет только у члена, который код создал
+ * (`this.colourX = new HudColour()` в INITIALISE или литерал `{r, g, b}`); `setHudColour(HUD_COLOUR_*, this.colourX)` красит созданного. Создан без `setHudColour` — белый
+ * умолчания, смещения нет. Не создан — запись цвета ничего не даёт, остаётся цвет из размещения полосы (`created: false`), а `Colourise` всё равно ставит `_alpha = 100`.
+ * Побеждает последняя запись; записи SETUP_HEALTH_ARMOUR идут после остальных. Члена, о котором код ничего не говорит, нет — `null`.
+ */
+function memberColour(tape, name, palette, table, colourises) {
   const written = tape.tokens.flatMap((token, at) => {
     const colour = token.value === name ? literalColour(tape, at) ?? constructedColour(tape, at) : null;
     return colour ? [{ at, method: token.method, colour }] : [];
   });
-  const called = palette.filter((call) => call.target === name).map(({ at, method, hud }) => ({ at, method, colour: paletteColour(hud) }));
+  const asked = palette.some((call) => call.target === name) || colourises.some((call) => call.source === name);
+  if (written.length === 0) return asked ? { rgb: null, hud: null, created: false } : null;
+  const called = palette.filter((call) => call.target === name).map(({ at, method, hud }) => ({ at, method, colour: paletteColour(hud, table) }));
   const strength = (record) => (record.method === SETUP ? 1 : 0);
   const ranked = [...written, ...called].sort((a, b) => strength(a) - strength(b) || a.at - b.at);
-  return ranked.at(-1)?.colour ?? null;
+  const last = ranked.at(-1)?.colour;
+  return last ? { ...last, created: true } : null;
 }
 
 // Полоса HP при малом запасе: чем красят цель HEALTH.
@@ -181,32 +196,45 @@ function lowHealthThreshold(tape) {
 }
 
 // Вспышка урона: последняя палитра в регистр или переменную перед первой покраской healthHitMC.
-function damageFlash(palette, colourises) {
+function damageFlash(palette, colourises, table) {
   const flash = colourises.find((call) => call.method === SETUP && call.target === "healthHitMC");
   if (!flash) return null;
   const named = (target) => typeof target === "string" && target.startsWith("colour");
   const before = palette.filter((call) => call.method === SETUP && call.at < flash.at && !named(call.target));
-  return before.length > 0 ? paletteColour(before.at(-1).hud) : null;
+  return before.length > 0 ? paletteColour(before.at(-1).hud, table) : null;
 }
 
-export function readMinimapScript(gfx) {
+// Пик вспышки урона: `healthHitMC._alpha = N` (проценты) — в штатном фильме 75, дальше твин гасит её до нуля; записи нет — null.
+function flashPeak(tape) {
+  const peaks = tape.tokens.flatMap((token, at) => {
+    const amount = tape.value(at + 3);
+    const written = token.value === "healthHitMC" && tape.isOp(at + 1, ACTION.GET_MEMBER) && tape.value(at + 2) === "_alpha" && tape.isOp(at + 4, ACTION.SET_MEMBER);
+    return written && typeof amount === "number" && amount > 0 && amount <= 100 ? [amount] : [];
+  });
+  return peaks.length ? Math.max(...peaks) : null;
+}
+
+/** `hud` — цвета части (`hudcolor.dat`), которыми красятся полосы вместо палитры игры; `null` — палитра игры. */
+export function readMinimapScript(gfx, hud = null) {
   const [tokens] = classTapes(gfx, [SETUP, PLAYER_HEALTH]);
   if (!tokens) return null;
 
   const tape = new Tape(tokens);
+  const table = paletteWith(hud);
   const palette = paletteCalls(tape);
   const colourises = colouriseCalls(tape);
   const answers = [
-    ["health", () => memberColour(tape, "colourHealth", palette)],
-    ["armour", () => memberColour(tape, "colourArmour", palette)],
-    ["red", () => memberColour(tape, "colourRed", palette)],
-    ["ability", () => memberColour(tape, "colourAbility", palette)],
+    ["health", () => memberColour(tape, "colourHealth", palette, table, colourises)],
+    ["armour", () => memberColour(tape, "colourArmour", palette, table, colourises)],
+    ["red", () => memberColour(tape, "colourRed", palette, table, colourises)],
+    ["ability", () => memberColour(tape, "colourAbility", palette, table, colourises)],
     ["low", () => lowHealthPaint(colourises)],
     ["threshold", () => lowHealthThreshold(tape)],
     ["digits", () => readDigitFields(tokens)],
     ["gauge", () => readGaugePlace(tokens)],
     ["armourScale", () => readArmourScale(tokens)],
-    ["damage", () => damageFlash(palette, colourises)],
+    ["damage", () => damageFlash(palette, colourises, table)],
+    ["flashPeak", () => flashPeak(tape)],
   ];
   return Object.fromEntries(answers.map(([key, derive]) => [key, derive()]));
 }

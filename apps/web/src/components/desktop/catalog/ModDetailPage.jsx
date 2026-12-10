@@ -6,8 +6,9 @@ import { catalogDownloadCount, packsContaining, packMembers, catalogCategoryForM
 import { hasOwnCover, coverFor, usesContainedMedia, usesWeaponMedia } from "../../../utils/catalogMedia.js";
 import { modFilesLabel, modActionEditions, modEditionsStated, modActionCopy } from "./modActionCopy.js";
 import { modSizeLabel, sizeEstimateNote } from "../../../features/catalog/size-estimate.js";
-import { postedTime, similarMods } from "../../../features/catalog/recommend.js";
+import { postedTime, relatedMods } from "../../../features/catalog/recommend.js";
 import { packContents, partReplaces } from "../../../features/catalog/pack-contents.js";
+import { isPrizeGunpack } from "../../../features/catalog/prize-pack.js";
 import { modEditor, catalogWorkEditor, openModEditor, openStandardEditor } from "../../../features/catalog/mod-editor.js";
 import { useClothingPlacements, placementsOfMod } from "../../../features/library/clothing-placements.js";
 import { isClothingCard } from "./mod-card/ModCardParts.jsx";
@@ -27,7 +28,7 @@ import { peekEditorReturnPick, rememberEditorReturn, takeEditorReturnTop } from 
 import { claimScroll, remember as rememberSection } from "../../../section-memory.js";
 import { openingEditor } from "../../../features/catalog/editor-opening.js";
 import { localMediaCaption } from "../../../features/catalog/media-caption.js";
-import { reduxOfParts } from "../../../features/catalog/search-bundles.js";
+import { reduxOwnersOf } from "../../../features/catalog/search-bundles.js";
 import { isSoundMod } from "../../../features/catalog/sound-packs.js";
 import { clothingChangeSummary } from "../../../features/clothing/change-summary.js";
 import { shownTargetName } from "../../../features/clothing/item-title.js";
@@ -97,10 +98,21 @@ const ownCoverOf = (item) => (hasOwnCover(item) ? coverFor(item) : "");
 const cardCoverImage = () => document.querySelector(".mod-card-cover img");
 
 // Каталог страницы: сначала образцы витрины, потом каталог; одинаковый id — одна запись, побеждает поздняя.
-const gluedCatalog = (showcase, catalog) => {
+const glue = (showcase, catalog) => {
   const byId = new Map();
   [...showcase, ...catalog].forEach((entry) => byId.set(entry.id, entry));
-  return Array.from(byId.values());
+  /* Без образцов и повторов склейка — тот же каталог: его индексы (id, «Похожие») общие с сеткой и прогревом. */
+  return !showcase.length && byId.size === catalog.length ? catalog : Array.from(byId.values());
+};
+
+/* Склейка одна на пару массивов, а не на каждое открытие мода: страница монтируется заново на каждый мод, и новый массив из 13 000 записей сбрасывал все
+   кэши по каталогу (индекс id, редуксы частей, «Похожие»; perf-catalog-ui-0912). */
+const glued = new WeakMap();
+const gluedCatalog = (showcase, catalog) => {
+  if (!glued.has(catalog)) glued.set(catalog, new WeakMap());
+  const byShowcase = glued.get(catalog);
+  if (!byShowcase.has(showcase)) byShowcase.set(showcase, glue(showcase, catalog));
+  return byShowcase.get(showcase);
 };
 
 const DATE_FORMAT = { day: "numeric", month: "long", year: "numeric" };
@@ -302,11 +314,9 @@ const reduxesOf = (mod, catalog, owners) => {
 const relatedOf = (mod, kind, catalog, kin) => {
   const skipped = new Set([mod, ...kin.members, ...kin.parents, ...kin.mates].map((entry) => entry.id));
   kin.mates.flatMap((mate) => packMembers(mate, catalog)).forEach((gun) => skipped.add(gun.id));
-  const candidates = catalog
-    .filter((entry) => !skipped.has(entry.id))
-    .map((entry) => (entry.catalogCategory ? entry : { ...entry, catalogCategory: catalogCategoryForMod(entry) }));
-  /* Ленте «Подборка модов» нужно больше, чем полке «Похожие» (14 с составом и родителями), поэтому берём 12. */
-  return similarMods({ ...mod, catalogCategory: kind }, candidates, { limit: 12 });
+  /* Ленте «Подборка модов» нужно больше, чем полке «Похожие» (14 с составом и родителями), поэтому берём 12. Каталог без пропущенных, записи без раздела — с
+     разделом: `relatedMods` готовит его один раз на массив каталога, а не на каждое открытие (perf-catalog-ui-0912). */
+  return relatedMods({ ...mod, catalogCategory: kind }, catalog, skipped, { limit: 12 });
 };
 
 // Пакет «Эффектов» или «Трейсеров» из строки части — один пакет (`single`), остальные части зовутся как раньше.
@@ -359,14 +369,16 @@ function useFrames(mod, reduxes) {
 
 // Родня мода: состав, паки, соседи по посту, редукс части, «Похожие», «Что внутри».
 function useKin(mod, kind, catalog, language) {
-  const members = useMemo(() => packMembers(mod, catalog), [mod, catalog]);
+  const parts = useMemo(() => packMembers(mod, catalog), [mod, catalog]);
+  // стволы призового пака лентой не идут (`prize-pack.js`); в «Похожие» они не попадают всё равно
+  const members = useMemo(() => (isPrizeGunpack(mod) ? [] : parts), [mod, parts]);
   const parents = useMemo(() => packsContaining(mod, catalog), [mod, catalog]);
   const mates = useMemo(() => postMates(mod, catalog), [mod, catalog]);
-  const owners = useMemo(() => reduxOfParts(catalog), [catalog]);
+  const owners = useMemo(() => reduxOwnersOf(catalog), [catalog]);
   const reduxes = useMemo(() => reduxesOf(mod, catalog, owners), [mod, catalog, owners]);
   const related = useMemo(
-    () => relatedOf(mod, kind, catalog, { members, parents, mates }),
-    [mod, kind, catalog, members, parents, mates],
+    () => relatedOf(mod, kind, catalog, { members: parts, parents, mates }),
+    [mod, kind, catalog, parts, parents, mates],
   );
   const contents = useMemo(() => packContents(mod, catalog, language), [mod, catalog, language]);
   return { members, parents, mates, related, reduxes, contents };

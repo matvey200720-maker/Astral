@@ -10,4 +10,14 @@
     margin: 0;
     font-size: var(--astral-text-small);
   }
+
+  /* Во всплывашке оболочки (`GameRunningActions.jsx`) кнопка — второй строкой под словами отказа. */
+  .desktop-action-toast:has(.hung-game) {
+    flex-wrap: wrap;
+  }
+
+  .desktop-action-toast .hung-game {
+    flex: 1 1 100%;
+    padding-inline-start: 25px;
+  }
 }

@@ -99,15 +99,18 @@ export function minimapVitalPlan(configuration) {
 }
 
 /** Фигуры вида (белые) в твипах: контуры единичного квадрата, умноженные на `UNIT`. */
-const toTwips = (contours) => contours.map((contour) => contour.map(([x, y]) => [x * UNIT, y * UNIT]));
+const toTwips = (contours, scale = UNIT) => contours.map((contour) => contour.map(([x, y]) => [x * scale, y * scale]));
 
-/** Спрайт кадров вида: кадр 1 пуст (и `stop`), кадр 1 + n — фигура «заполнено на n шагов». Возвращает его id. */
-function framesSprite(shapes, allocate, definitions) {
+/**
+ * Спрайт кадров вида: кадр 1 пуст (и `stop`), кадр 1 + n — фигура «заполнено на n шагов». Возвращает его id.
+ * `scale` — твипов на единицу координат фигур (у значков — `UNIT`, у лент по контуру карты — твипов на точку сцены).
+ */
+export function framesSprite(shapes, allocate, definitions, scale = UNIT) {
   const white = [255, 255, 255, 255];
   const frames = [[STOP()]];
   let previous = false;
   for (let level = 1; level <= shapes.steps; level += 1) {
-    const contours = toTwips(shapes.frames[level]).filter((contour) => contour.length >= 3);
+    const contours = toTwips(shapes.frames[level], scale).filter((contour) => contour.length >= 3);
     const tags = [];
     if (previous) tags.push(REMOVE(1));
     if (contours.length) {
@@ -124,7 +127,7 @@ function framesSprite(shapes, allocate, definitions) {
 }
 
 /** Обёртка ступени: внутри `f` — спрайт кадров; у мигающей ступени — кадры, на которых `f` то гаснет до четверти, то возвращается. */
-function tierWrapper(framesId, blink, allocate, definitions) {
+export function tierWrapper(framesId, blink, allocate, definitions) {
   const [wrapperId] = allocate(1);
   if (!blink) {
     definitions.push(defineSprite(wrapperId, [placeObject2({ depth: 1, characterId: framesId, name: "f" })]));

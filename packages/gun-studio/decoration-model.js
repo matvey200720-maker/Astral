@@ -94,12 +94,20 @@ function atlasUv(slot, u, v) {
 }
 
 /** Что будет с моделью: треугольники в руках и вдали, упрощение, отказ (коды для окна). */
-export function attachedModelPlan(model) {
+export function attachedModelPlan(model, { vertices: countVertices = false } = {}) {
   const triangles = model.stats.triangles;
   const layout = attachedModelLayout(model);
   const reasons = [];
   if (triangles > ATTACHED_MODEL_LIMITS.inputTriangles) reasons.push({ code: "triangles", value: triangles, limit: ATTACHED_MODEL_LIMITS.inputTriangles });
   if (layout.tooManyImages) reasons.push({ code: "images", value: layout.images.length, limit: ATTACHED_MODEL_LIMITS.images });
+  /* Картинки KTX2 (Basis) окно и Astral Desktop не читают: модель вышла бы белой без слов. */
+  if (layout.images.some((entry) => /ktx2/i.test(String(model.images[entry.image]?.mimeType || "")))) reasons.push({ code: "ktx2" });
+  /* Вершины (`vertices: true`) считает окно при загрузке файла: сетка кэшируется — кадр возьмёт её же, а без проверки
+     модель пропала бы из кадра без слов. Главному процессу Electron лишнее упрощение не нужно — он и так строит сетку. */
+  if (countVertices && !reasons.length) {
+    const vertices = attachedModelLocalMesh(model, "high").positions.length / 3;
+    if (vertices > ATTACHED_MODEL_LIMITS.vertices) reasons.push({ code: "vertices", value: vertices, limit: ATTACHED_MODEL_LIMITS.vertices });
+  }
   return {
     ok: reasons.length === 0,
     reasons,
@@ -115,6 +123,24 @@ export function attachedModelPlan(model) {
  * normals, uvs, indices }` обычными массивами, развёртка — в листе модели.
  */
 export function attachedModelLocalMesh(model, lod = "high") {
+  const key = lod === "low" ? "low" : "high";
+  let cached = LOCAL_MESHES.get(model);
+  if (!cached) LOCAL_MESHES.set(model, (cached = {}));
+  if (!cached[key]) {
+    let out = localMesh(model, key, false);
+    /* Лёгкая модель без сварки вершин (у каждого треугольника свои углы) — больше вершин, чем держит украшение:
+       сварка их сводит. Без неё кадр молча терял модель, а «Применить» отказывал (разбор задачи 4, 07.12.2026). */
+    if (out.positions.length / 3 > ATTACHED_MODEL_LIMITS.vertices) out = localMesh(model, key, true);
+    cached[key] = out;
+  }
+  return cached[key];
+}
+
+/* Сетка в осях украшения — по разобранному .glb и уровню детализации: сварка и упрощение тяжёлой модели долгие,
+   а сетку берут на каждую пересборку кадра (тащат, крутят ползунок) — считаем её один раз. Сетку не правят. */
+const LOCAL_MESHES = new WeakMap();
+
+function localMesh(model, lod, weldAlways) {
   const layout = attachedModelLayout(model);
   const target = lod === "low" ? ATTACHED_MODEL_LIMITS.lowTriangles : ATTACHED_MODEL_LIMITS.hiTriangles;
   /* Габарит в осях модели. */
@@ -133,7 +159,7 @@ export function attachedModelLocalMesh(model, lod = "high") {
   const place = (x, y, z) => [(x - cx) / size, -(z - cz) / size, (y - min[1]) / size];
   const turn = (x, y, z) => [x, -z, y];
   const out = { positions: [], normals: [], uvs: [], indices: [] };
-  if (model.stats.triangles <= target) {
+  if (model.stats.triangles <= target && !weldAlways) {
     for (const mesh of model.meshes) {
       const slot = layout.slots[mesh.material];
       const base = out.positions.length / 3;

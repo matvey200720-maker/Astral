@@ -286,6 +286,14 @@ const WORDS = {
     pl: "Profil",
     fr: "Profil",
   },
+  "backTo.weekly": {
+    ru: "Витрина недели",
+    uk: "Вітрина тижня",
+    en: "Weekly showcase",
+    de: "Schaufenster der Woche",
+    pl: "Witryna tygodnia",
+    fr: "Vitrine de la semaine",
+  },
   about: {
     ru: "Описание",
     uk: "Опис",

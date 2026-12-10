@@ -40,6 +40,7 @@ import {
   quietWeapons,
   serializeMuzzle,
 } from "./muzzle.js";
+import { defaultMuzzleBurst } from "./muzzle-burst.js";
 import {
   ENVIRONMENT_FAMILY_IDS,
   changedFamilies,
@@ -106,6 +107,8 @@ function names(value, allowed, label) {
  */
 export {
   MUZZLE_FLASH_LIMIT,
+  flashLooks,
+  muzzleParticleTune,
   MUZZLE_RANGE,
   MUZZLE_SPEED_PROP,
   defaultMuzzleFlash,
@@ -113,6 +116,8 @@ export {
   muzzleFlashOf,
   muzzleSmokeOf,
   muzzleShellOf,
+  muzzleBurstOf,
+  muzzleHasBursts,
   MUZZLE_QUIET_ALL,
   muzzleHasEdits,
   muzzleQuietAll,
@@ -166,6 +171,33 @@ export function withMuzzleSmoke(project, weapon, patch) {
   return serializeProject({ ...parsed, muzzle: { ...parsed.muzzle, smokes } });
 }
 
+/**
+ * Проект с вылетом при выстреле у ствола (`muzzle-burst.js`): `patch`
+ * дописывается к нынешнему (или к умолчанию набора `patch.set`), `null` —
+ * вылет снимается.
+ */
+export function withMuzzleBurst(project, weapon, patch) {
+  const parsed = parseProject(project);
+  const current = parsed.muzzle.bursts.find((item) => item.weapon === weapon);
+  /* Смена набора берёт его умолчания (у сердечек другое число, жизнь и цвет),
+     кроме режима «вместе/вместо»: его человек выбрал о стволе, а не о наборе. */
+  const changesSet = Boolean(patch?.set && patch.set !== current?.set);
+  const full = changesSet
+    ? {
+        ...defaultMuzzleBurst(weapon, patch.set),
+        ...(current ? { mode: current.mode } : {}),
+        ...patch,
+      }
+    : patch;
+  const bursts = patchMuzzleList(
+    parsed.muzzle.bursts,
+    weapon,
+    full,
+    defaultMuzzleBurst(weapon),
+  );
+  return serializeProject({ ...parsed, muzzle: { ...parsed.muzzle, bursts } });
+}
+
 /** Проект со своими гильзами ствола (`id` вида); `null` — штатные. */
 export function withMuzzleShell(project, weapon, shell) {
   const parsed = parseProject(project);
@@ -188,6 +220,7 @@ export function withoutWeaponMuzzle(project, weapon) {
       flashes: keep(parsed.muzzle.flashes),
       smokes: keep(parsed.muzzle.smokes),
       shells: keep(parsed.muzzle.shells),
+      bursts: keep(parsed.muzzle.bursts),
       /* Тишина ствола — его выстрел тоже. «Все стволы» — общая галка, её
          правка одного ствола не снимает. */
       quiet:
@@ -644,6 +677,17 @@ export function projectStats(project) {
   const families = changedFamilies(parsed.environment);
   return {
     muzzleWeapons: muzzleWeaponCount(parsed.muzzle),
+    /* Стволов с вылетом при выстреле — из них же и muzzleWeapons. */
+    muzzleBursts: parsed.muzzle.bursts.length,
+    /* Стволов со своей вспышкой (форма, цвет, размер, свет) — правят в «Огне и взрывах». */
+    muzzleFlashes: parsed.muzzle.flashes.length,
+    /* Стволов со своим дымом, гильзами или тишиной — без вылета и вспышки:
+       вспышку и вылет правят в «Огне и взрывах», остальной выстрел — в студии ствола. */
+    muzzleShotWeapons: muzzleWeaponCount({
+      ...parsed.muzzle,
+      bursts: [],
+      flashes: [],
+    }),
     tracerEnabled: assignments.length > 0,
     tracerProfiles: assignments.length,
     tracerWeapons: weapons,

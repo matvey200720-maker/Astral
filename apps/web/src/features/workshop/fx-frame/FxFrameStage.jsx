@@ -33,6 +33,8 @@ import { createFrameStage } from "./frame-stage.js";
 import { BONE_OF_ZONE } from "./frame-shot-plan.js";
 import { useFrameBox } from "./useFrameBox.js";
 import { useFxScene } from "./useFxScene.js";
+import FxLoopStage from "../../live-loop/FxLoopStage.jsx";
+import { useFxLoop } from "../../live-loop/useFxLoop.js";
 
 const ZONE_OPTIONS = Object.freeze([
   { value: "body", label: "В тело" },
@@ -56,7 +58,7 @@ const ZONE_OPTIONS = Object.freeze([
  * @param {object} [props.source] — источник сцен (тесты подставляют свой)
  * @param {Function} [props.createStage] — фабрика сцены (тесты подставляют свою)
  */
-function FxFrameStage({
+function FxSceneFrameStage({
   mode,
   view: viewProp,
   onView = null,
@@ -72,6 +74,7 @@ function FxFrameStage({
   source = null,
   createStage = createFrameStage,
   onStatus = null,
+  hold = false,
 }) {
   useTr();
   const copy = useEffectsCopy();
@@ -81,7 +84,7 @@ function FxFrameStage({
   const [rememberedDistance, setRememberedDistance] = useRememberedState(`fxFrame:${mode}:distance`, "");
   const wantedView = viewProp ?? (rememberedView || undefined);
   const wantedDistance = distanceProp ?? (rememberedDistance || undefined);
-  const scene = useFxScene({ mode, bone, view: wantedView, distance: wantedDistance, source });
+  const scene = useFxScene({ mode, bone, view: wantedView, distance: wantedDistance, hold, source });
   const changeView = useCallback((next) => (onView ? onView(next) : setRememberedView(next)), [onView, setRememberedView]);
   const changeDistance = useCallback((next) => (onDistance ? onDistance(next) : setRememberedDistance(next)), [onDistance, setRememberedDistance]);
   const canvasRef = useRef(null);
@@ -143,18 +146,18 @@ function FxFrameStage({
     if (scene.frame) stage.setFrame(scene.frame);
   }, [ready, scene.frame, base, createStage]);
 
-  /* Зоны автора: клон пересобирается, идущий выстрел доигрывает; зона другая — выстрел заново. */
+  /* Зоны автора: клон пересобирается, висящие попадания встают на него тем же кадром, очередь не перезапускается — следующий выстрел уже по-новому. */
   const enabledKey = zones ? IMPACT_ZONES.filter((item) => zones[item.id]?.enabled).map((item) => item.id).join(",") : "";
   const playlist = useMemo(() => (enabledKey ? enabledKey.split(",") : []), [enabledKey]);
   useEffect(() => {
     const stage = stageRef.current;
     if (!ready || !stage || mode !== "hit" || !zones) return;
-    if (stage.setZones(zones, playlist)) stage.shoot();
+    stage.setZones(zones, playlist);
     setHasRules(Boolean(stage.ready));
     setFailures(stage.zoneFailures);
   }, [ready, mode, zones, playlist, pictures, sheetTick, base, scene.frame, createStage]);
 
-  /* След автора: текстура слота и размер по ползункам. */
+  /* След автора: текстура слота и размер по ползункам. Очередь не перезапускается: летящие штрихи встают на новый слот тем же кадром (`setSlot`). */
   const textureKey = tracer ? tracerTextureKey(tracer) : "";
   const slotCanvas = useMemo(
     () => (tracer ? tracerPreviewCanvas(tracer) : null),
@@ -167,7 +170,6 @@ function FxFrameStage({
     const stage = stageRef.current;
     if (!ready || !stage || !slotCanvas || mode !== "tracer") return;
     stage.setSlot({ canvas: slotCanvas, width: shape.width, length: shape.length });
-    stage.shoot();
   }, [ready, mode, slotCanvas, shape?.width, shape?.length, scene.frame, base]);
 
   /* Рамка по пропорции кадра, вписанная в место, которое дал редактор. */
@@ -226,7 +228,7 @@ function FxFrameStage({
         </StageNote>
       ) : null}
       {mode === "tracer" || mode === "hit" ? (
-        <StageNote>{tr("Стреляют полным магазином — 30 патронов в темпе ствола, затем перезарядка около 2,5 с, и снова.")}</StageNote>
+        <StageNote>{tr("Стреляют без пауз, в темпе ствола, как ролик по кругу. Правки видны сразу — со следующего выстрела.")}</StageNote>
       ) : null}
       {idle ? <StageNote>{tr("Сейчас в игре — штатная кровь: добавьте слой инструментом «Слои» — кровь, эффект игры или картинку. ").trim()}</StageNote> : null}
       {hasRules ? null : (
@@ -234,6 +236,50 @@ function FxFrameStage({
       )}
       {failures.length ? <StageNote tone="warning">{copy.notBuilt(failures[0])}</StageNote> : null}
     </div>
+  );
+}
+
+/**
+ * Оболочка: есть живая петля (`docs/fx-loops.md`) — показывает её (запись из игры, эффект автора рисуется поверх по её выстрелам); петли нет (набор не выложен, режим не
+ * записан, петля не открылась) — прежний кадр сцены, как раньше. Ракурс и расстояние ведутся теми же ключами памяти, что у кадра сцены.
+ * @param {object} props — те же, что у кадра сцены; плюс `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
+ */
+function FxFrameStage(props) {
+  const { mode, zone = "body", view, onView = null, distance, onDistance = null, source = null, loops, loopSource: loopsSource = null } = props;
+  const [rememberedView, setRememberedView] = useRememberedState(`fxFrame:${mode}:view`, "");
+  const [rememberedDistance, setRememberedDistance] = useRememberedState(`fxFrame:${mode}:distance`, "");
+  /* Тесты кадра сцены подставляют свой источник сцен: тогда петли не ищем, если не просили. */
+  const wantLoops = loops !== undefined ? Boolean(loops) : !source;
+  const loop = useFxLoop({
+    mode,
+    bone: mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined,
+    view: view ?? (rememberedView || undefined),
+    distance: distance ?? (rememberedDistance || undefined),
+    enabled: wantLoops,
+    source: loopsSource,
+  });
+  const changeView = useCallback((next) => (onView ? onView(next) : setRememberedView(next)), [onView, setRememberedView]);
+  const changeDistance = useCallback((next) => (onDistance ? onDistance(next) : setRememberedDistance(next)), [onDistance, setRememberedDistance]);
+  /* Пока читается список петель, кадр сцены не качается: есть петля — его не покажут, а канал нужен ей. */
+  if (loop.status !== "ready") return <FxSceneFrameStage {...props} hold={loop.status === "listing"} />;
+  return (
+    <FxLoopStage
+      mode={mode}
+      loop={loop}
+      onView={changeView}
+      onDistance={changeDistance}
+      zone={zone}
+      onZone={props.onZone}
+      zones={props.zones}
+      pictures={props.pictures}
+      base={props.base}
+      tracer={props.tracer}
+      onStatus={props.onStatus}
+      source={loopsSource}
+      createStage={props.createLoopStage}
+      createPlayer={props.createLoopPlayer}
+      fallback={<FxSceneFrameStage {...props} />}
+    />
   );
 }
 

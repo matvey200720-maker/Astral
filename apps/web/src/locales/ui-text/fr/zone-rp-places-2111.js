@@ -14,4 +14,12 @@ export const frZoneRpPlaces2111 = {
     "Inscriptions, logos, façades et panneaux sur le bâtiment",
   "Цвет и вид здания Ашана и Икеи":
     "Couleur et aspect du bâtiment Auchan et IKEA",
+  "Цвет и блеск помещений, полок и фасадов":
+    "Couleur et brillance des pièces, étagères et façades",
+  "Эмблемы и надписи на стенах и вывесках":
+    "Emblèmes et inscriptions sur les murs et enseignes",
+  "Вещи в помещениях по одной (убрать, заменить, свои модели внутри, цвет общих полок)":
+    "Objets des pièces un par un (retirer, remplacer, modèles propres à l’intérieur, couleur des étagères communes)",
+  "Часть фасадов снаружи (стоянки, заправки)":
+    "Une partie des façades extérieures (parkings, stations-service)",
 };

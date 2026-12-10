@@ -6,6 +6,7 @@
  */
 
 import { isWorkshopEditorHidden } from "../../../features/workshop/hidden-editors.js";
+import { isServerInteriorsSlotOff } from "../../../features/workshop/server-interiors/enabled.js";
 
 const reduxInteriorSlot = {
   id: "interior",
@@ -450,6 +451,32 @@ const reduxMajesticInteriorsSlot = {
   },
 };
 
+/*
+ * «Интерьеры серверов» (27.11.2026): три плитки проектов — Majestic, GTA 5 RP, Nova RP. Каждая открывает полку интерьеров проекта, а плитка
+ * интерьера — редактор. Видны в Alpha, dev и release (`features/workshop/server-interiors/enabled.js`).
+ */
+const serverInteriorsSlot = (id, name) => ({
+  id,
+  title: {
+    ru: `Интерьеры ${name}`, uk: `Інтер’єри ${name}`,
+    en: `${name} interiors`,
+    de: `${name}-Innenräume`,
+    pl: `Wnętrza ${name}`,
+    fr: `Intérieurs ${name}`,
+  },
+  description: {
+    ru: "Казино, полиция, больницы, СМИ и другие помещения сервера: здание снаружи и всё внутри, каждая деталь отдельно",
+    uk: "Казино, поліція, лікарні, ЗМІ та інші приміщення сервера: будівля зовні й усе всередині, кожна деталь окремо",
+    en: "Casinos, police, hospitals, media and other server interiors: the building outside and everything inside, every part on its own",
+    de: "Casinos, Polizei, Krankenhäuser, Medien und weitere Serverräume: Gebäude außen und alles innen, jedes Teil einzeln",
+    pl: "Kasyna, policja, szpitale, media i inne wnętrza serwera: budynek z zewnątrz i wszystko w środku, każda część osobno",
+    fr: "Casinos, police, hôpitaux, médias et autres intérieurs du serveur : le bâtiment dehors et tout à l’intérieur, chaque pièce à part",
+  },
+});
+const reduxServerInteriorsMajesticSlot = serverInteriorsSlot("server-interiors-majestic", "Majestic");
+const reduxServerInteriorsGta5rpSlot = serverInteriorsSlot("server-interiors-gta5rp", "GTA 5 RP");
+const reduxServerInteriorsNovarpSlot = serverInteriorsSlot("server-interiors-novarp", "Nova RP");
+
 const reduxCrosshairSlot = {
   id: "crosshair",
   title: {
@@ -592,6 +619,9 @@ export const REDUX_EDITOR_SLOTS = Object.freeze([
   reduxAtmsSlot,
   reduxProjectInteriorsSlot,
   reduxMajesticInteriorsSlot,
+  reduxServerInteriorsMajesticSlot,
+  reduxServerInteriorsGta5rpSlot,
+  reduxServerInteriorsNovarpSlot,
   reduxCrosshairSlot,
   /* «Полоска HP» (задача 2 ТЗ 11.10.2026). */
   reduxTargetHpSlot,
@@ -603,4 +633,4 @@ export const REDUX_EDITOR_SLOTS = Object.freeze([
   /* «Животные» (05.11.2026). */
   reduxAnimalsSlot,
   /* Скрытые редакторы (`hidden-editors.js`) — без плитки на полке и в поиске. */
-].filter((slot) => !isWorkshopEditorHidden(slot.id)));
+].filter((slot) => !isWorkshopEditorHidden(slot.id) && !isServerInteriorsSlotOff(slot.id)));

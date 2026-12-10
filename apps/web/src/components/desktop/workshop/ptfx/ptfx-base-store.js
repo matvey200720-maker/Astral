@@ -24,6 +24,7 @@ import {
   hasDesktopBridge,
   readPtfxBase,
 } from "../../../../api.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 
 const EMPTY = Object.freeze({
   /** База как её отдал главный процесс, плюс `gameRoot`; `null` — её нет. */
@@ -61,8 +62,9 @@ export function peekPtfxBase() {
 }
 
 /**
- * Установка, чью базу читать: первая найденная GTA V Legacy — как у остальных
- * редакторов. Ядро Enhanced (gen9) читается разбором Legacy как мусор
+ * Установка, чью базу читать: GTA V Legacy по правилу установки (`pickLegacy`:
+ * выбранная в окне, её вторая папка, первая Legacy) — база читается из той же
+ * папки, куда набор ставится. Ядро Enhanced (gen9) читается разбором Legacy как мусор
  * («illegal position!» внутри CodeWalker), а моды Astral в Enhanced не
  * ставятся (`edition-support.js`): читать его незачем.
  */
@@ -73,12 +75,7 @@ async function targetGame() {
   const games = Array.isArray(installations)
     ? installations
     : installations?.games || [];
-  return (
-    games.find(
-      (game) =>
-        game?.path && String(game.edition || "Legacy").toLowerCase() === "legacy",
-    ) || null
-  );
+  return pickLegacy(games);
 }
 
 /**

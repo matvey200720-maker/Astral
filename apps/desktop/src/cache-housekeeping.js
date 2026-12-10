@@ -18,7 +18,7 @@ import {
   engineUpdateBase,
   engineUpdateExpected,
 } from "./library-status.js";
-import { LIBRARY_REMOVAL_JOURNAL } from "./library-removal.js";
+import { LIBRARY_REMOVAL_JOURNAL } from "./library-removal-journal-name.js";
 import { linkRestorePointsToComposite } from "./restore-point-links.js";
 import { besideCopiesOfPoint, removeBesideBefore } from "./restore-point-beside.js";
 import { trimEngineAssets } from "./engine-assets-cache.js";
@@ -47,6 +47,12 @@ import {
 } from "./native-restore-chain.js";
 import { onHibernate } from "./hibernation-hooks.js";
 import { tidyAnimationCaches } from "./animations/animation-cache-housekeeping.js";
+import {
+  listSnowGroundPoints,
+  readSnowGroundState,
+  snowGroundArchivePath,
+  snowGroundDirectory,
+} from "./snow-ground-points.js";
 
 /* Уборка убирает и копии, и целые точки из хранилища: память операций (`operation-scope.js`) после каждого удаления устаревает. */
 const removeCachePlace = writesStore(removeCachePlaceRaw);
@@ -99,6 +105,10 @@ const WORK_DIRECTORIES = Object.freeze([
   /* Сборка дыма из-под колёс (`wheel-smoke.js`) — то же: папка живёт от
      чтения игры до «Применить» и убирается после. */
   { family: "wheel-smoke-work", pattern: /^[0-9a-f-]{36}$/i },
+  /* «Снег на земле»: шейдеры, вынутые из `update2.rpf` на время установки. */
+  { family: "snow-ground-work", pattern: /^[0-9a-f-]{36}$/i },
+  /* Сборка листопада с деревьев (`tree-leaves.js`) — то же. */
+  { family: "tree-leaves-work", pattern: /^[0-9a-f-]{36}$/i },
   /*
    * Собранные пакеты разделов мастерской нужны только между планом и
    * «Применить»: движок кладёт их файлы в своё хранилище
@@ -122,8 +132,17 @@ const WORK_DIRECTORIES = Object.freeze([
     family: path.join("majestic-interiors", "packages"),
     pattern: /^([a-f0-9]{16}|build-[0-9a-f-]{36})$/,
   },
+  /* «Интерьеры серверов» (27.11.2026): правленые копии файлов сервера; недособранный пакет — `build-<uuid>`. */
+  {
+    family: path.join("server-interiors", "packages"),
+    pattern: /^([a-f0-9]{16}|build-[0-9a-f-]{36})$/,
+  },
   { family: path.join("climb-editor", "packages"), pattern: /^[a-f0-9]{12}$/ },
   { family: path.join("lamp-lights", "packages"), pattern: /^[a-f0-9]{64}$/ },
+  { family: path.join("tree-package", "packages"), pattern: /^[a-f0-9]{64}$/ },
+  { family: path.join("tree-dlc", "packages"), pattern: /^[a-f0-9]{64}$/ },
+  /* Копии архивов паков под деревьями (`tree-dlcpatch.js`): движок кладёт их в своё хранилище, здесь они лежат только чтобы повторное «Применить» не собирало их заново. */
+  { family: "tree-dlcpatch-cache", pattern: /^[a-f0-9]{32}$/ },
   { family: path.join("sky-rainbow", "packages"), pattern: /^[a-f0-9]{64}$/ },
   ...OPTIMIZATION_LAYER_IDS.map((layer) => ({
     family: path.join("optimization", layer, "packages"),
@@ -384,6 +403,56 @@ export async function pruneNativeRestorePoints({
       report.linked = [...(report.linked || []), ...linked.linked];
       report.linkedBytes = (report.linkedBytes || 0) + linked.bytes;
     }
+  }
+  return report;
+}
+
+/*
+ * Точки «Снега на земле» меняют только `update2.rpf`, поэтому проход выше их не видит (`snow-ground-points.js`). Нужна одна
+ * точка на игру — записанная в состоянии снега и пока `update2.rpf` ровно «после» неё; остальные откатить нечем уже никогда.
+ * Не трогаются: свежие (моложе `minAgeMs` — запись могла ещё не дописать состояние) и точки, чей `update2.rpf` не читается.
+ * Пока игра запущена, архив ради отпечатка не читаем.
+ */
+export const SNOW_POINT_MIN_AGE_MS = 10 * 60_000;
+
+export async function pruneSnowGroundPoints({
+  root,
+  stateDir,
+  fingerprint = archiveFingerprint,
+  isBusy = () => false,
+  gameRunning = async () => false,
+  now = Date.now(),
+  minAgeMs = SNOW_POINT_MIN_AGE_MS,
+  dryRun = false,
+}) {
+  const report = emptyReport();
+  if (!root || !stateDir) return report;
+  const points = await listSnowGroundPoints(root);
+  if (!points.length) return report;
+  if (await gameRunning().catch(() => false)) {
+    report.skipped = "game-running";
+    return report;
+  }
+  const options = { dryRun };
+  for (const point of points) {
+    if (isBusy()) {
+      report.skipped = "busy";
+      return report;
+    }
+    const made = point.createdAt || (await fs.stat(point.directory).then((facts) => facts.mtimeMs, () => now));
+    if (now - made < minAgeMs) continue;
+    const live = await Promise.resolve()
+      .then(() => fingerprint(snowGroundArchivePath(point.gameRoot)))
+      .catch(() => null);
+    if (!live?.sha256) continue;
+    const state = await readSnowGroundState(snowGroundDirectory(stateDir, point.gameRoot));
+    if (state?.restorePointId === point.id && String(live.sha256).toLowerCase() === point.after) continue;
+    if (isBusy()) {
+      report.skipped = "busy";
+      return report;
+    }
+    await dropBackups(point.directory, report, options);
+    await removeCachePlace(point.directory, report, options);
   }
   return report;
 }
@@ -840,6 +909,18 @@ export async function tidyAstralCache({
     now,
     dryRun,
   });
+  const snowGround = await pruneSnowGroundPoints({
+    root: restorePointsRoot,
+    stateDir,
+    fingerprint,
+    isBusy,
+    gameRunning,
+    now,
+    dryRun,
+  }).catch((error) => ({
+    ...emptyReport(),
+    failed: [{ path: restorePointsRoot, bytes: 0, code: String(error?.code || error?.message || error) }],
+  }));
   const work = await pruneStaleWorkDirectories({
     stateDir,
     isBusy,
@@ -981,6 +1062,7 @@ export async function tidyAstralCache({
   const parts = {
     engine,
     native,
+    snowGround,
     work,
     patches,
     restored,

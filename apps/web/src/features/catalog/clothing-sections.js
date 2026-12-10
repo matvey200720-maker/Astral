@@ -8,17 +8,15 @@
  * Порядок — сверху вниз по телу. Вещь стоит ровно в одной подкатегории: у подвида («Бороды», «Ногти», «Нижний слой») есть условие,
  * и он забирает вещь, только когда условие сработало; без него вещь остаётся в «материнской» («Маски», «Перчатки», «Верх»).
  * Подпись — русский ключ: слова языка берёт отрисовка (`catalog-words.js`).
+ *
+ * «Аксессуары» забирают и вещи нижнего слоя (`accs`), которые на деле аксессуары — кобуры, цепи, галстуки, шарфы, подтяжки, повязки (09.12.2026):
+ * компонент у них общий с рубашкой под курткой, поэтому решает правило по названию, тегам и подвиду (`@modovik/clothing/accessory-kinds`,
+ * `domain.clothing.subkind = "accessory"` / `"underlayer"`). Это только полка: компонент педа у вещи прежний (`accs`), надевается и ставится она в него.
+ * Правило одно на каталог, слоты мастерской и Главную — списка слов в этих местах нет.
  */
 import { shelfOfCategory } from "@modovik/clothing/taxonomy";
 import { clothingOf } from "../clothing/clothing-catalog.js";
-
-/* Подвид из блока карточки как он лежит в данных: `normalizeClothingCard` берёт только известные ключи, `subkind` в проверенный блок не попадает — читается из исходного. */
-const subkindOf = (mod) => {
-  const raw = mod?.domain?.clothing || mod?.clothing;
-  return raw && typeof raw.subkind === "string"
-    ? raw.subkind.trim().toLowerCase()
-    : "";
-};
+import { accessoryLayerOf, subkindOf } from "../clothing/accessory-layer.js";
 
 /* Запасной путь: теги самой карточки («борода», «ногти»). Решётка и регистр не важны. */
 const plainTag = (tag) => String(tag).trim().replace(/^#/, "").toLowerCase();
@@ -50,13 +48,19 @@ export const CLOTHING_SECTIONS = Object.freeze([
     "underlayer",
     "Нижний слой",
     ["tshirts"],
-    (block) => block.component === "accs",
+    (block, mod) => block.component === "accs" && !accessoryLayerOf(block, mod),
   ),
   section("armor", "Бронежилеты", ["armor"]),
   section("gloves", "Перчатки", ["gloves"]),
   section("nails", "Ногти", ["gloves"], subkind("nails", "ногти", "ноготь")),
   section("watches", "Часы и браслеты", ["watches", "bracelets"]),
-  section("accessories", "Аксессуары", ["accessories"]),
+  section(
+    "accessories",
+    "Аксессуары",
+    ["accessories", "tshirts"],
+    (block, mod) =>
+      block.category !== "tshirts" || accessoryLayerOf(block, mod),
+  ),
   section("bags", "Сумки и рюкзаки", ["bags"]),
   section("pants", "Низ", ["pants"]),
   section("shoes", "Обувь", ["shoes"]),
@@ -97,12 +101,25 @@ export function wearSlotMods(index, slot) {
 /* Слоты мастерской одежды, которых нет в списке «посадочных» слотов каталога (`catalogLandingSlots.clothing`, там их не заводят): причёска и борода — вещи мастерской (14.11.2026). */
 export const WEAR_EXTRA_SLOTS = Object.freeze(["hair", "beards"]);
 
+/**
+ * Вещь «Верха» по карточке — аксессуар (кобура, цепь, галстук…): её полка — «Аксессуары», а не «Верх». Только полка: компонент педа вещи прежний,
+ * надевается и ставится она по нему (`catalogItemWear`). Индекс слотов мастерской, Главная и Библиотека спрашивают это же правило, что и подкатегории каталога.
+ */
+export function wearsAsAccessory(mod) {
+  /* Индекс слотов мастерской спрашивает это у каждой вещи «Верха» на старте окна: без `accs` и без явного подвида ответ «нет» известен до проверки карточки (`clothingOf`). */
+  const raw = mod?.domain?.clothing || mod?.clothing;
+  if (!raw || (raw.component !== "accs" && !subkindOf(mod))) return false;
+  const block = clothingOf(mod);
+  return Boolean(block) && accessoryLayerOf(block, mod);
+}
+
 /*
  * Слот мастерской одежды для карточки каталога («Открыть в мастерской», соседи по слоту; ревью №2): причёска — `hair`, борода — `beards` (решает та же `clothingSectionOf`, второго списка нет:
- * иначе борода открывалась бы как маска и прятала причёску облика); остальные — полка категории (очки и часы — «Аксессуары»).
+ * иначе борода открывалась бы как маска и прятала причёску облика); остальные — полка категории (очки, часы и аксессуары нижнего слоя — «Аксессуары»).
  */
 export function wearSlotOfMod(mod) {
   const section = clothingSectionOf(mod);
-  if (section === "hair" || section === "beards") return section;
+  if (section === "hair" || section === "beards" || section === "accessories")
+    return section;
   return shelfOfCategory(mod?.catalogSlot || clothingOf(mod)?.category || "");
 }

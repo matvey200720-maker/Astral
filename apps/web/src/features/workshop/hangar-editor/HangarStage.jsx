@@ -47,7 +47,7 @@ import { useSelectionMarkup } from "../model-stage/use-selection-markup.js";
 import { StageSheetsNote } from "../model-stage/StageControls.jsx";
 import { placeBounds, ringDisc, ringEdgeFade } from "../model-stage/ring-fade.js";
 import { emblemDecalLooks, useEmblemTextures } from "../emblem/emblem-items.js";
-import { hangarAimHover, hangarAimSpec, hangarAimTarget, hangarHouseSurface } from "./hangar-aim.js";
+import { hangarAimHover, hangarAimSpec, hangarAimTarget, hangarHouseRoofSurface, hangarHouseSurface } from "./hangar-aim.js";
 import { HANGAR_SHOWCASE_YAW, hangarFrameLook } from "./hangar-text.js";
 import { hangarFocusFor } from "./hangar-views.js";
 import { hangarLampLights } from "./hangar-lights-look.js";
@@ -201,6 +201,7 @@ export default function HangarStage({
   const aimOff = Boolean(placing) || Boolean(modelSelection?.canEdit);
   /* Цвет домика сейчас (для видимой подсветки на нём): `hangarHouseSurface`. */
   const houseSurface = hangarHouseSurface(project);
+  const roofSurface = hangarHouseRoofSurface(project);
   /* Подсвечено то, что правится (п. 7 `docs/3D-ELEMENTS-PICTURES.md`, владелец 31.10.2026: «я выделил одно это, а у меня покрасилось всё»):
      правка инструмента ложится на всю его деталь — светится она вся, и под курсором, и выбранная. */
   const aimTarget = useCallback(
@@ -212,9 +213,9 @@ export default function HangarStage({
         if (target?.tool !== "outside" && target?.tool !== "inside") return null;
       }
       /* Подпись у курсора — деталь («Фермы», «Пол», «Дом») и сторона («Снаружи», «Внутри»): `hangar-aim.js`. */
-      return hangarAimHover(asset, hit, tr, houseSurface);
+      return hangarAimHover(asset, hit, tr, houseSurface, roofSurface);
     },
-    [aimOff, asset, tool, houseSurface],
+    [aimOff, asset, tool, houseSurface, roofSurface],
   );
   const onAimed = useCallback(
     (hit) => {

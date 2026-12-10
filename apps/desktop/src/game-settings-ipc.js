@@ -19,11 +19,13 @@ import {
   restoreGraphicsEverywhere,
 } from "./game-settings.js";
 import {
-  applyMouseSettings,
-  readMouseSettings,
-  restoreMouseSettings,
+  applyMouseEverywhere,
+  readMouseEverywhere,
+  restoreMouseEverywhere,
 } from "./mouse-settings.js";
-import { createOptimizationService } from "./optimization.js";
+import { ANY_EDITION_GAME } from "./game-edition-processes.js";
+import { appLog } from "./app-log.js";
+import { configureSettingsFileLog } from "./settings-file-guard.js";
 
 export function registerGameSettingsIpc({
   IPC,
@@ -40,18 +42,34 @@ export function registerGameSettingsIpc({
   /* Исходник «до Astral» снимается перед любой записью в settings.xml —
      кем бы она ни была (ТЗ 08.10, задача 1). */
   configureGraphicsOriginalStore(gtaSettingsStateDir);
+  /* Файл настроек стоял «Только чтение» — Astral снял атрибут, записал и вернул: одна строка в журнал (`settings-file-guard.js`). */
+  configureSettingsFileLog((message) =>
+    appLog.record({ level: "info", source: "game-settings", message }),
+  );
+  /*
+   * Сервис оптимизации (`optimization.js` и три его модуля, ~90 КБ) грузится по первой заявке, а не со стартом: при запуске его
+   * никто не зовёт (`tests/main-startup-imports.test.js`, 03.12.2026). Один сервис на всех: одновременные заявки ждут одну загрузку.
+   */
   let optimizationService = null;
   function getOptimizationService() {
-    optimizationService ||= createOptimizationService({
-      stateDir: async () => {
-        const { stateDir } = await installOptions();
-        return path.join(stateDir, "optimization");
-      },
-      settingsFile: gtaSettingsPath,
-      resolveGame: findGame,
-      gameProcessRunning,
-      emitProgress: emitOptimizationProgress,
-    });
+    optimizationService ||= import("./optimization.js")
+      .then(({ createOptimizationService }) =>
+        createOptimizationService({
+          stateDir: async () => {
+            const { stateDir } = await installOptions();
+            return path.join(stateDir, "optimization");
+          },
+          settingsFile: gtaSettingsPath,
+          resolveGame: findGame,
+          gameProcessRunning,
+          emitProgress: emitOptimizationProgress,
+        }),
+      )
+      .catch((error) => {
+        /* Не загрузился или не создался — следующая заявка пробует снова, как раньше. */
+        optimizationService = null;
+        throw error;
+      });
     return optimizationService;
   }
 
@@ -61,7 +79,8 @@ export function registerGameSettingsIpc({
    * «применено» оказалось бы неправдой.
    */
   async function ensureGameClosed() {
-    if (await gameProcessRunning({ executable: "GTA5.exe" }))
+    /* Графика пишется в `settings.xml` обоих изданий, поэтому здесь мешает GTA любого издания (`game-edition-processes.js`): открытая Enhanced перепишет свой файл при выходе. */
+    if (await gameProcessRunning(ANY_EDITION_GAME))
       throw new Error(
         "Закройте GTA V: при выходе игра перепишет settings.xml своими настройками.",
       );
@@ -109,14 +128,14 @@ export function registerGameSettingsIpc({
 
   handleIpc(IPC.READ_MOUSE_SETTINGS, (event) =>
     trusted(event, async () =>
-      readMouseSettings(gtaSettingsPath(), await gtaSettingsStateDir()),
+      readMouseEverywhere(gtaSettingsPath(), await gtaSettingsStateDir()),
     ),
   );
 
   handleIpc(IPC.APPLY_MOUSE_SETTINGS, (event, input) =>
     trusted(event, async () => {
       await ensureProfileClosed();
-      return applyMouseSettings(
+      return applyMouseEverywhere(
         safeInput(input),
         gtaSettingsPath(),
         await gtaSettingsStateDir(),
@@ -127,7 +146,7 @@ export function registerGameSettingsIpc({
   handleIpc(IPC.RESTORE_MOUSE_SETTINGS, (event) =>
     trusted(event, async () => {
       await ensureProfileClosed();
-      return restoreMouseSettings(gtaSettingsPath(), await gtaSettingsStateDir());
+      return restoreMouseEverywhere(gtaSettingsPath(), await gtaSettingsStateDir());
     }),
   );
 
@@ -141,26 +160,26 @@ export function registerGameSettingsIpc({
      потоки. Без разбора оптимизации — раздел «Оптимизация» скрыт, и полный
      разбор ради трёх чисел был бы тяжёлым. */
   handleIpc(IPC.READ_HARDWARE, (event) =>
-    trusted(event, () => getOptimizationService().hardware()),
+    trusted(event, async () => (await getOptimizationService()).hardware()),
   );
 
   handleIpc(IPC.ANALYZE_OPTIMIZATION, (event, input) =>
-    trusted(event, () => getOptimizationService().analyze(safeInput(input))),
+    trusted(event, async () => (await getOptimizationService()).analyze(safeInput(input))),
   );
 
   handleIpc(IPC.PLAN_OPTIMIZATION, (event, input) =>
-    trusted(event, () => getOptimizationService().plan(safeInput(input))),
+    trusted(event, async () => (await getOptimizationService()).plan(safeInput(input))),
   );
 
   handleIpc(IPC.APPLY_OPTIMIZATION, (event, input) =>
-    trusted(event, () => getOptimizationService().apply(safeInput(input))),
+    trusted(event, async () => (await getOptimizationService()).apply(safeInput(input))),
   );
 
   handleIpc(IPC.ROLLBACK_OPTIMIZATION, (event, input) =>
-    trusted(event, () => getOptimizationService().rollback(safeInput(input))),
+    trusted(event, async () => (await getOptimizationService()).rollback(safeInput(input))),
   );
 
   handleIpc(IPC.OPTIMIZATION_HISTORY, (event) =>
-    trusted(event, () => getOptimizationService().history()),
+    trusted(event, async () => (await getOptimizationService()).history()),
   );
 }

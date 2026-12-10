@@ -374,6 +374,16 @@
       }
     }
 
+    /* Вопрос к человеку, а не отказ (28.11.2026): тёплая рамка без красного. */
+    &.is-warn {
+      border-color: color-mix(in srgb, var(--dl-warn) 55%, transparent);
+      color: color-mix(in srgb, var(--dl-warn) 70%, #fff);
+
+      & > i {
+        background: var(--dl-warn);
+      }
+    }
+
     &.is-soft {
       border-color: rgba(255, 255, 255, 0.12);
       background: rgba(255, 255, 255, 0.1);
@@ -589,6 +599,29 @@
     }
   }
 
+  /* Шаг ждёт ответа человека — не остановка. */
+  .dl-page .dl-stage.is-wait {
+    & .dl-bar {
+      background: color-mix(in srgb, var(--dl-warn) 55%, transparent);
+    }
+
+    & .dl-stage-label {
+      color: color-mix(in srgb, var(--dl-warn) 70%, #fff);
+    }
+
+    & .dl-stage-icon {
+      border-color: var(--dl-warn);
+    }
+
+    & .dl-stage-icon > i {
+      display: block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--dl-warn);
+    }
+  }
+
   .dl-page .dl-stage.is-skip .dl-stage-label {
     color: #66666c;
   }
@@ -629,6 +662,15 @@
     border: 1px solid rgba(217, 123, 117, 0.46);
     border-radius: var(--astral-radius-lg);
     background: rgba(10, 10, 12, 0.9);
+  }
+
+  /* Вопрос «оставить своё или заменить» (28.11.2026): рамка и значок без красного. */
+  .dl-page .dl-fcard[data-asking="true"] {
+    border-color: color-mix(in srgb, var(--dl-warn) 46%, transparent);
+
+    & .dl-fcard-title > svg {
+      color: var(--dl-warn);
+    }
   }
 
   .dl-page .dl-fcard-title {
@@ -926,6 +968,11 @@
       color: #f0b9b5;
     }
 
+    &.is-wait {
+      background: color-mix(in srgb, var(--dl-warn) 16%, transparent);
+      color: color-mix(in srgb, var(--dl-warn) 70%, #fff);
+    }
+
     & > svg {
       width: 14px;
       height: 14px;
@@ -1013,6 +1060,10 @@
 
     & > small.is-bad {
       color: #f0b9b5;
+    }
+
+    & > small.is-wait {
+      color: color-mix(in srgb, var(--dl-warn) 70%, #fff);
     }
   }
 

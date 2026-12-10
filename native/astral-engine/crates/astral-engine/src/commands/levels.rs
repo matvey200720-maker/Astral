@@ -197,8 +197,9 @@ fn altered<'a>(before: &'a [Level], now: &'a [Level]) -> impl Iterator<Item = (u
         .filter(|(index, level)| **level != before[*index])
 }
 
-fn rebuild_dictionary(original: &[u8], before: &[Level], now: &[Level]) -> Result<Vec<u8>> {
-    let edits: Vec<ytd_write::Edit> = altered(before, now)
+/// Правки словаря под изменённые текстуры: служебные поля объекта берутся у прежней одноимённой.
+fn dictionary_edits(before: &[Level], now: &[Level]) -> Vec<ytd_write::Edit> {
+    altered(before, now)
         .map(|(_, level)| ytd_write::Edit::Add {
             texture: ytd_write::NewTexture {
                 name: level.name.clone(),
@@ -210,7 +211,11 @@ fn rebuild_dictionary(original: &[u8], before: &[Level], now: &[Level]) -> Resul
             },
             donor: Some(level.name.clone()),
         })
-        .collect();
+        .collect()
+}
+
+fn rebuild_dictionary(original: &[u8], before: &[Level], now: &[Level]) -> Result<Vec<u8>> {
+    let edits = dictionary_edits(before, now);
     // Данные текстур вплотную, как у хоста: иначе словарь из мелких текстур держит в игре в разы больше памяти ресурса.
     Ok(ytd_write::edit_aligned_with(original, &edits, rage_res::meta_graph::deflate_body, ytd_write::TIGHT_DATA_ALIGN)?)
 }

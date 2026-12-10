@@ -23,12 +23,11 @@ export function useBundleInstall(bundle, language) {
   const picked = useBundleComponents(componentGroupOf(bundle));
   const ownWorks = useOwnWorks(!!Object.keys(picked.work).length);
   const catalog = shell?.mods || null;
+  /* Состав — множеством: проход по каталогу с `some` по составу на каждый мод — 13 000 × части на каждую отрисовку карточки (perf-catalog-ui-0912). */
+  const included = new Set(bundle.includedModIds ?? []);
   const mapIds = catalog
     ? catalog.flatMap((mod) =>
-        (bundle.includedModIds ?? []).some((id) => id === mod.id) &&
-        isVectorMapPart(mod)
-          ? [mod.id]
-          : [],
+        included.has(mod.id) && isVectorMapPart(mod) ? [mod.id] : [],
       )
     : [];
   const mapWorks = usePartMapWorks(mapIds);

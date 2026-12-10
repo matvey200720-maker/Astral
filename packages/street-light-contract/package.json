@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./index.js",
-    "./lamps": "./lamps/index.js"
+    "./lamps": "./lamps/index.js",
+    "./decor-shapes": "./lamps/decor-shapes.js"
   }
 }

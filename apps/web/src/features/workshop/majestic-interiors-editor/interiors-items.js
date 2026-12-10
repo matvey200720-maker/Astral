@@ -23,7 +23,10 @@ import { INTERIORS_ITEM_CATEGORIES, interiorsRuleOf } from "./interiors-item-rul
  * `{ models: [{ name, own, shell }], rooms: [""], items: [[номер вещи, номер модели, номер комнаты]] }`. Комната вещи — номер комнаты MLO
  * строкой, `""` — вещь вне названных комнат. `null` — частей с именами моделей нет (сцена собрана без описи).
  */
-export function interiorsObjects(asset) {
+/** Служебные модели пака сервера (тень, прокси, ложные детали, коллизия, LOD): в кадре их не видно, в «Предметах» им не место. */
+export const SERVICE_MODEL = /(?:^|_)(?:shadow|proxy|fake|col)(?:_|$)|_lod$/i;
+
+export function interiorsObjects(asset, { hideService = false } = {}) {
   const parts = asset?.parts;
   if (!parts?.length) return null;
   const models = [];
@@ -35,6 +38,7 @@ export function interiorsObjects(asset) {
   for (const part of parts) {
     const entity = part?.entity;
     if (!Number.isInteger(entity) || entity < 0 || taken.has(entity) || !part.model) continue;
+    if (hideService && SERVICE_MODEL.test(part.model)) continue;
     taken.add(entity);
     const shell = part.group !== "furniture";
     const modelKey = `${shell ? "s" : "f"}|${part.model}`;
@@ -133,19 +137,25 @@ export const interiorsEditorLinks = (casino) =>
  * Слова панели про помещение. `asset` — сцена кадра (названия комнат), `casino` — зал казино («в зале»), иначе помещение интерьера.
  * «Только этот / Все такие» не показывается: правка ложится на лист и поверхность, а не на вещь.
  */
-export function interiorsItemsAdapter(asset, { casino = false } = {}) {
+export function interiorsItemsAdapter(asset, { casino = false, exterior = null, shellLabel = "", roomTitle = null, nameless = null } = {}) {
   const rooms = asset?.rooms || [];
   const nameOf = (id) => (id === "" ? "" : rooms.find((room) => room.index === Number(id))?.name ?? rooms[Number(id)]?.name ?? "");
   /* «limbo» — всё, что вне названных комнат: с вещами без комнаты это одна комната. */
   const outside = (id) => id === "" || /^limbo$/i.test(nameOf(id));
+  const written = exterior?.titleOf || (shellLabel ? (model) => (model.shell && !shellPartName(model.name) ? trFill("{0}: стены, пол и потолок", shellLabel) : interiorsModelTitle(model)) : interiorsModelTitle);
+  /* `nameless(модель, имя)` — слово вместо внутреннего имени (`""` — имя уже человеческое): интерьеры серверов не показывают имя модели заголовком. */
+  const worded = (model) => nameless?.(model, written(model)) || "";
   return {
-    categories: INTERIORS_ITEM_CATEGORIES,
-    categoryOf: interiorsItemCategory,
+    categories: exterior?.categories || INTERIORS_ITEM_CATEGORIES,
+    categoryOf: exterior?.categoryOf || interiorsItemCategory,
     roomOf: (item) => (outside(item.room) ? "" : item.room),
     /* По номеру комнаты MLO; «вне комнат» — последней. */
     roomOrder: (id) => (outside(id) ? 1e6 : Number(id)),
-    roomLabel: (id) => interiorsRoomLabel(nameOf(id), id),
-    titleOf: interiorsModelTitle,
+    /* Свой переводчик имён комнат (`roomTitle(имя, номер, комнаты)`) — у интерьеров серверов; без него подпись общая. */
+    roomLabel: (id) => (roomTitle ? roomTitle(nameOf(id), id, rooms) : interiorsRoomLabel(nameOf(id), id)),
+    titleOf: nameless ? (model) => worded(model) || written(model) : written,
+    /* Внутреннее имя, когда вместо него в заголовке слово: панель пишет его мелкой второй строкой. */
+    rawNameOf: (model) => (worded(model) ? model.name : ""),
     originOf: (model) => (model.own ? tr(INTERIORS_ITEMS_COPY.origin) : tr("штатная модель игры")),
     scopes: false,
     hint: casino ? INTERIORS_ITEMS_COPY.casinoPanelHint : INTERIORS_ITEMS_COPY.panelHint,

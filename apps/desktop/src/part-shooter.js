@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { isServiceWindow } from "./service-windows.js";
 import { createServiceShooterHost } from "./service-shooter-host.js";
-import { minimapSpotOf, minimapStateOf } from "./minimap-request-fields.js";
+import { minimapRadarZoomOf, minimapSpotOf, minimapStateOf } from "./minimap-request-fields.js";
 
 export const PART_SHOOTER_PRELOAD = fileURLToPath(new URL("./part-shooter-preload.cjs", import.meta.url));
 
@@ -72,6 +72,16 @@ const WORK_SCHEMA = [["kind", clipped(40)]];
 
 const OMIT = Symbol("omit");
 
+const HUD_COLOUR_NAME = /^HUD_COLOUR_[A-Z0-9_]{1,48}$/;
+const isChannel = (value) => Number.isInteger(value) && value >= 0 && value <= 255;
+
+/** Палитра HUD из заявки: только имена `HUD_COLOUR_*` и тройки целых 0…255; ни одной годной записи — `null`. */
+function hudColoursOf(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const kept = Object.entries(value).filter(([name, rgb]) => HUD_COLOUR_NAME.test(name) && Array.isArray(rgb) && rgb.length === 3 && rgb.every(isChannel));
+  return kept.length ? Object.fromEntries(kept.map(([name, rgb]) => [name, [...rgb]])) : null;
+}
+
 // Поля в порядке, в котором они уходят окну; OMIT — поля нет.
 const REQUEST_FIELDS = [
   ["partKind", (request) => plainText(request?.partKind)],
@@ -80,6 +90,16 @@ const REQUEST_FIELDS = [
   /* Состояние кадра мини-карты и место радара на карте мира: та же строгая проверка, что у печи (`minimap-request-fields.js`), лишних полей нет. */
   ["state", (request) => minimapStateOf(request?.state) ?? OMIT],
   ["spot", (request) => minimapSpotOf(request?.spot) ?? OMIT],
+  /* Строгий радар печи: под рамкой радар автора или игры, образца нет (`shooter-service.js: minimapLayer`). */
+  ["radarStrict", (request) => (request?.radarStrict === true ? true : OMIT)],
+  /* Число приближения радара автора (его `minimap.ymt`): охват радара на строгом пути считается по нему. */
+  ["radarZoom", (request) => minimapRadarZoomOf(request?.radarZoom) ?? OMIT],
+  /* Под рамкой карта автора той же сборки: окно само выбирает место радара по её файлам (`minimap-radar-spot.js`); только строго true. */
+  ["radarAuthor", (request) => (request?.radarStrict === true && request?.radarAuthor === true ? true : OMIT)],
+  /* Цвета HUD части (`hudcolor.dat`), которыми окно красит полосы мини-карты: `{ HUD_COLOUR_X: [r, g, b] }`, негодное поля не даёт. */
+  ["hudColours", (request) => hudColoursOf(request?.hudColours) ?? OMIT],
+  /* Кадр мини-карты «в момент попадания» (маршрут «Цвета HUD»): окно кладёт вспышку урона поверх радара; только строго true (`MinimapPreview`: `hitFlash`). */
+  ["hitFlash", (request) => (request?.hitFlash === true ? true : OMIT)],
   ["exact", (request) => (request?.exact === true ? true : OMIT)],
   ["still", (request) => (request?.still === true ? true : OMIT)],
   ["fx", (request) => request?.fx === true],
@@ -180,9 +200,18 @@ const GAME_WEATHERS = new Set([
   "HALLOWEEN",
 ]);
 
+// Имя шапки облаков из clouds.xml (`Clear 01`, `cirrocumulus`): латиница, цифры, пробел, точка, дефис и подчёркивание, до 40 знаков.
+const CLOUD_HAT_NAME = /^[A-Za-z0-9 ._-]{1,40}$/;
+const shareOrNothing = (value) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? [["cloudHatSky", value]] : []);
+
 // Правила служебных полей: каждое даёт список пар [ключ, значение].
 const STATUS_RULES = [
   (result) => (typeof result?.weather === "string" && result.weather.length <= 40 && GAME_WEATHERS.has(result.weather) ? [["weather", result.weather]] : []),
+  /* Шапка облаков кадра неба части и её доля неба: печь пишет их в журнал рядом с погодой; негодное имя — нет ни имени, ни доли. */
+  (result) =>
+    typeof result?.cloudHat === "string" && CLOUD_HAT_NAME.test(result.cloudHat)
+      ? [["cloudHat", result.cloudHat], ...shareOrNothing(result.cloudHatSky)]
+      : [],
   (result) => (result?.reason === "nothing" ? [["reason", "nothing"]] : []),
   (result) =>
     result?.framed
@@ -192,6 +221,8 @@ const STATUS_RULES = [
         ]
       : [],
   (result) => (result?.fxReason ? [["fxReason", clipped(200)(result.fxReason)]] : []),
+  /* Кадр меток в мире: место камеры и решение экспозиции одной строкой (`marks-compositor.js`, `marksNote`) — печь пишет её в журнал. */
+  (result) => (result?.eyeNote ? [["eyeNote", clipped(320)(result.eyeNote)]] : []),
 ];
 
 // «Работа» части мастерской и отказ редактора.

@@ -26,6 +26,8 @@ export const WINDOW_RATIO = 1.35;
 /** Виды, чьи обложки — тёмная фигура на матовом поле (карты, панель, зоны): их окно может обрезать. */
 export const WINDOW_FIT_KINDS = new Set([
   "minimap",
+  /* Цвета HUD: обложка — тот же кадр мини-карты (`part-covers.js: drawHudColour`). */
+  "hudcolor",
   "large-map",
   "large-map-vector",
   "zones",

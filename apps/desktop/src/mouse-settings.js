@@ -24,6 +24,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { MOUSE_MENU_MIN, MOUSE_SETTINGS, MOUSE_VALUE_MAX, MOUSE_VALUE_MIN } from "@modovik/optimizer/mouse.js";
 import { latestProfileFile } from "./game-screen.js";
+import { replaceSettingsFile } from "./settings-file-guard.js";
 
 export { MOUSE_MENU_MIN, MOUSE_SETTINGS, MOUSE_VALUE_MAX, MOUSE_VALUE_MIN };
 
@@ -106,12 +107,8 @@ async function rememberOriginal(stateDir, profile, buffer) {
 async function writeProfile(file, buffer) {
   const temp = `${file}.astral-tmp`;
   await fs.writeFile(temp, buffer);
-  try {
-    await fs.rename(temp, file);
-  } catch (error) {
-    await fs.rm(temp, { force: true });
-    throw error;
-  }
+  /* Профиль «Только чтение» не мешает записи: атрибут снимается на замену и возвращается (`settings-file-guard.js`). */
+  await replaceSettingsFile(temp, file);
 }
 
 /**
@@ -163,3 +160,12 @@ export async function restoreMouseSettings(settingsFile, stateDir) {
   await fs.rm(path.join(mouseFolder(stateDir, latest.profile), ORIGINAL_VALUES), { force: true });
   return { restored: true, profile: latest.profile, values: back };
 }
+
+/*
+ * Мышь в оба профиля — «Документов» и Majestic — в `mouse-everywhere.js`. Модуль грузится по вызову: исходники старта
+ * главного процесса у потолка (`tests/main-startup-imports.test.js`), а профиль Majestic нужен только при записи.
+ */
+const everywhere = () => import("./mouse-everywhere.js");
+export const readMouseEverywhere = async (...args) => (await everywhere()).readMouseEverywhere(...args);
+export const applyMouseEverywhere = async (...args) => (await everywhere()).applyMouseEverywhere(...args);
+export const restoreMouseEverywhere = async (...args) => (await everywhere()).restoreMouseEverywhere(...args);

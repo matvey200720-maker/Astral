@@ -180,9 +180,20 @@ export function readTracerBindings(xml, weapons = null) {
       smokeFx: smoke ? (smoke[1] || "").trim() : null,
       /* Размер и свет вспышки, накопление дыма и гильзы. */
       look: readMuzzleLook(block),
+      /* Темп стрельбы, выстрелов в секунду, из `<TimeBetweenShots>` ствола;
+         `null` — поля нет. По нему ужимается вылет при выстреле. */
+      shotsPerSecond: shotsPerSecond(block),
     });
   });
   return result;
+}
+
+/* Выстрелов в секунду по `<TimeBetweenShots value="0.1"/>` блока ствола. */
+function shotsPerSecond(block) {
+  const interval = Number(/<TimeBetweenShots\s+value="([^"]+)"/.exec(block)?.[1]);
+  return Number.isFinite(interval) && interval > 0
+    ? Math.round((1 / interval) * 100) / 100
+    : null;
 }
 
 /* Штатный вид выстрела ствола из исходных файлов игры (`muzzle-stock.js`). */

@@ -267,26 +267,58 @@ function busyChannels(channels) {
 }
 
 // «имя место» -> «    at имя (место)»; строки, не подходящие под форму, пропускаются.
-function stackFrames(text) {
+function stackFrames(text, lead = FRAME_LEAD) {
   const source = text == null ? "" : String(text);
   const frames = [];
   for (const line of source.slice(0, 3000).split("\n")) {
     const match = STACK_LINE_SHAPE.exec(line.trim());
-    if (match) frames.push(`    at ${match[1]} (${match[2]})`);
+    if (match) frames.push(`${lead}${match[1]} (${match[2]})`);
   }
   return frames.join("\n");
 }
 
-function describeMainStall({ ms, channels, top, text }) {
-  const lead = `Main process stalled ${stallSeconds(ms)}; busy: ${busyChannels(channels)}`;
-  const message = lead + (top ? `; стек: ${clip(top, 200)}` : "");
-  const stack = stackFrames(text);
-  return { message, stack };
+/*
+ * Доверие к стеку замирания (03.12.2026). Лишний ключ отчёта сервер и контракт отвергают, поэтому сведения идут
+ * текстом: в сообщение (его показывает бот) и первой строкой стека. `note` — строка замера наблюдателя, `doubt` —
+ * почему кадр не место замирания (`main-stall-profile.js`). Отпечаток группы — форма сообщения (цифры заменены
+ * знаком) и первые кадры «at имя (место)»: числа группу не дробят, строка замера кадром не считается (без «@», не
+ * с «at»), а кадры под сомнением пишутся «рядом: …» и в сообщение не идут — случайный код группу не определяет.
+ */
+const FRAME_LEAD = "    at ";
+const DOUBT_FRAME_LEAD = "    рядом: ";
+
+// Одна строка без «@» и переводов строки, не длиннее предела.
+function plainLine(value, size) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\r\n@]+/g, " ").trim().slice(0, size);
 }
 
-function describeStackStall({ ms, top, text }) {
-  const where = clip(top ?? "", 200) || "unknown";
-  return { message: `Main thread stalled ${stallSeconds(ms)} in ${where}`, stack: stackFrames(text) };
+function stallTrust({ note, doubt }) {
+  return { note: plainLine(note, 200), doubt: plainLine(doubt, 80) };
+}
+
+function stallStack(text, { note, doubt }) {
+  const frames = doubt ? stackFrames(text, DOUBT_FRAME_LEAD).replace(/@/g, " ") : stackFrames(text);
+  const head = [note, doubt ? `не место замирания: ${doubt}` : ""].filter(Boolean).join("; ");
+  return [head, frames].filter(Boolean).join("\n");
+}
+
+function describeMainStall({ ms, channels, top, text, note, doubt }) {
+  const trust = stallTrust({ note, doubt });
+  const lead = `Main process stalled ${stallSeconds(ms)}; busy: ${busyChannels(channels)}`;
+  const measured = trust.note ? `; ${trust.note}` : "";
+  let place = "";
+  if (trust.doubt) place = `; стек не место замирания: ${trust.doubt}`;
+  else if (top) place = `; стек: ${clip(top, 200)}`;
+  return { message: lead + measured + place, stack: stallStack(text, trust) };
+}
+
+function describeStackStall({ ms, top, text, note, doubt }) {
+  const trust = stallTrust({ note, doubt });
+  const lead = `Main thread stalled ${stallSeconds(ms)}`;
+  const measured = trust.note ? `; ${trust.note}` : "";
+  const place = trust.doubt ? `${measured}; стек не место замирания: ${trust.doubt}` : ` in ${clip(top ?? "", 200) || "unknown"}${measured}`;
+  return { message: lead + place, stack: stallStack(text, trust) };
 }
 
 function describeWindowHang({ ms }) {
@@ -411,10 +443,13 @@ export function createMainErrorReporting(settings) {
       return { accepted: reporter.capture(error, { source: "renderer", page: textUpTo(input.page, 64) }) };
     },
     hostFailure(failure) {
-      const { command, message, tail } = failure;
+      const { command, message, tail, origin } = failure;
+      /* Кто просил (`host-call-scope.js`) — первой строкой хвоста: заголовок группы (`message`) и отпечаток (кадры стека вида
+         «at …» и «имя@файл») от неё не меняются, а нового ключа у отчёта нет — его не принял бы сервер. */
+      const caller = typeof origin === "string" && /^[a-z0-9][a-z0-9:_-]{0,39}$/.test(origin) ? `caller: ${origin}` : "";
       const info = {
         message: `${command || "native-host"}: ${message || "failure"}`,
-        stack: tailText(tail),
+        stack: [caller, tailText(tail)].filter(Boolean).join("\n"),
       };
       const meta = { kind: "NativeHostFailure", source: "native-host" };
       return reporter.capture(info, meta);
@@ -430,10 +465,10 @@ export function createMainErrorReporting(settings) {
       return reporter.capture(info, { kind: gpu ? "GpuProcessGone" : "RendererGone", source: "main" });
     },
     hang(details = {}) {
-      const { type, ms, channels, top, text } = details;
+      const { type, ms, channels, top, text, note, doubt } = details;
       const entry = HANG_KINDS.get(type);
       if (!entry) return false;
-      const description = entry.describe({ ms, channels, top, text });
+      const description = entry.describe({ ms, channels, top, text, note, doubt });
       return reporter.capture(description, { kind: entry.kind, source: "main" });
     },
     installId: () => installId,

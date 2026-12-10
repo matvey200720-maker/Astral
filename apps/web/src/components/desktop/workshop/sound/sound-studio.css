@@ -642,39 +642,16 @@
   gap: 8px;
 }
 
+/* Звук мастерской — полоска голоса (`ui/voice-strip/`, 05.12.2026) на утопленной плашке, подпись под ней. */
 .snd-player {
-  align-items: center;
   display: grid;
-  gap: 8px;
-  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
 
-  button {
-    background: var(--astral-surface);
-    border: 1px solid var(--snd-line);
-    border-radius: 50%;
-    color: var(--astral-ink);
-    cursor: pointer;
-    display: grid;
-    height: 30px;
-    place-items: center;
-    width: 30px;
-
-    &:disabled {
-      cursor: not-allowed;
-      opacity: 0.4;
-    }
-  }
-
-  & canvas {
+  & .snd-player-strip {
     background: var(--astral-surface-sunken);
     border: 1px solid var(--snd-line);
-    border-radius: var(--astral-radius-sm);
     height: var(--astral-control-h);
-    width: 100%;
-  }
-
-  small {
-    grid-column: 2;
+    padding-inline: 10px;
   }
 }
 

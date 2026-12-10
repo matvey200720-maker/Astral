@@ -38,7 +38,7 @@ export function arenaModLook(mod, info, textures = null) {
   return own ? { ...own, ...(own.visible === false ? {} : glow(info)) } : { colour: info.colour, ...glow(info) };
 }
 
-export default function ArenaModStage({ mod, hall, sheet = "", textures = null, stageRef: outerRef = null, onSelect = null, onAsset = null, onCamera = null, overlay = null }) {
+export default function ArenaModStage({ mod, hall, sheet = "", textures = null, stageRef: outerRef = null, onSelect = null, onAsset = null, onCamera = null, overlay = null, pose = null, onMissingSheets = null, label = null, loadTitle = null }) {
   useTr();
   const ownRef = useRef(null);
   const stageRef = outerRef || ownRef;
@@ -52,13 +52,16 @@ export default function ArenaModStage({ mod, hall, sheet = "", textures = null, 
     (loaded) => ({
       bounds: loaded.bounds,
       ground: false,
-      inside: majestic
-        ? { ...view, fov: 80 }
-        : { ...view, yaw: view.yaw + START_TURN.yaw, pitch: (view.pitch || 0) + START_TURN.pitch, fov: 72 },
+      /* `pose` — готовый глаз (предпросмотр зала места: лучший кадр плана печи, `{ eye, yaw, pitch, fov }`); у арены его нет. */
+      inside: pose
+        ? { eye: pose.eye, yaw: pose.yaw, pitch: pose.pitch || 0, fov: pose.fov || 72 }
+        : majestic
+          ? { ...view, fov: 80 }
+          : { ...view, yaw: view.yaw + START_TURN.yaw, pitch: (view.pitch || 0) + START_TURN.pitch, fov: 72 },
       lighting: "interior",
       ambient: loaded.lamps?.length ? ARENA_AMBIENT : 1,
     }),
-    [view, majestic],
+    [view, majestic, pose],
   );
   /* Взятый лист обведён во всех местах, где он стоит. */
   const highlight = useMemo(() => (sheet ? { where: (info) => info?.sheet === sheet } : null), [sheet]);
@@ -77,7 +80,7 @@ export default function ArenaModStage({ mod, hall, sheet = "", textures = null, 
       <ModelStage
         loadKit="hall"
         ref={stageRef}
-        loadTitle={tr("Открываю арену мода")}
+        loadTitle={loadTitle || tr("Открываю арену мода")}
         scene={hall.url}
         look={look}
         frame={frame}
@@ -87,7 +90,8 @@ export default function ArenaModStage({ mod, hall, sheet = "", textures = null, 
         highlight={highlight}
         onAim={onSelect ? (hit) => onSelect(hit?.info?.sheet || "") : null}
         onCamera={onCamera}
-        label={tr("Зал арены мода изнутри: мышь или стрелки — оглядеться, правая кнопка — полёт по залу, нажатие колеса — взять лист под курсором.")}
+        onMissingSheets={onMissingSheets}
+        label={label || tr("Зал арены мода изнутри: мышь или стрелки — оглядеться, правая кнопка — полёт по залу, нажатие колеса — взять лист под курсором.")}
       >
         {overlay}
       </ModelStage>

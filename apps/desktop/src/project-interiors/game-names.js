@@ -152,6 +152,8 @@ export async function openGameNames(gameRoot, { keys = null, cacheFile = null } 
 
   const models = new Map();
   const sheets = new Map();
+  /* Все копии модели, что лежит не в одном месте: штатный тип бывает только рядом с базовой копией, а не с правкой дополнения (`game-type-sheets.js`). */
+  const copies = new Map();
   const names = new Set();
   const put = (map, hash, weight, at) => {
     const known = map.get(hash);
@@ -165,7 +167,11 @@ export async function openGameNames(gameRoot, { keys = null, cacheFile = null } 
       if (!kind) continue;
       const patched = archive.rank === 1 && entry.startsWith("dlc_patch/");
       const weight = patched ? 4000 : archive.rank === 2 ? 2000 + order : archive.rank === 1 ? 1000 : order;
-      put(kind, joaat(name.replace(/\.[^.]+$/, "")), weight, `${archive.label}:${entry}`);
+      const hash = joaat(name.replace(/\.[^.]+$/, ""));
+      const at = `${archive.label}:${entry}`;
+      const known = kind === models ? models.get(hash) : null;
+      if (known) copies.set(hash, [...(copies.get(hash) || [[known.weight, known.at]]), [weight, at]]);
+      put(kind, hash, weight, at);
     }
   });
   const value = {
@@ -175,6 +181,12 @@ export async function openGameNames(gameRoot, { keys = null, cacheFile = null } 
     /** Адрес штатной модели или словаря по хешу имени (`архив:путь`) или `null`. */
     modelAt: (hash) => models.get(hash)?.at || null,
     sheetAt: (hash) => sheets.get(hash)?.at || null,
+    /** Адреса всех копий штатной модели, старшая первой (та же, что у `modelAt`); модели нет — пусто. */
+    modelCopies: (hash) => {
+      const list = copies.get(hash);
+      if (!list) return models.has(hash) ? [models.get(hash).at] : [];
+      return list.slice().reverse().sort((a, b) => b[0] - a[0]).map(([, at]) => at);
+    },
     stamp: archives.map((archive) => `${archive.label}:${stamps[archive.label]}`).join("|"),
   };
   memo = { key: memoKey, at: Date.now(), value };

@@ -123,8 +123,11 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_CLOUD_HAT_TEXTURE: "modovik:workshop-cloud-hat-texture",
   WORKSHOP_SKY_RAINBOW: "modovik:workshop-sky-rainbow",
   WORKSHOP_SKY_RAINBOW_STATUS: "modovik:workshop-sky-rainbow-status",
+  WORKSHOP_SKY_GROUND_SNOW: "modovik:workshop-sky-ground-snow",
   WORKSHOP_SKY_SOURCES: "modovik:workshop-sky-sources",
   WORKSHOP_SKY_SOURCE: "modovik:workshop-sky-source",
+  WORKSHOP_SERVER_INTERIORS_PACK: "modovik:workshop-server-interiors-pack",
+  WORKSHOP_SERVER_INTERIORS_PLAN: "modovik:workshop-server-interiors-plan",
   WORKSHOP_PROJECT_INTERIORS_STATE: "modovik:workshop-project-interiors-state",
   WORKSHOP_PROJECT_INTERIORS_ADD_SOURCE: "modovik:workshop-project-interiors-add-source",
   WORKSHOP_PROJECT_INTERIORS_REMOVE_SOURCE: "modovik:workshop-project-interiors-remove-source",
@@ -141,6 +144,13 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_READ_LAMPS: "modovik:workshop-read-lamps",
   WORKSHOP_PLAN_LAMPS: "modovik:workshop-plan-lamps",
   WORKSHOP_APPLY_LAMPS: "modovik:workshop-apply-lamps",
+  /* Листопад с деревьев: правила-доноры и их листы из игры для кадра. */
+  WORKSHOP_READ_TREE_LEAVES: "modovik:workshop-read-tree-leaves",
+  /* Дерево кадра: модель из игры игрока одним GLB (только чтение). */
+  WORKSHOP_READ_TREE_FRAME: "modovik:workshop-read-tree-frame",
+  /* Деревья: план и «Применить» — пакет моделей и патч листопада. */
+  WORKSHOP_PLAN_TREES: "modovik:workshop-plan-trees",
+  WORKSHOP_APPLY_TREES: "modovik:workshop-apply-trees",
   WORKSHOP_PLAN_WALLBANG: "modovik:workshop-plan-wallbang",
   WORKSHOP_APPLY_WALLBANG: "modovik:workshop-apply-wallbang",
   /* «Животные» (05.11.2026): список и тело животного — чтение; план и «Применить» — облик в игру. */
@@ -197,6 +207,8 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_APPLY_PROJECTINTERIORS: "modovik:workshop-apply-project-interiors",
   /* «Интерьеры Majestic RP» — перекрашенные листы интерьеров сервера поверх файлов игрока (Хелпер 7, 25.10.2026). */
   WORKSHOP_APPLY_MAJESTICINTERIORS: "modovik:workshop-apply-majestic-interiors",
+  /* «Интерьеры серверов» — правки интерьера сервера копиями его файлов в слой Astral (27.11.2026; с 05.12.2026 и в release). */
+  WORKSHOP_APPLY_SERVERINTERIORS: "modovik:workshop-apply-server-interiors",
   WORKSHOP_APPLY_ROADS: "modovik:workshop-apply-roads",
   WORKSHOP_FONT_SOURCES: "modovik:workshop-font-sources",
   WORKSHOP_TOOLS_STATUS: "modovik:workshop-tools-status",
@@ -205,6 +217,8 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_ARENA_HALL_MANIFEST: "modovik:workshop-arena-hall-manifest",
   WORKSHOP_ARENA_HALL_PIECE: "modovik:workshop-arena-hall-piece",
   WORKSHOP_ARENA_MOD_HALL: "modovik:workshop-arena-mod-hall",
+  WORKSHOP_PLACE_PREVIEW: "modovik:workshop-place-preview",
+  WORKSHOP_PLACE_PREVIEW_PROGRESS: "modovik:workshop-place-preview-progress",
   WORKSHOP_CHOOSE_ARENA_HALL_FOLDER:
     "modovik:workshop-choose-arena-hall-folder",
   WORKSHOP_CHOOSE_ARENA_SOURCE: "modovik:workshop-choose-arena-source",
@@ -256,6 +270,8 @@ const IPC_CHANNELS = Object.freeze({
      в ядрах частиц и таблица колёс wheelfx.dat. */
   WORKSHOP_READ_WHEEL_SMOKE: "modovik:workshop-read-wheel-smoke",
   WORKSHOP_READ_WHEEL_SMOKE_CAR: "modovik:workshop-read-wheel-smoke-car",
+  /* Проблесковые маячки: машина кадра и запись SirenSettings из игры. */
+  WORKSHOP_READ_VEHICLE_SIRENS: "modovik:workshop-read-vehicle-sirens",
   WORKSHOP_PLAN_WHEEL_SMOKE: "modovik:workshop-plan-wheel-smoke",
   WORKSHOP_APPLY_WHEEL_SMOKE: "modovik:workshop-apply-wheel-smoke",
   /* Вкладка «ReShade» (задача 4, 05.10.2026): ReShade, шаблоны Astral и
@@ -390,6 +406,9 @@ const IPC_CHANNELS = Object.freeze({
   ROCKSTAR_COPY_PROGRESS: "astral:rockstar-copy-progress",
   ROCKSTAR_COPY_SYNC: "astral:rockstar-copy-sync",
   ROCKSTAR_COPY_DELETE: "astral:rockstar-copy-delete",
+  /* Плашка «игра запущена не из папки с модами» (27.11.2026): где стоят лаунчеры и откуда запущена игра (чтение); «Переключить путь» (запись по нажатию). */
+  ROCKSTAR_LAUNCH_CHECK: "astral:rockstar-launch-check",
+  ROCKSTAR_LAUNCHERS_POINT: "astral:rockstar-launchers-point",
   /* Режим Rockstar (05.11.2026): пересборка, ручные кнопки, журнал режима. */
   ROCKSTAR_MODE_REBUILD: "astral:rockstar-mode-rebuild",
   ROCKSTAR_MODE_ARM_NOW: "astral:rockstar-mode-arm-now",
@@ -450,6 +469,8 @@ const IPC_CHANNELS = Object.freeze({
   CLOUD_LOGIN_LINK: "astral:cloud-login-link",
   CLOUD_SESSION: "astral:cloud-session",
   CLOUD_CATALOG: "astral:cloud-catalog",
+  /* Тот же ответ частями (perf-catalog-ui-0912): окно разбирает 13 000 модов по куску на кадр, а не одним ответом на ~620 мс. */
+  CLOUD_CATALOG_PART: "astral:cloud-catalog-part",
   CLOUD_NEWS: "astral:cloud-news",
   CLOUD_SHOWCASE: "astral:cloud-showcase",
   CLOUD_SHOWCASE_EVENTS: "astral:cloud-showcase-events",
@@ -459,6 +480,12 @@ const IPC_CHANNELS = Object.freeze({
   CLOUD_DOWNLOAD_GRANT: "astral:cloud-download-grant",
   CLOUD_CATALOG_RATING_GET: "astral:cloud-catalog-rating-get",
   CLOUD_CATALOG_RATING_SET: "astral:cloud-catalog-rating-set",
+  /* Адвент-календарь нового года: состояние и забор подарка дня (`apps/desktop/src/advent-client.js`). */
+  ADVENT_STATE: "astral:advent-state",
+  ADVENT_CLAIM: "astral:advent-claim",
+  ADVENT_EVENT: "astral:advent-event",
+  /* «Витрина недели» (05.12.2026): моды бустерам и поддержавшим, статус из Discord. */
+  WEEKLY_STATE: "astral:weekly-state",
   CLOUD_LIBRARY_FAVORITES: "astral:cloud-library-favorites",
   CLOUD_LIBRARY_SET_FAVORITE: "astral:cloud-library-set-favorite",
   CLOUD_LIBRARY_BUILDS: "astral:cloud-library-builds",
@@ -601,10 +628,11 @@ const noArgumentChannels = new Set([
   IPC_CHANNELS.CLOUD_LOGIN_CANCEL,
   IPC_CHANNELS.CLOUD_LOGIN_LINK,
   IPC_CHANNELS.CLOUD_SESSION,
-  IPC_CHANNELS.CLOUD_CATALOG,
   IPC_CHANNELS.CLOUD_NEWS,
   IPC_CHANNELS.CLOUD_SHOWCASE,
   IPC_CHANNELS.CLOUD_SHOWCASE_EVENTS,
+  IPC_CHANNELS.ADVENT_STATE,
+  IPC_CHANNELS.WEEKLY_STATE,
   IPC_CHANNELS.CLOUD_LIBRARY_FAVORITES,
   IPC_CHANNELS.CLOUD_LIBRARY_BUILDS,
   IPC_CHANNELS.CLOUD_LOGOUT,
@@ -824,6 +852,8 @@ const boundedPayloadChannels = new Map([
   [IPC_CHANNELS.WORKSHOP_APPLY_PROJECTINTERIORS, 1024 * 1024],
   /* Интерьеры Majestic RP: в «Применить» только работа — файлы собирает главный процесс из папок игрока. */
   [IPC_CHANNELS.WORKSHOP_APPLY_MAJESTICINTERIORS, 1024 * 1024],
+  /* Интерьеры серверов: работа и свои картинки листов (base64, до 16 штук) — файлы собирает главный процесс из папок игрока. */
+  [IPC_CHANNELS.WORKSHOP_APPLY_SERVERINTERIORS, 40 * 1024 * 1024],
   [IPC_CHANNELS.WORKSHOP_APPLY_ROADS, 40 * 1024 * 1024],
   [IPC_CHANNELS.WORKSHOP_APPLY_PTFX, 16 * 1024 * 1024],
   /*
@@ -930,6 +960,29 @@ function assertIpcArguments(channel, args = []) {
   if (noArgumentChannels.has(channel)) {
     if (args.length)
       throw new TypeError(`${channel} does not accept arguments.`);
+    return;
+  }
+  /* Каталог: окно может назвать `revision` каталога, который у него уже есть, — ответ придёт разницей к нему (catalog-0812). */
+  if (channel === IPC_CHANNELS.CLOUD_CATALOG) {
+    const [known] = args;
+    if (args.length > 1 || (args.length === 1 && known !== null && !(Number.isSafeInteger(known) && known >= 0))) {
+      throw new TypeError(`${channel} accepts only the revision of a catalog the window already has.`);
+    }
+    return;
+  }
+  /* Каталог частями: номер каталога окна (или null), с какого мода и сколько (perf-catalog-ui-0912). */
+  if (channel === IPC_CHANNELS.CLOUD_CATALOG_PART) {
+    const [known, from, limit] = args;
+    const index = (value) => Number.isSafeInteger(value) && value >= 0;
+    if (
+      args.length < 2 ||
+      args.length > 3 ||
+      !(known === null || index(known)) ||
+      !index(from) ||
+      (args.length === 3 && !(Number.isSafeInteger(limit) && limit > 0 && limit <= 5000))
+    ) {
+      throw new TypeError(`${channel} accepts a catalog revision, the first mod and the part size.`);
+    }
     return;
   }
   if (stringArgumentChannels.has(channel)) {

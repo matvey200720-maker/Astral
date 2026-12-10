@@ -15,6 +15,7 @@ import {
   nameSegmentReason,
 } from "../mod-targets/file-names.js";
 import { CARRIER_REGISTRATION_ROOT, PACK_FORM_CARRIER_TARGETS, carrierEnabled } from "./carrier-targets.js";
+import { MAP_CARRIER_ENTRY_PATTERN, MAP_CARRIER_TARGET, PLACES_MAP_CARRIER_CAPABILITY } from "./places-map-carrier.js";
 import { CAREFUL_MIN_BYTES, carefulReadFlags, diskTurn, throttledOp } from "./disk-care.js";
 import {
   ASTRAL_CONTAINER_ROOT,
@@ -44,6 +45,7 @@ import {
   tracerSlots,
   TRACER_RPF_ENTRIES,
 } from "@modovik/tracer-contract";
+import { TREE_DLCPATCH_COPIES } from "./tree-dlcpatch-names.js";
 
 /* Список запрещённых расширений и правило звена пути — одно на установку, распаковку и бандлы (`mod-targets/file-names.js`). */
 export { FORBIDDEN_EXTENSIONS };
@@ -183,6 +185,20 @@ const ROADS_DLC_B_ENTRY_PATTERN = /^astral_roads_(?:[34]|b_mp)\.rpf\/[a-z0-9][a-
 const PLACES_DLC_ARCHIVE = "update/x64/dlcpacks/astral_places/dlc.rpf";
 const PLACES_DLC_ENTRY_PATTERN =
   /^astral_(?:zones|factory|hangar|mapping|arenas|megamall|youtool|vinewood|busstops|mslzones|floatlogo|airships|shops|billboards|captzones|schedule|flags|atms)(?:_mp)?(?:\.rpf\/[a-z0-9][a-z0-9._+~-]{0,119}\.(?:ytd|ydr|ydd|yft|ycd|ybn)|_metadata\.rpf\/[a-z0-9][a-z0-9._+~-]{0,119}\.(?:ymap|ytyp))$/;
+/*
+ * Пакет деревьев Astral (`trees-dlc.js`, 03.12.2026): модели деревьев и
+ * описания пропов — в `astral_trees.rpf`, описания из архивов данных карты —
+ * в `astral_trees_metadata.rpf`, только импортом слоями ресурсов. Какие
+ * именно деревья вправе туда ехать, решает строгая форма пакета деревьев
+ * (`tree-package-manifest-trust.js`).
+ */
+const TREES_DLC_ARCHIVE = "update/x64/dlcpacks/astral_trees/dlc.rpf";
+/* Копии вложенных архивов паков с описаниями деревьев — для GTA 5 RP. */
+const TREE_DLCPATCH_ENTRIES = new Set(
+  TREE_DLCPATCH_COPIES.map((copy) => copy.entry),
+);
+const TREES_DLC_ENTRY_PATTERN =
+  /^astral_trees(?:\.rpf\/[a-z0-9][a-z0-9._+~-]{0,119}\.(?:ydr|yft|ytyp)|_metadata\.rpf\/[a-z0-9][a-z0-9._+~-]{0,119}\.ytyp)$/;
 const AUDIO_DLC_CHUNK_PATTERN =
   /^x64\/audio\/astral_audio_(game\.dat151|sounds\.dat54)\.rel$/;
 const AUDIO_DLC_BANK_PATTERN =
@@ -669,8 +685,10 @@ export function stripAstralDlcListXml(xml) {
   return { xml: text, removed: [...new Set(removed)].sort() };
 }
 
-/* `carrierEntries` — контейнеры в носителе `update2.rpf`: строки с корнем `update2:/%PLATFORM%/astral` (`carrier-targets.js`), форма та же, что у `update:/…`. */
-export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = []) {
+/* `carrierEntries` — контейнеры в носителе `update2.rpf`: строки с корнем `update2:/%PLATFORM%/astral` (`carrier-targets.js`), форма та же, что у `update:/…`.
+   `keepOrder` — `archiveEntries` уже стоят в порядке регистрации (`container-order.js`: «что поставил позже, то главнее», слово владельца 27.11.2026), и сортировка по имени их не переставляет;
+   по умолчанию имена сортируются, как всегда. Носители в любом режиме идут по имени. */
+export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = [], { keepOrder = false } = {}) {
   const source = String(xml || "");
   if (/<!DOCTYPE\b|<!ENTITY\b/i.test(source)) {
     throw new Error(
@@ -695,16 +713,15 @@ export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = []) 
     );
   }
   const root = new RegExp(`^${ASTRAL_CONTAINER_ROOT}/`, "i");
-  const namesOf = (list) => {
+  const namesOf = (list, inGivenOrder = false) => {
     const names = [
       ...new Set(
         (list || []).map((entry) =>
           canonicalArchiveEntry(normalizeRelativePath(entry)).replace(root, ""),
         ),
       ),
-    ]
-      .filter((entry) => /^[a-z0-9][a-z0-9._-]{0,119}\.rpf$/.test(entry))
-      .sort((a, b) => a.localeCompare(b));
+    ].filter((entry) => /^[a-z0-9][a-z0-9._-]{0,119}\.rpf$/.test(entry));
+    if (!inGivenOrder) names.sort((a, b) => a.localeCompare(b));
     if (names.length !== new Set((list || []).map(canonicalArchiveEntry)).size) {
       throw new Error(
         `Astral content registry accepts only ${ASTRAL_CONTAINER_ROOT}/<name>.rpf entries.`,
@@ -712,7 +729,7 @@ export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = []) 
     }
     return names;
   };
-  const entries = namesOf(archiveEntries);
+  const entries = namesOf(archiveEntries, keepOrder === true);
   const carriers = namesOf(carrierEntries);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   /* Регистрации прежних сборок (в том числе с заглавной `Astral`) снимаются
@@ -920,6 +937,7 @@ export function validateManifest(
   const astralContentRpf = capabilities.includes("astral-content-rpf-v1");
   const directUpdateRpf = capabilities.includes("direct-update-rpf-v1");
   const directUpdateEntries = capabilities.includes("direct-update-entries-v1");
+  const placesMapCarrier = capabilities.includes(PLACES_MAP_CARRIER_CAPABILITY);
   const directWeaponDlc = capabilities.includes("direct-weapon-dlc-v1");
   const directClothingDlc = capabilities.includes("direct-clothing-dlc-v1");
   const timecycleModifierMerge = capabilities.includes(
@@ -950,6 +968,7 @@ export function validateManifest(
   const directRoadsDlcB = capabilities.includes("direct-roads-dlc-b-v1");
   const directRoadsModels = capabilities.includes("direct-roads-models-v1");
   const directPlacesDlc = capabilities.includes("direct-places-dlc-v1");
+  const directTreesDlc = capabilities.includes("direct-trees-dlc-v1");
   const audioChunk = capabilities.includes("astral-audio-chunk-v1");
   const files = manifest.files.map((item) => {
     const action = String(item.action || "replace")
@@ -1401,6 +1420,31 @@ export function validateManifest(
       "Записи пакета мест Astral требуют capability direct-places-dlc-v1.",
     );
   }
+  if (
+    directTreesDlc &&
+    (!allowGameRootWrites ||
+      manifest.scope !== "game-root" ||
+      manifest.requiresLoader !== false ||
+      adapter !== "rpf-entry" ||
+      !Array.isArray(manifest.slots) ||
+      !manifest.slots.includes("tree-package") ||
+      /* Рядом с пакетом деревьев — только контейнер слоя Astral в update.rpf
+         (деревья из основных архивов игры). */
+      files.some(
+        (item) =>
+          (item.target.toLowerCase() !== TREES_DLC_ARCHIVE && item.target.toLowerCase() !== "update/update.rpf") ||
+          item.action !== "import" ||
+          item.merge?.strategy !== "rpf-resource-layer-v1" ||
+          (item.target.toLowerCase() === TREES_DLC_ARCHIVE && !TREES_DLC_ENTRY_PATTERN.test(item.entry || "")),
+      ))
+  ) {
+    throw new Error(
+      "Пакет деревьев Astral принимает только модели и описания деревьев внутри update/x64/dlcpacks/astral_trees/dlc.rpf.",
+    );
+  }
+  if (files.some((item) => item.target.toLowerCase() === TREES_DLC_ARCHIVE) && !directTreesDlc) {
+    throw new Error("Записи пакета деревьев Astral требуют capability direct-trees-dlc-v1.");
+  }
   const audioChunkEntries = files.filter(
     (item) => item.merge?.strategy === "astral-audio-chunk-v1",
   );
@@ -1528,12 +1572,23 @@ export function validateManifest(
     /* Место мастерской: перекрытия игры — в пакете мест, свои карты, типы и
        манифест — в контейнере слоя (`recolorRouteOf`). Записи пакета мест
        проверяет его правило выше. */
-    (directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE);
+    (directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE) ||
+    /* Деревья из паков Rockstar — в своём пакете, правило выше. */
+    (directTreesDlc && item.target.toLowerCase() === TREES_DLC_ARCHIVE) ||
+    /* И копии вложенных архивов этих паков в `update.rpf:dlc_patch/` — только по таблице мест. */
+    (directTreesDlc &&
+      item.action === "import" &&
+      item.target.toLowerCase() === "update/update.rpf" &&
+      TREE_DLCPATCH_ENTRIES.has(item.entry));
   /* Носитель `update/update2.rpf` (`carrier-targets.js`): под выключателем `ASTRAL_CARRIERS=update2` контейнер слоя `x64/astral/<имя>.rpf` ложится и туда — только импорт и то же строгое имя. */
   const packTarget = (item) => PACK_FORM_CARRIER_TARGETS.includes(String(item.target || "").toLowerCase());
   /* Запись контейнера слоя: в `update.rpf` и `update2.rpf` — `x64/astral/…`, в штатном пакете-носителе и его подпакете `dlc<N>.rpf` — `x64/levels/gta5/astral_…` (форма М; цель подпакета включает слово `<хозяин>_s1`). */
   const containerEntryOk = (item) => (packTarget(item) ? PACK_CARRIER_ENTRY_PATTERN : ASTRAL_CONTENT_ENTRY_PATTERN).test(item.entry || "");
   const carrierFile = (item) => astralContentRpf && carrierEnabled(item.target) && item.action === "import" && containerEntryOk(item);
+  /* Носитель сетевой карты Majestic (`places-map-carrier.js`, 05.12.2026): файлы мест в своих архивах пакета mpairraces — только импорт и только с правом `places-map-carrier-v1`
+     (его выдаёт строгая форма мест, `places-container-manifest-trust.js`; без символа её доверия движок такой пакет не поставит). */
+  const mapCarrierFile = (item) =>
+    astralContentRpf && placesMapCarrier && item.action === "import" && String(item.target || "").toLowerCase() === MAP_CARRIER_TARGET && MAP_CARRIER_ENTRY_PATTERN.test(item.entry || "");
   if (
     astralContentRpf &&
     (adapter !== "rpf-entry" ||
@@ -1541,6 +1596,7 @@ export function validateManifest(
       files.some(
         (item) =>
           !besideContainer(item) &&
+          !mapCarrierFile(item) &&
           (item.action !== "import" ||
             !containerEntryOk(item) ||
             (directUpdateRpf
@@ -1567,8 +1623,10 @@ export function validateManifest(
         (item) =>
           item.target.toLowerCase() !== "update/update.rpf" &&
           !carrierFile(item) &&
+          !mapCarrierFile(item) &&
           /* Место мастерской: перекрытия игры — в пакете мест. */
-          !(directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE),
+          !(directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE) &&
+          !(directTreesDlc && item.target.toLowerCase() === TREES_DLC_ARCHIVE),
       ))
   ) {
     throw new Error(
@@ -1596,9 +1654,11 @@ export function validateManifest(
         (item) =>
           item.target.toLowerCase() !== "update/update.rpf" &&
           !carrierFile(item) &&
+          !mapCarrierFile(item) &&
           !soundBesideUpdate(item) &&
           !(tattooPlaces && item.target.toLowerCase() === directClothingTarget) &&
-          !(directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE),
+          !(directPlacesDlc && item.target.toLowerCase() === PLACES_DLC_ARCHIVE) &&
+          !(directTreesDlc && item.target.toLowerCase() === TREES_DLC_ARCHIVE),
       ))
   ) {
     throw new Error(

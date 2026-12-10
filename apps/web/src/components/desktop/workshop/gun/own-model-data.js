@@ -93,7 +93,10 @@ const ATTACH_PREFIX = "asset:gunattach:";
 const attachKey = (source) => `gunattach:${String(source || "").slice(ATTACH_PREFIX.length)}`;
 const attached = new Map();
 
-/** Кладёт файл в хранилище: `{ source, name, plan }` или отказ словами. */
+/**
+ * Кладёт файл в хранилище: `{ source, name, plan }` или отказ словами. Модель, которая не встанет (`plan.ok` ложно), в
+ * хранилище не кладётся и `source` у неё нет: отклонённый файл не остаётся лежать сиротой.
+ */
 export async function storeAttachedModel(file) {
   const { blob, metadata } = await prepareWorkshopAsset(file, { extensions: new Set(["glb"]) });
   if (blob.size > ATTACHED_MODEL_LIMITS.fileBytes)
@@ -105,9 +108,12 @@ export async function storeAttachedModel(file) {
     /* Предел украшения, а не своей модели ствола: отказ говорит его число. */
     throw Object.assign(error, { limit: ATTACHED_MODEL_LIMITS.inputTriangles });
   }
-  const plan = attachedModelPlan(model);
+  const plan = attachedModelPlan(model, { vertices: true });
+  if (!plan.ok) return { source: "", name: metadata.name.replace(/\.[^.]+$/, ""), plan };
   const source = `${ATTACH_PREFIX}${metadata.hash}`;
   await putWorkshopAsset(attachKey(source), new Blob([blob], { type: "model/gltf-binary" }));
+  /* Кадр берёт уже разобранную модель (и её посчитанную сетку), а не читает .glb второй раз. */
+  if (!attached.has(source)) attached.set(source, artworkOf(model));
   return { source, name: metadata.name.replace(/\.[^.]+$/, ""), plan };
 }
 
@@ -123,6 +129,14 @@ async function cellPixels(image) {
   return { width: ATTACHED_CELL_SIZE, height: ATTACHED_CELL_SIZE, rgba: new Uint8Array(data.data.buffer) };
 }
 
+/* Разобранная модель → то, что берёт кадр: раскладка листа и клетки картинок. */
+async function artworkOf(model) {
+  const layout = attachedModelLayout(model);
+  const pictures = [];
+  for (const entry of layout.images) pictures.push(await cellPixels(model.images[entry.image]).catch(() => null));
+  return { attached: true, model, layout, pictures, plan: attachedModelPlan(model) };
+}
+
 /**
  * Своя модель на стволе для кадра: `{ model, layout, pictures, plan }` —
  * разобранный .glb и клетки его картинок (кэш по источнику, не в React).
@@ -134,11 +148,7 @@ export function attachedModelArtwork(source) {
       source,
       getWorkshopAsset(attachKey(source)).then(async (blob) => {
         if (!blob) throw Object.assign(new Error("attached: missing"), { code: "OWN_MODEL_MISSING" });
-        const model = readGlb(new Uint8Array(await blob.arrayBuffer()), { maxTriangles: ATTACHED_MODEL_LIMITS.inputTriangles });
-        const layout = attachedModelLayout(model);
-        const pictures = [];
-        for (const entry of layout.images) pictures.push(await cellPixels(model.images[entry.image]).catch(() => null));
-        return { attached: true, model, layout, pictures, plan: attachedModelPlan(model) };
+        return artworkOf(readGlb(new Uint8Array(await blob.arrayBuffer()), { maxTriangles: ATTACHED_MODEL_LIMITS.inputTriangles }));
       }),
     );
   const pending = attached.get(source);

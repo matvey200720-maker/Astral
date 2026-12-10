@@ -33,28 +33,29 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { MINIMAP_SCENE } from "@modovik/minimap-contract";
 import { appLog } from "./app-log.js";
-import { requireGameRoot, UPDATE_ARCHIVE } from "./game-scaleform-base.js";
+import { requireGameRoot } from "./game-scaleform-base.js";
 import { provisionArchiveSupport } from "./loader-provisioner.js";
-import { MINIMAP_FRONTEND_ENTRY, MINIMAP_GFX_ENTRY } from "./minimap-gfx-compiler.js";
-import { baseWithOverlays, readLiveGameFile, resolveMinimapBase } from "./minimap-customizer.js";
+import { MINIMAP_FRONTEND_ENTRY, MINIMAP_GFX_ENTRY, readLiveGameFile } from "./minimap-live-file.js";
+import { baseWithOverlays, resolveMinimapBase } from "./minimap-customizer.js";
 import { minimapFilmDamage } from "./minimap-film-damage.js";
+import {
+  MINIMAP_FILM_MAX_ATTEMPTS,
+  checkMinimapFilm,
+  liveArchive,
+  markFits,
+  readLiveFilm,
+  readMark,
+  stampOf,
+  writeMark,
+} from "./minimap-film-check.js";
 import { callNativeEngine } from "./native-engine.js";
 import { isFilmRepairPatch, MINIMAP_FILM_REPAIR_FAMILY } from "./native-restore-chain.js";
 
-export { isFilmRepairPatch, minimapFilmDamage };
-
-const MARK_FILE = "minimap-film-check.json";
-const MARK_SCHEMA = 1;
-/* Сколько раз пробовать на одном и том же архиве: сбой может быть разовым (занятый файл, мало места), но чинить при каждом
-   запуске то, что не чинится, нельзя. Архив сменился — считается заново. */
-export const MINIMAP_FILM_MAX_ATTEMPTS = 2;
+/* Проверка при запуске — в `minimap-film-check.js` (без починки и сборщика); здесь — лечение и итог. */
+export { MINIMAP_FILM_MAX_ATTEMPTS, checkMinimapFilm, isFilmRepairPatch, minimapFilmDamage };
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const sameRoot = (left, right) =>
-  Boolean(left && right) && path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
-const liveArchive = (gameRoot) => path.join(gameRoot, "update", "update.rpf");
 
 const defaultTools = () => ({
   native: callNativeEngine,
@@ -62,97 +63,6 @@ const defaultTools = () => ({
   readGameFile: readLiveGameFile,
   log: (entry) => appLog.record({ source: "install", ...entry }),
 });
-
-async function stampOf(file) {
-  const info = await fs.stat(file).catch(() => null);
-  return info?.isFile() ? { size: info.size, mtimeMs: Math.round(info.mtimeMs) } : null;
-}
-
-async function readMark(stateDir) {
-  try {
-    const mark = JSON.parse(await fs.readFile(path.join(stateDir, MARK_FILE), "utf8"));
-    return mark?.schema === MARK_SCHEMA ? mark : null;
-  } catch {
-    return null;
-  }
-}
-
-async function writeMark(stateDir, mark) {
-  const file = path.join(stateDir, MARK_FILE);
-  const stage = `${file}.${process.pid}.stage`;
-  await fs.mkdir(stateDir, { recursive: true });
-  await fs.writeFile(stage, `${JSON.stringify({ schema: MARK_SCHEMA, ...mark }, null, 2)}\n`);
-  await fs.rename(stage, file);
-}
-
-const markFits = (mark, gameRoot, stamp) =>
-  Boolean(mark && stamp) &&
-  sameRoot(mark.gameRoot, gameRoot) &&
-  mark.archive?.size === stamp.size &&
-  mark.archive?.mtimeMs === stamp.mtimeMs;
-
-async function readLiveFilm({ gameRoot, stateDir, readGameFile }) {
-  const directory = path.join(stateDir, "minimap-patches", `film-check-${randomUUID()}`);
-  await fs.mkdir(directory, { recursive: true });
-  try {
-    return await readGameFile({
-      gameRoot,
-      archive: UPDATE_ARCHIVE,
-      entry: MINIMAP_GFX_ENTRY,
-      output: path.join(directory, "live.gfx"),
-    });
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-const sceneText = (damage) =>
-  `сцена ${damage.scene.width}×${damage.scene.height}, сдвиг ${damage.shift.x}/${damage.shift.y}`;
-
-/**
- * Что с фильмом мини-карты в живом архиве. Ничего не пишет в игру.
- *
- * @returns {Promise<{state: "sound"|"damaged"|"deferred"|"unknown"|"gave-up", damage?: object, reason?: string}>}
- *   `deferred` — фильм испорчен, но игра запущена: до следующего запуска; `unknown` — не прочитался, решать не о чем;
- *   `gave-up` — на этом архиве починка уже не вышла положенное число раз.
- */
-export async function checkMinimapFilm(input, stateDir, { assertRuntimeSafety, ...overrides } = {}) {
-  const gameRoot = requireGameRoot(input);
-  const tools = { ...defaultTools(), ...overrides };
-  const stamp = await stampOf(liveArchive(gameRoot));
-  if (!stamp) return { state: "unknown", reason: "no-archive" };
-  const mark = await readMark(stateDir);
-  if (markFits(mark, gameRoot, stamp)) {
-    if (mark.state === "sound") return { state: "sound", remembered: true };
-    if (mark.state === "failed" && mark.attempts >= MINIMAP_FILM_MAX_ATTEMPTS)
-      return { state: "gave-up", reason: mark.reason || "" };
-  }
-  let film;
-  try {
-    film = await readLiveFilm({ gameRoot, stateDir, readGameFile: tools.readGameFile });
-  } catch (error) {
-    /* Нет ключей или помощника, чужой архив: ничего не утверждаем и в отметку не пишем. */
-    return { state: "unknown", reason: String(error?.message || error).slice(0, 200) };
-  }
-  const damage = minimapFilmDamage(film);
-  if (!damage) {
-    await writeMark(stateDir, { gameRoot, archive: stamp, state: "sound", at: new Date().toISOString() });
-    return { state: "sound" };
-  }
-  if (assertRuntimeSafety) {
-    try {
-      await assertRuntimeSafety(gameRoot);
-    } catch (error) {
-      tools.log({
-        level: "info",
-        message: `Фильм мини-карты испорчен (${sceneText(damage)}), починка отложена: ${String(error?.message || error).slice(0, 160)}`,
-      });
-      return { state: "deferred", damage };
-    }
-  }
-  tools.log({ level: "warn", message: `Фильм мини-карты испорчен: ${sceneText(damage)}, штатная сцена ${MINIMAP_SCENE.width}×${MINIMAP_SCENE.height}. Чиним.` });
-  return { state: "damaged", damage };
-}
 
 /* Папка патча в том же виде, что собирает `buildMinimapPatch`: хост проверяет её и ставит как любую работу. */
 async function writeRepairPatch({ root, film, frontend }) {

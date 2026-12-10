@@ -26,6 +26,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { INVERSE_FILMIC_GLSL } from "../../../components/desktop/workshop/ptfx/matte-floor.js";
+import { FIRE_LIGHT_GLSL, createFireUniforms, writeFireUniforms } from "./exhaust/exhaust-light.js";
 
 /* Краска кузова — органы кадра: светлая, чёрная, красная, синяя. */
 export const CAR_PAINTS = Object.freeze([
@@ -34,7 +35,10 @@ export const CAR_PAINTS = Object.freeze([
   Object.freeze({ id: "red", label: "Красная", colour: "#a8141c" }),
   Object.freeze({ id: "blue", label: "Синяя", colour: "#1d4a9e" }),
 ]);
-export const carPaint = (id) => CAR_PAINTS.find((item) => item.id === id) || CAR_PAINTS[0];
+/* Краска — плитка по коду или свой цвет из палитры Astral: `#rrggbb` вместо кода. */
+const OWN_PAINT = /^#[0-9a-f]{6}$/i;
+export const carPaint = (id) =>
+  OWN_PAINT.test(id) ? Object.freeze({ id: id.toLowerCase(), label: "Свой цвет", colour: id.toLowerCase() }) : CAR_PAINTS.find((item) => item.id === id) || CAR_PAINTS[0];
 
 /** Колёса машины сцены: из её описи, а без машины игры — колёсная база по умолчанию. */
 export const carWheels = (asset) => (asset?.parts?.[0]?.wheels?.length ? asset.parts[0].wheels : SPARE_WHEELS);
@@ -46,6 +50,16 @@ export const carWheels = (asset) => (asset?.parts?.[0]?.wheels?.length ? asset.p
  */
 export const SPARE_EXHAUST = Object.freeze([0.301, -1.831, 0.405]);
 export const carExhaust = (asset) => (asset?.parts?.[0]?.exhaust?.length === 3 ? asset.parts[0].exhaust : SPARE_EXHAUST);
+
+/*
+ * Все выхлопные трубы машины кадра (кости `exhaust`, `exhaust_2`…): игра
+ * играет огонь и дым у каждой. Нет списка (сборка главного процесса старше) —
+ * одна труба `carExhaust`.
+ */
+export const carExhausts = (asset) => {
+  const list = (asset?.parts?.[0]?.exhausts || []).filter((point) => point?.length === 3);
+  return list.length ? list : [carExhaust(asset)];
+};
 
 /* Колёса без машины игры: база и размер обычной заднеприводной купе — дым
    встаёт там же, где встанет под машиной игрока. */
@@ -116,6 +130,7 @@ in vec3 vLocal;
 in vec2 vUv;
 out vec4 outColour;
 ${INVERSE_FILMIC_GLSL}
+${FIRE_LIGHT_GLSL}
 /* Студия: верхний свет слева-спереди, слабый заполняющий справа-сзади. */
 const vec3 KEY = vec3(-0.42, 0.33, 0.85);
 const vec3 FILL = vec3(0.62, -0.52, 0.33);
@@ -157,6 +172,8 @@ void main() {
   }
   vec3 display = pow(clamp(colour, 0.0, 1.0), vec3(1.0 / 2.2));
   vec3 hdr = vec3(inverseFilmic(display.r), inverseFilmic(display.g), inverseFilmic(display.b)) / uExposure;
+  /* Свет вспышки выхлопа (ptxu_Light пламени) — поверх студийного: цвет детали и блик лака. */
+  hdr += fireLight(vWorld, n, v, uSurface.y, max(uSurface.z * 0.4, 8.0)) * (albedo * 0.85 + vec3(0.08)) / uExposure;
   outColour = vec4(hdr, alpha);
 }
 `;
@@ -264,7 +281,7 @@ export async function gameCarAsset(glb, car) {
     model: car.model,
     name: car.name,
     bounds: car.bounds,
-    parts: [{ id: "car", model: car.model, bounds: car.bounds, wheels: car.wheels, exhaust: car.exhaust }],
+    parts: [{ id: "car", model: car.model, bounds: car.bounds, wheels: car.wheels, exhaust: car.exhaust, exhausts: car.exhausts }],
     materials,
     meshes,
     wheelMeshes,
@@ -328,6 +345,7 @@ export function createWheelSmokeCar(asset, { paint = CAR_PAINTS[0].colour } = {}
     uFilmic1: { value: new THREE.Vector4(0.01, 0.3, 4, 0) },
     uGamma: { value: 2.2 },
     uExposure: { value: 1 },
+    ...createFireUniforms(),
   };
   const disposables = [];
   const root = new THREE.Group();
@@ -471,6 +489,10 @@ export function createWheelSmokeCar(asset, { paint = CAR_PAINTS[0].colour } = {}
     },
     setEye(position) {
       shared.uEye.value.set(position.x, position.y, position.z);
+    },
+    /** Огни вспышек выхлопа (`fireLights`) на кузове; пустой список гасит их. */
+    setFireLights(lights) {
+      writeFireUniforms(shared, lights);
     },
     dispose() {
       for (const item of disposables) item.dispose();

@@ -26,7 +26,9 @@ import { prefetchPtfxBase } from "../../components/desktop/workshop/ptfx/ptfx-ba
 import { tr, useTr } from "../../locales/ui.js";
 import { readyLoader } from "../../components/ui/ready-loader.js";
 import { Skeleton, skeletonDelay } from "../../components/ui/Skeleton.jsx";
+import { isServerInteriorsSlotOff } from "./server-interiors/enabled.js";
 import { WORKSHOP_OPEN_EDITOR_EVENT, rememberEditorFocus } from "./editor-links.js";
+import { useKeptShelf } from "./kept-shelf.jsx";
 
 /* Скорость 12.10: кусок, уже загруженный наведением на плитку или прошлым
    заходом, `React.lazy` получает готовым — без каркаса и его задержки
@@ -60,6 +62,18 @@ function warmClothingDesktop() {
 /* Стволы пака у Astral Desktop — в простое, пока человек смотрит полку: опись архивов и сборка моделей в кэш на диске (`gun/pack/pack-warm.js`); кусок грузится только тогда. */
 function prefetchPackWeapons() {
   void import("../../components/desktop/workshop/gun/pack/pack-warm.js").then((warm) => warm.warmPackWeapons()).catch(() => {});
+}
+
+/* «Зоны»: место зоны, что откроется первой, — в кэш Astral Desktop фоном, пока человек смотрит полку (`zones-world.js`, `warmZonesEntry`): сборка из
+   файлов игры — 14–22 с у первого входа (замер 07.12), а из кэша — секунда. Кусок грузится только тогда. */
+function prefetchZonesEntry() {
+  void import("./zones-editor/zones-world.js").then((zones) => zones.warmZonesEntry()).catch(() => {});
+}
+
+/* FX-редакторы полки редуксов (трейсеры, попадания, килл, экранные попадания): живые петли, что они откроют, — на диск Astral заранее
+   (`live-loop/loop-warm.js`). Петля — 14–21 МБ, и первый вход ждал её с CDN 15–22 с (замер 08.12); с диска — меньше секунды. */
+function prefetchFxLoops() {
+  void import("../live-loop/loop-warm.js").then((warm) => warm.warmFxLoops()).catch(() => {});
 }
 
 /* Данные из игры, что редактору нужны с первого кадра, — заранее: у эффектов
@@ -192,6 +206,9 @@ const ProjectInteriorsStudio = React.lazy(loadProjectInteriorsStudio);
 /* «Интерьеры Majestic RP» (25.10.2026): казино Majestic — покрытия и подсветка, свой кусок. */
 const loadMajesticInteriorsStudio = cachedLoad(() => import("./majestic-interiors-editor/MajesticInteriorsStudio.jsx"));
 const MajesticInteriorsStudio = React.lazy(loadMajesticInteriorsStudio);
+/* «Интерьеры серверов» (27.11.2026): полка интерьеров проекта и редактор интерьера; Alpha, dev и release. */
+const loadServerInteriorsStudio = cachedLoad(() => import("./server-interiors/ServerInteriorsStudio.jsx"));
+const ServerInteriorsStudio = React.lazy(loadServerInteriorsStudio);
 const loadRoadsStudio = cachedLoad(() => import("./roads-editor/RoadsStudio.jsx"));
 const RoadsStudio = React.lazy(loadRoadsStudio);
 /* «Животные» (05.11.2026): модель животного из файлов игры (three.js), цвет, свечение и метка — свой кусок. */
@@ -458,6 +475,11 @@ const EDITORS = {
     Component: MajesticInteriorsStudio,
     props: (payload, { close }) => ({ onExit: close }),
   },
+  serverinteriors: {
+    load: loadServerInteriorsStudio,
+    Component: ServerInteriorsStudio,
+    props: (payload, { close }) => ({ onExit: close, project: payload.project }),
+  },
   roads: {
     load: loadRoadsStudio,
     Component: RoadsStudio,
@@ -603,12 +625,21 @@ const SOUND_SLOTS = {
   "loading-music": "loading-music",
 };
 
+const SERVER_INTERIORS_PROJECT_OF_SLOT = {
+  "server-interiors-majestic": "majestic",
+  "server-interiors-gta5rp": "gta5rp",
+  "server-interiors-novarp": "novarp",
+};
+
 /** Слоты с отдельным редактором и без полезной нагрузки. */
 const OWN_EDITOR_SLOTS = {
   timecycle: "timecycle",
   /* Фонари: цвет, сила, луч и блик ламп и частицы у них. Плитка вела в
      каталог — теперь в свой редактор, как небо. */
   lights: "lamps",
+  /* Деревья: гирлянды и листопад больше не отдельная плитка — они в «Растительности», в части про деревья (06.12.2026).
+     Прежние ссылки на слот «trees» ведут туда же. */
+  trees: "vegetation",
   /* Прострелы: цвет, заливка и свечение подсветки простреливаемых укрытий
      на каптах. Отдельно от залазов, хотя мод приходил с ними одним архивом. */
   wallbang: "wallbang",
@@ -734,7 +765,8 @@ function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
     };
   }
 
-  const studio = STUDIO_SLOTS[slotId];
+  /* «Иконки» большой карты (строка «Библиотеки», 09.12.2026): правятся в той же студии, что сама карта. */
+  const studio = STUDIO_SLOTS[slotId === "blip-icons" ? "large-map" : slotId];
   if (studio) {
     const fallback = {
       id: studio.id || slotId,
@@ -784,6 +816,18 @@ function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
   const soundSection = SOUND_SLOTS[slotId];
   if (soundSection) {
     return { editor: "sound", payload: { section: soundSection } };
+  }
+
+  /* «Интерьеры серверов»: слот проекта → полка интерьеров этого проекта; раздел выключен — редактора нет (канал, не только плитка). */
+  if (SERVER_INTERIORS_PROJECT_OF_SLOT[slotId]) {
+    if (isServerInteriorsSlotOff(slotId)) return null;
+    return { editor: "serverinteriors", payload: { project: SERVER_INTERIORS_PROJECT_OF_SLOT[slotId] } };
+  }
+
+  /* «Интерьеры серверов» из строки «Библиотеки» (09.12.2026): в игре стоит один мод на все проекты, а редактор открывается полкой первого проекта, что сейчас виден; раздел выключен — редактора нет. */
+  if (slotId === "server-interiors") {
+    const project = Object.entries(SERVER_INTERIORS_PROJECT_OF_SLOT).find(([id]) => !isServerInteriorsSlotOff(id));
+    return project ? { editor: "serverinteriors", payload: { project: project[1] } } : null;
   }
 
   const own = OWN_EDITOR_SLOTS[slotId];
@@ -912,7 +956,11 @@ export function useWorkshopEditors({
   installed = null,
   /* Открыта мастерская оружия: только тогда в простое греются стволы пака у Desktop. */
   weaponsOpen = false,
+  /* Раздел мастерской на экране (`gunpacks` — то же, что `weaponsOpen`; `redux` — полка редакторов, где «Зоны»: место первой зоны готовится заранее). */
+  workshopShelf = "",
 }) {
+  const weaponsShelf = weaponsOpen || workshopShelf === "gunpacks";
+  const zonesShelf = workshopShelf === "redux";
   const [open, setOpen] = useRememberedState(memoryKey, null);
   /* Страница, с которой редактор открыли («Редактировать» на странице
      мода): выход из него ведёт туда, а не на полку. */
@@ -998,7 +1046,7 @@ export function useWorkshopEditors({
   /* Стволы пака — в простое окна, но только пока открыта мастерская оружия (слова ведущей 04.11.2026): холодное чтение ствола (опись архивов, сборка GLB) идёт на стороне Desktop заранее,
      и «Ганпак» не ждёт его. Диск читается там, где человек и так ждёт стволов; на других экранах, в установке из очереди и под запущенной игрой прогрева нет (`pack-warm.js`). */
   useEffect(() => {
-    if (!weaponsOpen || typeof window === "undefined") return undefined;
+    if (!weaponsShelf || typeof window === "undefined") return undefined;
     let idle = 0;
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(prefetchPackWeapons, { timeout: 6000 });
@@ -1008,7 +1056,18 @@ export function useWorkshopEditors({
       window.clearTimeout(timer);
       if (idle) window.cancelIdleCallback(idle);
     };
-  }, [weaponsOpen]);
+  }, [weaponsShelf]);
+
+  /* Место первой зоны — когда полка постояла и редактор не открыт: сборка идёт фоном и уступает любой просьбе места (`world-place-host.js`). */
+  const editorOpen = Boolean(open);
+  useEffect(() => {
+    if (!zonesShelf || editorOpen || typeof window === "undefined") return undefined;
+    const timer = window.setTimeout(() => {
+      prefetchZonesEntry();
+      prefetchFxLoops();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [zonesShelf, editorOpen]);
 
   const request = useCallback(
     (query, returnTo = null) => {
@@ -1038,7 +1097,9 @@ export function useWorkshopEditors({
         if (!returnTo) setReturnPage("");
         /* Номер захода: у мастерской одежды слот в ключе не стоит (см. `surface`), и новый заход — «Редактировать» со страницы мода, переход из другого редактора — обязан собрать студию заново. */
         editorSession += 1;
-        setOpen(returnTo ? { ...resolved, returnTo, session: editorSession } : { ...resolved, session: editorSession });
+        /* Слот, с которого открыт редактор: по нему «⋯» находит, что из его работ стоит в игре (`editor-removal-context.js`). */
+        const slotId = String(query?.slotId || "");
+        setOpen(returnTo ? { ...resolved, slotId, returnTo, session: editorSession } : { ...resolved, slotId, session: editorSession });
       });
       return true;
     },
@@ -1107,6 +1168,7 @@ export function useWorkshopEditors({
     if (!open) return null;
     const entry = EDITORS[open.editor];
     return {
+      slotId: open.slotId || "",
       Component: entry.Component,
       /* Другой предмет — другая комната: редактор собирается заново, а не
          донашивает черновик и модель прежнего. Студия на другом модуле
@@ -1130,9 +1192,13 @@ export function useWorkshopEditors({
       }),
     };
   }, [open, locale, close, request, switchSlot, installed, onNotice, slotCatalog]);
+  /* Полка, с которой открыли редактор, остаётся под ним спрятанной (`kept-shelf.jsx`): страница отдаёт полку через `over`, редактор — через `under`. */
+  const { over, under } = useKeptShelf();
 
   return {
     open: surface,
+    over,
+    under,
     isOpen: Boolean(open),
     /* Куда ведёт «назад» открытого редактора: страница (`detail`…) или
        пусто — полка. */

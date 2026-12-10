@@ -47,3 +47,28 @@ export function modIsNew(mod, now = Date.now()) {
   if (postedTime(mod) !== 0) return isNewMod(mod, now);
   return Boolean(mod?.isNew);
 }
+
+/**
+ * Первая запись порядка `newestFirst(list)` — одним проходом, без сортировки и копий. Главной нужен только этот герой и вопрос «есть ли что показать»:
+ * сортировка 13 000 карточек ради одной записи занимала десятки миллисекунд в кадре старта. Равные по времени записи остаются в порядке прихода,
+ * как у устойчивой сортировки: побеждает первая из лучших.
+ */
+export function newestOf(list, { oldest = false } = {}) {
+  const direction = oldest ? 1 : -1;
+  let best;
+  let bestBatch = 0;
+  let bestPosted = 0;
+  let found = false;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const posted = postedTime(item);
+    const batch = Math.floor((addedTime(item) || posted) / BATCH_MS);
+    if (!found || direction * (batch - bestBatch || posted - bestPosted) < 0) {
+      best = item;
+      bestBatch = batch;
+      bestPosted = posted;
+      found = true;
+    }
+  }
+  return best;
+}

@@ -74,6 +74,9 @@ const GLYPHS = {
   shops: Storefront,
   "project-interiors": Storefront,
   "majestic-interiors": Storefront,
+  "server-interiors-majestic": Buildings,
+  "server-interiors-gta5rp": Buildings,
+  "server-interiors-novarp": Buildings,
   factory: Factory,
   hangar: Warehouse,
   mapping: MapPin,
@@ -139,7 +142,7 @@ const tipIdOf = (slotId) => `wsp-tip-${slotId}`;
 const hasTip = ({ description, installed }) =>
   Boolean(description || installed);
 
-function Tile({ entry, tours }) {
+export function Tile({ entry, tours }) {
   const { slot, title, cover, installed, open, warm } = entry;
   const Glyph = glyphOf(slot.id);
   return (

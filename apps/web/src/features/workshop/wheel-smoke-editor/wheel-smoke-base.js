@@ -9,6 +9,7 @@
  */
 
 import { detectInstallations, hasDesktopBridge, readWheelSmokeBase, readWheelSmokeCar } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 
 const bases = new Map();
 
@@ -62,14 +63,11 @@ export function loadWheelSmokeCar(gameRoot) {
   return cars.get(root);
 }
 
-/** Папка GTA V Legacy, если окно её знает; иначе пусто. */
+/** Папка GTA V Legacy, если окно её знает; иначе пусто. Игра — правилом установки (`pickLegacy`). */
 export async function findLegacyRoot() {
   try {
     const games = await detectInstallations();
-    const legacy = (Array.isArray(games) ? games : []).find(
-      (item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy",
-    );
-    return legacy?.path || "";
+    return pickLegacy(Array.isArray(games) ? games : [])?.path || "";
   } catch {
     return "";
   }

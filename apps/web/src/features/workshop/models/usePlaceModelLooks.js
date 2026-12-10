@@ -105,7 +105,7 @@ export const placeModelGeometryKey = (item) =>
     item.shape,
     item.asset,
     item.shape === "solid" ? item.depth : "",
-    item.shape === "plate" ? `${item.width}x${item.height}` : "",
+    item.shape === "plate" ? `${item.width}x${item.height}${item.crop ? `@${item.crop.join(",")}` : ""}` : "",
     item.texture || "",
     /* Живая картинка: развёртка смотрит в первую клетку своей сетки кадров. */
     item.animation ? `${item.animation.columns}x${item.animation.rows}` : "",

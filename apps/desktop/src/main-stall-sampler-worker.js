@@ -9,9 +9,10 @@ import fs from "node:fs";
 import inspector from "node:inspector";
 import { parentPort, workerData } from "node:worker_threads";
 import { createScrubber } from "./app-log.js";
-import { heaviestStack } from "./main-stall-sampler.js";
+import { stackTrust, stallJournalLine, takeStallProfile } from "./main-stall-profile.js";
 
 const { shared, stallMs, sampleMs, userData, logFile } = workerData;
+const exitGraceMs = workerData.exitGraceMs ?? 3000;
 const flags = new Int32Array(shared, 0, 4);
 const times = new Float64Array(shared, 16, 1);
 const scrub = createScrubber({ extraPaths: userData ? [userData] : [] });
@@ -20,28 +21,21 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const POLL_MS = 50;
 const seconds = (ms) => `${(ms / 1000).toFixed(1).replace(".", ",")} с`;
 
+/* Сеанс инспектора заводится первой командой: его подключение входит в задержку старта профиля. */
 let session = null;
 const post = (method, params = {}) =>
-  new Promise((resolve, reject) => session.post(method, params, (error, result) => (error ? reject(error) : resolve(result))));
+  new Promise((resolve, reject) => {
+    if (!session) {
+      session = new inspector.Session();
+      session.connectToMainThread();
+    }
+    session.post(method, params, (error, result) => (error ? reject(error) : resolve(result)));
+  });
 
 /* Профиль снимается, пока поток стоит, и не дольше: как только он ожил (отметка
    времени сдвинулась), снимать уже нечего — иначе стек был бы тем, что он делал
-   после разморозки. */
-async function sample() {
-  if (!session) {
-    session = new inspector.Session();
-    session.connectToMainThread();
-  }
-  const beatAtStart = times[0];
-  await post("Profiler.enable");
-  await post("Profiler.setSamplingInterval", { interval: 2000 });
-  await post("Profiler.start");
-  const until = Date.now() + sampleMs;
-  while (Date.now() < until && times[0] === beatAtStart) await sleep(POLL_MS);
-  const { profile } = await post("Profiler.stop");
-  await post("Profiler.disable").catch(() => {});
-  return heaviestStack(profile);
-}
+   после разморозки. Ожил раньше, чем профиль начался, — стек так и помечен. */
+const sample = (mark) => takeStallProfile({ post, readMark: () => times[0], sleep, sampleMs, pollMs: POLL_MS, mark });
 
 function write(entry) {
   try {
@@ -63,36 +57,61 @@ async function waitArmed() {
   }
 }
 
-let reported = false;
+/* Выход (`quitting` в `main-stall-sampler.js`): главный поток больше не тактует, и это не замирание. Дольше
+   `exitGraceMs` — процесс держит чужая работа (поток посреди машинного вызова, запрос пула libuv): строка в журнал
+   один раз и, если записи на диск нет, процесс завершается сразу — Node ждал бы эту работу до конца. */
+let exitNoted = false;
+function finishExit(lag) {
+  const kill = Atomics.load(flags, 2) === 1;
+  if (!exitNoted) {
+    exitNoted = true;
+    write({
+      level: "warn",
+      source: "app",
+      message: kill
+        ? `Выход: процесс ждал фоновую работу ${seconds(lag)} (поток в машинном коде) — завершён сразу`
+        : `Выход: процесс ждёт фоновую работу ${seconds(lag)}; идёт операция — не прерываю`,
+    });
+  }
+  if (kill) process.kill(process.pid, "SIGKILL");
+}
+
+/* Метка замирания — отметка, после которой главный поток замолчал: один профиль на метку, и она же едет в
+   сообщении, чтобы отчёт о стопе взял стек своего замирания, а не прошлого. Сторож на паузе (системное окно) —
+   флаг снят, наблюдатель ждёт взвода и ничего не снимает. */
+let sampledMark = null;
 for (;;) {
   await waitArmed();
   await sleep(POLL_MS);
-  const lag = Date.now() - times[0];
-  if (Atomics.load(flags, 0) === 0 || lag < stallMs) {
-    reported = false;
+  const mark = times[0];
+  const lag = Date.now() - mark;
+  if (Atomics.load(flags, 0) === 0 || lag < stallMs) continue;
+  if (Atomics.load(flags, 1) === 1) {
+    if (lag >= exitGraceMs) finishExit(lag);
     continue;
   }
-  if (reported) continue;
-  reported = true;
+  if (sampledMark === mark) continue;
+  sampledMark = mark;
   try {
-    const stack = await Promise.race([sample(), sleep(sampleMs + 8000).then(() => null)]);
+    const stack = await Promise.race([sample(mark), sleep(sampleMs + 8000).then(() => null)]);
     /* Пока снимался профиль, поток мог ожить: тогда «стоит» — сколько стоял
        к началу замера, а не 0 с (в журнале 19.10 было «стоит 0,0 с»). */
     const now = Math.max(lag, Date.now() - times[0]);
     if (!stack) {
       write({ level: "warn", source: "main", message: `Главный поток стоит ${seconds(now)}; профиль снять не удалось (поток в машинном коде)` });
-      parentPort?.postMessage({ type: "stall", ms: now, failed: true });
+      parentPort?.postMessage({ type: "stall", ms: now, mark, failed: true });
       continue;
     }
     write({
       level: "warn",
       source: "main",
-      message: scrub(`Главный поток стоит ${seconds(now)}; занят: ${stack.top} (${Math.round(stack.share * 100)}% замера)`, 300),
+      message: scrub(stallJournalLine(`Главный поток стоит ${seconds(now)}`, stack), 500),
       detail: scrub(stack.text, 2000),
     });
-    parentPort?.postMessage({ type: "stall", ms: now, top: scrub(stack.top, 200), text: scrub(stack.text, 2000), share: stack.share });
+    /* С цифрами замера — строка о доверии стеку (`note`) и причина сомнения (`doubt`): главный процесс кладёт их в отчёт как есть. */
+    parentPort?.postMessage({ ...stack, ...stackTrust(stack), type: "stall", ms: now, mark, top: scrub(stack.top, 200), text: scrub(stack.text, 2000) });
   } catch (error) {
     write({ level: "warn", source: "main", message: `Главный поток стоит ${seconds(lag)}; профиль не снят: ${String(error?.message || error).slice(0, 160)}` });
-    parentPort?.postMessage({ type: "stall", ms: lag, failed: true });
+    parentPort?.postMessage({ type: "stall", ms: lag, mark, failed: true });
   }
 }

@@ -6,6 +6,8 @@ import { failureNotice } from "../../downloads/downloads-copy.js";
 import { bundleStopNotice, heldRowsOf, requeueHeld, settleBundleRow, withForeignList } from "../../downloads/foreign-hold.js";
 import { isQuietRefusal } from "../../library/waiting-mods.js";
 import { deferRefusedRow } from "../../downloads/deferred-installs.js";
+import { autoResume, isAutoResumable } from "../../downloads/auto-resume.js";
+import { autoResumeCopyFor } from "../../downloads/auto-resume-copy.js";
 
 /*
  * Исход отказа части сборки в очереди «Загрузок» (разбор 17.11.2026, `docs/beta/incident-2026-11-17-build-foreign-conflict.md`). Правила — `features/downloads/foreign-hold.js`;
@@ -27,7 +29,11 @@ export async function settleInstallFailure({ error, current, language, notify, c
   const quiet = isQuietRefusal(current, described);
   if (quiet) return { failure: described, quiet };
   const failure = await withForeignList(described, readConflicts);
+  /* Остановленная сетью загрузка продолжается сама (`auto-resume.js`): первый отказ серии — одно слово об этом, повторные попытки молчат. */
+  const resumes = Boolean(failure) && isAutoResumable({ operation: current.operation, failed: failure });
+  if (resumes && autoResume.inSeries(current.id)) return { failure, quiet };
   if (!failure) notify(cancelled);
+  else if (resumes && !current.bundleId) notify(autoResumeCopyFor(language).notice(current.name || current.id));
   else if (current.bundleId) {
     const said = stopNotice(language, current, failure);
     notify(said.text, said.tone);

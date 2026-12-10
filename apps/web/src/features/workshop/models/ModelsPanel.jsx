@@ -58,7 +58,7 @@ import SurfacePicture from "../../../components/ui/SurfacePicture.jsx";
 
 const number = (value, digits = 1) =>
   String(Math.round(value * 10 ** digits) / 10 ** digits).replace(".", ",");
-const metres = (value) => `${number(value, 2)} м`;
+const metres = (value) => `${number(value, 2)} ${tr("м")}`;
 const degrees = (value) => `${number(value, 0)}°`;
 const percent = (value) => `${Math.round(value)} %`;
 const times = (value) => `×${number(value, 2)}`;
@@ -89,9 +89,9 @@ const TURN_NOTES = Object.freeze([
   "Поворот вокруг вертикали (вокруг Z)",
 ]);
 
-/* Что за модель — одной строкой под именем. */
-function rowNote(item, place = "") {
-  const shape = PLACE_MODEL_SHAPE_LABELS[item.shape];
+/* Что за модель — одной строкой под именем; `words.row` — своё название вида вместо вида формы. */
+function rowNote(item, place = "", words = null) {
+  const shape = words?.row || PLACE_MODEL_SHAPE_LABELS[item.shape];
   const parts = [shape, metres(item.size)];
   if (item.animation) parts.push("живая");
   if (place) parts.push(place);
@@ -137,6 +137,7 @@ function Row({
   onRemove,
   full,
   place = "",
+  words = null,
   children,
 }) {
   const title = placeModelTitle(item);
@@ -158,7 +159,7 @@ function Row({
           <Thumb item={item} />
           <span className="place-models-copy">
             <b data-audit-ignore="caps">{title}</b>
-            <small>{rowNote(item, place)}</small>
+            <small>{rowNote(item, place, words)}</small>
           </span>
         </button>
         <Button
@@ -250,7 +251,7 @@ function positionRange(bounds, value) {
  */
 function LiveNote({ item, rules, edit }) {
   if (!item.animation) return null;
-  if (!rules.animation) return <p className="fx-hint place-models-live-note">{tr("В зале Majestic гифка стоит картинкой: сервер не даёт её проигрывать")}</p>;
+  if (!rules.animation) return <p className="fx-hint place-models-live-note">{tr(rules.animationNote || "В зале Majestic гифка стоит картинкой: сервер не даёт её проигрывать")}</p>;
   const summary = placeModelGifSummary(item.animation);
   return (
     <>
@@ -296,7 +297,7 @@ function GifLoad({ items, edit }) {
 }
 
 /* Точные цифры — свёрнутым разделом. */
-function Exact({ item, edit, bounds, rules }) {
+function Exact({ item, edit, bounds, rules, words = null }) {
   const id = item.id;
   const set = (values, label) => edit.patch(id, values, label);
   const axis = (key, label) => (index, value) => {
@@ -360,46 +361,50 @@ function Exact({ item, edit, bounds, rules }) {
           Без поворота
         </Button>
       </div>
-      <Slider
-        label="Непрозрачность"
-        value={item.opacity}
-        min={PLACE_MODEL_LIMITS.opacity[0]}
-        max={PLACE_MODEL_LIMITS.opacity[1]}
-        step={1}
-        format={percent}
-        onChange={(opacity) => set({ opacity }, "Модель: непрозрачность")}
-      />
-      <Slider
-        label="Свечение"
-        hint="Светится ночью своими цветами"
-        value={item.glow}
-        min={PLACE_MODEL_LIMITS.glow[0]}
-        max={PLACE_MODEL_LIMITS.glow[1]}
-        step={1}
-        format={percent}
-        onChange={(glow) => set({ glow }, "Модель: свечение")}
-      />
-      {rules.distance ? (
-        <Slider
-          label="Видно с"
-          hint="Дальше — модель не рисуется"
-          value={item.distance}
-          min={PLACE_MODEL_LIMITS.distance[0]}
-          max={PLACE_MODEL_LIMITS.distance[1]}
-          step={10}
-          format={(value) => `${Math.round(value)} м`}
-          onChange={(distance) => set({ distance }, "Модель: дальность")}
-        />
-      ) : (
-        <p className="fx-hint">
-          Дальность — как у модели зала: модель — его часть.
-        </p>
+      {!words?.fixedLook && (
+        <>
+          <Slider
+            label="Непрозрачность"
+            value={item.opacity}
+            min={PLACE_MODEL_LIMITS.opacity[0]}
+            max={PLACE_MODEL_LIMITS.opacity[1]}
+            step={1}
+            format={percent}
+            onChange={(opacity) => set({ opacity }, "Модель: непрозрачность")}
+          />
+          <Slider
+            label="Свечение"
+            hint="Светится ночью своими цветами"
+            value={item.glow}
+            min={PLACE_MODEL_LIMITS.glow[0]}
+            max={PLACE_MODEL_LIMITS.glow[1]}
+            step={1}
+            format={percent}
+            onChange={(glow) => set({ glow }, "Модель: свечение")}
+          />
+          {rules.distance ? (
+            <Slider
+              label="Видно с"
+              hint="Дальше — модель не рисуется"
+              value={item.distance}
+              min={PLACE_MODEL_LIMITS.distance[0]}
+              max={PLACE_MODEL_LIMITS.distance[1]}
+              step={10}
+              format={(value) => `${Math.round(value)} ${tr("м")}`}
+              onChange={(distance) => set({ distance }, "Модель: дальность")}
+            />
+          ) : (
+            <p className="fx-hint">
+              Дальность — как у модели зала: модель — его часть.
+            </p>
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function Settings({ item, edit, bounds, exact, onExact }) {
+function Settings({ item, edit, bounds, exact, onExact, words = null }) {
   const id = item.id;
   /* Что можно модели — по её сцене (у арены в списке и модели «снаружи», и «в зале»). */
   const rules = placeModelSceneRules(item.scene || edit.scene);
@@ -418,11 +423,13 @@ function Settings({ item, edit, bounds, exact, onExact }) {
       {problem && <p className="fx-hint place-models-problem">{problem}</p>}
       {item.shape === "mesh" ? (
         <p className="fx-hint">
-          {tr("Своя модель из файла")}
+          {words?.title || tr("Своя модель из файла")}
+          {/* Размер не меняется — ползунка нет, а в узкой строке списка он обрезается: называется здесь. */}
+          {words?.fixedSize ? ` · ${metres(item.size)}` : ""}
           {item.vertices
             ? ` · ${trFill("вершин: {0}", item.vertices.toLocaleString(document.documentElement.lang || "ru"))}`
             : ""}
-          {`. ${tr("Листы её частей собраны в один лист — в игру он едет вместе с моделью.")}`}
+          {words ? "." : `. ${tr("Листы её частей собраны в один лист — в игру он едет вместе с моделью.")}`}
         </p>
       ) : (
         <>
@@ -449,16 +456,18 @@ function Settings({ item, edit, bounds, exact, onExact }) {
       )}
       <LiveNote item={item} rules={rules} edit={edit} />
 
-      <Slider
-        label="Размер"
-        hint="Длинная сторона модели"
-        value={item.size}
-        min={PLACE_MODEL_LIMITS.size[0]}
-        max={PLACE_MODEL_LIMITS.size[1]}
-        step={0.05}
-        format={metres}
-        onChange={(size) => edit.resize(id, size)}
-      />
+      {!words?.fixedSize && (
+        <Slider
+          label="Размер"
+          hint="Длинная сторона модели"
+          value={item.size}
+          min={PLACE_MODEL_LIMITS.size[0]}
+          max={PLACE_MODEL_LIMITS.size[1]}
+          step={0.05}
+          format={metres}
+          onChange={(size) => edit.resize(id, size)}
+        />
+      )}
 
       <div className="recolor-actions">
         <Button
@@ -538,8 +547,7 @@ function Settings({ item, edit, bounds, exact, onExact }) {
         </>
       ) : (
         <p className="fx-hint">
-          Движения в зале Majestic нет: модель — часть модели зала, а у неё нет
-          словаря клипов.
+          {rules.motionNote ? tr(rules.motionNote) : "Движения в зале Majestic нет: модель — часть модели зала, а у неё нет словаря клипов."}
         </p>
       )}
 
@@ -549,13 +557,25 @@ function Settings({ item, edit, bounds, exact, onExact }) {
         block
         className="place-models-exact-toggle"
         icon={exact ? <CaretDown /> : <CaretRight />}
-        caption="место, наклон, вид, дальность, имя"
+        caption={
+          words?.fixedLook
+            ? "место, наклон, имя"
+            : "место, наклон, вид, дальность, имя"
+        }
         aria-expanded={exact}
         onClick={() => onExact(!exact)}
       >
         Точно
       </Button>
-      {exact && <Exact item={item} edit={edit} bounds={bounds} rules={rules} />}
+      {exact && (
+        <Exact
+          item={item}
+          edit={edit}
+          bounds={bounds}
+          rules={rules}
+          words={words}
+        />
+      )}
     </div>
   );
 }
@@ -563,12 +583,15 @@ function Settings({ item, edit, bounds, exact, onExact }) {
 /**
  * `edit` — от `useModelsEditor`; `bounds` — рамка сцены кадра (`{ min, max }`
  * в метрах сцены) для пределов места; `where` — где место («на заводе»).
+ * `describe(item)` — `{ row, title, fixedSize, fixedLook }` (переведённые: коротко для строки списка и полно для настроек; `fixedSize` — размер
+ * вещи не меняется, `fixedLook` — вид и дальность тоже), если вещь не то, что говорит её форма (штатная модель игры), иначе `null`.
  */
 export default function ModelsPanel({
   edit,
   bounds = null,
   where = "",
   sceneLabel = null,
+  describe = null,
 }) {
   useTr();
   const input = useRef(null);
@@ -641,8 +664,10 @@ export default function ModelsPanel({
                   ? sceneLabel(item.scene)
                   : ""
               }
+              words={describe?.(item)}
             >
               <Settings
+                words={describe?.(item)}
                 item={item}
                 edit={edit}
                 bounds={bounds}

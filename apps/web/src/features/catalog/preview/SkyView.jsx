@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   referenceKeyframeDocument,
@@ -16,6 +16,8 @@ import { tr, useTr } from "../../../locales/ui.js";
  * неба), осадки и ветер — `weatherConditions`. Кадр — небо, нарисованное Astral: квартал из игры в каталоге не читается.
  */
 
+const SkyLoopView = lazy(() => import("./SkyLoopView.jsx"));
+
 const WEATHERS = Object.freeze(["CLEAR", "CLOUDS", "RAIN", "SNOW"]);
 const REGION = "GLOBAL";
 const DAY_PLAY = Object.freeze({ autoStart: true, loop: true });
@@ -25,6 +27,8 @@ export default function SkyView({ data, slot, onReady }) {
   const { project } = data;
   const [weather, setWeather] = useState("CLEAR");
   const [hour, setHour] = useState(12);
+  /* «Анимация» (05.12.2026): сутки только неба петлёй — слой ролика каталога, живьём из проекта автора (`SkyLoopView`). */
+  const [mode, setMode] = useState("stage");
   const document = useMemo(() => referenceKeyframeDocument(weather), [weather]);
   const state = useMemo(
     () => resolveSkyState({ document, project, weather, region: REGION, hour }),
@@ -42,31 +46,51 @@ export default function SkyView({ data, slot, onReady }) {
     { value: "SNOW", label: tr("Снег") },
   ];
   const controls = (
-    <SegmentedControl
-      label={tr("Погода")}
-      size="md"
-      options={options}
-      value={weather}
-      onChange={(next) => WEATHERS.includes(next) && setWeather(next)}
-    />
+    <>
+      <SegmentedControl
+        label={tr("Небо")}
+        size="md"
+        options={[
+          { value: "stage", label: tr("Небо") },
+          { value: "loop", label: tr("Анимация") },
+        ]}
+        value={mode}
+        onChange={setMode}
+      />
+      {mode === "stage" && (
+        <SegmentedControl
+          label={tr("Погода")}
+          size="md"
+          options={options}
+          value={weather}
+          onChange={(next) => WEATHERS.includes(next) && setWeather(next)}
+        />
+      )}
+    </>
   );
   return (
     <>
       {slot && createPortal(controls, slot)}
       <div className="pv-sky">
-        <SkyStage
-          state={state}
-          hour={hour}
-          onHourChange={setHour}
-          band={band}
-          selected={[]}
-          conditions={conditions}
-          share
-          /* Сутки идут сами с открытия и по кругу; бегунок и кнопка ставят на паузу, скрытое окно и «меньше анимации» — тоже (`useDayPlay`). */
-          dayPlay={DAY_PLAY}
-          /* Первый кадр неба нарисован — окно проявляет сцену поверх фото (`PreviewWindow`). */
-          onReady={onReady}
-        />
+        {mode === "loop" ? (
+          <Suspense fallback={null}>
+            <SkyLoopView data={data} />
+          </Suspense>
+        ) : (
+          <SkyStage
+            state={state}
+            hour={hour}
+            onHourChange={setHour}
+            band={band}
+            selected={[]}
+            conditions={conditions}
+            share
+            /* Сутки идут сами с открытия и по кругу; бегунок и кнопка ставят на паузу, скрытое окно и «меньше анимации» — тоже (`useDayPlay`). */
+            dayPlay={DAY_PLAY}
+            /* Первый кадр неба нарисован — окно проявляет сцену поверх фото (`PreviewWindow`). */
+            onReady={onReady}
+          />
+        )}
       </div>
     </>
   );

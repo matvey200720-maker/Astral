@@ -8,7 +8,9 @@
  * нет медиа-хоста), показывается `fallback` — прежняя сцена редактора (3D-кадр боя или матовая стена). Правило поставки (CLAUDE.md):
  * это кадр игры, и подпись называет его кадром игры; рисованная сцена песочницы — нарисованной.
  */
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import FxScreenHitsLoopStage from "../../live-loop/FxScreenHitsLoopStage.jsx";
+import { useFxLoop } from "../../live-loop/useFxLoop.js";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { StageBar, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import { StageStrip } from "../stage-loader/StageLoader.jsx";
@@ -39,11 +41,11 @@ const COVER_MOMENT_MS = 1000;
  * @param {object} [props.source] — источник сцен (тесты подставляют свой)
  * @param {(status: object) => void} [props.onStatus] — `{ shown, drawn }`
  */
-function FxScreenHitsFrameStage({ project, drop = null, picture = null, view = "third", onView, modeControl = null, fallback = null, source = null, onStatus = null }) {
+function FxScreenHitsFrameStage({ project, drop = null, picture = null, view = "third", onView, modeControl = null, fallback = null, source = null, onStatus = null, hold = false }) {
   useTr();
   const viewName = view === "first" ? "first" : "third";
   /* Строго тот вид, что выбран: у каждого свои числа следа, и первое лицо на кадре от третьего не показать. */
-  const scene = useFxScene({ mode: "screen-hit", view: viewName, strict: true, source });
+  const scene = useFxScene({ mode: "screen-hit", view: viewName, strict: true, hold, source });
   const backRef = useRef(null);
   const overlayRef = useRef(null);
   const settingsRef = useRef(null);
@@ -166,4 +168,34 @@ function FxScreenHitsFrameStage({ project, drop = null, picture = null, view = "
   );
 }
 
-export default memo(FxScreenHitsFrameStage);
+/**
+ * Оболочка: есть живая петля режима `screen-hit` (`docs/fx-loops.md`, запись из игры с видом игрока: след встаёт на каждый выстрел петли) — показывает её (`FxScreenHitsLoopStage`);
+ * петли нет — кадр сцены, как раньше. Строго тот вид, что выбран: у каждого вида свои числа следа.
+ * @param {object} props — те же, что у кадра сцены; плюс `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
+ */
+function FxScreenHitsFrameStageShell(props) {
+  const { project, drop = null, picture = null, view = "third", onView, modeControl = null, onStatus = null, source = null, loops, loopSource: loopsSource = null } = props;
+  const wantLoops = loops !== undefined ? Boolean(loops) : !source;
+  const loop = useFxLoop({ mode: "screen-hit", view: view === "first" ? "first" : "third", enabled: wantLoops, source: loopsSource });
+  const report = useCallback((status) => onStatus?.({ shown: Boolean(status.shown), drawn: false, loop: true }), [onStatus]);
+  /* Пока читается список петель, кадр сцены не качается: есть петля — его не покажут. */
+  if (loop.status !== "ready") return <FxScreenHitsFrameStage {...props} hold={loop.status === "listing"} />;
+  return (
+    <FxScreenHitsLoopStage
+      project={project}
+      drop={drop}
+      picture={picture}
+      view={view}
+      onView={onView}
+      modeControl={modeControl}
+      loop={loop}
+      onStatus={report}
+      source={loopsSource}
+      createStage={props.createLoopStage}
+      createPlayer={props.createLoopPlayer}
+      fallback={<FxScreenHitsFrameStage {...props} />}
+    />
+  );
+}
+
+export default memo(FxScreenHitsFrameStageShell);

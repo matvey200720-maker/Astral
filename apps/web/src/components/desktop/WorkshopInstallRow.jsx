@@ -40,9 +40,11 @@ import {
 } from "../../features/workshop/install-queue/prepare-progress.js";
 import {
   DEPENDENT_WAIT,
-  dependentFraction,
   dependentLabel,
+  dependentPoint,
+  dependentShare,
   dependentStageLine,
+  dependentTrailAfter,
 } from "../../features/workshop/install-queue/dependent-words.js";
 import { formatSize } from "../../catalog-utils.js";
 import { trIn } from "../../locales/ui.js";
@@ -268,25 +270,37 @@ function prepareBar(view, copy, language) {
   return bar;
 }
 
-// Ход пересборки пакета поверх работы: своя ступень, доля — только у сборки файлов, иначе бегущая полоса; прежние проценты не показываются.
-function dependentBar(job, language) {
-  const fraction = dependentFraction(job.dependent);
+// Ход пересборки пакета поверх работы: своя ступень. Доля — настоящая: у сборки файлов по файлам, у записи в архив игры по байтам шага движка (09.12.2026); чисел ещё нет — бегущая
+// полоса. Остаток — по скорости последних секунд (`useDependentEta`); прежние проценты прежней ступени не показываются, гигабайты — тоже (владелец 18.11.2026).
+function dependentBar(job, copy, env) {
+  const { language } = env;
+  const share = dependentShare(job);
   const label = trIn(language, dependentLabel(job.dependent));
   const bar = {};
   bar.label = label;
-  bar.percent = fraction === null ? null : Math.round(fraction * 100);
-  bar.eta = "";
-  bar.detail = trIn(language, DEPENDENT_WAIT);
-  bar.steps = [{ id: `rebuild-${job.dependent.set}`, label: dependentLabel(job.dependent), state: "active", fraction: fraction ?? 0, unmeasured: fraction === null }];
+  bar.percent = share === null ? null : Math.round(share * 100);
+  bar.eta = Number.isFinite(env.dependentEta) ? etaWords(copy, { ms: env.dependentEta }) : "";
+  /* Что делает движок прямо сейчас («Проверяем архив игры») — слова этапа из снимка; у сборки файлов их нет. */
+  bar.detail = joinParts([job.dependent.stage === "write" ? job.note : "", trIn(language, DEPENDENT_WAIT)]);
+  bar.steps = [{ id: `rebuild-${job.dependent.set}`, label: dependentLabel(job.dependent), state: "active", fraction: share ?? 0, unmeasured: share === null }];
   bar.byteNote = "";
   bar.stageLine = trIn(language, dependentStageLine(job.dependent));
   return bar;
 }
 
+// Остаток пересборки поверх — по скорости: образцы хода хранятся в ссылке, счёт идёт заново при смене ступени и шага движка.
+function useDependentEta(job, now) {
+  const trail = useRef(null);
+  const point = job.status === "running" ? dependentPoint(job) : null;
+  if (!Number.isFinite(now)) return null;
+  trail.current = dependentTrailAfter(trail.current, point, now);
+  return point ? etaMsOf(trail.current.samples, point, now) : null;
+}
+
 // Ход из шагов очереди: идущая работа без хода подготовки.
 function stepsBar(job, plan, copy, env) {
   const { running, cancelling, line, language } = env;
-  if (running && !cancelling && job.dependent) return dependentBar(job, language);
+  if (running && !cancelling && job.dependent) return dependentBar(job, copy, env);
   const bar = {};
   bar.label = cancelling ? line : trIn(language, plan.step.label);
   if (plan.indeterminate) bar.percent = null;
@@ -451,6 +465,7 @@ export default function WorkshopInstallRow({
   const startAt = firstTruthy(job.startedAt, job.queuedAt, now);
   const motionKey = `${plan.step.id}|${plan.measured ?? ""}|${job.note || ""}`;
   const moving = useRecentMotion(motionKey, startAt, now);
+  const dependentEta = useDependentEta(job, now);
 
   const line = statusLine(job, {
     copy,
@@ -471,6 +486,7 @@ export default function WorkshopInstallRow({
     now,
     startAt,
     moving,
+    dependentEta,
   };
 
   const canStop =

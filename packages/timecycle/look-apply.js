@@ -36,6 +36,7 @@ import { LENS_FLARE_WEATHER_PARAMETERS, SUN_GLARE_PARAMETERS } from "./lens-flar
 import { densityForVisibility } from "./atmosphere.js";
 import { applyAtmosphereDetail, atmosphereBaseHeightCeiling } from "./atmosphere-detail.js";
 import { AURORA_WEATHERS, auroraPeak, auroraPosition } from "./aurora.js";
+import { SNOW_VIEW_WEATHERS, applySnowVisibility } from "./snow.js";
 
 /*
  * Свет мира и небо.
@@ -483,8 +484,8 @@ function applyStyle(work, index, slot, night = false) {
      тёмным кружком (он не прибавляется к небу, а закрывает его). */
   if (slot.sun.glow < SUN_FADE) scaleAt(work, "sky_sun_disc_size", index, slot.sun.glow / SUN_FADE);
   if (slot.moon.size !== 1) {
-    /* Лист луны 128×128 мылит выше предела (`MOON_DISC_SIZE_LIMIT`): у типов погоды со штатным размером выше тройки множитель не уводит диск за предел
-       (а штатное значение игры выше предела остаётся как есть). */
+    /* Лист луны 128×128 на крупном диске мылит: у типов погоды со штатным размером выше тройки множитель не уводит диск за предел ползунка
+       (`MOON_DISC_SIZE_LIMIT`); штатное значение игры выше предела остаётся как есть. */
     const stock = work.sky_moon_disc_size?.[index];
     scaleAt(work, "sky_moon_disc_size", index, slot.moon.size);
     if (slot.moon.size > 1 && Number.isFinite(stock)) work.sky_moon_disc_size[index] = Math.min(work.sky_moon_disc_size[index], Math.max(MOON_DISC_SIZE_LIMIT, stock));
@@ -695,6 +696,8 @@ export function applyLookToRegion(values, rawLook, mode = "look", context = {}) 
     applyLight(work, look.light, index);
     applyAurora(work, look.aurora, index, night, context?.weather ?? null);
   });
+  /* Видимость в снегопад и метель (`snow.js`): туман этих двух погод, во все часы — и в светлую ночь игры, видимость от неё не зависит. */
+  if (look.snowfall && SNOW_VIEW_WEATHERS.includes(context?.weather)) applySnowVisibility(work, look.snowfall.visibility);
   /* Весь кадр серым: насыщенность картинки — ноль во все часы, какой бы ни была
      в основе и что бы ни стояло на ползунке «Насыщенность» срезов. Ноль в
      пределах параметра (`postfx_desaturation: [0, 1]` в `parameters.js`). */

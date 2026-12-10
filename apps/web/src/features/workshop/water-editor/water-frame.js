@@ -18,6 +18,7 @@
  */
 
 import { waterVisibility } from "@modovik/climb-contract/recolor/water";
+import { SCENE_LIGHT } from "@modovik/timecycle";
 import { blockLighting } from "../timecycle-block/block-light.js";
 import { underPreview, waterScreenColour } from "./water-text.js";
 
@@ -47,7 +48,8 @@ export function absorbFor(rgb) {
  * яркость кадра, а не доля: тем же числом освещена и суша.
  */
 export function waterLight(state) {
-  const light = blockLighting(state);
+  /* Прежняя шкала: у воды в игре свой шейдер, не `directional.fxc` (см. `blockLighting`). */
+  const light = blockLighting(state, { scale: SCENE_LIGHT });
   const lift = clamp(light.sun.direction[1], 0.12, 1);
   return {
     body: light.sun.radiance.map((value, index) => value * lift + light.hemisphere.sky[index]),

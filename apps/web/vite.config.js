@@ -3,20 +3,21 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
-import { astralQaGunpacks } from "./qa-gunpacks.js";
-import { astralQaArenaModHall } from "./qa-arena-mod-hall.js";
-import { astralQaStandingBody } from "./qa-standing-body.js";
-import { astralQaGameTattoos } from "./qa-game-tattoos.js";
-import { astralQaAnimations } from "./qa-animations.js";
-import { astralQaAnimals } from "./qa-animals.js";
-import { astralQaWearCharacter } from "./qa-wear-character.js";
-import { astralQaGameWeapons } from "./qa-game-weapons-reader.js";
-import { SHEET_BODY_TYPE, packSheets } from "./src/qa-sheet-body.js";
-import { astralQaFxScenes } from "./qa-fx-scenes.js";
-import { astralQaSkyClip } from "./qa-sky-clip.js";
-import { astralQaBigMapCovers } from "./qa-bigmap-covers.js";
-import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./qa-project-pack-cdn.js";
-import { qaCacheDir } from "./qa-cache-dir.js";
+import { astralQaGunpacks } from "./closed-part/part-10.js";
+import { astralQaArenaModHall } from "./closed-part/part-03.js";
+import { astralQaStandingBody } from "./closed-part/part-13.js";
+import { astralQaGameTattoos } from "./closed-part/part-08.js";
+import { astralQaAnimations } from "./closed-part/part-02.js";
+import { astralQaAnimals } from "./closed-part/part-01.js";
+import { astralQaWearCharacter } from "./closed-part/part-14.js";
+import { astralQaGameWeapons } from "./closed-part/part-09.js";
+import { SHEET_BODY_TYPE, packSheets } from "./closed-part/part-15.js";
+import { astralQaFxLoops } from "./closed-part/part-06.js";
+import { astralQaFxScenes } from "./closed-part/part-07.js";
+import { astralQaSkyClip } from "./closed-part/part-12.js";
+import { astralQaBigMapCovers } from "./closed-part/part-04.js";
+import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./closed-part/part-11.js";
+import { qaCacheDir } from "./closed-part/part-05.js";
 import { astralOcrAssets } from "./ocr-assets.js";
 import { astralUiText, uiTextChunk } from "./ui-text-plugin.js";
 import { astralCoverStamps } from "./cover-stamps-plugin.js";
@@ -29,10 +30,10 @@ const runtimeRoot = fileURLToPath(new URL("../..", import.meta.url));
    продукта, и неиспользованные глифы вылетают при сборке. */
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const glyphSource = fileURLToPath(
-  new URL("../../../packages/astral-glyphs/src", import.meta.url),
+  new URL("../../packages/astral-glyphs/src", import.meta.url),
 );
 const designSource = fileURLToPath(
-  new URL("../../../packages/astral-design", import.meta.url),
+  new URL("../../packages/astral-design", import.meta.url),
 );
 const clothingSlotIds = [
   "armor",
@@ -563,6 +564,56 @@ function astralQaWorkshopTextures() {
 }
 
 /*
+ * Машина кадра маячков и её запись `SirenSettings` для песочницы — тем же модулем настольного приложения
+ * (`apps/desktop/src/vehicle-sirens-car.js`), только чтение. Ответ — JSON, GLB в base64. Нет игры — 204.
+ * `ASTRAL_QA_SIRENS_FILE` — тот же ответ, снятый заранее: dev-сервер игру не читает (на ПК с медленным
+ * диском разбор архивов рядом с vite и браузером лучше не вести).
+ */
+function astralQaVehicleSirens() {
+  const game =
+    process.env.ASTRAL_QA_GAME ||
+    "C:/Program Files (x86)/Steam/steamapps/common/Grand Theft Auto V";
+  return {
+    name: "astral-qa-vehicle-sirens",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/__astral/qa/vehicle-sirens", async (_request, response) => {
+        try {
+          const baked = process.env.ASTRAL_QA_SIRENS_FILE;
+          if (baked && existsSync(baked)) {
+            response.statusCode = 200;
+            response.setHeader("Content-Type", "application/json");
+            response.setHeader("Cache-Control", "no-store");
+            response.end(readFileSync(baked));
+            return;
+          }
+          const { readVehicleSirensCar } = await import("../desktop/src/vehicle-sirens-car.js");
+          const keys =
+            process.env.ASTRAL_QA_KEYS ||
+            join(process.env.LOCALAPPDATA || "", "Astral", "tools", "ArchiveFix");
+          const result = await readVehicleSirensCar(
+            { gameRoot: existsSync(game) ? game : "", keys: existsSync(keys) ? keys : undefined },
+            qaCacheDir("qa-workshop"),
+          );
+          response.setHeader("Cache-Control", "no-store");
+          if (result.status !== "ready") {
+            response.statusCode = 204;
+            response.end("");
+            return;
+          }
+          response.statusCode = 200;
+          response.setHeader("Content-Type", "application/json");
+          response.end(JSON.stringify({ ...result, glb: Buffer.from(result.glb).toString("base64") }));
+        } catch (error) {
+          response.statusCode = 500;
+          response.end(String(error?.message || error));
+        }
+      });
+    },
+  };
+}
+
+/*
  * Дрифт-машина кадра «Дыма из-под колёс» для песочницы: тем же модулем
  * настольного приложения (`apps/desktop/src/wheel-smoke-car.js`) из игры этой
  * машины — ASTRAL_QA_GAME или штатная папка Steam, ключи ArchiveFix из
@@ -844,7 +895,7 @@ function astralQaProjectInteriors() {
   let casinoSource = null;
   let packsSource = null;
   let dumpSource = null;
-  const fresh = (relative) => {
+  const fresh =(relative) => {
     const file = fileURLToPath(new URL(relative, import.meta.url));
     return import(`${new URL(relative, import.meta.url).href}?t=${Math.round(statSync(file).mtimeMs)}`);
   };
@@ -858,7 +909,8 @@ function astralQaProjectInteriors() {
         try {
           const operation = String(request.url || "").replace(/^\/+/, "").split("?")[0];
           const input = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-          const stateDir = qaCacheDir("qa-project-interiors");
+          /* С зеркалом «Интерьеров серверов» — своя папка состояния: в общей лежат источники прежних проверок (старые пути, предел источников). */
+          const stateDir = qaCacheDir(process.env.ASTRAL_QA_SERVER_INTERIORS ? "qa-server-interiors" : "qa-project-interiors");
           mkdirSync(stateDir, { recursive: true });
           const { discoverGames } = await import("../../packages/game-discovery/index.js");
           const game = (await discoverGames()).find((item) => String(item.edition || "").toLowerCase() === "legacy")?.path || "";
@@ -896,6 +948,15 @@ function astralQaProjectInteriors() {
               dumpSource = dumpSource?.root === dumpRoot ? dumpSource : { root: dumpRoot, done: actions.addProjectSource({ project: "majestic", pick: true }, stateDir, { gameRoot: game, chooseFolder: async () => dumpRoot }) };
               await dumpSource.done;
             }
+            /* «Интерьеры серверов» (27.11.2026): зеркало наборов `<корень>/<проект>/<пак>/` — `ASTRAL_QA_SERVER_INTERIORS` (на ПК разработки `C:/work/server-interiors-dev`); каждый пак — отдельный источник проекта, один раз на папку. */
+          }
+          const mirrorRoot = process.env.ASTRAL_QA_SERVER_INTERIORS || "";
+          if (operation === "state" && mirrorRoot && input.project) {
+            /* Паки по порядку реестра (казино первыми), не больше предела источников: тот же помощник, что у главного процесса. */
+            const { ensureServerInteriorSources } = await fresh("../desktop/src/project-interiors/server-interiors-sources.js");
+            await ensureServerInteriorSources({ stateDir, project: String(input.project), gameRoot: game, root: mirrorRoot, env: { ASTRAL_SERVER_INTERIORS_SOURCE: "disk" } });
+          }
+          if (operation === "state" && input.project === "majestic") {
             /* Паки остальных интерьеров: `ASTRAL_QA_MAJESTIC_PACKS`, один раз на папку. */
             const packsRoot = process.env.ASTRAL_QA_MAJESTIC_PACKS || "";
             if (packsRoot) {
@@ -1127,13 +1188,14 @@ export default defineConfig(({ mode, command }) => {
       astralQaImpactBase(),
       /* `ASTRAL_QA_FX=real`: настоящий набор сцен — прокси `/api` (`ASTRAL_API_PROXY`) к локальному API, а он берёт кадры с CDN;
          без этого песочница отвечает рисованными сценами (`qa-fx-scenes.js`). Так снимают обложки (`scripts/stock-covers-live/`). */
-      ...(process.env.ASTRAL_QA_FX === "real" ? [] : [astralQaFxScenes()]),
+      ...(process.env.ASTRAL_QA_FX === "real" ? [] : [astralQaFxScenes(), astralQaFxLoops()]),
       astralQaSkyClip(),
       astralQaBigMapCovers(),
       astralQaSkyBase(),
       astralQaLampBase(),
       astralQaWheelSmokeBase(),
       astralQaWheelSmokeCar(),
+      astralQaVehicleSirens(),
       alsoInPerfPreview(astralQaWorkshopTextures()),
       alsoInPerfPreview(astralQaArenaModHall()),
       astralQaSkySources(),

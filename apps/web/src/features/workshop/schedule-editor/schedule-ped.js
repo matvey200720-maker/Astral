@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { detectInstallations, hasDesktopBridge, readStandingBody, standingBodyAvailable } from "../../../api.js";
 import { loadActor } from "../combat-stage/combat-actors.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 
 /* Где стоит человек: справа от табло, на метр с небольшим за его краем и в полуметре от стены, лицом к зрителю и чуть к табло. */
 export const VISITOR = Object.freeze({ gap: 1.15, depth: -0.55, yaw: -0.85 });
@@ -18,12 +19,12 @@ export const VISITOR = Object.freeze({ gap: 1.15, depth: -0.55, yaw: -0.85 });
 /** Положение человека у табло шириной `width` (оси сцены, Z вверх): `{ position, yaw }` для таза при высоте `lift` от земли. */
 export const visitorPlacement = (width, lift) => ({ position: [width / 2 + VISITOR.gap, VISITOR.depth, lift], yaw: VISITOR.yaw });
 
-/* Папка игры: первая Legacy, как у остальных редакторов мастерской (`ptfxGameRoot`). */
+/* Папка игры — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
 async function gameRoot() {
   if (!hasDesktopBridge()) return "";
   const found = await detectInstallations();
   const games = Array.isArray(found) ? found : found?.games || [];
-  return games.find((game) => game?.path && String(game.edition || "Legacy").toLowerCase() === "legacy")?.path || "";
+  return pickLegacy(games)?.path || "";
 }
 
 let reading = null;

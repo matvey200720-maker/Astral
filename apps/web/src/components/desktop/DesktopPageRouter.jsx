@@ -13,6 +13,7 @@ import {
   PublicationWorkbench,
   ReshadePage,
   SearchPage,
+  WeeklyPage,
   WorkshopPage,
 } from "./desktop-lazy-pages.js";
 
@@ -64,6 +65,8 @@ export default function DesktopPageRouter({
       return <BuildsPage {...builds} />;
     case "profile":
       return <ProfilePage {...builds} {...profile} />;
+    case "weekly":
+      return <WeeklyPage {...home} />;
     case "publisher":
       return <PublicationWorkbench {...publisher} />;
     default:

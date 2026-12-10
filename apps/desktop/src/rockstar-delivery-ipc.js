@@ -57,6 +57,11 @@ export function registerRockstarDeliveryIpc({ IPC, handleIpc, trusted, safeInput
     }),
   );
 
+  /* Плашка «игра запущена не из папки с модами» (журнал игрока 27.11.2026): чтение — где стоят лаунчеры и откуда запущена игра; запись — только по кнопке человека. */
+  handleIpc(IPC.ROCKSTAR_LAUNCH_CHECK, (event, input) => trusted(event, async () => delivery.launchCheck({ targetId: safeInput(input).targetId })));
+  /* Пишет пути только в настройки лаунчеров, файлов игры не трогает — замок мастерской не нужен. */
+  handleIpc(IPC.ROCKSTAR_LAUNCHERS_POINT, (event, input) => trusted(event, async () => delivery.repointLaunchers({ targetId: safeInput(input).targetId })));
+
   handleIpc(IPC.ROCKSTAR_COPY_SYNC, (event, input) => trusted(event, async () => delivery.syncCopy({ path: safeInput(input).path })));
 
   handleIpc(IPC.ROCKSTAR_COPY_DELETE, (event, input) =>

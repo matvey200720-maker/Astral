@@ -22,6 +22,7 @@ import {
   rememberInstallRecord,
 } from "../../useInstallRecord.js";
 import { locateLegacyTarget } from "../game-root.js";
+import { arenaModRefusalOf } from "../../arena-editor/arena-mod-refusal.js";
 import { tr } from "../../../../locales/ui.js";
 import { humanRouteMessage, viaUpdateRefusalText } from "./rp-update-notes.js";
 import { rpRecordOf, rpWordsOf } from "./rp-words.js";
@@ -55,6 +56,8 @@ export const RECOLOR_INSTALL_KEYS = Object.freeze({
   projectinteriors: "astral.projectinteriors.install.v1",
   /* «Интерьеры Majestic RP» (25.10.2026). */
   majesticinteriors: "astral.majesticinteriors.install.v1",
+  /* «Интерьеры серверов» (27.11.2026, только Alpha и dev). */
+  serverinteriors: "astral.serverinteriors.install.v1",
   roads: "astral.roads.install.v1",
   fonts: "astral.fonts.install.v1",
 });
@@ -156,6 +159,9 @@ export async function installRecolor({ set, project, state, images = null, repor
     /* Режим «часть работы в update.rpf» (GTA 5 RP): отказ — человеческими словами, а не строкой журнала. */
     const words = viaUpdateRefusalText(error?.message);
     if (words) throw new Error(words);
+    /* Правка листов мода арены: главный процесс отдаёт код ARENA_MOD_*, слова — на языке интерфейса. */
+    const modWords = arenaModRefusalOf(error);
+    if (modWords) throw new Error(modWords);
     throw error;
   } finally {
     stopPlanProgress();
@@ -171,6 +177,9 @@ export async function installRecolor({ set, project, state, images = null, repor
     set,
     gameRoot: game.path,
     planId: plan.planId,
+  }).catch((error) => {
+    const modWords = arenaModRefusalOf(error);
+    throw modWords ? new Error(modWords) : error;
   });
   const record = await rememberInstallRecord(
     key,

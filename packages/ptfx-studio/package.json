@@ -6,12 +6,15 @@
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./blood-cover-pick.js": "./blood-cover-pick.js",
     "./compile.js": "./compile.js",
     "./environment.js": "./environment.js",
     "./family-tint.js": "./family-tint.js",
     "./impact-rules.js": "./impact-rules.js",
     "./impact.js": "./impact.js",
     "./mod-import.js": "./mod-import.js",
+    "./muzzle-burst.js": "./muzzle-burst.js",
+    "./muzzle-load.js": "./muzzle-load.js",
     "./muzzle.js": "./muzzle.js",
     "./package.json": "./package.json",
     "./pictures.js": "./pictures.js",
@@ -21,6 +24,9 @@
     "./shapes.js": "./shapes.js",
     "./sheets.js": "./sheets.js",
     "./tracer-slot.js": "./tracer-slot.js",
+    "./vehicle-sirens.js": "./vehicle-sirens.js",
+    "./wheel-smoke-exhaust.js": "./wheel-smoke-exhaust.js",
+    "./wheel-smoke-tune.js": "./wheel-smoke-tune.js",
     "./wheel-smoke.js": "./wheel-smoke.js"
   },
   "dependencies": {

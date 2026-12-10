@@ -97,7 +97,8 @@ import {
   normalizeHangarProject,
   placementTransform,
 } from "@modovik/climb-contract/recolor";
-import { hangarHouseSheetCopies } from "@modovik/climb-contract/recolor/hangar-house";
+import { hangarHouseRoofSplit, hangarHouseRoofTriangles, hangarHouseSheetCopies } from "@modovik/climb-contract/recolor/hangar-house";
+import { splitSheetSurfaces } from "./recolor-sheet-split.js";
 import { bakeSheetFinish, finishSource } from "./finish-bake.js";
 import { buildAssetPlates } from "./recolor-emblem.js";
 import {
@@ -737,6 +738,62 @@ async function embedSheetCopies({
 }
 
 /* ------------------------------------------------------------------ *
+ * Крыша домика
+ * ------------------------------------------------------------------ */
+
+/**
+ * Где в модели корпуса крыша домика: `[{ model, slot, triangles }]` — сетки листа `from`, у которых нашлись треугольники лицом вверх над домиком (по геометрии, `hangarHouseRoofTriangles`,
+ * оси модели). Читает модель, поэтому проверки без настоящей модели подставляют свой читатель (`overrideHangarRoofReader`).
+ */
+function readRoofParts(bytes, fileName, from) {
+  const drawables = readDrawable(openResourceWith(new Uint8Array(bytes), inflateRaw), { inflateRaw, kind: "ydr" }).drawables;
+  const high = drawables.find((drawable) => drawable.lod === "high") || drawables[0];
+  const out = [];
+  for (const mesh of high?.meshes || []) {
+    if (sheetOf(mesh) !== from || !Number.isInteger(mesh.model) || !Number.isInteger(mesh.slot)) continue;
+    const triangles = hangarHouseRoofTriangles(mesh, { up: "y" });
+    if (triangles.length) out.push({ model: mesh.model, slot: mesh.slot, triangles });
+  }
+  return out;
+}
+let roofReader = readRoofParts;
+/** Только для проверок: подставить читателя крыши (`null` — вернуть настоящего). */
+export function overrideHangarRoofReader(reader) {
+  roofReader = reader || readRoofParts;
+}
+
+/**
+ * Крыша домика — своя копия листа гофры в модели корпуса (`recolor-sheet-split.js`): её треугольники уходят в свою геометрию, красится уже копия (`ap1_01_corrugone_aroof`, облик дома), стены «Снаружи» остаются
+ * со своим листом. Лист берётся в высокой чёткости — из словаря `+hidr` рядом с моделью, если он там есть (у копии своего двойника в словаре нет), иначе из самой модели. Не нашлась крыша или лист — ошибка:
+ * файлы игры не те, что знает Astral. Возвращает байты модели с копией.
+ */
+async function splitHangarRoof({ bytes, fileName, split, game, compile, stateDir }) {
+  const parts = roofReader(bytes, fileName, split.from);
+  if (!parts.length) throw new Error(`В ${fileName} не нашлось крыши домика — файлы GTA V не те, что знает Astral.`);
+  const dictionaryFile = HANGAR_FILES.find((file) => file.name === fileName.replace(/\.ydr$/, "+hidr.ytd"));
+  let home = null;
+  const hd = dictionaryFile ? await game.read(dictionaryFile.at).catch(() => null) : null;
+  if (hd) {
+    const ref = resourceRefs(new Uint8Array(hd), dictionaryFile.name).refs.find((item) => item.name.toLowerCase() === split.from && item.complete);
+    if (ref) home = { ref, dictionary: Buffer.from(hd) };
+  }
+  if (!home) {
+    const ref = resourceRefs(new Uint8Array(bytes), fileName).refs.find((item) => item.name.toLowerCase() === split.from && item.complete);
+    if (!ref) throw new Error(`Лист ${split.from} для крыши домика в ${fileName} не найден или повреждён.`);
+    home = { ref, dictionary: null };
+  }
+  return splitSheetSurfaces({
+    base: bytes,
+    fileName,
+    splits: parts.map((part) => ({ model: part.model, slot: part.slot, triangles: part.triangles, from: split.from, to: split.to })),
+    sheetOf: () => home,
+    compile,
+    stateDir,
+    set: "hangar",
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * Дальний ангар
  * ------------------------------------------------------------------ */
 
@@ -935,6 +992,13 @@ export async function buildHangarFiles(
       });
       patch.copies = copies.map((item) => item.name);
       report.copies += copies.length;
+    }
+    /* Крыша домика со своим цветом — своя копия листа гофры в модели корпуса, до покраски (красится как лист дома); без цвета крыши модель остаётся как есть. */
+    const roofSplit = file.role === "shell" && /\.ydr$/.test(file.name) ? hangarHouseRoofSplit(project) : null;
+    if (roofSplit) {
+      bytes = await splitHangarRoof({ bytes: bytes || base, fileName: file.name, split: roofSplit, game, compile, stateDir });
+      patch.roof = roofSplit.to;
+      report.roof = (report.roof || 0) + 1;
     }
     const baked = bakeHangarSheets(bytes || base, file.name, project, sourceOf);
     if (baked.bytes) bytes = baked.bytes;

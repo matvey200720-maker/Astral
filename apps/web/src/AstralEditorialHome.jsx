@@ -4,7 +4,7 @@
 // здесь нет (решение владельца 15.11.2026), и выбора игры тоже: игра выбирается на первом входе.
 import { useAttentionAllows } from "./attention.js";
 import { shelfCatalogMods } from "./catalog-utils.js";
-import { newestFirst } from "./features/catalog/post-order.js";
+import { newestOf } from "./features/catalog/post-order.js";
 import { copyByLanguage } from "./features/home/home-copy.js";
 import HomeContinue from "./features/home/HomeContinue.jsx";
 import { readInstallTimes } from "./features/home/home-data.js";
@@ -24,7 +24,15 @@ import { useHomeReturn } from "./features/home/home-return.js";
 import { tr } from "./locales/ui.js";
 import { trFill } from "./locales/tr-fill.js";
 import { useMotionEnabled } from "./motion-preference.js";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 // Экран «Готовлю редактор…» подгружается, когда вещь открывается (или рука над карточкой): на старте Главной его кода нет.
 const EditorSkeleton = lazy(() => import("./components/ui/EditorSkeleton.jsx"));
@@ -111,26 +119,32 @@ export default function AstralEditorialHome(props) {
     const timeLeft = Math.max(nextHomeRefresh() - Date.now(), MIN_WAIT);
     return later(() => setSlot(homeWindow()), timeLeft);
   }, [slot]);
+  // Каркас Главной (заголовок, герой, «Мастерская», лента) встаёт в тот же кадр, когда каталог пришёл, а подборка, запасной герой
+  // и вещи мастерской считаются следом отдельным куском (`useDeferredValue`: срезы между компонентами, окно не замирает на ~100 мс).
+  // Пока кусок не готов и показывать ещё нечего, Главная выглядит так же, как до ответа каталога (скелеты), без пустого кадра.
+  const known = useDeferredValue(mods);
+  const catching = known !== mods;
   const [selection, banner] = useMemo(() => {
     const opts = { now: slot * HOME_REFRESH_MS };
-    const picked = homeSelection(mods, opts).map(decorateMod);
+    const picked = homeSelection(known, opts).map(decorateMod);
     return [picked, bannerOrder(picked, opts)];
-  }, [slot, mods, decorateMod]);
-  // Список каталога нужен лишь затем, чтобы знать, есть ли лента, и взять запасного героя;
-  // запасной одевается при каждом расчёте списка, даже если подборка не пуста.
-  const { hasShelf, fallback } = useMemo(() => {
-    const list = newestFirst(
-      shelfCatalogMods(mods.filter(({ internal }) => !internal)),
-    );
-    return {
-      hasShelf: list.length > 0,
-      fallback: list.length ? decorateMod(list[0]) : undefined,
-    };
-  }, [mods, decorateMod]);
-  const waiting = !hasShelf && (catalogLoading || catalogPending);
+  }, [slot, known, decorateMod]);
+  // Запасной герой — первая запись порядка «Новые»; весь список ради неё не сортируется. Список зависит только от каталога, а
+  // запасной одевается при смене `decorateMod` (язык, сведение модов).
+  const shelf = useMemo(
+    () => shelfCatalogMods(known.filter(({ internal }) => !internal)),
+    [known],
+  );
+  const hasShelf = shelf.length > 0;
+  const fallback = useMemo(
+    () => (shelf.length ? decorateMod(newestOf(shelf)) : undefined),
+    [shelf, decorateMod],
+  );
+  const preparing = catching && !hasShelf;
+  const waiting = !hasShelf && (catalogLoading || catalogPending || preparing);
   const note = hasShelf
     ? refreshNote()
-    : catalogLoading
+    : catalogLoading || preparing
       ? tr("Загружаем подборку…")
       : catalogPending
         ? tr("Не удалось получить подборку")
@@ -153,7 +167,7 @@ export default function AstralEditorialHome(props) {
           fallback={fallback}
           live={live}
           words={words}
-          loading={catalogLoading}
+          loading={catalogLoading || preparing}
           catalogPending={catalogPending}
           installed={installed}
           queue={queue}
@@ -168,10 +182,10 @@ export default function AstralEditorialHome(props) {
           <p className="astral-home-meta">{note}</p>
           <HomeContinue
             language={language}
-            mods={mods}
+            mods={known}
             installed={installed}
             times={times}
-            loading={catalogLoading && !hasShelf}
+            loading={(catalogLoading || preparing) && !hasShelf}
             offline={catalogPending && !hasShelf}
             onSelect={onSelect}
             onNavigate={onNavigate}

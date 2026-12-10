@@ -45,6 +45,7 @@ import {
   CLIMBS_INSTALL_KIND,
   installClimbs,
 } from "../../../../../features/workshop/install-queue/tasks/climbs.js";
+import { withAuthorNote } from "../../../../../features/workshop/work-install/part-author-files.js";
 import { WORKSHOP_RETICLE_MODULE_IDS } from "../../workshop-project.js";
 
 /*
@@ -141,7 +142,7 @@ export function useStudioApply({
             configuration: saved.modules.minimap || {},
             report,
           }),
-        doneText: ({ installed }) => {
+        doneText: ({ installed, authorNote }) => {
           const notes = minimapWarnings(installed);
           /* Дальность радара и метка с маршрутом GPS (задача 10 ТЗ
              10.10.2026, вечер) — тем же патчем, одной строкой. */
@@ -149,9 +150,12 @@ export function useStudioApply({
           const head = extras.length
             ? `${tr("Мини-карта в игре")}, ${extras.join("; ")}`
             : tr("Мини-карта в игре");
-          return notes.length
-            ? `${head}. ${notes.join("; ")}`
-            : `${head} — ${tr("перезапустите GTA V")}`;
+          return withAuthorNote(
+            notes.length
+              ? `${head}. ${notes.join("; ")}`
+              : `${head} — ${tr("перезапустите GTA V")}`,
+            authorNote,
+          );
         },
       }),
     applyReticle: () =>

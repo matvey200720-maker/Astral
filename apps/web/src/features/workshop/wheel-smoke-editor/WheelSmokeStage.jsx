@@ -16,6 +16,7 @@ import { ArrowCounterClockwise } from "../../../components/ui/icons.jsx";
 import { watchFrameGate } from "../../../attention.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import Button from "../../../components/ui/Button.jsx";
+import { OwnColour, ownColourOf } from "../../../components/ui/ColorSwatches.jsx";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { StageBar, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import { StageStrip } from "../stage-loader/StageLoader.jsx";
@@ -36,8 +37,10 @@ export const WHEEL_SMOKE_FIRE_MODES = Object.freeze([
 const isFireMode = (mode) => WHEEL_SMOKE_FIRE_MODES.some((item) => item.value === mode);
 
 function PaintPicker({ value, onChange }) {
+  const own = ownColourOf(value);
+  const label = tr("Краска машины");
   return (
-    <div className="wheel-smoke-paints" role="radiogroup" aria-label="Краска машины">
+    <div className="wheel-smoke-paints" role="radiogroup" aria-label={label}>
       {CAR_PAINTS.map((item) => (
         <button
           type="button"
@@ -51,6 +54,7 @@ function PaintPicker({ value, onChange }) {
           onClick={() => onChange(item.id)}
         />
       ))}
+      <OwnColour label={label} value={own} lit={Boolean(own)} onChange={onChange} />
     </div>
   );
 }

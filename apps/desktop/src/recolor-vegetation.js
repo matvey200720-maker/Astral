@@ -57,6 +57,7 @@
 
 import fs from "node:fs/promises";
 import os from "node:os";
+import { freeBytesOf } from "./disk-space.js";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { keysFromDirectory } from "@modovik/rpf7/node";
@@ -105,6 +106,7 @@ import { gameMapNames } from "./game-map-names.js";
 import { vegetationMapCandidates } from "./map-name-candidates.js";
 import { texturesPackByTarget } from "@modovik/install-engine/textures-dlc.js";
 import { PLACES_DLC_TARGET } from "@modovik/install-engine/places-dlc.js";
+import { TREES_DLC_TARGET } from "@modovik/install-engine/trees-dlc.js";
 import { isTexturesModId } from "@modovik/install-engine/textures-manifest-trust.js";
 import { isRoadsModId } from "@modovik/install-engine/roads-manifest-trust.js";
 import { roadsPackByTarget } from "@modovik/install-engine/roads-dlc.js";
@@ -300,6 +302,15 @@ export async function astralSetFiles({ gameRoot, stateDir, readState, except = i
       files.set(place.split("/").pop(), { at: `${PLACES_DLC_TARGET}:${place}`, owner: item.modId });
     }
   }
+  /* Деревья мастерской из паков игры — свой пакет `astral_trees` (`trees-dlc.js`, 03.12.2026): он выше паков, и модель с гирляндой из него растительность берёт за основу, а не штатную из пака. */
+  for (const item of installed) {
+    for (const entry of item.archiveEntries || []) {
+      if (String(entry?.target).toLowerCase() !== TREES_DLC_TARGET) continue;
+      const place = String(entry.entry || "").toLowerCase();
+      if (!/^astral_trees(?:_metadata)?\.rpf\/[^/]+$/.test(place)) continue;
+      files.set(place.split("/").pop(), { at: `${TREES_DLC_TARGET}:${place}`, owner: item.modId });
+    }
+  }
   return files;
 }
 
@@ -456,8 +467,8 @@ export function vegetationStageOf(spec) {
 }
 
 /* Подсчёт до сборки: сколько заданий и по каким этапам, без чтения файлов. Строка прогресса берёт «N из M» отсюда. */
-export async function countVegetationPlan(input, game, { composed = new Map(), compile = null, cache = null, sizes = false, onCount = null } = {}) {
-  const { planned } = await buildVegetationFiles(input, game, { planOnly: "count", composed, compile, cache, planSizes: sizes, onCount });
+export async function countVegetationPlan(input, game, { composed = new Map(), compile = null, cache = null, sizes = false, onCount = null, farTreeCards = true } = {}) {
+  const { planned } = await buildVegetationFiles(input, game, { planOnly: "count", composed, compile, cache, planSizes: sizes, onCount, farTreeCards });
   /* Архивы, из которых план берёт файлы: M для строки «Читаю архивы игры · N из M». */
   const archives = [...new Set(planned.map((item) => String(item.at || "").split(":")[0]).filter(Boolean))];
   /* Файлы, которые память сборки уже знает (`cache`): имя и точный размер — по ним размер пакета сверяется до сборки. */
@@ -478,7 +489,7 @@ export async function countVegetationPlan(input, game, { composed = new Map(), c
 export async function buildVegetationFiles(
   input,
   game,
-  { onProgress = null, composed = new Map(), pool = null, cache = null, place = null, sink = null, compile = null, staging = null, planOnly = false, plan = null, engine = null, onFile = null, planSizes = false, onCount = null } = {},
+  { onProgress = null, composed = new Map(), pool = null, cache = null, place = null, sink = null, compile = null, staging = null, planOnly = false, plan = null, engine = null, onFile = null, planSizes = false, onCount = null, farTreeCards = true } = {},
 ) {
   const project = normalizeVegetationProject(input);
   const looks = compileVegetationLooks(project);
@@ -1001,7 +1012,10 @@ export async function buildVegetationFiles(
   for (const lod of inventory.treeLods) {
     const groundZone = plantZoneOf(lod.name);
     const ground = groundZone ? lod.textures.filter((texture) => isGroundCoverCard(texture)) : [];
-    const cards = lod.textures.filter((texture) => !ground.includes(texture) && (isBushCard(texture) ? bushLook : treesActive));
+    /* Дальние модели с листами внутри (`.ydd`/`.ydr`) без листов деревьев и пальм (`farTreeCards: false`, 09.12.2026): общий цвет деревьев в update.rpf не влез с ними по месту — ставится как в 1.0.29,
+       дальние деревья остаются штатными. Листы кустов (изгороди, hedge-lod) остаются: они идут своим выключателем кустов. */
+    const farModel = !farTreeCards && /\.(ydd|ydr)$/i.test(lod.name);
+    const cards = lod.textures.filter((texture) => !ground.includes(texture) && (isBushCard(texture) ? bushLook : treesActive && !farModel));
     if (cards.length) jobOf(lod.name, lod.at).cards = cards;
     if (ground.length) Object.assign(jobOf(lod.name, lod.at), { plants: ground, plantZone: groundZone });
   }
@@ -1410,7 +1424,7 @@ export const renamePackageFolder = (from, to, options = {}) => renameWhenFree(fr
 export async function buildVegetationPackage(
   input,
   stateDir,
-  { game, onProgress = null, composed = new Map(), pool = null, stores = [], compile = null, engine = null, sizeLimits = null } = {},
+  { game, onProgress = null, composed = new Map(), pool = null, stores = [], compile = null, engine = null, sizeLimits = null, onNote = null, farTreeCards = true } = {},
 ) {
   const project = normalizeVegetationProject(input);
   if (vegetationProjectIsVanilla(project)) throw new Error("Растительность как в игре — ставить нечего: снимите свою «Откатить».");
@@ -1466,9 +1480,24 @@ export async function buildVegetationPackage(
           compile,
           cache,
           sizes: true,
+          farTreeCards,
           onCount: (counted) => emit({ step: "vegetation", phase: "count", counted }),
         })
       : null;
+    /* Строка в журнал, без отказа (27.11.2026, разбор журнала игрока: пакет 7363 МБ, свободно ~1,4 ГБ): оценка по плану рядом со свободным местом
+       тома хранилища. Это оценка, а не нижняя граница: файлы из хранилища содержимого кладутся ссылкой (новых байт может быть ноль), а оценка
+       занижает пакет (в журнале 6914 МБ по плану против 7363 МБ вышло), поэтому отказывать по ней нельзя — отказ по числам ставит «Применить»
+       (`install-safety.js: assertWorkshopInstallRoom`). */
+    if (plan?.totalBytes > 0 && onNote) {
+      const free = await freeBytesOf(stateDir || os.tmpdir()).catch(() => null);
+      if (free !== null) {
+        const mb = (bytes) => Math.round(bytes / (1024 * 1024));
+        onNote({
+          source: "vegetation",
+          message: `Растительность: оценка пакета по плану ${mb(plan.totalBytes)} МБ, на диске хранилища свободно ${mb(free)} МБ — оценка, не нижняя граница, отказа нет`,
+        });
+      }
+    }
     /* Проверка размера до сборки (18.11.2026): файлы, что память сборки уже знает, считаются с точным размером. Их одних
        хватило на перерост пакета — отказ сразу, без чтения игры и диска под 100 %. Первая сборка такой работы памяти
        не имеет: её останавливает счёт по ходу (`createVegetationSizeTally`). */
@@ -1504,6 +1533,7 @@ export async function buildVegetationPackage(
       plan,
       engine: engineRun,
       onFile: tally.add,
+      farTreeCards,
     });
     if (!files.length) throw new Error("Правка растительности не меняет ни одного файла игры — ставить нечего.");
     const mapNames = typeof game?.mapNames === "function" ? await game.mapNames().catch(() => null) : null;

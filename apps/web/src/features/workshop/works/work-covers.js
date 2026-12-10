@@ -92,6 +92,9 @@ const isCoverUrl = (url) => typeof url === "string" && /^(data:image\/|https?:\/
 /** Ключ места работы, поставленной без сохранения в «Мои работы». */
 export const slotCoverKey = (slotId) => (slotId ? `slot:${slotId}` : "");
 
+/** Приставка ключей снимков, которые сборка держит у себя, — та же, что пишет `buildWorkCoverKey` (`work-cover-keys.js`; там она строкой, чтобы заглушки этого файла в тестах не ломались): работы под ними нет, и уборка их не трогает. */
+export const BUILD_COVER_PREFIX = "build-work:";
+
 /** Обложка работы под ключом (`work:<id>`, `project:<id>`, `slot:<плитка>`): адрес картинки или `null`. */
 export function readWorkCover(key) {
   return withStore("readonly", (store, done) => {
@@ -123,13 +126,13 @@ export async function deleteWorkCover(key) {
   return deleted;
 }
 
-/** Оставить обложки только у живых работ: ключи работ, что есть сейчас. */
+/** Оставить обложки только у живых работ: ключи работ, что есть сейчас. Снимки сборок (`BUILD_COVER_PREFIX`) остаются: их убирает удаление сборки. */
 export function pruneWorkCovers(liveKeys) {
   const live = new Set(liveKeys);
   return withStore("readwrite", (store, done) => {
     const request = store.getAllKeys();
     request.onsuccess = () => {
-      for (const key of request.result || []) if (!live.has(key)) store.delete(key);
+      for (const key of request.result || []) if (!live.has(key) && !String(key).startsWith(BUILD_COVER_PREFIX)) store.delete(key);
       done(true);
     };
   }, false);

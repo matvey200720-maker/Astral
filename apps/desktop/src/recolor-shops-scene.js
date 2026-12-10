@@ -49,11 +49,12 @@ import { openResourceWith } from "@modovik/ypt/resource-core";
 import { inflateResource } from "@modovik/native-rs";
 import { placementRotation, placementTransform } from "@modovik/climb-contract/recolor/placement";
 import { shopInterior } from "@modovik/climb-contract/recolor/shops";
+import { CPV_ONLY } from "./hall-vertex-colour.js";
 import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisioner.js";
 import { createGameReader } from "./optimization-layers.js";
 
-/* Меняется, когда меняется сборка сцены: кэш у игроков собирается заново. */
-export const SHOP_SCENE_BUILDER = 1;
+/* Меняется, когда меняется сборка сцены: кэш у игроков собирается заново. 2 — стакан `cpv_only` красится цветами вершин, вода бассейна — водой (02.12.2026). */
+export const SHOP_SCENE_BUILDER = 2;
 const MAGIC = "ARS1";
 const inflateRaw = inflateResource;
 
@@ -105,6 +106,23 @@ export function diffuseOf(material) {
     "";
   return String(name).toLowerCase();
 }
+
+/** Шейдер «цвет по вершинам» (`cpv_only`) без листа: поверхность в игре красят цвета вершин (тот же случай у зала арены, `hall-vertex-colour.js`). */
+export const vertexColourOnly = (material, diffuse, colours) => !diffuse && material?.shaderHash === CPV_ONLY && Boolean(colours?.length);
+
+/**
+ * Обычный `default` без единого листа в сэмплерах (стол, клетка, верстак игры и вещи наборов). Цвета вершин у `default` обычно несут запечённый свет,
+ * а не цвет поверхности, поэтому красить ими нельзя: как игра рисует такую сетку, не установлено (кадра игры нет). Окно красит её прежней ровной
+ * заливкой; сверка полноты (`completeness.mjs`) считает такие случаи отдельной строкой, а не «ровной заливкой».
+ */
+export const defaultWithoutSheet = (material, diffuse) => !diffuse && shaderFileName(material) === "default";
+
+/** Шейдер воды бассейна и ванны помещений (`water_poolenv`, корзина 6): листа у него нет, игра рисует воду. */
+export const WATER_POOLENV = joaat("water_poolenv") >>> 0;
+export const poolWater = (material, diffuse) => !diffuse && material?.shaderHash >>> 0 === WATER_POOLENV;
+/* Цвет и плотность воды — те же, что у воды мира (`world-place-scene.js`). */
+const WATER_COLOUR = "#2f6f95";
+const WATER_OPACITY = 0.6;
 
 /* Шейдеры, что цвета не рисуют: только нормаль, блеск, окружение, зеркальный пол, провода. */
 const NO_COLOUR = /^(decal_normal_only|decal_spec_only|decal_amb_only|decal_shadow_only|spec_decal|reflect_decal|spec_reflect_decal|normal_reflect_decal|mirror_decal|mirror_crack|cable)$/;
@@ -241,6 +259,8 @@ export async function buildShopSceneMeshes(scene, files, interior, read, { names
         entity: index,
         group: item?.group || "shell",
         ...(names ? { model: partModelName(files[slot]), own: String(files[slot] || "").startsWith("p:") } : {}),
+        /* Штатная модель не `.ydr` (составная `.yft`, словарь `.ydd`): своя копия такой вещи пока не ставится. */
+        ...(names && !String(files[slot] || "").startsWith("p:") && !/\.ydr$/i.test(String(files[slot] || "")) ? { copyable: false } : {}),
         /* Комната и портал помещения (нет — не названа): по ним разметка выделения режет «материал × закрытая комната». */
         ...(names && Number.isInteger(room) && room >= 0 ? { room } : {}),
         ...(names && Number.isInteger(portal) && portal >= 0 ? { portal } : {}),
@@ -319,9 +339,10 @@ async function buildEntries(entries, { files, models: lookups, textureTable, sur
   const textureIndex = new Map();
   const textureOf = (row) => {
     if (!textureIndex.has(row)) {
-      const [file, name] = textureTable[row];
+      const [file, name, , mark] = textureTable[row];
       textureIndex.set(row, textures.length);
-      textures.push({ name: `g:${files[file].split("/").pop()}:${name}`, game: files[file], texture: name });
+      /* `stockShared` — лист штатной модели только из общего словаря игры (`project-interiors/scene.js`): установка его не ставит. */
+      textures.push({ name: `g:${files[file].split("/").pop()}:${name}`, game: files[file], texture: name, ...(mark === "stockShared" ? { stockShared: true } : {}) });
     }
     return textureIndex.get(row);
   };
@@ -348,12 +369,15 @@ async function buildEntries(entries, { files, models: lookups, textureTable, sur
     const merged = new Map();
     for (const mesh of loaded.drawable.meshes) {
       const material = mesh.material;
-      const kind = shopMaterialClass(material, loaded.vectors[mesh.shaderIndex] || {});
-      if (!kind) {
+      const base = shopMaterialClass(material, loaded.vectors[mesh.shaderIndex] || {});
+      if (!base) {
         report.noColour += 1;
         continue;
       }
       const diffuse = diffuseOf(material);
+      /* Вода бассейна без листа: прозрачная, двусторонняя, цвет воды мира — альфа берётся с вершин. */
+      const water = poolWater(material, diffuse);
+      const kind = water ? { ...base, alpha: "blend", vertexAlpha: true } : base;
       if (HIDDEN_TEXTURE.test(diffuse)) {
         report.hiddenTexture += 1;
         continue;
@@ -366,8 +390,9 @@ async function buildEntries(entries, { files, models: lookups, textureTable, sur
       const paletteRow = paletteName ? lookup[paletteName] : undefined;
       const pixels = paletteRow !== undefined ? await palette(paletteRow) : null;
       const tinted = Boolean(pixels);
-      const vertex = tinted || kind.vertexAlpha;
-      const key = [row ?? "none", kind.alpha, kind.decal ? 1 : 0, kind.dirt ? 1 : 0, kind.mirror ? 1 : 0, kind.emission, vertex ? 1 : 0].join("|");
+      const painted = vertexColourOnly(material, diffuse, mesh.colours);
+      const vertex = tinted || kind.vertexAlpha || painted;
+      const key = [row ?? "none", kind.alpha, kind.decal ? 1 : 0, kind.dirt ? 1 : 0, kind.mirror ? 1 : 0, kind.emission, vertex ? 1 : 0, ...(painted ? ["cpv"] : []), ...(water ? ["water"] : [])].join("|");
       if (!materialIndex.has(key)) {
         materialIndex.set(key, materials.length);
         materials.push({
@@ -380,9 +405,9 @@ async function buildEntries(entries, { files, models: lookups, textureTable, sur
           ...(kind.emission ? { emissive: true, emission: kind.emission } : {}),
           ...(vertex ? { vertex: true } : {}),
           /* Наклейки, тени и стёкла щелчок пропускает: выбирается то, что под ними. */
-          ...(kind.decal || kind.dirt || kind.glass ? { through: true } : {}),
+          ...(kind.decal || kind.dirt || kind.glass || water ? { through: true } : {}),
           doubleSided: kind.alpha === "blend" && !kind.decal,
-          colour: entry?.[2] || "#9a958c",
+          colour: painted ? "#ffffff" : water ? WATER_COLOUR : entry?.[2] || "#9a958c",
           texture: entry && !kind.mirror ? textureOf(row) : null,
           surface,
         });
@@ -420,7 +445,9 @@ async function buildEntries(entries, { files, models: lookups, textureTable, sur
             colours[at * 4 + 1] = pixels.rgba[pixel + 1] / 255;
             colours[at * 4 + 2] = pixels.rgba[pixel + 2] / 255;
           }
+          if (painted) for (let channel = 0; channel < 3; channel += 1) colours[at * 4 + channel] = source[at * 4 + channel];
           if (kind.vertexAlpha && source) colours[at * 4 + 3] = source[at * 4 + 3];
+          if (water) colours[at * 4 + 3] = WATER_OPACITY;
         }
         if (tinted) report.tinted += 1;
         if (kind.vertexAlpha) report.vertexAlpha += 1;
@@ -555,6 +582,8 @@ export function encodeShopScene(scene, { level = 6, entities = false } = {}) {
       textures: scene.textures,
       /* Лампы (зал арены «игра + мод»): в осях сцены, читаются из заголовка любой версии. */
       ...(Array.isArray(scene.lamps) && scene.lamps.length ? { lamps: scene.lamps } : {}),
+      /* Счёт света интерьеров серверов: сколько моделей и ламп правит установка (`project-interiors/scene-lamps.js`). */
+      ...(scene.lampStats ? { lampStats: scene.lampStats } : {}),
       /* Свет кадра без оттенка (зал Majestic: у автора нейтральный таймцикл): окно красит свет белым и серым, а не тёплым светом залов игры. */
       ...(scene.neutralLight ? { neutralLight: true } : {}),
       meshes,

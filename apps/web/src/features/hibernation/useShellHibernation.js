@@ -20,6 +20,10 @@ export const holdReason = (q, writing = false) =>
 
 const reasonOf = (p) => holdReason(p.queue, p.workshopWriting);
 
+// Та же причина — и для фоновых прогревов (live-loop/loop-warm.js, 08.12): пока в «Загрузках» качается или ставится, канал им
+let held = null;
+export const shellHoldReason = () => held;
+
 export function useShellHibernation(p) {
   // свежие свойства лежат в ссылке: часть оболочки регистрируется один раз
   const now = useRef(p);
@@ -43,6 +47,7 @@ export function useShellHibernation(p) {
   );
 
   useEffect(() => {
+    held = reason;
     Promise.resolve(window.modovik?.hibernation?.hold?.(reason)).catch(() => {});
   }, [reason]);
 

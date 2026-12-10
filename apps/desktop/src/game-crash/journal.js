@@ -63,15 +63,17 @@ function suspectLine(record) {
   return "";
 }
 
+const eventTitle = (event) => (event === "hang" ? "Зависание игры" : event === "leak" ? "Предупреждение Windows о памяти игры" : "Падение игры");
+
 /** Запись в журнал приложения: сообщение, подробности и структура. */
 export function journalEntry(record) {
   const suspect = suspectLine(record);
   /* Время самого падения стоит в сообщении: запись в журнал приложения ложится позже (при старте — пачкой), а одинаковые падения не должны склеиваться в одну строку. */
   const moment = String(record.iso || "").slice(0, 16).replace("T", " ");
-  const message = `${record.event === "hang" ? "Зависание игры" : "Падение игры"} [${WHERE_LABELS[record.where] || record.where}] ${moment} UTC: ${record.reason.text}${suspect ? `; ${suspect}` : ""}`;
+  const message = `${eventTitle(record.event)} [${WHERE_LABELS[record.where] || record.where}] ${moment} UTC: ${record.reason.text}${suspect ? `; ${suspect}` : ""}`;
   const detail = detailLines(record).join("\n");
   return {
-    level: "error",
+    level: record.event === "leak" ? "warn" : "error",
     source: "game-crash",
     kind: "game-crash",
     message: scrubGameText(message, { limit: MESSAGE_LIMIT }),
@@ -101,7 +103,7 @@ function detailLines(record) {
   const lines = [
     `Время: ${record.iso}`,
     `Где: ${WHERE_LABELS[record.where] || record.where}`,
-    `Что: ${record.event === "hang" ? "зависание" : "падение"}`,
+    `Что: ${record.event === "hang" ? "зависание" : record.event === "leak" ? "предупреждение Windows об исчерпании памяти (не падение)" : "падение"}`,
     record.process && `Процесс: ${record.process.name} ${record.process.version || ""}${record.process.pid ? ` (PID ${record.process.pid})` : ""}`.trim(),
     uptimeLine(record),
     record.module &&`Модуль: ${record.module.name} ${record.module.version}${record.module.system ? " (системный)" : ""}`.trim(),
@@ -131,7 +133,15 @@ const INDEX_NOTES = {
   "too-big": "файл состояния слишком велик, мод не определялся",
   unreadable: "файл состояния не разобран, мод не определялся",
 };
-const SOURCE_LABELS = { "majestic-client": "журнал клиента Majestic", "ragemp-log": "журнал RAGE MP", "gta-plugin-log": "журнал модуля GTA V", "gta-crashlogs": "папка CrashLogs игры" };
+const SOURCE_LABELS = {
+  "majestic-client": "журнал клиента Majestic",
+  "ragemp-log": "журнал RAGE MP",
+  "gta-plugin-log": "журнал модуля GTA V",
+  "gta-crashlogs": "папка CrashLogs игры",
+  "gta-crashcontext": "crashcontext.log игры (состояние при падении)",
+  "astral-unverified": "наши паки, не проверенные на RAGE MP",
+  "game-archives": "архивы игры, изменённые перед падением",
+};
 
 /** Отчёт по падениям (или одному) текстом: то, что человек прикладывает к тикету. */
 export function reportText(records, { appVersion = "", now = Date.now() } = {}) {

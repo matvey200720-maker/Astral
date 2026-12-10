@@ -50,6 +50,7 @@ import {
 import { addWorkTemplates, savedWorkCode } from "./work-transfer.js";
 import { findWorkCode } from "./work-code.js";
 import { shortenCode } from "./work-code-share.js";
+import { useShortCodeDialog } from "./ShortCodeDialog.jsx";
 import {
   WORK_CATALOG_CARDS,
   canSendWorkToCatalog,
@@ -57,7 +58,7 @@ import {
   workCatalogDescription,
 } from "./work-catalog.js";
 import { sendWorkToInbox } from "../../../api.js";
-import { focusInboxBatch } from "../../publishing/inbox-focus.js";
+import { focusInboxBatch } from "../../../closed-part/part-10.js";
 import { takeWorkOpenRequest } from "./work-open-request.js";
 
 /*
@@ -122,6 +123,7 @@ export default function WorkshopWorks({
   /* Окно «Добавить шаблон»: `null` — закрыто, иначе — с каким кодом открыто. */
   const [adding, setAdding] = useState(null);
   const [manualCode, setManualCode] = useState("");
+  const copiedCode = useShortCodeDialog();
   /* Только что добавленная работа: к ней список прокручивается сам. */
   const [recentKey, setRecentKey] = useState("");
   const nameOf = (work) => work.name || worksCopy.untitled;
@@ -205,10 +207,15 @@ export default function WorkshopWorks({
           ? readWorkshopProjects().find((item) => item.id === work.projectId)
           : null;
       const { code, lost } = await savedWorkCode(work, project);
-      /* Длинный код — на сервер, в буфер адрес; не вышло — полный код и строка почему. */
+      /* Код — на сервер, в буфер адрес; не вышло — полный код и строка почему. */
       const shared = await shortenCode(code);
       if (!(await copyText(shared.code))) {
         setManualCode(shared.code);
+        return;
+      }
+      /* Короткий код — крупно в окне «Скопировано»; что не поехало, говорит оно же. */
+      if (shared.short) {
+        copiedCode.show(shared.code, lost);
         return;
       }
       onNotice?.(
@@ -510,6 +517,8 @@ export default function WorkshopWorks({
           onClose={() => setAdding(null)}
         />
       )}
+
+      {copiedCode.dialog}
 
       {manualCode && (
         <ManualCodeDialog

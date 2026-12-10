@@ -9,10 +9,25 @@
  * Неон. В игре — шейдер со свечением (`emissive_alpha`), его глаз видит как сияние. У кадра студийный свет и нет
  * ночного свечения, поэтому неон здесь — яркий цвет без тонирования и мягкий ореол вокруг ленты (шире её в несколько
  * раз, складывается со сценой): это нарисовано, подпись кадра говорит об этом.
+ *
+ * Свечение вверх (06.12.2026) — та же шторка, что уйдёт в игру (`zoneRiseMesh`, лист `zoneRiseSheet`), но свет её здесь —
+ * сложение со сценой, а не шейдер игры: это тоже нарисовано, и подпись кадра говорит об этом. Движение — сдвиг листа по V
+ * с тем же периодом, что у клипа в игре.
  */
 
 import * as THREE from "three";
-import { ZONES_MOD_SHAPE, zoneKindHasWidth, zoneShape, zoneShapeMesh, zonesShapeChanged } from "@modovik/climb-contract/recolor/zones";
+import {
+  ZONES_MOD_SHAPE,
+  ZONES_RISE_MOTION,
+  ZONES_RISE_SHEET,
+  zoneKindHasWidth,
+  zoneRiseLook,
+  zoneRiseMesh,
+  zoneRiseSheet,
+  zoneShape,
+  zoneShapeMesh,
+  zonesRebuilt,
+} from "@modovik/climb-contract/recolor/zones";
 import { zoneFrameLook, zoneOfMaterial } from "./zones-text.js";
 
 /* Ореол неона — три мягких слоя шире ленты (во сколько раз шире и какая доля яркости): ступени складываются в сияние. */
@@ -45,6 +60,45 @@ function geometryOf(mesh, look) {
   return geometry;
 }
 
+/* Шторка свечения вверх: сетка, лист (повтор по V — полосы бегут) и сложение со сценой. */
+function riseObject(source, rise, width) {
+  const curtain = zoneRiseMesh(source, { width, height: rise.height, sheetWidth: ZONES_RISE_SHEET.width, repeats: ZONES_RISE_SHEET.repeats });
+  if (!curtain.indices.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(curtain.positions, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(curtain.uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(curtain.indices, 1));
+  geometry.computeBoundingSphere();
+  const sheet = zoneRiseSheet(rise);
+  const texture = new THREE.DataTexture(new Uint8Array(sheet.rgba.buffer), sheet.width, sheet.height, THREE.RGBAFormat);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    /* Яркость — та же доля, что у множителя свечения в игре (×1,5…×6). */
+    opacity: Math.min(1, 0.45 + rise.emissive / 10),
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 5;
+  mesh.raycast = () => {};
+  /* Движение: лист съезжает по V на период за `duration` секунд — полосы бегут вверх, как у клипа в игре. */
+  const update = rise.motion
+    ? (clock) => {
+        texture.offset.y = -((clock / ZONES_RISE_MOTION.duration) % 1);
+      }
+    : null;
+  return { mesh, update, disposables: [geometry, material, texture] };
+}
+
 /**
  * Объекты кадра для зон части `partIndex` сцены (вида `kind`): `{ objects: [{ object, dispose }], hidden: Set(id зон) }`.
  * Форма вида как у мода — пусто: кадр рисует сетку мода из сцены. `partIndex: null` — местность: зоны всех видов,
@@ -54,14 +108,14 @@ export function buildZoneShapeObjects({ asset, partIndex, project, kind, shiftOf
   const none = { objects: [], hidden: new Set() };
   const everywhere = partIndex === null;
   if (!asset || (!everywhere && partIndex < 0)) return none;
-  if (!everywhere && !zonesShapeChanged(project, kind)) return none;
+  if (!everywhere && !zonesRebuilt(project, kind)) return none;
   const objects = [];
   const hidden = new Set();
   for (const source of asset.meshes) {
     if (!everywhere && source.part !== partIndex) continue;
     const zone = zoneOfMaterial(asset.materials[source.material]);
     if (!zone || (!everywhere && zone.kind !== kind)) continue;
-    if (!zonesShapeChanged(project, zone.kind)) continue;
+    if (!zonesRebuilt(project, zone.kind)) continue;
     const shape = zoneShape(project, zone.kind);
     const look = zoneFrameLook(project, zone, shiftOf ? shiftOf(zone) : null);
     /* Невидимая зона не рисуется вовсе: сетка мода уже скрыта обликом. */
@@ -116,8 +170,15 @@ export function buildZoneShapeObjects({ asset, partIndex, project, kind, shiftOf
         disposables.push(haloGeometry, haloMaterial);
       }
     }
+    const rise = zoneRiseLook(project, zone);
+    const risen = rise ? riseObject({ positions: source.positions, indices: source.indices }, rise, zoneKindHasWidth(zone.kind) ? shape.width : null) : null;
+    if (risen) {
+      group.add(risen.mesh);
+      disposables.push(...risen.disposables);
+    }
     objects.push({
       object: group,
+      ...(risen?.update ? { update: risen.update } : {}),
       dispose() {
         for (const item of disposables) item.dispose();
       },

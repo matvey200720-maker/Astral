@@ -26,7 +26,7 @@ export default function VariantTools({ model, own = false, className = "", child
         title={words.favoritesNav}
         onClick={() => setFavoritesOnly((current) => !current)}
       />
-      <ProjectFilter words={words} />
+      <ProjectFilter words={words} unique={model.uniqueFilter} />
       <MenuButton
         className="catalog-sort"
         variant="secondary"

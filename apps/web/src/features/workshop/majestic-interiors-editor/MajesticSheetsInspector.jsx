@@ -39,6 +39,7 @@ const modeLabel = (mode) => (mode === "tint" ? tr("Перекрасить") : mo
 /* Подпись — только у правленого листа: «Как в игре» у сотни строк подряд — шум (п. 17 `design-qa.md`). */
 const sheetCaption = (look) => {
   if (!look) return null;
+  if (look.note) return tr(look.note);
   if (look.mode === "picture") return look.picture.name ? `${tr("Своя картинка")} · ${look.picture.name}` : tr("Своя картинка");
   return `${look.mode === "fill" ? tr("Залито") : tr("Перекрашено")} · ${look.colour}`;
 };
@@ -49,15 +50,15 @@ const sheetTitle = (sheet) => (sheetLabel(sheet.name) ? tr(sheetLabel(sheet.name
  * Строка списка. У интерьера сотни листов (313 у Mission Row, 636 у Marabunta): список перерисовывался целиком на каждый щелчок по кадру и стоил ~200 мс на
  * процессоре ×4. Строка — `memo` со стабильными свойствами: при выборе листа перерисовываются две строки, а не все.
  */
-const SheetRow = memo(function SheetRow({ sheet, look, selected, onToggle }) {
+const SheetRow = memo(function SheetRow({ sheet, look, selected, onToggle, labelOf = null, lockedCaption = "" }) {
   return (
     <li>
       <NavRow
         className={selected ? "is-selected" : ""}
         aria-pressed={selected}
         icon={look?.mode === "picture" ? <span className="majestic-chip is-picture" aria-hidden="true"><ImageSquare /></span> : look ? <Chip colour={look.colour} /> : null}
-        title={sheetTitle(sheet)}
-        caption={sheetCaption(look)}
+        title={labelOf?.(sheet.name) || sheetTitle(sheet)}
+        caption={lockedCaption ? tr(lockedCaption) : sheetCaption(look)}
         onOpen={() => onToggle(sheet.name)}
       />
     </li>
@@ -112,15 +113,29 @@ function SheetPreview({ sheet, source, picture = "" }) {
 /**
  * `sheets` — листы помещения (`sheetsOfAsset`); `looks` — правки листов интерьера (`{ лист: { mode, colour } }`); `selected` — взятый лист;
  * `source(запись текстуры)` — картинка листа; `onSelect(лист)`, `onLook(лист, правка | null, подпись)`, `onReset()`. Для студии текстур: `project` и `unitId` — откуда лист,
- * `unitLabel` — слова заголовка окна студии, `onNotice(текст, тон)` — слова студии человеку.
+ * `unitLabel` — слова заголовка окна студии, `onNotice(текст, тон)` — слова студии человеку. `without` — виды листа, которых у этого редактора нет
+ * (их правка не ставится в игру). `renderPicture({ sheet, look, title })` — рамка своей картинки у редактора, где её берут файлом с диска;
+ * тогда у листа со своей картинкой образец листа игры уступает ей место. `studio: false` — без кнопки студии (картинка здесь не ставится); `intro` — свои слова о листах (ключ словаря);
+ * `renderExtra({ sheet, look, title })` — органы редактора под цветом
+ * листа. У облика листа могут быть свои подпись строки (`note`) и пояснение (`help`) —
+ * русские ключи словаря. `lockOf(имя листа)` — замок листа `{ note, caption }` (ключи словаря) или `null`: такой лист виден и подписан, органов правки у
+ * него нет, а прежнюю правку снимает «Как в игре».
  */
-export default function MajesticSheetsInspector({ sheets = [], looks = {}, selected = "", source = null, loading = false, project = "", unitId = "", unitLabel = "", onNotice = null, onSelect, onLook, onReset, absent = false, fix = null }) {
+export default function MajesticSheetsInspector({ sheets = [], looks = {}, selected = "", source = null, loading = false, project = "", unitId = "", unitLabel = "", onNotice = null, onSelect, onLook, onReset, absent = false, fix = null, labelOf = null, without = [], renderPicture = null, renderExtra = null, studio = true, intro = "", revealSelected = false, lockOf = null }) {
   useTr();
+  /* Взятый лист стоит над списком: взяли строку далеко внизу — панель возвращается к нему и к его органам. */
+  const selectedSection = useRef(null);
+  useEffect(() => {
+    if (revealSelected && selected) selectedSection.current?.scrollIntoView?.({ block: "start" });
+  }, [revealSelected, selected]);
   const [query, setQuery] = useState("");
+  /* Снаружи у листов мира свои человеческие имена (`labelOf`); внутри — подпись описи или игровое имя. */
+  const titleOf = (sheet) => labelOf?.(sheet.name) || sheetTitle(sheet);
   const edited = Object.keys(looks).length;
   const item = selected ? sheets.find((sheet) => sheet.name === selected) || null : null;
   const look = item ? looks[item.name] || null : null;
   const mode = look?.mode || "standard";
+  const lock = item ? lockOf?.(item.name) || null : null;
 
   const text = query.trim().toLowerCase();
   const rows = useMemo(() => sheets.filter((sheet) => !text || sheet.name.includes(text) || tr(sheetLabel(sheet.name) || "").toLowerCase().includes(text)), [sheets, text]);
@@ -131,63 +146,79 @@ export default function MajesticSheetsInspector({ sheets = [], looks = {}, selec
   const toggle = useCallback((name) => onSelect(name === selectedRef.current ? "" : name), [onSelect]);
 
   /* «Своя картинка» предлагается там, где она уже стоит: ставит её студия, а не переключатель. */
-  const modes = SHEET_MODES.filter((value) => value !== "picture" || mode === "picture");
+  const modes = SHEET_MODES.filter((value) => (value !== "picture" || mode === "picture") && !without.includes(value));
   const onPicture = (saved) => {
     if (!item) return;
-    onLook(item.name, { mode: "picture", colour: look?.colour || START_COLOUR, picture: { asset: saved.asset, name: saved.name, width: saved.width, height: saved.height } }, `${sheetTitle(item)}: ${modeLabel("picture")}`);
+    onLook(item.name, { mode: "picture", colour: look?.colour || START_COLOUR, picture: { asset: saved.asset, name: saved.name, width: saved.width, height: saved.height } }, `${titleOf(item)}: ${modeLabel("picture")}`);
   };
 
   const onMode = (value) => {
     if (!item) return;
-    if (value === "standard") onLook(item.name, null, `${sheetTitle(item)}: ${modeLabel(value)}`);
-    else onLook(item.name, { mode: value, colour: look?.colour || START_COLOUR }, `${sheetTitle(item)}: ${modeLabel(value)}`);
+    if (value === "standard") onLook(item.name, null, `${titleOf(item)}: ${modeLabel(value)}`);
+    else onLook(item.name, { mode: value, colour: look?.colour || START_COLOUR }, `${titleOf(item)}: ${modeLabel(value)}`);
   };
 
   return (
     <div className="fx-inspector recolor-inspector majestic-inspector">
       {item && (
-        <section className="ui-panel fx-section recolor-section majestic-selected" aria-label={tr("Взятый лист")} data-majestic-section="sheet">
+        <section ref={selectedSection} className="ui-panel fx-section recolor-section majestic-selected" aria-label={tr("Взятый лист")} data-majestic-section="sheet">
           <header className="fx-section-head">
             <h3 className="majestic-name">
               <Chip colour={look?.colour} large />
-              <span>{sheetTitle(item)}</span>
+              <span>{titleOf(item)}</span>
             </h3>
             <Button size="sm" variant="ghost" onClick={() => onSelect("")}>
               {tr("Снять выбор")}
             </Button>
           </header>
-          <SheetPreview sheet={item} source={source} picture={look?.mode === "picture" ? look.picture.asset : ""} />
-          <SegmentedControl label={tr("Вид листа")} className="majestic-modes" size="sm" options={modes.map((value) => ({ value, label: modeLabel(value) }))} value={mode} onChange={onMode} />
-          {mode !== "standard" && mode !== "picture" && (
-            <ColorField label={tr("Цвет листа")} value={look.colour} swatches={CASINO_SWATCHES} editable onChange={(colour) => onLook(item.name, { mode, colour }, `${sheetTitle(item)}: ${tr("цвет")}`)} />
-          )}
-          {/* Как ляжет вид и где лежит правка — по «?», а не абзацами под органами (п. 1 `design-qa.md`). */}
-          <SectionHeading
-            title=""
-            help={[
-              mode === "picture"
-                ? tr("Лист заменён вашей картинкой из студии: она растянута на весь лист, прозрачное остаётся прозрачным.")
-                : mode === "fill"
-                  ? tr("Лист станет ровным цветом: узор и швы пропадут. Мелкие плашки красятся только так.")
-                  : mode === "tint"
-                    ? tr("Цвет ложится тоном по светотени листа: узор и швы остаются, меняется оттенок.")
-                    : tr("Лист такой же, как в самой игре."),
-              tr("Правка лежит на всех местах этого листа во всех помещениях интерьера."),
-            ]}
-          />
-          {/* Студия текстур: холст по размеру листа, основа — лист из файлов игрока; итог — картинка хранилища окна, она едет в установку (`majestic-sheet-pictures.js`). */}
-          {unitId && (
-            <ListGroup label={tr("Студия")}>
-              <StudioPictureButton
-                getSurface={() => sheetStudioSurface({ project, unitId, unitLabel, sheet: item, sheetLabel: sheetTitle(item) })}
-                image={look?.mode === "picture" ? { asset: look.picture.asset } : null}
-                onImage={onPicture}
-                onNotice={onNotice}
-                slug={`majestic-${unitId}-${item.name}`}
-                label={tr("Открыть в студии текстур")}
-                caption={tr("Кисть, слои, текст")}
+          {lock ? (
+            <>
+              <SheetPreview sheet={item} source={source} />
+              <p className="fx-hint">{tr(lock.note)}</p>
+              {look && (
+                <Button size="sm" variant="ghost" onClick={() => onMode("standard")}>
+                  {tr("Как в игре")}
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {renderPicture && look?.mode === "picture" ? null : <SheetPreview sheet={item} source={source} picture={look?.mode === "picture" ? look.picture.asset : ""} />}
+              {renderPicture ? renderPicture({ sheet: item, look, title: titleOf(item) }) : null}
+              <SegmentedControl label={tr("Вид листа")} className="majestic-modes" size="sm" options={modes.map((value) => ({ value, label: modeLabel(value) }))} value={mode} onChange={onMode} />
+              {(mode === "tint" || mode === "fill") && (
+                <ColorField label={tr("Цвет листа")} value={look.colour} swatches={CASINO_SWATCHES} editable onChange={(colour) => onLook(item.name, { mode, colour }, `${titleOf(item)}: ${tr("цвет")}`)} />
+              )}
+              {renderExtra ? renderExtra({ sheet: item, look, title: titleOf(item) }) : null}
+              {/* Как ляжет вид и где лежит правка — по «?», а не абзацами под органами (п. 1 `design-qa.md`). */}
+              <SectionHeading
+                title=""
+                help={[
+                  look?.help ? tr(look.help) : mode === "picture"
+                    ? tr("Лист заменён вашей картинкой из студии: она растянута на весь лист, прозрачное остаётся прозрачным.")
+                    : mode === "fill"
+                      ? tr("Лист станет ровным цветом: узор и швы пропадут. Мелкие плашки красятся только так.")
+                      : mode === "tint"
+                        ? tr("Цвет ложится тоном по светотени листа: узор и швы остаются, меняется оттенок.")
+                        : tr("Лист такой же, как в самой игре."),
+                  tr("Правка лежит на всех местах этого листа во всех помещениях интерьера."),
+                ]}
               />
-            </ListGroup>
+              {/* Студия текстур: холст по размеру листа, основа — лист из файлов игрока; итог — картинка хранилища окна, она едет в установку (`majestic-sheet-pictures.js`). */}
+              {unitId && studio && (
+                <ListGroup label={tr("Студия")}>
+                  <StudioPictureButton
+                    getSurface={() => sheetStudioSurface({ project, unitId, unitLabel, sheet: item, sheetLabel: titleOf(item) })}
+                    image={look?.mode === "picture" ? { asset: look.picture.asset } : null}
+                    onImage={onPicture}
+                    onNotice={onNotice}
+                    slug={`majestic-${unitId}-${item.name}`}
+                    label={tr("Открыть в студии текстур")}
+                    caption={tr("Кисть, слои, текст")}
+                  />
+                </ListGroup>
+              )}
+            </>
           )}
         </section>
       )}
@@ -195,14 +226,14 @@ export default function MajesticSheetsInspector({ sheets = [], looks = {}, selec
         {/* Имени у заголовка нет: оно повторило бы имя панели «Листы» (п. 17); что такое лист и сколько их — по «?». */}
         <SectionHeading
           title=""
-          help={[tr("Лист — картинка, которой покрыта стена, пол или вещь. Выберите лист в списке или нажмите по месту в кадре."), fill(tr("Листов в помещении: {0} · изменено: {1}"), sheets.length, edited)]}
+          help={[intro ? tr(intro) : tr("Лист — картинка, которой покрыта стена, пол или вещь. Выберите лист в списке или нажмите по месту в кадре."), fill(tr("Листов в помещении: {0} · изменено: {1}"), sheets.length, edited)]}
         />
         {/* Поиск — полем во всю ширину без подписи над ним. */}
         {sheets.length > 0 && <TextField label="" aria-label={tr("Найти лист")} value={query} placeholder={tr("Найти лист")} onChange={setQuery} />}
         {rows.length ? (
           <ul className="majestic-rows">
             {rows.map((sheet) => (
-              <SheetRow key={sheet.name} sheet={sheet} look={looks[sheet.name]} selected={sheet.name === selected} onToggle={toggle} />
+              <SheetRow key={sheet.name} sheet={sheet} look={looks[sheet.name]} selected={sheet.name === selected} onToggle={toggle} labelOf={labelOf} lockedCaption={lockOf?.(sheet.name)?.caption || ""} />
             ))}
           </ul>
         ) : (

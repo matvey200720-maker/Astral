@@ -22,7 +22,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fingerprintSha256 as sha256File } from "@modovik/install-engine/file-fingerprint.js";
-import { takeStrippedAudioSlotsLayers } from "@modovik/install-engine/audio-slot-layer.js";
+import { awcBankSignatures, takeStrippedAudioSlotsLayers } from "@modovik/install-engine/audio-slot-layer.js";
 import { ensureBaseFile } from "@modovik/install-engine/base-recovery.js";
 import { ensureArchiveResource } from "@modovik/install-engine/resource-composition.js";
 import {
@@ -78,6 +78,27 @@ const widest = (slot, other) =>
       }
     : other;
 
+/* Слот банка в слое, что стоял до этой операции: `{bytes, header, metadata}` выше штатного, `null` — слот был штатным (беречь нечего), `undefined` — не узнать. */
+async function priorSlot(before, bank) {
+  const stock = waveSlotOf(bank.archive, bank.entry);
+  if (!stock) return undefined;
+  let found = null;
+  for (const layer of before) {
+    if (!layer?.cachePath) continue;
+    let slot;
+    try {
+      slot = audioConfigSlot(await fs.readFile(layer.cachePath), bank.slot);
+    } catch {
+      return undefined;
+    }
+    if (!slot) continue;
+    found = widest(found, slot);
+  }
+  if (!found) return before.length ? undefined : null;
+  const higher = found.bytes > stock.bytes || found.header > stock.header || found.metadata > stock.metadata;
+  return higher ? found : null;
+}
+
 const ownLayers = (layers) =>
   (layers || []).filter((layer) => layer?.modId === AUDIO_SLOTS_LAYER);
 
@@ -95,6 +116,8 @@ export async function settleAudioSlots({
   gameRoot = target?.gameRoot,
   signal = null,
   onProgress = null,
+  /* Слои банков до этой операции (`awcBankSignatures`): банк, чьи слои не изменились, — чужой уже стоящий пак; сбой его пересчёта установку не роняет (29.11.2026). `null` — неизвестно, все банки считаются изменёнными. */
+  standingBanks = null,
   /* Только в тестах. */
   tools = { extract: extractRpfEntry },
   planner = planAwcEntry,
@@ -110,6 +133,7 @@ export async function settleAudioSlots({
     ...ownLayers(record?.layers),
     ...takeStrippedAudioSlotsLayers(target),
   ];
+  const signatures = awcBankSignatures(target);
   /* Что банки просят: слот → числа. */
   const raised = {};
   for (const bank of growableBanks(target)) {
@@ -119,6 +143,7 @@ export async function settleAudioSlots({
     const resource = target.resources?.[bank.archive];
     const baseArchive = (resource?.compositionBase || resource?.base)?.path;
     if (!baseArchive) continue;
+    const mine = !standingBanks || standingBanks.get(`${bank.archive}|${bank.entry}`) !== signatures.get(`${bank.archive}|${bank.entry}`);
     const plan = await planner({
       layers,
       entry: bank.entry,
@@ -131,6 +156,17 @@ export async function settleAudioSlots({
       signal,
       /* Слот, на который ляжет наш слой: файл игрока без него. */
       slot: await slotInState(target, bank.slot, { withoutOwn: true }),
+    }).catch(async (error) => {
+      if (mine || signal?.aborted) throw error;
+      /* Банк чужого пака, уже стоящего: его слот поднят и записан при установке того пака. Сбой пересчёта не повод ронять эту установку, но и слот уменьшить нельзя — игра упадёт на звуке. Прежний слот берётся из слоя, что стоял; не прочитался — отказ, как раньше. */
+      const prior = await priorSlot(before, bank);
+      if (prior === undefined) throw error;
+      appLog.record({
+        level: "warn",
+        source: "sound-slot",
+        message: `Слот памяти звука для банка ${bank.entry} не пересчитан (${String(error?.message || error).slice(0, 200)}): банк уже стоящего пака, слот оставлен как был.`,
+      });
+      return { need: prior ? { raised: prior } : null };
     });
     if (plan.need) raised[bank.slot] = widest(raised[bank.slot], plan.need.raised);
   }

@@ -52,13 +52,24 @@ import {
 } from "@modovik/tracer-contract";
 import { encodeDds, resample } from "@modovik/dds";
 import {
-  MUZZLE_SPEED_PROP,
   effectiveImpact,
   parseProject,
   tracerAssignments,
 } from "./project.js";
 import { environmentPlan } from "./environment.js";
-import { findMuzzleShape, findShellKind, quietWeapons } from "./muzzle.js";
+import {
+  findMuzzleShape,
+  findShellKind,
+  muzzleParticleTune,
+  quietWeapons,
+} from "./muzzle.js";
+import {
+  burstGlyphKey,
+  burstPictureKey,
+  burstTexturePlan,
+  findBurstSet,
+  muzzleBurstLayer,
+} from "./muzzle-burst.js";
 import {
   ASTRAL_BLOOD_SPRAY_TEXTURE,
   BLOOD_SHEET_GRID,
@@ -905,16 +916,7 @@ export function planProject({
    * что стоит у ствола в игре, и узнаёт его установщик, прочитав файл оружия.
    * Цвет — тон и насыщенность при яркости донора, как у попаданий.
    */
-  const particleTune = (item) => ({
-    colour: parseColour(item.colour).map(
-      (channel) => Math.round((channel / 255) * 1000) / 1000,
-    ),
-    colourMode: "recolour",
-    ...(item.count !== 1 ? { spawnScale: item.count } : {}),
-    ...(item.speed !== 1
-      ? { scales: [{ prop: MUZZLE_SPEED_PROP, factor: item.speed }] }
-      : {}),
-  });
+  const particleTune = muzzleParticleTune;
   /*
    * «Без вспышки и дыма» (задача 6 ТЗ 17.10.2026): у ствола пустые вспышка
    * и дым (и от первого лица) и выключенный свет вспышки. Тишина сильнее
@@ -959,7 +961,55 @@ export function planProject({
     };
     return Object.values(look).some((value) => value !== null) ? look : null;
   };
-  const muzzles = (project.muzzle?.flashes || [])
+  /*
+   * Вылет при выстреле (`muzzle-burst.js`): лишние слои того же клона вспышки.
+   * Здесь — запись ствола и рецепт слоя «как задано»; число за выстрел и жизнь
+   * установщик ужимает под темп ствола из его файла оружия (`burstCountFor`) и
+   * строит слой заново. Тишина сильнее вылета, как и своей вспышки.
+   */
+  const burstTextures = new Set();
+  const burstPlan = (burst) => {
+    const source = findBurstSet(burst.set).source;
+    const picture =
+      source.kind === "glyph"
+        ? pictures?.[burstGlyphKey(source.glyph)] || null
+        : source.kind === "upload"
+          ? pictures?.[burstPictureKey(burst.weapon)] || null
+          : null;
+    if (source.kind === "upload" && !picture?.rgba && pictures?.required)
+      throw new Error(
+        `Для вылета у ствола ${burst.weapon} не выбрана картинка.`,
+      );
+    if (source.kind === "glyph" && !picture?.rgba && pictures?.required)
+      throw new Error(
+        `Для вылета «${findBurstSet(burst.set).label}» у ствола ${burst.weapon} нет рисунка значка.`,
+      );
+    const texture = burstTexturePlan(burst, picture);
+    if (texture && !burstTextures.has(texture.texture)) {
+      burstTextures.add(texture.texture);
+      textures.push({
+        kind: "burst",
+        weapon: burst.weapon,
+        texture: texture.texture,
+        layout: texture.layout,
+        picture: texture.picture,
+      });
+      sheets.push({ texture: texture.texture, columns: 1, rows: 1 });
+    }
+    return {
+      ...burst,
+      texture: texture?.texture || null,
+      pictureKey: source.kind === "upload" ? burstPictureKey(burst.weapon) : null,
+      /* Слой «как задано» — для плана окна и тестов; установщик строит свой. */
+      layer: muzzleBurstLayer(burst, { texture: texture?.texture || null, rules }),
+    };
+  };
+  const burstOf = new Map(
+    (project.muzzle?.bursts || [])
+      .filter((burst) => !quietSet.has(burst.weapon))
+      .map((burst) => [burst.weapon, burst]),
+  );
+  const flashMuzzles = (project.muzzle?.flashes || [])
     .filter((flash) => !quietSet.has(flash.weapon))
     .map((flash) => ({
       weapon: flash.weapon,
@@ -969,6 +1019,17 @@ export function planProject({
         : {}),
       tune: particleTune(flash),
     }));
+  const muzzles = [
+    ...flashMuzzles.map((item) =>
+      burstOf.has(item.weapon)
+        ? { ...item, burst: burstPlan(burstOf.get(item.weapon)) }
+        : item,
+    ),
+    /* Только вылет: вспышка ствола остаётся штатной, слой её — без правок. */
+    ...[...burstOf.values()]
+      .filter((burst) => !flashMuzzles.some((item) => item.weapon === burst.weapon))
+      .map((burst) => ({ weapon: burst.weapon, tune: null, burst: burstPlan(burst) })),
+  ];
   /* Дым — клон штатного дыма ствола; донора узнаёт установщик. */
   const smokes = (project.muzzle?.smokes || [])
     .filter((smoke) => !quietSet.has(smoke.weapon))
@@ -1037,9 +1098,12 @@ export function planProject({
       ),
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
-  const tunes = clones.flatMap((item) =>
-    item.layers.map((layer) => layer.tune),
-  );
+  const tunes = [
+    ...clones.flatMap((item) => item.layers.map((layer) => layer.tune)),
+    /* Слои вылета: те же возможности помощника, что у слоёв попаданий. */
+    ...muzzles.flatMap((item) => (item.burst ? [item.burst.layer.tune] : [])),
+  ];
+  const hasBursts = muzzles.some((item) => item.burst);
 
   return {
     project,
@@ -1086,7 +1150,8 @@ export function planProject({
       ...(smokes.length || muzzleLooks.length || quiet.length
         ? ["weapons-meta-muzzle-look"]
         : []),
-      ...(clones.some((item) => item.layers.length > 1)
+      ...(clones.some((item) => item.layers.length > 1) ||
+      muzzles.some((item) => item.burst?.mode === "with")
         ? ["effect-clone-layers"]
         : []),
       ...(clones.some((item) => item.lod) ? ["effect-clone-lod"] : []),
@@ -1094,7 +1159,7 @@ export function planProject({
       /* Один список эволюций на правило: прежний помощник оставлял слоям и
          достроенной дальности свои списки, и игра падала при попадании
          (24.09.2026). Одинокому донору без дальности сводить нечего. */
-      ...(clones.some((item) => item.layers.length > 1 || item.lod)
+      ...(clones.some((item) => item.layers.length > 1 || item.lod) || hasBursts
         ? ["effect-clone-evolutions"]
         : []),
       ...(requiredDonorFiles.length ? ["effect-clone-donor-file"] : []),

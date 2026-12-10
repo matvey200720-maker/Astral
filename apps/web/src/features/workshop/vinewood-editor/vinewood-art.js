@@ -18,6 +18,7 @@ import {
   normalizeVinewoodProject,
   vinewoodLayout,
   vinewoodLetterMesh,
+  trimVinewoodLogo,
   vinewoodLogoLayout,
   vinewoodLogoMesh,
   vinewoodProjectIsStock,
@@ -190,11 +191,11 @@ function vinewoodWordObject(shape, material, options) {
   };
 }
 
-/** Раскладка работы и маски (слово) или раскладка логотипа: `{ layout, masks }` или `null`. */
-export function vinewoodShape(project) {
+/** Раскладка работы и маски (слово) или раскладка логотипа: `{ layout, masks }` или `null`. `logo` — пиксели логотипа. */
+export function vinewoodShape(project, logo = null) {
   const normal = normalizeVinewoodProject(project);
   if (vinewoodProjectIsStock(normal) || normal.mode === "hidden") return null;
-  if (normal.mode === "logo") return { layout: vinewoodLogoLayout(normal), masks: [] };
+  if (normal.mode === "logo") return { layout: vinewoodLogoLayout(normal, logo), masks: [] };
   const result = vinewoodGlyphMasks(normal);
   if (!result) return null;
   return { layout: vinewoodLayout(normal, result.glyphs), masks: result.masks };
@@ -206,7 +207,7 @@ export function vinewoodShape(project) {
  */
 export function vinewoodObjects(project, { sheets = {}, logo = null, detail = "full" } = {}) {
   const normal = normalizeVinewoodProject(project);
-  const shape = vinewoodShape(normal);
+  const shape = vinewoodShape(normal, logo);
   if (!shape) return [];
   const out = [];
   const origin = SCENE_ORIGIN;
@@ -257,7 +258,8 @@ export function useVinewoodLogo(asset, { max = 2048 } = {}) {
     let cancelled = false;
     getWorkshopAsset(asset)
       .catch(() => null)
-      .then(async (blob) => (blob ? { asset, pixels: await blobPixels(blob, max).catch(() => null), missing: false } : { asset, pixels: null, missing: true }))
+      /* Прозрачные поля прочь — той же функцией, что у установщика: кадр и обложка показывают то, что встанет. */
+      .then(async (blob) => (blob ? { asset, pixels: trimVinewoodLogo(await blobPixels(blob, max).catch(() => null)), missing: false } : { asset, pixels: null, missing: true }))
       .then((next) => {
         if (!cancelled) setRead(next);
       });
@@ -291,6 +293,25 @@ export function useVinewoodObjects({ asset, project, logo = null }) {
   );
   useEffect(() => () => objects.forEach((item) => item.dispose()), [objects]);
   return objects;
+}
+
+/**
+ * Коробка своего логотипа в осях сцены (`{ min, max }`) — камере кадра и снимка: крупный логотип выше и шире штатной
+ * надписи, и кадр по одним буквам его обрезал бы. Не логотип (или картинки ещё нет) — `null`.
+ */
+export function vinewoodLogoBox(project, logo = null, { origin = SCENE_ORIGIN } = {}) {
+  const normal = normalizeVinewoodProject(project);
+  if (normal.mode !== "logo" || !logo) return null;
+  const letter = vinewoodShape(normal, logo)?.layout.letters[0];
+  if (!letter) return null;
+  const half = letter.width / 2;
+  const points = [-half, half].flatMap((side) =>
+    [letter.bottom, letter.bottom + letter.height].map((z) => vinewoodWorldPoint(letter.along + side, letter.depth, z).map((value, axis) => value - origin[axis])),
+  );
+  return {
+    min: [0, 1, 2].map((axis) => Math.min(...points.map((point) => point[axis]))),
+    max: [0, 1, 2].map((axis) => Math.max(...points.map((point) => point[axis]))),
+  };
 }
 
 /* Рамка чуть шире буквы, м, и сдвиг к городу, чтобы не лечь в металл. */

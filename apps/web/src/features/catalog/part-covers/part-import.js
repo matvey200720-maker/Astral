@@ -8,9 +8,13 @@ import { partKindOf } from "../pack-contents.js";
 const RETICLE_FILE = /^hud_reticle\.gfx$/i;
 
 const NAME_PATTERNS = [
-  ["timecycle", /^(w_[a-z0-9_]+\.xml|clouds\.xml|cloudkeyframes\.xml|timecycle_mods_\d+\.xml|visualsettings\.dat)$/i],
+  /* `weather.xml` части — наборы облаков по погодам для кадра квартала (`cloudSourcesOf`); ветки разбора ниже берут файлы по своим именам и его не читают. */
+  ["timecycle", /^(w_[a-z0-9_]+\.xml|clouds\.xml|cloudkeyframes\.xml|weather\.xml|timecycle_mods_\d+\.xml|visualsettings\.dat)$/i],
   ["kill-effects", /^(timecycle_mods_\d+\.xml|visualsettings\.dat)$/i],
   ["minimap", /^minimap\.gfx$/i],
+  /* Нетронутые файлы автора («большой режим» установки работы из части): редактор их не читает. */
+  ["minimap-author", /^(minimap\.ytd|int[0-9a-z_]+\.gfx)$/i],
+  ["timecycle-author", /^(timecycle_mods_\d+\.xml|visualsettings\.dat)$/i],
   ["crosshair", RETICLE_FILE],
   ["sniper-crosshair", RETICLE_FILE],
   ["large-map", /^minimap(_sea)?_\d+_\d+\.ytd$/i],
@@ -20,6 +24,8 @@ const NAME_PATTERNS = [
   ["minimap-position", /^frontend\.xml$/i],
   ["blood-routing", /^(bloodfx\.dat|bloodfx-routing\.json|bloodfx-base\.dat)$/i],
   ["screen", /^graphics\.ytd$/i],
+  /* Картинка следа трассера (живой предпросмотр на петле читает только её и код работы; ядро `core.ypt` у обложки своё и сюда не входит). Разбора у вида нет. */
+  ["tracers", /^(tracer\.dds|tracer-work\.code|ptfx_bullet_tr?acer[a-z0-9_]*\.dds)$/i],
   ["weapon-sounds", /^[a-z0-9_]+\.awc$/i],
   ["arena-blank", /\.(ydr|yft|ydd)$/i],
   [
@@ -32,7 +38,7 @@ export const PART_FILES = Object.freeze(Object.fromEntries(NAME_PATTERNS));
 
 // Виды, которые мастерская открывает; у остальных только рисунок.
 const EDITABLE_LIST =
-  "timecycle kill-effects minimap water weather clouds screen crosshair minimap-position blood-routing weapon-sounds climbing";
+  "timecycle kill-effects minimap water weather clouds screen crosshair sniper-crosshair minimap-position blood-routing weapon-sounds climbing";
 export const EDITABLE_PART_KINDS = Object.freeze(new Set(EDITABLE_LIST.split(" ")));
 
 // Правка оптимизации редукса сама называет вид файлов, но только из этого набора; иначе вид даёт слот.
@@ -51,10 +57,12 @@ const loadable = {
   killEffects: () => import("@modovik/kill-effects"),
   timecycle: () => import("@modovik/timecycle"),
   bloodImport: () => import("@modovik/ptfx-studio/mod-import.js"),
+  bloodCover: () => import("@modovik/ptfx-studio/blood-cover-pick.js"),
   ptfxBase: () => import("../../../components/desktop/workshop/ptfx/ptfx-base-store.js"),
   minimapContract: () => import("@modovik/minimap-contract"),
   minimapLayout: () => import("../../../components/desktop/workshop/minimap-layout.js"),
   modReticle: () => import("@modovik/reticle-pack/mod-reticle"),
+  gfxPlayer: () => import("@modovik/gfx/player"),
   cloudSky: () => import("./cloud-sky-project.js"),
   climb: () => import("./climb-part.js"),
   assets: () => import("./part-assets.js"),
@@ -69,6 +77,13 @@ const utf8 = new TextDecoder();
 const fileName = (file) => String(file?.name ?? "");
 const asText = (bytes) => (typeof bytes === "string" ? bytes : utf8.decode(bytes));
 const asTextFiles = (files) => files.map((file) => ({ name: fileName(file), text: asText(file.bytes) }));
+
+// sha256 байтов файла строкой из 64 шестнадцатеричных знаков (тот же отпечаток сверяет главный процесс).
+const sha256Hex = async (bytes) => {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", view));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+};
 
 // Ответ — обложка, работа и, у отказов, пояснения; ключи идут в таком порядке.
 const pack = (cover, work, rest) => ({ cover, work, ...rest });
@@ -183,7 +198,10 @@ const BRANCHES = {
     const [computed, got] = attempt(() => impactFromBloodRouting(patch, { name, baseText }));
     if (!computed || !got) return null;
     if (got.project) {
-      return pack(slotCover("hit-effects", got.project), job("impact", { project: got.project, exact: got.exact, lost: got.lost }));
+      /* Обложке — проект с запасным выбором для пустых зон (своя частица автора у ходового оружия, `blood-cover-pick.js`); мастерской — проект импорта как есть. */
+      const { bloodCoverProject } = await loadable.bloodCover();
+      const cover = bloodCoverProject(got.project, patch, { baseText });
+      return pack(slotCover("hit-effects", cover), job("impact", { project: got.project, exact: got.exact, lost: got.lost }));
     }
     return pack(null, null, { refused: "blood", rules: got.unknownRules || [], lost: got.lost || [] });
   },
@@ -200,10 +218,10 @@ const BRANCHES = {
     return weapons.length ? pack(null, job("sound-kit", { weapons, lost })) : pack(null, null, { refused: "sounds", lost });
   },
 
-  async minimap({ files, name, palette, state }) {
+  async minimap({ files, name, palette, state, hud }) {
     const { minimapProjectFromGfx } = await loadable.minimapGfx();
     const gfx = files[0].bytes;
-    const { project, inspected, look } = minimapProjectFromGfx(gfx, { name, palette, state });
+    const { project, inspected, look } = minimapProjectFromGfx(gfx, { name, palette, state, hud });
     // Полосы рисуются так, как лежат в файле; без цвета полос цифры из файла не прочитать — прячем их.
     const drawn = look ? { ...project, minimapLook: look } : withoutDigits(project);
     return pack({ ...slotCover("minimap", drawn), gfx }, job("minimap", { project, lost: inspected.lost }));
@@ -221,7 +239,7 @@ const BRANCHES = {
   // Кадр и работа независимы: файл без оптики не рисуется обложкой, а обычный прицел редактор откроет всё равно.
   async crosshair({ files, name }) {
     const { readModReticle } = await loadable.modReticle();
-    const { reticleCoverPng } = await loadable.assets();
+    const { partReticleCoverPng } = await loadable.assets();
     const bytes = files[0].bytes;
     const [readable, outcome] = attempt(() => {
       const read = readModReticle(bytes);
@@ -229,14 +247,27 @@ const BRANCHES = {
       return read.recognised ? job("reticle", { project, exact: read.exact, lost: read.lost }) : null;
     });
     const work = readable ? outcome : null;
-    const [drawn, image] = attempt(() => reticleCoverPng(bytes));
+    const [drawn, image] = attempt(() => partReticleCoverPng(bytes));
     if (!drawn && !work) throw image;
     return pack(drawn ? picture(image, "cover") : null, work);
   },
 
-  async "sniper-crosshair"({ files }) {
+  /* Снайперская часть — только у мода со своей оптикой (определитель `hasOwnSniperReticle`, `docs/reticle-gfx-live.md`): у остальных
+     кадры оптики как в игре, и часть отвечает «как в игре». Работа — прицел, чья оптика — кадры автора: модуль снайперки несёт ссылку
+     на файл (`authorFile`, здесь sha256; часть и версию пакета дописывает `part-workshop.js`), сам файл установке читает главный
+     процесс (`apps/desktop/src/reticle-sniper-author.js`) и переносит его оптику в собранный прицел. Определитель не прочитал файл —
+     работы нет: ставить оптику, про которую не знаем, своя ли она, нельзя. */
+  async "sniper-crosshair"({ files, name }) {
     const { reticleCoverPng } = await loadable.assets();
-    return pack(picture(reticleCoverPng(files[0].bytes), "cover"), null);
+    const { hasOwnSniperReticle } = await loadable.gfxPlayer();
+    const bytes = files[0].bytes;
+    const [read, own] = attempt(() => hasOwnSniperReticle(bytes));
+    const cover = picture(reticleCoverPng(bytes), "cover");
+    if (read && own === false) return pack(cover, null, { refused: "same-scope" });
+    if (!read || own !== true) return pack(cover, null);
+    const authorFile = { sha256: await sha256Hex(bytes) };
+    const project = { name, enabledModules: ["sniper-scope"], modules: { "sniper-scope": { authorFile } } };
+    return pack(cover, job("reticle", { project, sniperAuthor: true }));
   },
 
   async "large-map"({ files }) {
@@ -253,11 +284,11 @@ const BRANCHES = {
 const WORKSHOP_TILE_KINDS = new Set(["msl-zones"]);
 
 export const importPart = async (kind, files = [], options = {}) => {
-  const { name = "", sound = null, palette = "game", state = null, still = false } = options;
+  const { name = "", sound = null, palette = "game", state = null, still = false, hud = null } = options;
   if (WORKSHOP_TILE_KINDS.has(kind)) return pack(slotCover(kind, null), null);
   const pattern = PART_FILES[kind];
   if (!pattern) return null;
   const mine = files.filter((file) => pattern.test(fileName(file)));
   const branch = mine.length ? BRANCHES[kind] : null;
-  return branch ? branch({ files: mine, name, sound, palette, state, still }) : null;
+  return branch ? branch({ files: mine, name, sound, palette, state, still, hud }) : null;
 };

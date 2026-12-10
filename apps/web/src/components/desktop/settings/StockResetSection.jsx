@@ -83,6 +83,7 @@ function PathList({ items, total, copy }) {
       {items.slice(0, LIST_PREVIEW).map((item) => (
         <li key={item.path} title={item.path}>
           {item.path}
+          {item.slimmed ? ` — ${copy.slimmed}` : ""}
         </li>
       ))}
       {total > LIST_PREVIEW && <li>{copy.more(total - LIST_PREVIEW)}</li>}

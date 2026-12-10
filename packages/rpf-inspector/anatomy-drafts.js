@@ -14,7 +14,7 @@
  * Маршрутные компоненты (мини-карта, таймцикл, эффекты…) и компонент, в котором есть не-архив, — не здесь: они в `deferred` (Р3б, Р3в).
  */
 
-import { latinSlug } from "@modovik/publishing";
+import { latinSlug } from "./closed-part/part-01.js";
 import { CATALOG_PLACEMENT, CATALOG_SHELF } from "./card.js";
 import { postKey } from "./post-key.js";
 

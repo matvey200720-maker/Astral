@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowCounterClockwise,
   ArrowUp,
@@ -61,8 +68,10 @@ import {
 } from "@modovik/minimap-contract/gps";
 import {
   MINIMAP_OVERLAY_LIMITS,
+  minimapMapShape,
   minimapOverlayBox,
   minimapOverlayPixels,
+  minimapShapeActive,
 } from "@modovik/minimap-contract";
 import { minimapBigLayout } from "@modovik/minimap-contract/big-map";
 import MinimapPreview, {
@@ -117,9 +126,23 @@ import {
   sameMinimapGuides,
 } from "./minimap-tools/minimap-snap.js";
 import MinimapGpsStage from "./minimap-tools/MinimapGpsStage.jsx";
+import GamePixelNotes from "./minimap-tools/GamePixelNotes.jsx";
+import {
+  RealResolutionMenu,
+  RealSizeSwitch,
+} from "./minimap-tools/RealSizeBar.jsx";
+import {
+  realScreenBox,
+  realScrollTarget,
+  realViewAvailable,
+  realViewSizeText,
+} from "./minimap-tools/real-size.js";
+import useDevicePixelRatio from "./minimap-tools/useDevicePixelRatio.js";
+import { minimapGameResolution } from "@modovik/minimap-contract/game-pixels";
 import { AimMark, ScreenWidgetHandles } from "./minimap-tools/ScreenHandles.jsx";
 import { withWidgetPlace } from "./minimap-tools/screen-indicator.js";
 import {
+  createDoubleRingMemory,
   insideNumberSeat,
   placeNumberInside,
 } from "./minimap-tools/vital-icon-view.js";
@@ -333,6 +356,11 @@ const screenGuide = () => [
   { keys: "Shift", text: tr("шаг крупнее") },
   { keys: ["Ctrl", "Z"], text: tr("отменить") },
 ];
+/* «1:1 в игре»: экран в настоящем размере не влезает в кадр — его прокручивают, править элементы здесь нечего. */
+const realGuide = () => [
+  { keys: tr("Колесо мыши"), text: tr("прокрутить кадр") },
+  { keys: ["Shift", tr("Колесо мыши")], text: tr("прокрутить вбок") },
+];
 const gpsGuide = () => [
   { keys: tr("ЛКМ"), text: tr("поставить метку на карту") },
   { keys: ["Ctrl", "Z"], text: tr("отменить") },
@@ -451,6 +479,19 @@ function VitalsHandle({ config, onVitals, bounds = undefined }) {
   );
 }
 
+/*
+ * Область прокрутки для вида «1:1 в игре»: экран игры в настоящем размере больше кадра редактора, поэтому он лежит в области с полосами, а органы кадра
+ * (`StageBar`) остаются сверху и не уезжают. Без этого вида детей отдаём как есть — разметка «Положения карты» прежняя.
+ */
+function RealScroll({ real, scrollRef, children }) {
+  if (!real) return children;
+  return (
+    <div className="mmc-real-scroll" ref={scrollRef} data-real-scroll>
+      <div className="mmc-real-pad">{children}</div>
+    </div>
+  );
+}
+
 function ScreenPositionStage({
   config: savedConfig,
   demo,
@@ -467,6 +508,10 @@ function ScreenPositionStage({
   previewOnly = [],
   /* «Положение HP» (22.11.2026): карту здесь не двигают — тянут только HP и броню; в «Положении карты» тянется и то, и другое. */
   lockMap = false,
+  /* «1:1 в игре» (09.12.2026): экран игры лежит в окне в настоящих пикселях — один пиксель игры на пиксель экрана, а не сжатый в кадр.
+     `realBar` — переключатель вида и выбор разрешения в органах кадра. */
+  real = false,
+  realBar = null,
 }) {
   useTr();
   /*
@@ -552,6 +597,43 @@ function ScreenPositionStage({
     () => (screenHp ? minimapScreenBounds(frame) : undefined),
     [screenHp, frame],
   );
+  /* «1:1 в игре»: размер экрана игры в окне и прокрутка к карте. Разрешение — указанное человеком или прочитанное из игры; без него — 1920 × 1080,
+     как считает и сама игра. Экран кладётся по ширине разрешения, поделённой на масштаб ОС, а высоту даёт форма кадра. */
+  const ratio = useDevicePixelRatio();
+  const resolution = useMemo(
+    () =>
+      minimapGameResolution({
+        width: screenInfo?.width,
+        height: screenInfo?.height,
+      }),
+    [screenInfo?.width, screenInfo?.height],
+  );
+  const realBox = useMemo(
+    () => realScreenBox(resolution, ratio),
+    [resolution, ratio],
+  );
+  const scrollRef = useRef(null);
+  /* Место кадра берётся из ссылки: пока карту тянут (в «Положении карты» она тянется и в этом виде), область не должна ехать следом за ней. */
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
+  const showMap = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const target = realScrollTarget({
+      frame: frameRef.current,
+      box: realBox,
+      viewport: { width: node.clientWidth, height: node.clientHeight },
+    });
+    if (typeof node.scrollTo === "function")
+      node.scrollTo(target.left, target.top);
+    else {
+      node.scrollLeft = target.left;
+      node.scrollTop = target.top;
+    }
+  }, [realBox]);
+  useLayoutEffect(() => {
+    if (real) showMap();
+  }, [real, showMap]);
 
   /* Положение — в долях экрана игры, как его ставит сама игра
      (`gameEntryRect`, ТЗ 11.10.2026): кадр целиком остаётся на экране —
@@ -635,12 +717,24 @@ function ScreenPositionStage({
   };
 
   return (
-    <div className="mmc-stage mmc-position-stage" ref={stageRef}>
+    <div
+      className={`mmc-stage mmc-position-stage${real ? " is-real" : ""}`}
+      ref={stageRef}
+    >
       {/* Экран игры вписан в кадр редактора целиком: пропорция — от формы
-          экрана, которую выбрали в панели. */}
+          экрана, которую выбрали в панели. В виде «1:1 в игре» он лежит в настоящем размере, а кадр редактора прокручивается. */}
+      <RealScroll real={real} scrollRef={scrollRef}>
       <div
         className="mmc-screen-fit"
-        style={{ "--mmc-screen-aspect": view.monitorAspect }}
+        style={
+          real
+            ? {
+                "--mmc-screen-aspect": view.monitorAspect,
+                width: `${realBox.width}px`,
+              }
+            : { "--mmc-screen-aspect": view.monitorAspect }
+        }
+        data-real-size={real ? `${resolution.width}x${resolution.height}` : undefined}
       >
         <GameScreenFrame view={view}>
           <HudPreviewWindow
@@ -660,7 +754,9 @@ function ScreenPositionStage({
               {/* Размытие игры под картой и вокруг неё — только когда человек
                   его оставил. Убрано — карта лежит на кадре с чётким краем. */}
               {config.frame.blur === "game" &&
-                !config.layout.map.hidden && (
+                !config.layout.map.hidden &&
+                /* Скруглённая и круглая карта ложится в игру маской по форме — с чётким краем, без ореола. */
+                !minimapShapeActive(minimapMapShape(config)) && (
                 <span
                   className="mmc-blur-halo"
                   aria-hidden="true"
@@ -730,9 +826,21 @@ function ScreenPositionStage({
           </HudPreviewWindow>
         </GameScreenFrame>
       </div>
+      </RealScroll>
       {/* Выбор кадра под картой — органом кадра в его углу, как у всех
           редакторов мастерской. */}
       <StageBar>
+        {realBar}
+        {real ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            title={tr("Прокрутить кадр так, чтобы мини-карта встала в середину")}
+            onClick={showMap}
+          >
+            {tr("К карте")}
+          </Button>
+        ) : null}
         {/* «Фон кадра» (22.11.2026): три вида кадра — одной кнопкой с меню; у каждого пункта подсказка в строку. */}
         <MenuButton
           label={tr("Фон кадра")}
@@ -769,13 +877,40 @@ function ScreenPositionStage({
           )}
         </StageNote>
       ) : null}
-      {toMonitor > 1.05 ? (
+      {real ? (
+        <>
+          <StageNote>
+            {tr(
+              "Экран {0} в настоящем размере: один пиксель игры — один пиксель вашего экрана. Кадр прокручивается, «К карте» возвращает карту в середину.",
+            ).replace("{0}", realViewSizeText(resolution))}
+          </StageNote>
+          {ratio !== 1 ? (
+            <StageNote>
+              {tr(
+                "Масштаб Windows {0} %: пиксель игры всё равно остаётся одним пикселем монитора.",
+              ).replace("{0}", String(Math.round(ratio * 100)))}
+            </StageNote>
+          ) : null}
+          <StageNote>
+            {tr(
+              "Фон — постановочная сцена Astral, не кадр игры: радар, значки и цифры на нём настоящего размера.",
+            )}
+          </StageNote>
+          <GamePixelNotes config={config} screenInfo={screenInfo} here />
+        </>
+      ) : toMonitor > 1.05 ? (
         <StageNote>
           {tr(
             "Экран ужат в окно: на мониторе в игре всё в {0} раза крупнее.",
           ).replace("{0}", toMonitor.toFixed(1).replace(".", ","))}
         </StageNote>
       ) : null}
+      {/* HP, деньги, район и голос на RP-серверах рисует сервер (09.12.2026): честно говорим, что это не наше и может лечь на карту. */}
+      <StageNote>
+        {tr(
+          "На серверах RP (GTA 5 RP, Majestic) деньги, район, голос, HP и броню рисует сам сервер поверх игры. Astral их не меняет и не двигает, и они могут лечь на карту.",
+        )}
+      </StageNote>
       {previewOnly.length ? (
         <StageNote tone="warning">
           <PreviewOnlyList keys={previewOnly} />
@@ -812,6 +947,8 @@ export default function MinimapCustomizer({
   /* Протяжка элемента — черновиком, как и место карты (`ScreenPositionStage`):
      в проект и историю — одним шагом на отпускании. */
   const [dragDraft, setDragDraft] = useState(null);
+  /* Как стояли значки до «Двойного кольца»: выключатель возвращает их, пока окно открыто. В проект не пишется (`createDoubleRingMemory`). */
+  const [doubleRingMemory] = useState(createDoubleRingMemory);
   /* Экран игры игрока: форма и безопасная зона (ТЗ 11.10.2026, день); с 14.11.2026 — один на все редакторы HUD. */
   const { info: gameInfo } = useGameScreenInfo();
   /* Проект как он лежит (с черновиком протяжки), и проект как его видит окно: работа на штатном месте, форму которой не
@@ -869,6 +1006,14 @@ export default function MinimapCustomizer({
   /* «Большая карта» (16.11.2026) — места самих элементов (полосы, цифры, значки) на развёрнутом радаре; нужна только там, где эти элементы ставят: «Линии HP» и «Значки». В остальных инструментах переключателя нет. */
   const bigAllowed = tool === "bars" || tool === "icons";
   const bigView = bigAllowed && mapView === "big";
+  /* «1:1 в игре» (09.12.2026, 1.0.30): радар-вкладки показывают радар крупным планом, а в игре кадр мини-карты — 0,15 ширины экрана; этот вид кладёт экран игры
+     в окно в настоящих пикселях. Выбор переживает уход из редактора (память окна); где он неприменим (большая карта, цифры щелчком, тексты, GPS), показан обычный кадр. */
+  const [realView, setRealView] = useRememberedState(
+    "minimap:real-size",
+    false,
+  );
+  const realAvailable = realViewAvailable({ tool, bigView, placing });
+  const real = realView === true && realAvailable;
   const [assetUrls, rememberAssetUrl] = useMinimapAssetUrls(project, config);
   /* Чего в игре не будет, видно до «Применить» (ТЗ H1, 14.11.2026). */
   const previewOnly = useMemo(() => previewOnlyKeys(config), [config]);
@@ -1701,6 +1846,7 @@ export default function MinimapCustomizer({
         onHoldFlash={setHoldFlash}
         onShowNumbers={() => toggleWidget("healthNumber", true)}
         bigPlaces={bigPlacesRow}
+        doubleRingMemory={doubleRingMemory}
       />
     ),
     frame: () => (
@@ -1863,6 +2009,19 @@ export default function MinimapCustomizer({
       </Button>
     </div>
   );
+  /* Органы вида «1:1 в игре» — переключатель и, в самом виде, выбор разрешения; одни на все кадры, где вид применим. */
+  const realBar = realAvailable ? (
+    <>
+      <RealSizeSwitch real={real} onChange={setRealView} />
+      {real ? (
+        <RealResolutionMenu
+          config={config}
+          commit={commit}
+          screenInfo={screenInfo}
+        />
+      ) : null}
+    </>
+  ) : null;
   const elementsStage = (
     <div
       className={`mmc-stage${placing ? " is-placing-numbers" : ""}`}
@@ -1897,6 +2056,7 @@ export default function MinimapCustomizer({
         />
       </div>
       <StageBar className="mmc-stage-bar">
+        {realBar}
         {probe}
         {zoomActive && !bigView && (
           <SegmentedControl
@@ -1943,6 +2103,10 @@ export default function MinimapCustomizer({
           )}
         </StageNote>
       )}
+      {/* Сколько пикселей это в игре на разрешении игрока (09.12.2026): кадр радара здесь крупнее, чем на экране. */}
+      {bigView ? null : (
+        <GamePixelNotes config={config} screenInfo={screenInfo} />
+      )}
     </div>
   );
 
@@ -1953,9 +2117,11 @@ export default function MinimapCustomizer({
     ? screenGuide()
     : onGps
       ? gpsGuide()
-      : placing
-        ? numbersGuide()
-        : elementsGuide();
+      : real
+        ? realGuide()
+        : placing
+          ? numbersGuide()
+          : elementsGuide();
 
   return (
     <EditorShell
@@ -2061,9 +2227,25 @@ export default function MinimapCustomizer({
           screenInfo={screenInfo}
           previewOnly={previewOnly}
           lockMap={tool === "hp"}
+          real={real}
+          realBar={realBar}
         />
       ) : onGps ? (
         <MinimapGpsStage gps={config.gps} scene={gpsScene} />
+      ) : real ? (
+        /* «1:1 в игре» у радар-вкладок: тот же экран, что в «Положении карты», но без протяжки — элементы правят в крупном виде. */
+        <ScreenPositionStage
+          config={config}
+          demo={demo}
+          transport={probe}
+          assetUrls={assetUrls}
+          onPlacement={patchMap}
+          screenInfo={screenInfo}
+          previewOnly={previewOnly}
+          lockMap
+          real
+          realBar={realBar}
+        />
       ) : (
         elementsStage
       )}

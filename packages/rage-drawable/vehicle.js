@@ -110,9 +110,10 @@ function assemble({ resource, root, body, lod }) {
   ];
 }
 
-export function readVehicle(input, { inflateRaw, lod = "high" } = {}) {
+/* `skin: true` — у сеток кузова веса и кости вершин (`mesh.skin`): так делятся по костям сшитые части, например стёкла маячков. */
+export function readVehicle(input, { inflateRaw, lod = "high", skin = false } = {}) {
   const resource = openFragment(input, inflateRaw);
   const { root, bodyAt } = findBody(resource);
-  const body = readDrawableAt(resource, bodyAt, { lod });
+  const body = readDrawableAt(resource, bodyAt, { lod, skin });
   return Object.fromEntries([["body", body], ...assemble({ resource, root, body, lod })]);
 }

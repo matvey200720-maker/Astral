@@ -1,6 +1,8 @@
 //! `build-world-place-scene`: сцена места мира для 3D-кадра (то, что собирает `readWorldPlaceScene` в `apps/desktop/src/world-place-scene.js`) — движком, в пуле потоков.
 //!
-//! Запрос (`--request <файл>` или `--request-json`): `{ origin, reach, plan?, top?, outline?, outlineZones?, zonesRoot?, gameRoot, keys?, indexFile, stamps?, tableFile, cacheFile, threads?, level? }`.
+//! Запрос (`--request <файл>` или `--request-json`): `{ origin, reach, plan?, top?, outline?, outlineZones?, zonesRoot?, grass?, gameRoot, keys?, indexFile, stamps?, tableFile, cacheFile, threads?, level? }`.
+//! `grass` — трава пачек карт (`{ eye?: [x, y, z], only? }`, как у `buildWorldPlaceMeshes`): не дальше дальности пачки от глаза кадра; оболочка сцены места его пока не шлёт
+//! (траву просит только кадр меток, он собирает сцену путём JS), поле нужно сверке с золотом и будущей оболочке.
 //! Просьбу уже проверило окно (`placeRequest`); оглавление игры строит и держит JS (`openGameIndex`: файл `indexFile` с архивами, записями и списками монтируемого, порядок
 //! старшинства здесь пересчитывается теми же правилами); `stamps` — отпечатки архивов игры сейчас (`{ метка: "размер:время" }`): не совпали с файлом — ответ `{ stale: true }`,
 //! оболочка обновляет оглавление и спрашивает снова. Таблица карт, имён файлов типов и родства словарей — `tableFile` (`{ typeNames, maps, parents }`, её кладёт оболочка).
@@ -20,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rage_res::world_place::{self, OutlineTarget, OutlineZone, Request, Tables, WorldSource};
+use rage_res::world_place::{
+    self, Grass, OutlineTarget, OutlineZone, Request, Tables, WorldSource,
+};
 use rage_res::world_rules::{parse_txd_parents, parse_world_maps};
 use serde_json::{json, Map, Value};
 
@@ -408,11 +412,29 @@ fn request_of(body: &Value) -> Result<Request> {
             .unwrap_or("")
             .to_owned(),
         zones: zones_of(body.get("outlineZones"))?,
+        grass: grass_of(body.get("grass"))?,
         threads: body
             .get("threads")
             .and_then(Value::as_u64)
             .map_or(0, |n| n as usize),
     })
+}
+
+/// Просьба о траве пачек карт (`grass` у `buildWorldPlaceMeshes`): `{ eye?: [x, y, z], only? }`; без поля — сцена без травы. Глаз не списком — начало места, как у JS.
+fn grass_of(value: Option<&Value>) -> Result<Option<Grass>> {
+    let wanted = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(wanted)) => wanted,
+        Some(_) => return Err(bad("Запрос: трава — объект.")),
+    };
+    let eye = match wanted.get("eye") {
+        Some(eye @ Value::Array(_)) => Some(triple(Some(eye), "grass.eye")?),
+        _ => None,
+    };
+    Ok(Some(Grass {
+        eye,
+        only: wanted.get("only").and_then(Value::as_bool) == Some(true),
+    }))
 }
 
 fn tables_of(file: &Path) -> Result<Tables> {
@@ -573,8 +595,9 @@ pub(crate) fn run(body: &Value, settings: Settings) -> Result<Value> {
     let r = &built.report;
     let report = json!({
         "maps": r.maps, "types": r.types, "entities": r.entities, "interiors": r.interiors, "models": r.models, "missingModels": r.missing_models,
-        "noColour": r.no_colour, "sheets": r.sheets, "missingSheets": r.missing_sheets, "dropped": r.dropped, "vertices": r.vertices, "triangles": r.triangles,
-        "meshes": r.meshes, "water": r.water, "bytes": bytes.len(),
+        "noColour": r.no_colour, "notInView": r.not_in_view, "sheets": r.sheets, "missingSheets": r.missing_sheets, "dropped": r.dropped, "vertices": r.vertices,
+        "triangles": r.triangles, "meshes": r.meshes, "water": r.water, "grassMaps": r.grass_maps, "grassBlades": r.grass_blades, "grassFar": r.grass_far,
+        "grassCut": r.grass_cut, "grassDropped": r.grass_dropped, "grassNoModel": r.grass_no_model, "grassTriangles": r.grass_triangles, "bytes": bytes.len(),
     });
     let mut timings = Map::new();
     ms(&mut timings, "prepare", prepare_ms);

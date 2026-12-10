@@ -10,6 +10,8 @@ import {
   rainbowVisibility,
 } from "@modovik/timecycle";
 import { createCloudHatPass } from "./sky/cloud-hat-pass.js";
+import { DOME_EMPTY, createDomeCloudPass } from "./sky/dome-cloud-pass.js";
+import { skyDomeWithAuthor } from "./sky/sky-dome-data.js";
 import { tr } from "../../../locales/ui.js";
 
 const VERTEX_SHADER = `#version 300 es
@@ -67,18 +69,28 @@ uniform vec3 uSmallCloud;
 uniform float uCloudDensity;
 uniform float uCloudDensityBias;
 uniform float uCloudStrength;
+uniform float uCloudOverallColour;
 uniform float uCloudHdr;
 uniform float uCloudFadeout;
 uniform float uSmallCloudDensity;
+uniform float uSmallCloudDensityBias;
+uniform float uSmallCloudDetailStrength;
+uniform float uSmallCloudDetailScale;
 uniform float uCloudBaseStrength;
 uniform float uCloudShadowStrength;
 uniform float uCloudEdgeStrength;
-uniform float uCloudOffset;
-uniform float uCloudGenFrequency;
-uniform float uCloudGenScale;
-uniform float uCloudGenThreshold;
-uniform float uCloudGenSoftness;
-uniform float uCloudGenDensityOffset;
+// Купол игры (dome-cloud-pass.js): развёртка модели купола в пикселе (xy — uv, zw — uv к солнцу), лист перлина, детали noise16_p.
+uniform sampler2D uDomeUv;
+uniform float uDomeUvOn;
+uniform sampler2D uDomePerlin;
+uniform float uDomePerlinOn;
+uniform sampler2D uDomeDetail;
+uniform float uDomeDetailOn;
+// Дизеринг купола: лист координат uv1 · 64 той же развёртки и текстура dither словаря неба.
+uniform sampler2D uDomeDitherUv;
+uniform float uDomeDitherUvOn;
+uniform sampler2D uDomeDither;
+uniform float uDomeDitherOn;
 uniform sampler2D uHatLayer;
 uniform float uHatOn;
 
@@ -119,6 +131,11 @@ uniform float uSnowCover;
 uniform float uWetness;
 uniform float uMist;
 uniform float uFlash;
+// «Снег» (3.12): цвет, непрозрачность, скорость и густота хлопьев в кадре; без настроек — единицы.
+uniform vec3 uSnowTint;
+uniform float uSnowOpacity;
+uniform float uSnowSpeed;
+uniform float uSnowDensity;
 
 // Радуга: видимость, плоскость дуги, размеры, предел, усиление.
 uniform float uRainbow;
@@ -149,7 +166,6 @@ const float HORIZON_FOG_K = 0.068;
 
 float jumble(vec3 point);
 float valueNoise(vec2 point);
-float octaveNoise(vec2 point);
 vec3 ambientBlend(vec3 normal);
 float directLightMask(vec3 surface, vec3 normal, float range);
 vec3 shoulderCurve(vec3 lum);
@@ -200,19 +216,6 @@ float valueNoise(vec2 point) {
   float lowRow = mix(lowLeft, lowRight, weight.x);
   float highRow = mix(highLeft, highRight, weight.x);
   return mix(lowRow, highRow, weight.y);
-}
-
-// Пять октав: точка растёт в 2.03 раза, вклад убывает вдвое.
-float octaveNoise(vec2 point) {
-  vec2 pos = point;
-  float gain = 0.5;
-  float sum = 0.0;
-  for (int octave = 0; octave < 5; octave++) {
-    sum = sum + (valueNoise(pos) * gain);
-    pos = pos * 2.03;
-    gain = gain * 0.5;
-  }
-  return sum;
 }
 
 // Свет земли снизу, свет неба сверху; z нормали - вверх.
@@ -449,7 +452,10 @@ vec4 lunarDisc(vec3 gaze) {
     return vec4(0.0, 0.0, 0.0, 0.0);
   }
 
-  vec4 texel = texture(uMoonTexture, (shift * 0.5) + 0.5);
+  /* Лист луны лежит в файле как видна с севера (Тихо внизу, Море Кризисов справа); rightward — ось на луну — смотрит влево от зрителя, поэтому по u лист читается зеркально (27.11.2026). */
+  vec2 sheetUv = (shift * 0.5) + 0.5;
+  sheetUv.x = 1.0 - sheetUv.x;
+  vec4 texel = texture(uMoonTexture, sheetUv);
   return vec4(glow * texel.rgb, texel.a * uMoonIntensity);
 }
 
@@ -510,47 +516,55 @@ RayReport castCityRay(vec3 origin, vec3 dir, float limit, int stepBudget) {
   return report;
 }
 
+// Облака купола — перенос пиксельного шейдера купола игры (sky_system.fxc, блок 55; 05.12.2026). Без купола игры (модель и текстуры не прочитаны)
+// облаков купола нет: нарисованный шум вместо них — не облака игры.
+// Константы шейдера игры: cloudDetailConstants = (edge_strength, cloudgen.edge.detail.scale, overall_strength, cloudgen.overlay.detail.scale),
+// cloudConstants1 = (base_strength, density_mult, density_bias, fadeout), cloudConstants2 = (—, cloud_offset, overall_color, cloud_hdr),
+// smallCloudConstants = (small_detail_scale, small_detail_strength, small_density_mult, small_density_bias). Масштабы деталей — из visualsettings.dat игры.
+const float EDGE_DETAIL_SCALE = 16.0;
+const float OVERLAY_DETAIL_SCALE = 8.0;
+
 vec4 cloudDeck(vec3 viewDir, vec3 skyColour) {
-    if (viewDir.z <= 0.005) {
-        return vec4(0.0, 0.0, 0.0, 0.0);
+    if (uDomeUvOn < 0.5 || uDomePerlinOn < 0.5 || uDomeDetailOn < 0.5) {
+        return vec4(0.0);
     }
-
-    float drift = (uTime * clamp(uCloudOffset, 0.0, 2.0)) * 0.05;
-    vec2 plane = viewDir.xy / max(viewDir.z, 0.02);
-    float freq = clamp(uCloudGenFrequency, 0.5, 12.0);
-
-    // одна координата шума на все три выборки
-    vec2 q = ((plane * freq) * 0.9) + vec2(drift, drift * 0.4);
-
-    float relief = octaveNoise(q);
-    float detailScale = clamp(uCloudGenScale, 8.0, 400.0) / 24.0;
-    float detail = octaveNoise((q * detailScale) + 11.0);
-
-    float threshold = clamp(uCloudGenThreshold, 0.0, 1.0);
-    float softness = max(clamp(uCloudGenSoftness, 0.0, 1.5), 0.02);
-    float edgeK = clamp(uCloudEdgeStrength, 0.0, 4.0);
-    float shaped = relief + (((detail - 0.5) * edgeK) * 0.25);
-    float profile0 = smoothstep(threshold - (softness * 0.5), threshold + (softness * 0.5), shaped);
-    float profile = clamp(profile0 + clamp(uCloudGenDensityOffset, -1.0, 1.0), 0.0, 1.0);
-
-    float cover0 = clamp((profile * clamp(uCloudDensity, 0.0, 16.0)) - clamp(uCloudDensityBias, -2.0, 4.0), 0.0, 1.0);
-    float cover1 = cover0 * cover0;
-    float horizonGate = clamp((viewDir.z * 5.0) - clamp(uCloudFadeout, 0.0, 2.0), 0.0, 1.0);
-    float cover = cover1 * horizonGate;
-    if (cover <= 0.002) {
-        return vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 dome = texelFetch(uDomeUv, ivec2(gl_FragCoord.xy), 0);
+    if (dome.x < ${DOME_EMPTY.toFixed(1)} + 1.0) {
+        return vec4(0.0);
     }
+    vec2 centred = dome.xy - 0.5;
+    // Прокрутка слоёв (speedConstants) для кадра — ноль: её копит код игры со временем.
+    vec2 edgeUv = centred * EDGE_DETAIL_SCALE;
+    vec2 overlayUv = centred.yx * OVERLAY_DETAIL_SCALE;
+    vec2 smallUv = centred * uSmallCloudDetailScale;
 
-    float body = clamp(profile * clamp(uCloudBaseStrength, 0.0, 2.0), 0.0, 1.0);
-    float shade = clamp((detail - 0.45) * 1.6, 0.0, 1.0);
-    float shadeK = clamp(uCloudShadowStrength, -1.0, 2.0);
-    vec3 shadeAdd = (shade * (uCloudShadow - uCloudBase)) * shadeK;
-    vec3 tone0 = uCloudMid + (body * ((uCloudBase - uCloudMid) + shadeAdd));
+    float edgeNoise = texture(uDomeDetail, edgeUv).r - 0.5;
+    float smallNoise = texture(uDomeDetail, smallUv).r - 0.5;
+    float overlayNoise = texture(uDomeDetail, overlayUv).r - 0.5;
+    vec4 shadowed = texture(uDomePerlin, dome.zw);
+    vec4 perlin = texture(uDomePerlin, dome.xy);
 
-    float puffs = smoothstep(0.66, 0.82, octaveNoise((q * 2.6) + 31.0)) * clamp(uSmallCloudDensity, 0.0, 4.0);
-    vec3 tone = mix(tone0, uSmallCloud, clamp(puffs * 0.35, 0.0, 0.55));
+    float mass = (overlayNoise * uCloudOverallColour * uCloudStrength + shadowed.x) * uCloudBaseStrength * perlin.x;
+    float keep = clamp(1.0 - 2.0 * mass, 0.0, 1.0) * perlin.z;
+    float edge = edgeNoise * uCloudEdgeStrength * keep + overlayNoise * uCloudStrength;
+    float small = smallNoise * uSmallCloudDetailStrength * keep + (1.0 - perlin.z) * uSmallCloudDetailStrength;
+    float shade = edge + shadowed.y;
+    vec3 tone = uCloudMid + mass * ((uCloudBase - uCloudMid) + shade * (uCloudShadow - uCloudBase) * uCloudShadowStrength);
 
-    return vec4(tone * max(uCloudHdr, 0.0), cover);
+    float big = clamp((edge + perlin.x) * uCloudDensity - uCloudDensityBias, 0.0, 1.0);
+    float puffs = clamp(small * uSmallCloudDensity - uSmallCloudDensityBias, 0.0, 1.0);
+    float gate = clamp(viewDir.z * 5.0 - uCloudFadeout, 0.0, 1.0);
+    big = big * big * gate;
+    puffs = puffs * puffs * gate;
+
+    // Игра кладёт сначала мелкие облака, затем большие: mix(mix(небо, мелкие, s), большие, b) — здесь одним слоем (цвет, доля).
+    float alpha = 1.0 - (1.0 - puffs) * (1.0 - big);
+    if (alpha <= 1e-5) {
+        return vec4(0.0);
+    }
+    vec3 smallColour = uSmallCloud * uSmallCloud * uCloudHdr;
+    vec3 bigColour = tone * uCloudHdr;
+    return vec4((smallColour * puffs * (1.0 - big) + bigColour * big) / alpha, alpha);
 }
 
 float fallingSheet(vec3 viewDir, float snow) {
@@ -561,12 +575,15 @@ float fallingSheet(vec3 viewDir, float snow) {
     vec2 fallAxis = normalize(vec2(lean, 1.0));
     vec2 crossAxis = vec2(fallAxis.y, -fallAxis.x);
     float fallSpeed = mix(20.0, 1.6, snow) * (0.6 + (0.8 * uWind));
+    // гуще — клетки мельче; размер хлопьев и их скорость на экране остаются своими
+    float crowd = mix(1.0, sqrt(uSnowDensity), snow);
+    fallSpeed = fallSpeed * mix(1.0, uSnowSpeed, snow) * crowd;
 
     float total = 0.0;
 
     for (int layer = 0; layer < 3; layer++) {
         float depth = float(layer);
-        float cells = mix(80.0, 70.0, snow) * exp2(depth);
+        float cells = mix(80.0, 70.0, snow) * exp2(depth) * crowd;
         vec2 grid = (vec2(azimuth, elevation) * 0.15915494) * cells;
 
         vec2 uv = vec2(
@@ -591,7 +608,7 @@ float fallingSheet(vec3 viewDir, float snow) {
 
         float shape;
         if (snow > 0.5) {
-            float flakeRadius = max(0.11 + (fract(seed * 17.3) * 0.11), pixelCells * 0.7);
+            float flakeRadius = max((0.11 + (fract(seed * 17.3) * 0.11)) * min(crowd, 1.5), pixelCells * 0.7);
             shape = smoothstep(flakeRadius, 0.0, length(off));
         } else {
             shape = smoothstep(rainWidth, 0.0, abs(off.x)) * (1.0 - smoothstep(0.22, 0.34, abs(off.y)));
@@ -600,7 +617,7 @@ float fallingSheet(vec3 viewDir, float snow) {
         total = total + (shape * (0.55 + (0.45 * fract(seed * 13.1))));
     }
 
-    return clamp(total, 0.0, 1.0);
+    return clamp(total, 0.0, 1.0) * mix(1.0, uSnowOpacity, snow);
 }
 
 float groundFog(float pointHeight, float rayLength) {
@@ -770,6 +787,13 @@ void main() {
     // 8. радуга и туман купола, цвет дымки для осадков
     vec3 withBow = withHats + bowGlow(d);
     vec3 domeFogged = mix(withBow, horizonTint(d), horizonMix(d));
+    // дизеринг купола игры (PS купола: цвет после тумана += (dither − 0,5) · 0,0001)
+    if (uDomeDitherUvOn > 0.5 && uDomeDitherOn > 0.5) {
+        vec4 ditherAt = texelFetch(uDomeDitherUv, ivec2(gl_FragCoord.xy), 0);
+        if (ditherAt.w > 0.5) {
+            domeFogged += (texture(uDomeDither, ditherAt.xy).r - 0.5) * 0.0001;
+        }
+    }
     vec3 haze = uFogHaze * max(uFogHazeHdr, 0.0);
 
     vec3 skyColour = domeFogged;
@@ -883,7 +907,7 @@ void main() {
         vec3 lamps = (((uLightColour * uLightIntensity) * uDirectScale) * mix(0.012, 0.03, snow)) + ((uCityLight * night) * mix(0.02, 0.05, snow));
         vec3 streak;
         if (snow > 0.5) {
-            streak = max((haze * 1.6) + lamps, scene * 1.45);
+            streak = max((haze * 1.6) + lamps, scene * 1.45) * uSnowTint;
         } else {
             streak = ((scene * 0.7) + ((haze * 0.12) * night)) + lamps;
         }
@@ -1067,6 +1091,10 @@ const SKY_UNIFORMS = [
   ["uWetness", "1f", percent("wetness")],
   ["uMist", "1f", percent("mist")],
   ["uFlash", "1f", ({ camera, weather }) => lightningFlash(timeOf(camera), weather?.lightning || 0)],
+  ["uSnowTint", "3f", ({ weather }) => weather?.flakes?.tint || [1, 1, 1]],
+  ["uSnowOpacity", "1f", ({ weather }) => weather?.flakes?.opacity ?? 1],
+  ["uSnowSpeed", "1f", ({ weather }) => weather?.flakes?.speed ?? 1],
+  ["uSnowDensity", "1f", ({ weather }) => weather?.flakes?.density ?? 1],
   ["uRainbow", "1f", (frame) => rainbowOf(frame)?.visibility || 0],
   ["uRainbowAxis", "2f", () => RAINBOW_GEOMETRY.axis],
   ["uRainbowShape", "4f", () => RAINBOW_GEOMETRY.shape],
@@ -1097,18 +1125,16 @@ const SKY_UNIFORMS = [
     "cloudDensity",
     "cloudDensityBias",
     "cloudStrength",
+    "cloudOverallColour",
     "cloudHdr",
     "cloudFadeout",
     "smallCloudDensity",
+    "smallCloudDensityBias",
+    "smallCloudDetailStrength",
+    "smallCloudDetailScale",
     "cloudBaseStrength",
     "cloudShadowStrength",
     "cloudEdgeStrength",
-    "cloudOffset",
-    "cloudGenFrequency",
-    "cloudGenScale",
-    "cloudGenThreshold",
-    "cloudGenSoftness",
-    "cloudGenDensityOffset",
   ),
   ["uFogColour", "4f", "state.fogColour"],
   ["uFogHaze", "3f", "state.fogHazeColour"],
@@ -1138,6 +1164,11 @@ const SAMPLERS = [
   ["moon", "uMoonTexture", "uMoonTextureOn"],
   ["starfield", "uStarTexture", "uStarTextureOn"],
   ["hats", "uHatLayer", "uHatOn"],
+  ["domeUv", "uDomeUv", "uDomeUvOn"],
+  ["domePerlin", "uDomePerlin", "uDomePerlinOn"],
+  ["domeDetail", "uDomeDetail", "uDomeDetailOn"],
+  ["domeDitherUv", "uDomeDitherUv", "uDomeDitherUvOn"],
+  ["domeDither", "uDomeDither", "uDomeDitherOn"],
 ];
 
 // Слот → «повторять ли»: звёздное поле тайлится, луна нет.
@@ -1341,7 +1372,15 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
   };
 
   const [vao, blankTexture] = [gl.createVertexArray(), blankTextureOn(gl)];
-  const rt = { tex: { moon: null, starfield: null }, hat: null, hatDead: false };
+  const rt = {
+    tex: { moon: null, starfield: null },
+    hat: null,
+    hatDead: false,
+    dome: null,
+    domeDead: false,
+    domeStock: null,
+    domeAuthor: null,
+  };
 
   const makeHatPass = () => {
     try {
@@ -1352,7 +1391,33 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
     }
   };
 
+  const makeDomePass = () => {
+    try {
+      return createDomeCloudPass(gl);
+    } catch (error) {
+      console.warn(error);
+      return null;
+    }
+  };
+
+  /* Купол кадра: модель и текстуры игры, текстуры словаря неба автора поверх (`skyDomeWithAuthor`). Разбор словаря автора — только при смене входа. */
+  const applyDome = () => {
+    const shown = rt.domeStock ? skyDomeWithAuthor(rt.domeStock, rt.domeAuthor) : null;
+    if (!shown && !rt.dome) return;
+    claim(false);
+    if (!rt.dome && !rt.domeDead) {
+      rt.dome = makeDomePass();
+      rt.domeDead = !rt.dome;
+    }
+    rt.dome?.setDome(shown);
+  };
+
   const setCloudHats = (hats) => {
+    const stock = hats?.skyDome || null;
+    if (stock !== rt.domeStock) {
+      rt.domeStock = stock;
+      applyDome();
+    }
     if (!hats && !rt.hat) return;
     claim(false);
     if (!rt.hat && !rt.hatDead) {
@@ -1360,6 +1425,30 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
       rt.hatDead = !rt.hat;
     }
     rt.hat?.setHats(hats);
+  };
+
+  /**
+   * Словарь неба автора (`skydome.ytd` части, байты) или `null`: его `baseperlinnoise3channel` и `noise16_p` встают на место игровых, как в игре с
+   * установленной частью. Модель купола остаётся игры.
+   */
+  const setSkyDomeDictionary = (bytes) => {
+    const next = bytes || null;
+    if (next === rt.domeAuthor) return;
+    rt.domeAuthor = next;
+    applyDome();
+  };
+
+  const drawDome = (state, camera, [width, height]) => {
+    if (!rt.dome?.ready()) return null;
+    const noise = {
+      frequency: state.cloudGenFrequency,
+      scale: state.cloudGenScale,
+      threshold: state.cloudGenThreshold,
+      softness: state.cloudGenSoftness,
+      densityOffset: state.cloudGenDensityOffset,
+      phase: [0, 0],
+    };
+    return rt.dome.draw(width, height, viewBasis(camera, width / height), { noise, sun: xyz(state.sunDirection), offset: state.cloudOffset });
   };
 
   const hatSheets = {
@@ -1397,6 +1486,24 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
     return rt.hat.draw(width, height, basis, { ...clouds, ...sky }, timeOf(camera));
   };
 
+  /**
+   * Доля неба под облаками шапки `clouds` — средняя по взглядам `cameras` (`{ yaw, pitch, fov, time }`) в кадре `size`: только проход шапки,
+   * без купола и без вывода на холст. Нечего рисовать ни с одного взгляда (нет прохода, листов или слоёв) — `null`, а не ноль: такую шапку
+   * выбор самой редкой (`sparsestCloudHat`) пропускает.
+   */
+  const cloudHatCover = (state, clouds, cameras, size) => {
+    if (!rt.hat || !clouds?.frag || !cameras?.length) return null;
+    claim(false);
+    let sum = 0;
+    let drawn = 0;
+    for (const camera of cameras) {
+      if (!drawHats(state, camera, clouds, size)) continue;
+      sum += rt.hat.coveredShare() ?? 0;
+      drawn += 1;
+    }
+    return drawn ? sum / cameras.length : null;
+  };
+
   const aimAt = ({ framebuffer, count }) => {
     const attachments = [...Array.from({ length: count || 1 }).keys()].map((index) => gl.COLOR_ATTACHMENT0 + index);
     play(gl, [["bindFramebuffer", "$FRAMEBUFFER", framebuffer], ["drawBuffers", attachments]]);
@@ -1408,6 +1515,7 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
     const target = camera.target || null;
     claim(!target);
     const view = ["width", "height"].map((side) => target?.[side] ?? canvas[side]);
+    const dome = drawDome(state, camera, view);
     const hatLayer = drawHats(state, camera, clouds, view);
     if (target?.framebuffer) aimAt(target);
     play(gl, [["viewport", 0, 0, ...view], ["useProgram", program], ["bindVertexArray", vao]]);
@@ -1415,7 +1523,7 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
     const frame = { state, camera, weather, view, rainbow: undefined };
     for (const [name, kind, pick] of SKY_UNIFORMS) push(kind, name, pick(frame));
 
-    const layers = { ...rt.tex, hats: hatLayer };
+    const layers = { ...rt.tex, hats: hatLayer, domeUv: dome?.uv, domePerlin: dome?.perlin, domeDetail: dome?.detail, domeDitherUv: dome?.ditherUv, domeDither: dome?.dither };
     SAMPLERS.forEach(([slot, sampler, flag], unit) => {
       const texture = layers[slot];
       play(gl, [["activeTexture", `$TEXTURE${unit}`], ["bindTexture", "$TEXTURE_2D", texture || blankTexture]]);
@@ -1431,6 +1539,7 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
   const dispose = () => {
     claim(false);
     rt.hat?.dispose();
+    rt.dome?.dispose();
     const doomed = [
       ["deleteVertexArray", vao],
       windowed ? null : ["deleteProgram", program],
@@ -1444,7 +1553,7 @@ function skyRendererOn(canvas, gl, program, windowed = null) {
   };
 
   const skyApi = { render, resize, setSkyTextures };
-  const hatApi = { setCloudHats, ...hatSheets };
+  const hatApi = { setCloudHats, setSkyDomeDictionary, ...hatSheets, cloudHatCover, hasSkyDome: () => Boolean(rt.dome?.ready()) };
   return { gl, ...skyApi, ...hatApi, activate: () => claim(true), present: flush, dispose };
 }
 
@@ -1473,3 +1582,11 @@ export const createSkyRendererAsync = async (canvas, { share = false } = {}) => 
   const program = await compileAsync(gl);
   return skyRendererOn(canvas, gl, program);
 };
+
+/*
+ * Рендерер неба на контексте хозяина окна — для кадра, что сам держит общий рендерер и жильца не пускает (кадр помещения интерьера). `owner` —
+ * как у жильца: `{ gl, use, present, sharedProgram, leave }`; своё состояние GL хозяин возвращает в `use` и `leave`. Программа — та же и из того
+ * же кеша окна; кадр рисуется в цель (`camera.target`).
+ */
+export const createSkyRendererForOwner = async (canvas, owner) =>
+  skyRendererOn(canvas, owner.gl, await adoptSharedProgram(owner), owner);

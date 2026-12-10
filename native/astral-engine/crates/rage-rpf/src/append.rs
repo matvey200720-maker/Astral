@@ -87,8 +87,8 @@ use crate::{
     source::{ByteSource, FileSource, OverlaySource, SliceSource},
     tail::{tail_len, TailPolicy},
     toc::{
-        encode_entry, parse_entry, read_toc, RawEntry, RawKind, BLOCK, ENCRYPTION_NG, ENTRY_SIZE,
-        HEADER_SIZE, MAGIC,
+        encode_entry, parse_entry, read_toc, Header, RawEntry, RawKind, BLOCK, ENCRYPTION_NG,
+        ENTRY_SIZE, HEADER_SIZE, MAGIC,
     },
     tree::{Body, DirNode, FileNode},
     write::{prepare_fresh, Fresh, Sink, WriteContext},
@@ -138,9 +138,6 @@ pub const NESTED_RESERVE_MIN: u64 = 1 << 20;
 pub const NESTED_MAX_MOVE: u64 = 256 << 20;
 /// Порция нулей при откате запаса.
 const ZERO_PORTION: usize = 1 << 20;
-/// Предел числа записей и размера блока имён, как у чтения оглавления.
-const MAX_ENTRIES: u32 = 8_000_000;
-const MAX_NAMES_BYTES: u32 = 268_435_456;
 /// Мёртвых байт больше этого после записи — пора уплотнять (проект, раздел 10).
 pub const DEAD_LIMIT: u64 = 256 << 20;
 /// Мёртвых байт больше этой доли архива (одной восьмой) — пора уплотнять.
@@ -369,6 +366,20 @@ impl From<io::Error> for AppendError {
 
 fn format_error(text: impl Into<String>) -> AppendError {
     AppendError::Other(RpfError::format(text))
+}
+
+/// Голова не поместилась перед телами. Со сдвигом имён она растёт от выравнивания
+/// имён, и вызывающий уходит полным путём (отказ с кодом, файл не тронут); без
+/// сдвига — прежний отказ формата.
+fn head_overrun(shift: u32, text: &str) -> AppendError {
+    if shift == 0 {
+        format_error(text)
+    } else {
+        AppendError::refused(
+            Code::HeadBeyondMax,
+            format!("{text} The names are aligned by a name shift of {shift}."),
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -889,22 +900,14 @@ fn parse_head(header: &[u8; HEADER_SIZE], len: u64) -> Result<Head> {
             word(0)
         )));
     }
-    let (count, names) = (word(4), word(8));
-    if count > MAX_ENTRIES || names > MAX_NAMES_BYTES {
-        return Err(RpfError::format(
-            "the table of contents is implausibly large",
-        ));
-    }
-    let span = HEADER_SIZE + count as usize * ENTRY_SIZE + names as usize;
-    if span as u64 > len {
-        return Err(RpfError::format(
-            "the table of contents goes beyond the end of the file",
-        ));
-    }
+    // длина блока имён — младшие 28 бит слова, выше сдвиг имён; размеры и отказ те же,
+    // что у чтения оглавления
+    let words = Header::of(header);
+    words.check_size(len).map_err(RpfError::format)?;
     Ok(Head {
-        span,
-        count,
-        marker: word(12),
+        span: words.span() as usize,
+        count: words.count,
+        marker: words.marker,
     })
 }
 
@@ -2582,8 +2585,10 @@ impl Session<'_> {
             bodies.push((node, prepare_fresh(file, context)?));
         }
 
+        // раскладка имён известна по именам, до тел: от сдвига имён зависит размер головы
+        let layout = seal::relayout(&nodes)?;
         // правило головы: ни одно живое тело не стоит ниже `limit`
-        let limit = ceil_block(seal::threshold(&nodes)) + tuning.head_margin;
+        let limit = ceil_block(seal::threshold_of(&nodes, &layout)) + tuning.head_margin;
         let mut moving: Vec<(u64, usize, u64)> = Vec::new();
         let mut live = 0u64;
         if let Some(inner) = inner {
@@ -2688,7 +2693,6 @@ impl Session<'_> {
         };
 
         // оглавление
-        let layout = seal::relayout(&nodes)?;
         if nodes
             .iter()
             .enumerate()
@@ -2706,12 +2710,11 @@ impl Session<'_> {
         sealed.extend_from_slice(&names);
         keys.encrypt_ng(key_index, &mut sealed)?;
         let mut head = Vec::with_capacity(HEADER_SIZE + sealed.len());
-        for value in [MAGIC, nodes.len() as u32, names.len() as u32, ENCRYPTION_NG] {
-            head.extend_from_slice(&value.to_le_bytes());
-        }
+        head.extend_from_slice(&seal::sealed_header(nodes.len(), names.len(), layout.shift)?);
         head.extend_from_slice(&sealed);
         if head.len() as u64 > limit || head.len() as u64 > new_len {
-            return Err(format_error(
+            return Err(head_overrun(
+                layout.shift,
                 "The new table of contents of a nested archive would run over the body of an entry.",
             ));
         }
@@ -2818,7 +2821,9 @@ impl Session<'_> {
         // порог головы; у архива со слоями (`H_max`) — по объединению всех слоёв,
         // включённых и выключенных: тела ниже него переезжают сейчас, а не при
         // включении слоя
-        let threshold = seal::threshold(&nodes) + layers.extra_threshold();
+        // раскладка имён известна по именам, до тел: от сдвига имён зависит размер головы
+        let layout = seal::relayout(&nodes)?;
+        let threshold = seal::threshold_of(&nodes, &layout) + layers.extra_threshold();
         let limit = ceil_block(threshold) + self.tuning.head_margin;
         // вложенный архив, начинающийся ниже этого, правится только переездом:
         // здесь пишется голова корня
@@ -3057,7 +3062,6 @@ impl Session<'_> {
         debug_assert!(new_len >= old_len, "the file never shrinks");
 
         // оглавление
-        let layout = seal::relayout(&nodes)?;
         if nodes
             .iter()
             .enumerate()
@@ -3130,12 +3134,11 @@ impl Session<'_> {
         sealed.extend_from_slice(&names);
         keys.encrypt_ng(key_index, &mut sealed)?;
         let mut new_head = Vec::with_capacity(HEADER_SIZE + sealed.len());
-        for value in [MAGIC, nodes.len() as u32, names.len() as u32, ENCRYPTION_NG] {
-            new_head.extend_from_slice(&value.to_le_bytes());
-        }
+        new_head.extend_from_slice(&seal::sealed_header(nodes.len(), names.len(), layout.shift)?);
         new_head.extend_from_slice(&sealed);
         if new_head.len() as u64 > limit || new_head.len() as u64 > old_len {
-            return Err(format_error(
+            return Err(head_overrun(
+                layout.shift,
                 "The new table of contents would run over the body of an entry.",
             ));
         }

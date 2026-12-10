@@ -50,8 +50,9 @@ try {
   parentPort.postMessage({ note: { source: "workers", message: vegetationPoolNote(poolPlan) } });
   const pool = createVegetationPool({ project, sandy: Boolean(game.sandy), size: poolPlan.size });
   try {
-    const buildFor = (work) =>
+    const buildFor = (work, extra = {}) =>
       buildVegetationPackage(work, stateDir, {
+        ...extra,
         game,
         pool,
         stores,
@@ -60,13 +61,15 @@ try {
         /* Файлы с листами мода собирает движок; номер его процесса уходит наверх — там его снимут вместе со сборкой. */
         engine: engine?.executable ? { executable: engine.executable, keysDirectory: keysDirectory || "", onSpawn: (pid) => parentPort.postMessage({ enginePid: pid }), scratch: engineScratch } : null,
         onProgress: (progress) => parentPort.postMessage({ progress }),
+        /* Строка в журнал главного процесса (оценка пакета и свободное место, без отказа). */
+        onNote: (note) => parentPort.postMessage({ note }),
       });
     /* Контейнер update.rpf (GTA 5 RP): план пород до сборки, сборка выбранных, манифест контейнерной формы (`vegetation-container-build.js`); без `container` — как всегда. */
     const result = container
       ? await buildVegetationForContainer({
           project,
           container,
-          countPlan: (work) => countVegetationPlan(work, game, { composed: new Map(composed), cache: null, sizes: true }),
+          countPlan: (work, extra = {}) => countVegetationPlan(work, game, { composed: new Map(composed), cache: null, sizes: true, ...extra }),
           build: buildFor,
         })
       : await buildFor(project);

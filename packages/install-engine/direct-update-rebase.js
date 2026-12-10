@@ -26,9 +26,13 @@ import {
   rewoundEngineSteps,
 } from "./native-history.js";
 import { modsInArchives, parkMods } from "./parked-mods.js";
-import { WAITING_FOR_VERSION, stockChangedLayers } from "./stock-guard.js";
+import { WAITING_FOR_VERSION, gameBuildOf, releaseFalseWaiting, stockChangedLayers } from "./stock-guard.js";
+import { traceNote } from "./install-trace.js";
+import { healPristineShift } from "./pristine-shift.js";
+import { healPristineAstral } from "./pristine-astral.js";
+import { preAstralHashes } from "./pristine-baseline.js";
 import { copyAbsorbed, copyWorkOver, exists } from "./storage-state.js";
-import { storedFileTimes } from "./chunk-store.js";
+import { ensureStoredFile, storedFileTimes } from "./chunk-store.js";
 import { noteAbsorbed, noteLiveBefore } from "./engine-steps.js";
 import { copyFileCancellable } from "./transaction.js";
 import {
@@ -38,6 +42,8 @@ import {
   directBaseReferences,
   healShiftEntries,
   resolveBaseTools,
+  shiftLayerEntries,
+  uncleanShiftBase,
 } from "./direct-base-cleanup.js";
 
 
@@ -54,6 +60,13 @@ async function cleanOrNull(options) {
     if (options.signal?.aborted) throw error;
     /* Отказ по сдвиговой записи — не повод работать «как до 27.09»: основа с вобранным сдвигом копила бы его при каждой сборке (10.11.2026). */
     if (error instanceof ShiftBaseRefused) throw error;
+    /*
+     * Любой другой сбой очистки при стоящем сдвиговом слое — тоже отказ (04.12.2026: копия игры владельца, ×2 → ×3). Кроме пропавшего файла основы:
+     * его поднимет восстановление по живому архиву (`ensureBaseFile`, `base-recovery.js`), и очистка там идёт со своими образцами — отказ, если и там не вышло.
+     */
+    const shift = shiftLayerEntries(options.target, { live: true });
+    if (shift.length && (await ensureStoredFile(options.source?.path, { signal: options.signal }).catch(() => false)))
+      throw uncleanShiftBase(shift[0], error);
     console.warn(
       `[astral-engine] Основа update.rpf не очищена от записей Astral: ${error?.message || error}`,
     );
@@ -113,9 +126,13 @@ export async function hasRewoundAbsorption({ target, gameRoot }) {
  * обновления игры (по времени GTA5.exe: копия прежней версии вернула бы
  * устаревший архив). Дальше установка идёт как обычно: слои лягут поверх.
  */
-async function restoreMissingUpdate({ target, resource, livePath, root, signal }) {
+async function restoreMissingUpdate({ target, resource, livePath, root, paths, targetKey, baseTools, signal }) {
   const executable = await fs.stat(path.join(root, "GTA5.exe")).catch(() => null);
-  const candidates = [resource.pristine, resource.original, resource.compositionBase]
+  /* Копия «до Astral» со сдвигом громкости, вобранным до 10.11, — сначала лечится (`pristine-shift.js`); вылечить нечем, а след сдвигового слоя есть, — она пропускается: дальше копии, которые лечит очистка основ. */
+  /* Записи самого Astral в копии «до Astral» — тоже (`pristine-astral.js`): снять нечем, а они известны, — копия пропускается. */
+  const astral = paths ? await healPristineAstral({ target, resource, paths, targetKey, gameRoot: root, baseTools, signal }) : { status: "none" };
+  const shifted = paths ? await healPristineShift({ target, resource, paths, targetKey, gameRoot: root, baseTools, signal }) : { status: "none" };
+  const candidates = [shifted.status === "unhealable" || astral.status === "unhealable" ? null : resource.pristine, resource.original, resource.compositionBase]
     .filter((item) => item?.exists && item.path && (item === resource.pristine || item.withoutAstral === true || /update-update\.rpf\.original\.rpf$/i.test(item.path)));
   for (const candidate of candidates) {
     /* Копия кусками собирается; время — исходного файла, а не сборки (`chunk-store.js`). */
@@ -198,8 +215,7 @@ async function astralLeftUpdate({
   /* Метки не спросить: наши контейнеры и DLC были — и ни одного не осталось. */
   if (ownedContainers.length || (liveDlcs && ownedDlcs.length)) return true;
   /* Только заменённые записи игры: Astral ушёл, если архив снова тот, что был до нас. */
-  const stock = [resource.pristine?.sha256, resource.original?.sha256].filter(Boolean);
-  return stock.includes(liveHash);
+  return preAstralHashes(resource).includes(liveHash);
 }
 
 /*
@@ -272,7 +288,7 @@ async function parkIfAstralLeft({ target, archiveTarget, resource, livePath, liv
     return [];
   const parked = parkMods(target, {
     modIds: modsInArchives(target, [archiveTarget]),
-    reason: liveHash === (resource.pristine?.sha256 || resource.original?.sha256) ? "restored" : "replaced",
+    reason: preAstralHashes(resource, { first: true }).includes(liveHash) ? "restored" : "replaced",
     archives: [archiveTarget],
   });
   if (parked.length) noteReconcile(target, { kind: "restored-by-launcher", modIds: parked, archive: archiveTarget });
@@ -283,18 +299,32 @@ async function parkIfAstralLeft({ target, archiveTarget, resource, livePath, liv
  * Обновление игры изменило штатный файл под слоем мода «целиком» (`stock-guard.js`): мод ждёт новой версии и на новую основу не накладывается. Идущие слои
  * снимаются в «снятые» с причиной `waiting-for-version`; уже снятые проверкой файлов (Steam вернул штатный архив) помечаются так же, чтобы «Установить снова»
  * не положило их старые файлы поверх нового штатного. Прежней основы на диске нет и отпечатка у слоя нет — слой кладётся, как раньше (`stock-unchecked` в журнал).
- * Возвращает `{ changed, unchecked, modIds }`.
+ * Запись под слоем сменилась при той же игре (тот же GTA5.exe, `sameGame`) — это не обновление Rockstar: мод остаётся, отпечаток переписан (тикет 03.12.2026).
+ * Строка в журнал установки (`traceNote`) — и о тех, и о других: раньше переход в «ждут новой версии» в журнале приложения не виден был вовсе.
+ * Возвращает `{ changed, unchecked, sameGame, modIds }`.
  */
 export async function parkModsWaitingForVersion({ target, archiveTarget, previous, baseline, paths, baseTools, signal }) {
-  let result = { changed: [], unchecked: [], modIds: [] };
+  let result = { changed: [], unchecked: [], sameGame: [], modIds: [] };
+  let build = null;
   try {
-    result = await stockChangedLayers({ target, archiveTarget, previous, baseline, stateDir: paths?.root, tools: resolveBaseTools(baseTools), signal });
+    build = await gameBuildOf(target);
+    result = await stockChangedLayers({ target, archiveTarget, previous, baseline, stateDir: paths?.root, tools: resolveBaseTools(baseTools), signal, build });
   } catch (error) {
     if (signal?.aborted) throw error;
     /* Сверка — забота о сборке, а не условие обновления: не вышло прочитать — слои кладутся, как до неё. */
     console.warn(`[astral-engine] Штатные записи под слоями не сверены: ${error?.message || error}`);
     return result;
   }
+  if (result.sameGame?.length)
+    traceNote(
+      "штатное под слоями сменилось без обновления игры",
+      `${[...new Set(result.sameGame.map((item) => item.modId))].sort().join(", ")}: записей ${result.sameGame.length}, ${build?.exe || "exe"} тот же — моды не ждут новой версии`,
+    );
+  if (result.modIds.length)
+    traceNote(
+      "ждут новой версии",
+      `${[...result.modIds].sort().join(", ")}: ${build ? `${build.exe} ${build.size} байт` : "exe не найден"}; записи ${result.changed.slice(0, 6).map((item) => item.entry).join(", ")}${result.changed.length > 6 ? ` и ещё ${result.changed.length - 6}` : ""}`,
+    );
   if (!result.modIds.length) {
     if (result.unchecked.length) noteReconcile(target, { kind: "stock-unchecked", modIds: [...new Set(result.unchecked.map((item) => item.modId))].sort(), entries: result.unchecked.length });
     return result;
@@ -570,12 +600,14 @@ async function rebaseDirectUpdate({
   const resource = target.resources?.[archiveTarget];
   if (!resource) return false;
   lastRebases.delete(target);
+  /* Застрявшие в «ждут новой версии» без обновления игры (до 03.12.2026 так делала любая подмена update.rpf) — снова обычные «снятые» (`stock-guard.js`). */
+  await releaseFalseWaiting(target, { archiveTarget });
   const livePath = resolveInside(root, archiveTarget);
   /* Архив вернул сам Astral (его удалили руками) — моды не «сняты проверкой
      файлов»: они ложатся обратно этой же операцией. */
   let restoredByAstral = false;
   if (!(await exists(livePath))) {
-    restoredByAstral = await restoreMissingUpdate({ target, resource, livePath, root, signal });
+    restoredByAstral = await restoreMissingUpdate({ target, resource, livePath, root, paths, targetKey, baseTools, signal });
     if (!restoredByAstral)
       throw new Error(
         "update/update.rpf is missing. Repair GTA V before installing mods.",
@@ -625,6 +657,10 @@ async function rebaseDirectUpdate({
       });
       await parkIfAstralLeft({ target, archiveTarget, resource, livePath, liveHash, ...live, baseTools, signal });
     }
+    /* Копия «до Astral» сверяется с защищённой тем же правилом, что основа (`pristine-shift.js`): один раз, метка `shiftAudit`. Отказа здесь нет — его даёт только возврат «без модов». */
+    /* И записи самого Astral в ней (`pristine-astral.js`), раньше сдвига; отказа здесь тоже нет. */
+    await healPristineAstral({ target, resource, paths, targetKey, gameRoot: target.gameRoot || root, baseTools, signal });
+    await healPristineShift({ target, resource, paths, targetKey, gameRoot: target.gameRoot || root, baseTools, signal });
     if (
       await healShiftBase({ target, resource, paths, targetKey, gameRoot: target.gameRoot || root, baseTools, signal })
     )
@@ -721,6 +757,7 @@ async function rebaseDirectUpdate({
       previous?.liveSha256,
       resource.original?.sha256,
       resource.pristine?.sha256,
+      resource.pristine?.healedFrom,
     ],
     live: liveHash,
   });
@@ -800,12 +837,16 @@ async function rebaseDirectUpdate({
         ? { ...resource.original }
         : null
     : null;
+  /* Копией «до Astral» становится `original` — а он мог остаться неочищенным (очистка не прошла: записи движка в `carried`). Так у владельца
+     в копию попали x64/astral и работы мастерской (находка 04.12.2026): записи Astral снимаются сразу, не дожидаясь возврата (`pristine-astral.js`). */
+  const pristineFromOriginal = Boolean(pristine) && pristine !== resource.pristine;
   /* Чужая правка, и это не возврат к игре «до Astral» (так откатывает копия
      Rockstar Games Launcher), — новая версия игры, принятая основой (Т-168).
      Точки работ мастерской до неё перемотать уже нельзя: уборка снимет с
      них копии и скажет об этом словами. */
-  const knownOriginal = resource.pristine?.sha256 || resource.original?.sha256 || "";
-  if (!own && liveHash !== knownOriginal) {
+  /* «До Astral» — и прежний отпечаток вылеченной копии (`healedFrom`): такие байты в игре — возврат к ней, а не новая версия игры. */
+  const knownOriginals = preAstralHashes(resource, { first: true });
+  if (!own && !knownOriginals.includes(liveHash)) {
     /* Пока прежняя основа ещё на диске: слои «целиком», у которых Rockstar изменили штатный файл, на новую основу не ложатся.
        Перемотка нашего же нативного шага (снятие работы мастерской) — не новая версия игры: штатное под слоем у неё то же, каким было до работы. */
     const stock = rewound
@@ -818,6 +859,10 @@ async function rebaseDirectUpdate({
     };
   }
   adoptBaseline(target, resource, baseline, pristine);
+  /* Чужая правка снимает копию «до Astral», и возврат (и режим Rockstar) взяли бы `original` — тоже неочищенный, если очистка не прошла: копия
+     «до Astral» снимается с него сразу, сам `original` (он же `compositionBase`) не меняется (`pristine-astral.js`, решение ведущей 04.12.2026). */
+  if (pristineFromOriginal || !own)
+    await healPristineAstral({ target, resource, paths, targetKey, gameRoot: target.gameRoot || root, baseTools, signal });
   resource.layers = [];
   /*
    * Слои записей архива остаются: моды по-прежнему установлены, и композиция

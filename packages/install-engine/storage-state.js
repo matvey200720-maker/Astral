@@ -127,6 +127,10 @@ export const copyBaseline = (baseline, fallback = missingBaseline()) => {
     ...(source?.withoutAstral === true ? { withoutAstral: true } : {}),
     /* Версия проверки сдвиговых записей (`healShiftEntries`): основа, прошедшая её, больше не проверяется. */
     ...(Number.isInteger(source?.shiftAudit) ? { shiftAudit: source.shiftAudit } : {}),
+    /* Версия проверки копии на записи самого Astral (`pristine-astral.js`): копия с этой отметкой больше не читается. */
+    ...(Number.isInteger(source?.astralAudit) ? { astralAudit: source.astralAudit } : {}),
+    /* Сверка сирот носителя (`carrier-orphans.js`): основа с этой отметкой уже сверена, сироты — в `carried`. */
+    ...(typeof source?.orphanSweep === "string" && source.orphanSweep ? { orphanSweep: source.orphanSweep } : {}),
     ...(/^[0-9a-f]{64}$/.test(String(source?.liveSha256 || ""))
       ? { liveSha256: source.liveSha256 }
       : {}),

@@ -34,17 +34,52 @@ function classify(folder) {
  * копия с меткой `astral-linked-copy.json`. Лаунчер Rockstar её не проверяет
  * (он смотрит на свою папку), поэтому `rockstarLauncher` у неё нет.
  */
+/*
+ * Метка, указывающая на саму папку (или на вложенную/объемлющую), недействительна:
+ * иначе настоящая игра считается «второй папкой самой себя» и «Обновить» стирает
+ * её файлы. Метку не удаляем — предупреждаем один раз за процесс через приёмник
+ * `setLinkedCopyWarningSink` (главный процесс пишет его в журнал приложения).
+ */
+const selfMarkWarned = new Set();
+let linkedCopyWarningSink = null;
+export function setLinkedCopyWarningSink(sink) {
+  linkedCopyWarningSink = typeof sink === "function" ? sink : null;
+}
+function overlaps(a, b) {
+  const x = path.resolve(a).toLowerCase();
+  const y = path.resolve(b).toLowerCase();
+  const into = (parent, child) => {
+    const relative = path.relative(parent, child);
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  };
+  return into(x, y) || into(y, x);
+}
 function linkedCopyOf(folder) {
   try {
     const marker = JSON.parse(
       fs.readFileSync(path.join(folder, "astral-linked-copy.json"), "utf8"),
     );
-    return marker?.format === "astral.linked-copy" && marker.source
-      ? {
-          source: path.resolve(marker.source),
-          mode: marker.mode === "copy" ? "copy" : "link",
+    if (marker?.format !== "astral.linked-copy" || !marker.source) return null;
+    if (overlaps(folder, marker.source)) {
+      const key = path.resolve(folder).toLowerCase();
+      if (!selfMarkWarned.has(key)) {
+        selfMarkWarned.add(key);
+        try {
+          linkedCopyWarningSink?.({
+            folder: path.resolve(folder),
+            source: String(marker.source),
+            message: `В папке игры «${path.resolve(folder)}» лежит метка второй папки (astral-linked-copy.json), указывающая на саму себя. Метка не учитывается: папка считается обычной основной копией игры. Файл метки не удалён.`,
+          });
+        } catch {
+          /* журнал не должен ломать поиск игр */
         }
-      : null;
+      }
+      return null;
+    }
+    return {
+      source: path.resolve(marker.source),
+      mode: marker.mode === "copy" ? "copy" : "link",
+    };
   } catch {
     return null;
   }

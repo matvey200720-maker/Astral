@@ -36,10 +36,92 @@ const sha = (text) => createHash("sha256").update(text).digest("hex");
 
 export const SHEET_STATUS = Object.freeze({ ok: "ok", absent: "absent", unavailable: "unavailable" });
 
+/* Одна функция на модуль, а не новая на каждый вызов: по ней общий читатель игры узнаёт «того же» открывателя. */
+const openGameReader = async (gameRoot, keys) => createGameReader(gameRoot, keys);
+
 const defaultTools = () => ({
   archiveSupport: provisionArchiveSupport,
-  openGame: async (gameRoot, keys) => createGameReader(gameRoot, keys),
+  openGame: openGameReader,
 });
+
+/*
+ * Общий читатель игры потока (п.1 ведущей 04.12, медленная первая волна «Снаружи»). Окно просит улицу пачками по ~16 листов, по две-три
+ * в пути, и прежде каждая пачка открывала свой читатель: `openRpfFile` при открытии архива открывает и все вложенные архивы с расшифровкой
+ * их оглавлений, а в конце пачки всё закрывалось. Профиль потока листов (четыре захода больницы 04.12): эти повторные открытия — 32–51 % его
+ * работы в первой волне и 23 % после неё.
+ * Теперь читатель один на (открыватель, папка игры, папка ключей): пачки в пути делят его, следующая пачка застаёт архивы открытыми.
+ *  - Архив на диске сменился (отпечаток `размер:время`: установка мода, обновление игры) — читатель уходит в отставку: новые пачки берут
+ *    новый, прежний закрывается, когда его отпустит последняя пачка. Кэш листов ключуется тем же отпечатком.
+ *  - Простой `readerIdleMs` (2 с, как у общего сеанса листов мастерской, `workshop-textures.js`) — архивы закрываются. На Windows открытый
+ *    дескриптор чтения не мешает переносу живого архива в сторону и записи в него, но переименование поверх открытого (откат движка кладёт копию
+ *    точки на место `update.rpf`) отклоняется «доступ закрыт»; движок повторяет его каждые 500 мс до 10 с (`points.rs`, `rename_with_retry`).
+ *    Установка ждёт читателя не дольше «остаток пачки + простой». Пачки одного захода идут без таких промежутков (окно держит две в пути).
+ */
+export const SHEETS_READER_IDLE_MS = 2000;
+const READER_IDLE_MS = SHEETS_READER_IDLE_MS;
+const sharedReaders = new Set();
+const keysByDirectory = new Map();
+
+/* Ключи папки — одно обещание на папку: пачки в пути получают тот же набор. Неполный набор (нет таблиц NG) не запоминаем — перечитаем. */
+function keysOf(directory) {
+  if (!keysByDirectory.has(directory)) {
+    const pending = keysFromDirectory(directory).catch(() => null);
+    keysByDirectory.set(directory, pending);
+    pending.then((keys) => {
+      if (!keys?.ngTables && keysByDirectory.get(directory) === pending) keysByDirectory.delete(directory);
+    });
+  }
+  return keysByDirectory.get(directory);
+}
+
+function closeSlot(slot) {
+  sharedReaders.delete(slot);
+  clearTimeout(slot.timer);
+  slot.closing ||= slot.reader.then((reader) => reader?.close?.()).catch(() => {});
+  return slot.closing;
+}
+
+/* Читатель для пачки: тот же, если отпечатки её архивов совпали с теми, что он видел. Без `await` между поиском и записью — пачки в пути не откроют второй. */
+function leaseGameReader({ openGame, gameRoot, keysDirectory, keys, stamps, idleMs }) {
+  const root = path.resolve(gameRoot).toLowerCase();
+  const keysMark = keys?.ngTables ? "ready" : "missing";
+  let slot = [...sharedReaders].find((one) => one.openGame === openGame && one.root === root && one.keysDirectory === keysDirectory);
+  if (slot && (slot.keysMark !== keysMark || [...stamps].some(([archive, stamp]) => slot.stamps.has(archive) && slot.stamps.get(archive) !== stamp))) {
+    sharedReaders.delete(slot);
+    if (!slot.users) closeSlot(slot);
+    slot = null;
+  }
+  if (!slot) {
+    slot = { openGame, root, keysDirectory, keysMark, stamps: new Map(), users: 0, timer: null, closing: null };
+    slot.reader = Promise.resolve().then(() => openGame(gameRoot, keys));
+    slot.reader.catch(() => closeSlot(slot));
+    sharedReaders.add(slot);
+  }
+  for (const [archive, stamp] of stamps) slot.stamps.set(archive, stamp);
+  clearTimeout(slot.timer);
+  slot.users += 1;
+  let released = false;
+  return {
+    reader: slot.reader,
+    release() {
+      if (released) return;
+      released = true;
+      slot.users -= 1;
+      if (slot.users) return;
+      if (!sharedReaders.has(slot)) closeSlot(slot);
+      else {
+        slot.timer = setTimeout(() => closeSlot(slot), idleMs);
+        slot.timer.unref?.();
+      }
+    },
+  };
+}
+
+/** Закрыть общие читатели игры этого потока (проверки, выход). */
+export async function closeSharedGameReaders() {
+  await Promise.all([...sharedReaders].map(closeSlot));
+  keysByDirectory.clear();
+}
 
 async function encode(rgba, width, height) {
   let opaque = true;
@@ -96,10 +178,22 @@ export async function readProjectSheets(input, stateDir, tools = {}) {
   await fs.mkdir(cacheDir, { recursive: true });
 
   const keysDirectory = requests.some(Boolean) ? await archiveKeysDirectory({ keys: input?.keys, stateDir, provision: t.archiveSupport }) : null;
-  const keys = keysDirectory ? await keysFromDirectory(keysDirectory).catch(() => null) : null;
+  const keys = keysDirectory ? await keysOf(keysDirectory) : null;
   const own = source ? lazyFolderReader(unitRoot(unit, source), { keys }) : null;
-  let game = null;
-  const gameReader = async () => (game ||= await t.openGame(gameRoot, keys));
+  /* Читатель игры — общий потока; берётся при первом промахе кэша (пачка из кэша архивов не открывает), с отпечатками всех архивов пачки. */
+  let lease = null;
+  const gameReader = async () => {
+    if (!lease) {
+      const archives = new Map();
+      for (const request of requests) {
+        if (request?.kind !== "game") continue;
+        const stamp = await stampOf(request);
+        if (stamp) archives.set(request.archive, stamp);
+      }
+      lease ||= leaseGameReader({ openGame: t.openGame, gameRoot, keysDirectory, keys, stamps: archives, idleMs: t.readerIdleMs ?? READER_IDLE_MS });
+    }
+    return lease.reader;
+  };
   const stamps = new Map();
   const stampOf = async (request) => {
     const key = request.kind === "own" ? `own:${unit?.internal.sourceId}:${unit?.internal.pack || ""}` : `game:${request.archive}`;
@@ -173,7 +267,7 @@ export async function readProjectSheets(input, stateDir, tools = {}) {
       }
     }
   } finally {
-    await game?.close?.().catch(() => {});
+    lease?.release();
     await own?.close();
   }
   return { textures: result, status };

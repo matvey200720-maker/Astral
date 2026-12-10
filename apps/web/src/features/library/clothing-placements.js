@@ -5,6 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import { engineModId } from "./engine-ids.js";
 import { coverUrlOf, modPicture as pictureOf } from "./mod-picture.js";
 import { itemName } from "@modovik/clothing/assortment";
+import { accessoryKindOf } from "@modovik/clothing/accessory-kinds";
+import { accessoryLayerOf } from "../clothing/accessory-layer.js";
+import { clothingOf } from "../clothing/clothing-catalog.js";
 import { cleanGameNames, pickGameName } from "@modovik/clothing/game-names";
 import { currentUiLanguage, tr } from "../../locales/ui.js";
 
@@ -116,6 +119,18 @@ const captionOf = (item) => {
   return item ? `${tr("вместо «{item}»").replace("{item}", item)} | ${inGame}` : inGame;
 };
 
+/*
+ * Кобура, цепь и прочие аксессуары нижнего слоя лежат на полке «Аксессуары», а не «Верх» (09.12.2026): то же правило, что в каталоге и мастерской (`accessoryKindOf`).
+ * Решает карточка мода (название, теги, подвид) и название вещи игры, которую заменёнка заменила («Белая двойная кобура…»): у карточек Majestic название безымянное («Нижний слой №…»),
+ * а у записи установки имя вещи игры настоящее. Вид у карточки свой (не «Верх») — полка его.
+ */
+function placedAsAccessory(mod, from, component) {
+  const block = mod ? clothingOf(mod) : null;
+  if (block && accessoryLayerOf(block, mod)) return true;
+  if (block && block.category !== "tshirts") return false;
+  return accessoryKindOf({ component: block?.component || component, names: [text(from?.item)] }) !== null;
+}
+
 export function clothingLibraryCards(options = {}) {
   const { categories = [], faces = {}, modsById = new Map(), placements = [], installedMods = [] } = options;
   const tiles = new Map();
@@ -131,7 +146,8 @@ export function clothingLibraryCards(options = {}) {
   // Карточка и её единицы для корзины: общая для модов «своим пакетом» и замен.
   const buildCard = ({ mod, name, id, from, packs, cover, caption, installedAt, component, faceId }) => {
     const slot = text(mod?.catalogSlot);
-    const tile = tiles.get(shelfOf(slot || categoryOfComponent(component)?.id || ""));
+    const asAccessory = tiles.has("accessories") && placedAsAccessory(mod, from, component);
+    const tile = tiles.get(asAccessory ? "accessories" : shelfOf(slot || categoryOfComponent(component)?.id || ""));
     const picture = pictureOf(mod) || text(faces?.[faceId]?.cover) || coverUrlOf(cover);
     const card = { id };
     card.category = tile?.id ?? (slot || categories[0]?.id || "");

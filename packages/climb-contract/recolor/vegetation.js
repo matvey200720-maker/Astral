@@ -128,7 +128,8 @@ export const SANDY_DIRECTION_LABELS = GRASS_DIRECTION_LABELS.country;
 export const VEGETATION_SPECIES = Object.freeze([
   Object.freeze({ pattern: /pine|conifer/, id: "pine", label: "Сосны" }),
   Object.freeze({ pattern: /cedar/, id: "cedar", label: "Кедры" }),
-  Object.freeze({ pattern: /palm/, id: "palm", label: "Пальмы" }),
+  /* `plam` — опечатка Rockstar в листах пальм (`nxg_im_plam_02…08`): те же листы в ближних файлах пальм красятся цветом пальм, вдали — тоже (09.12.2026). */
+  Object.freeze({ pattern: /palm|plam/, id: "palm", label: "Пальмы" }),
   Object.freeze({ pattern: /birch/, id: "birch", label: "Берёзы" }),
   Object.freeze({ pattern: /oak/, id: "oak", label: "Дубы" }),
   Object.freeze({ pattern: /cypress/, id: "cypress", label: "Кипарисы" }),

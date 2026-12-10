@@ -95,7 +95,8 @@ export function createCrashStore({ userData, fsImpl = fs, now = Date.now } = {})
       const floor = now() - NOTICE_AGE_MS;
       /* Обрыв лаунчера RAGE MP, записанный прошлой версией, всплывать не должен. */
       const ofLauncher = (record) => isRageLauncherAbort({ name: record.process?.name, exception: record.exception, module: record.module?.name });
-      return state.crashes.filter((record) => record.t >= floor && !state.noticed.includes(record.id) && !ofLauncher(record)).map((record) => ({ ...record }));
+      /* Предупреждение Windows об исчерпании памяти (`event: "leak"`) — запись для отчёта, а не «игра закрылась с ошибкой». */
+      return state.crashes.filter((record) => record.t >= floor && !state.noticed.includes(record.id) && !ofLauncher(record) && record.event !== "leak").map((record) => ({ ...record }));
     },
     markNoticed(ids) {
       const known = new Set(state.crashes.map((record) => record.id));

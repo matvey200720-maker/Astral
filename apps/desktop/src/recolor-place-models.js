@@ -596,6 +596,8 @@ export async function buildPlaceModels(
         group.models.push({ ...archetype, position: local.map((value, axis) => round(value - (pivot[axis] || 0), 4)), entityFlags: 32 });
         rooms.set(key, group);
         report.interior = (report.interior || 0) + 1;
+        /* Что куда встало (для сверки по записанному файлу: положение сущности + ось модели = точка в осях помещения). */
+        (report.placed ||= []).push({ id: item.id, name, file: room.file, mlo: room.mlo ?? null, local: local.map((value) => round(value, 4)), pivot: [0, 1, 2].map((axis) => pivot[axis] || 0) });
       } else {
         archetypes.push(archetype);
         entities.push({ archetype: name, position: world.map((value, axis) => round(value - (pivot[axis] || 0), 4)), lodDist: item.distance, flags: 32 });

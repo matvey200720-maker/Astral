@@ -26,14 +26,15 @@ function reasonOf(failure) {
   return String(failure?.message || failure).slice(0, REASON_LIMIT);
 }
 
-// Правило «строка → крой»: ключ вид|папка|номер, крой только у мужских вещей.
+// Правило «строка → крой»: ключ вид|папка|номер; рукав и капюшон по классам — только у мужских вещей, торс игры (`hides`) — у обоих полов.
 const shapeKeyOf = (row) => ["component", "folder", "drawable"].map((field) => String(row[field])).join("|");
 
 function shapedRows(rows, shapes) {
   return rows.map((row) => {
-    if (row.gender !== "male") return row;
-    const key = shapeKeyOf(row);
-    return shapes.has(key) ? { ...row, shape: shapes.get(key) } : row;
+    const shape = shapes.get(shapeKeyOf(row));
+    if (!shape) return row;
+    if (row.gender === "male") return { ...row, shape };
+    return Number.isFinite(shape.hides) ? { ...row, shape: { hides: shape.hides, ...(shape.guess ? { guess: true } : {}) } } : row;
   });
 }
 

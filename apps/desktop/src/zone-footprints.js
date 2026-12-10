@@ -96,25 +96,34 @@ function paintLevel(texture, levelBytes) {
 }
 
 // Первая встроенная текстура модели; сбой чтения — как будто текстур нет.
-const firstTexture = (bytes) => attempt(() => ypt.readDrawableTextures(bytes)[0], undefined);
+const embeddedTextures = (bytes) => attempt(() => ypt.readDrawableTextures(bytes), []);
 
-// Лист модели: сбой декодера здесь не гасится.
+// Самая большая сторона среди всех встроенных текстур модели.
+const largestSide = (textures) => textures.reduce((most, one) => Math.max(most, one?.width || 0, one?.height || 0), 0);
+
+// Лист модели: сбой декодера здесь не гасится. `largest` — самая большая сторона любой встроенной текстуры: у штатной детали игры первой может идти крошечная
+// белая метка автора (`kifin_logo_white` 4×4 у `sc1_22_mall_04bb.ydr`), а за ней двадцать пять настоящих листов.
 function embeddedSheet(bytes) {
-  const texture = firstTexture(bytes);
+  const textures = embeddedTextures(bytes);
+  const texture = textures[0];
   const level = texture?.spans?.[0];
   if (!level) return null;
   const colour = paintLevel(texture, () => texture.payload.subarray(level.offset, level.offset + level.bytes));
-  return { colour, size: [texture.width, texture.height] };
+  return { colour, size: [texture.width, texture.height], largest: largestSide(textures) };
 }
 
 /**
  * Модель — оболочка зоны, а не здание. Оболочки зон бывают высокими (бизвар 26 м, ВЗХ 42 м) и несут крошечный лист — их не трогаем. Здание или полотно автора,
  * у которого листа в модели нет вовсе (CUTTING FEELINGS · Мегамолл: `mall.ydr` 69×75×12 м, текстуры тяжёлые и отдельные), зоной не считается (районы МСЛ — без листа и высокие, но шире `BUILDING_SIDE_MAX`: они зоны): цвет ему дал бы лист соседней модели,
  * и обложка части становилась схемой с сиреневым прямоугольником. `shell` — результат `modelShellOf`.
+ *
+ * Лист оболочки зоны — крошечная ровная текстура (`ZONE_SHEET_MAX`). Модель с настоящей текстурой — здание, полотно или земля автора, а не
+ * зона, какой бы формы она ни была (vista · Mega Mall, 26.11.2026: `megamall.ydr` 27,6×74,8×12,2 м с листом 2048×512 шёл на карту тёмным
+ * прямоугольником вместо кадра здания; `sc1_22_mall_04bb.ydr` — лист 256×256, карта нормалей; земля `sc1_22_grounda.ydr` — 128×256).
  */
 export function isZoneShell(shell) {
   if (!shell) return false;
-  if (shell.sheet) return true;
+  if (shell.sheet) return Math.max(shell.sheet[0] || 0, shell.sheet[1] || 0, shell.largest || 0) <= ZONE_SHEET_MAX;
   const side = Math.max(shell.size?.[0] || 0, shell.size?.[1] || 0);
   return !(shell.size?.[2] > ZONE_SHELL_HEIGHT_MAX && side <= BUILDING_SIDE_MAX);
 }
@@ -130,6 +139,7 @@ export function modelShellOf(bytes) {
     hull: convexHull(vertices.map((vertex) => [vertex[0], vertex[1]])),
     colour: sheet ? sheet.colour : null,
     sheet: sheet ? sheet.size : null,
+    largest: sheet ? sheet.largest : 0,
   };
 }
 

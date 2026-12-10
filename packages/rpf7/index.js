@@ -105,11 +105,25 @@ const kindAt = (view, base) => {
   return word >>> 31 ? "resource" : "binary";
 };
 
+// Чтение записи по раскладке `RECORD_FIELDS`, собранное один раз на вид: оглавления игры — сотни тысяч записей (30.11.2026: 362 тыс.), и каждая читается
+// дважды (проверка и разбор). Без массивов и `Object.fromEntries` на каждую запись; поля и их порядок те же: `kind`, затем поля вида.
+const RECORD_READERS = Object.fromEntries(
+  Object.entries(RECORD_FIELDS).map(([kind, fields]) => {
+    const readers = fields.map(([key, at, type]) => [key, at, FIELD_TYPES[type]]);
+    return [
+      kind,
+      (view, base) => {
+        const rec = { kind };
+        for (const [key, at, read] of readers) rec[key] = read(view, base + at);
+        return rec;
+      },
+    ];
+  }),
+);
+
 const readRecord = (view, index) => {
   const base = index * RECORD_BYTES;
-  const kind = kindAt(view, base);
-  const fields = RECORD_FIELDS[kind].map(([key, at, type]) => [key, FIELD_TYPES[type](view, base + at)]);
-  return Object.fromEntries([["kind", kind], ...fields]);
+  return RECORD_READERS[kindAt(view, base)](view, base);
 };
 
 // Флаг «замка»: самое частое значение 2…255 в поле шифра двоичных записей, если оно частое.
@@ -185,10 +199,15 @@ const nameAt = (names, offset) => {
   if (offset >= names.length) return "";
   const span = names.subarray(offset, offset + MAX_NAME_CHARS);
   const zero = span.indexOf(0);
-  return String.fromCharCode(...span.subarray(0, zero < 0 ? span.length : zero));
+  /* `apply` с самим видом байтов, а не `...`: без распаковки в массив на каждое имя. Не больше `MAX_NAME_CHARS` аргументов. */
+  return String.fromCharCode.apply(null, span.subarray(0, zero < 0 ? span.length : zero));
 };
 
-const hasUnusableChar = (name) => [...name].some((ch) => ch.charCodeAt(0) < 0x20 || UNUSABLE_NAME_CHARS.has(ch));
+// Имя из байтов Latin-1: знак = код меньше 256, суррогатов нет — обход по индексу даёт то же, что по знакам.
+const hasUnusableChar = (name) => {
+  for (let i = 0; i < name.length; i++) if (name.charCodeAt(i) < 0x20 || UNUSABLE_NAME_CHARS.has(name[i])) return true;
+  return false;
+};
 const usableName = (name) => name !== "" && !hasUnusableChar(name);
 
 const ngKeysComplete = (keys) => Boolean(keys?.ngKeys && keys.ngTables && keys.hashLut);
@@ -352,14 +371,18 @@ const ENTRY_FIELDS = {
 };
 
 // Записи архива: { entry (видимая), rec (сырая запись) } в порядке индексов, без корня и ловушек.
-const makeItems = (nodes, paths, flag, name, prefix) =>
-  nodes.flatMap((node, i) => {
-    if (i === 0 || paths[i] === undefined) return [];
-    const { rec } = node;
+// Циклом, а не `flatMap`: без массива на каждую запись (оглавления игры — сотни тысяч записей).
+const makeItems = (nodes, paths, flag, name, prefix) => {
+  const items = [];
+  for (let i = 1; i < nodes.length; i++) {
+    if (paths[i] === undefined) continue;
+    const { rec } = nodes[i];
     const path = prefix ? `${prefix}/${paths[i]}` : paths[i];
-    const entry = { path, name: node.name, kind: rec.kind, archive: name, ...ENTRY_FIELDS[rec.kind](rec, flag) };
-    return [{ entry, rec }];
-  });
+    const entry = { path, name: nodes[i].name, kind: rec.kind, archive: name, ...ENTRY_FIELDS[rec.kind](rec, flag) };
+    items.push({ entry, rec });
+  }
+  return items;
+};
 
 // Ресурс с 0xffffff в размере хранения: настоящий размер лежит в первых 16 байтах данных.
 const resolveSentinelSizes = async (source, items) => {
@@ -457,10 +480,9 @@ const openArchive = async (source, name, ctx) => {
   const items = makeItems(nodes, paths, flag, name, prefix);
   await resolveSentinelSizes(source, items);
 
-  const lookup = new Map([
-    ["", { entry: { name: nodes[0].name, kind: "directory" }, rec: nodes[0].rec }],
-    ...items.map((item) => [item.entry.path.toLowerCase(), item]),
-  ]);
+  /* Вставкой, а не `new Map([...items.map(…)])`: без двух промежуточных массивов на сотни тысяч пар. Порядок и победитель одноимённых те же (поздний перезаписывает). */
+  const lookup = new Map([["", { entry: { name: nodes[0].name, kind: "directory" }, rec: nodes[0].rec }]]);
+  for (const item of items) lookup.set(item.entry.path.toLowerCase(), item);
   const readers = makeReaders(source, { encryption, keys, inflateRaw });
 
   // Вложенный архив поверх родителя: окно [блок × 512, + размер) с теми же ключами и пределами.

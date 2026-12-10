@@ -5,7 +5,9 @@ import {
   Suspense,
   createContext,
   lazy,
+  useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -24,29 +26,34 @@ import { cardProjectsOf } from "../../../../../features/catalog/card-projects.js
 import { cardWideCopy } from "../../../../../features/catalog/card-wide-copy.js";
 import { packBrowseCopy } from "../../../../../features/catalog/pack-browse-copy.js";
 import { useCatalogFavorites } from "../../../../../features/catalog/use-catalog-favorites.js";
-import {
-  hasPartPackage,
-  partWorkshopKind,
-} from "../../../../../features/catalog/part-workshop.js";
+import { hasPartPackage } from "../../../../../features/catalog/part-workshop.js";
 import { useComponentChoice } from "../../../../../features/catalog/bundles/component-actions.js";
 import { modEditor } from "../../../../../features/catalog/mod-editor.js";
 import { isReduxPack } from "../../../../../features/catalog/redux-gallery.js";
+import {
+  isGrantedMod,
+  isPrizeGunpack,
+  prizeGunCount,
+} from "../../../../../features/catalog/prize-pack.js";
 import { isCatalogWork } from "../../../../../features/workshop/works/catalog-work.js";
-import { canPreviewMod } from "../../../../../features/catalog/preview/preview-entry.js";
+import { useLoopAvailability } from "../../../../../features/live-loop/useLoopAvailability.js";
+import { loopPreviewModeOfPart, modsWantLoops } from "../../../../../features/live-loop/loop-preview-source.js";
+import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
+import { packContentsCopy } from "../../../../../features/catalog/pack-contents-copy.js";
 import { soundWeaponRows } from "../../../../../features/catalog/sound-rows.js";
 import { humanFailure } from "../../../../../utils/installFailure.js";
 import {
   PLACED_ART_PX,
   pageThumbUrl,
 } from "../../../../../utils/cover-thumb.js";
-import { useSoundPlayer } from "../../../../../hooks/useSoundPlayer.js";
+import { soundBurst } from "../../../../../features/catalog/sound-burst.js";
 import ModShareLink from "../../ModShareLink.jsx";
 import { modComponentsLabel } from "../../modActionCopy.js";
 import ModSounds, { soundCopy } from "../../ModSounds.jsx";
 import { bundleComponentTotal } from "../modCardFacts.js";
 import { soundRowFacts } from "../sound-row-facts.js";
 import { isClothingCard } from "../ModCardParts.jsx";
-import ModelWindow from "../ModelWindow.jsx";
+import { ModelView } from "../ModelWindow.jsx";
 import ModComponents, { hasComponents } from "../ModComponents.jsx";
 import ModPlaced from "../ModPlaced.jsx";
 import ModVariantSwitch from "../ModVariantSwitch.jsx";
@@ -57,7 +64,7 @@ import CardFeed from "./CardFeed.jsx";
 import CardGallery from "./CardGallery.jsx";
 import CardHead from "./CardHead.jsx";
 import { SideDrawer } from "./CardOverlay.jsx";
-import { ImagePreview, PlayerPreview } from "./CardPlayers.jsx";
+import { PlayerBody } from "./CardPlayers.jsx";
 import { RowPlay, RowStudio } from "./WideRowButtons.jsx";
 import { usePickReturn } from "../use-pick-return.js";
 import { useFrameColour } from "./use-frame-colour.js";
@@ -89,21 +96,67 @@ import {
  * Карандаш. У набора (сборка, редукс, ганпак, пак звуков) открывает панель справа «Состав»: части с тумблерами, «В редактор» там, где редактор часть умеет, внизу «Установить N из M».
  * У одиночного мода (одежда, прицел, эффекты, трассеры) ведёт сразу в редактор мастерской. Если мод редактором не поддерживается, карандаша нет вовсе.
  *
- * Предпросмотр (`openEntry`): ролик, YouTube и сутки играют в карточке; одежда — на персонаже в 3D; ствол — 3D-моделью; миникарта, прицел и таймцикл — живым окном; есть только картинка —
- * картинка. Внутри предпросмотр не листается; крестик — в правом углу карточки (`CardOverlay`).
+ * Предпросмотр (`openEntry`, слово владельца 06.12.2026: «просто нажимать на картинку, и он должен быть сразу в этой картинке без доп окна»): нажатие на кадр запускает его вид прямо в
+ * кадре галереи, того же размера, на месте картинки — ролик, YouTube и сутки играют; одежда — на персонаже в 3D; ствол — 3D-моделью; миникарта, прицел, таймцикл, арена, место и живая
+ * петля эффекта — их живым видом. Есть только картинка — картинка и остаётся, окна нет. Esc, «Остановить предпросмотр» или другой кадр снимают вид (он отпускает видеочип сам), и на месте
+ * снова картинка. Строка панели «Состав» запускает вид части так же, в кадре: панель закрывается, кадр части становится текущим.
  *
  * Данные и логика установки те же, что у «Пульта»: `view` страницы мода, `describePage`, `useModInstall`, `useBundleInstall`, `useComponentChoice` — меняется только то, где это стоит.
  */
 
-const PreviewWindow = lazy(
-  () => import("../../../../../features/catalog/preview/PreviewWindow.jsx"),
+const InlinePreview = lazy(
+  () => import("../../../../../features/catalog/preview/InlinePreview.jsx"),
 );
 const WideComponents = lazy(() => import("./WideComponentsPanel.jsx"));
-const ModPreviewWindow = lazy(
-  () => import("../../../../../features/catalog/preview/ModPreviewWindow.jsx"),
-);
 
 const HIDDEN = { display: "none" };
+
+// Окно поверх страницы (диалог, подложка оверлейного хоста): Esc — его, вид в кадре не снимается (как у «назад», `DetailTopbar`).
+const WINDOW_OPEN = "[role='dialog'], .desktop-overlay-host [role='presentation']";
+
+/* Метка живого вида в кадре по его роду (`previewKindOfMod`): слова раздела каталога; у места своего слова нет — общая метка. */
+const LIVE_KIND_WORDS = Object.freeze({
+  minimap: "minimap",
+  timecycle: "timecycle",
+  crosshair: "crosshair",
+  arenas: "arenas",
+  tracer: "tracers",
+  hit: "hit-effects",
+  kill: "kill-effects",
+});
+const liveKindLabel = (kind, language) =>
+  packContentsCopy(language).kinds?.[LIVE_KIND_WORDS[kind]] ||
+  tr("Живой предпросмотр");
+
+/* Esc снимает вид в кадре. Вид может забрать Esc себе, пока ему есть что закрыть раньше (полёт по залу арены: первый Esc выходит из полёта, второй снимает вид), — страж
+   `registerEscape`, как у окна `PreviewWindow`. Клавишу ловим в фазе перехвата: страница под видом по этому Esc «назад» не уходит. */
+function useLiveEscape(on, stop) {
+  const guard = useRef(null);
+  const stopping = useRef(stop);
+  stopping.current = stop;
+  const registerEscape = useCallback((next) => {
+    guard.current = next;
+    return () => {
+      if (guard.current === next) guard.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (!on) return undefined;
+    const onKey = (event) => {
+      if (event.key !== "Escape" || document.querySelector(WINDOW_OPEN)) return;
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (guard.current?.(event)) {
+        event.preventDefault();
+        return;
+      }
+      stopping.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [on]);
+  return registerEscape;
+}
 
 /* ---------- карандаш: правка в мастерской ---------- */
 
@@ -221,6 +274,18 @@ function useSceneItems({ kind, page }) {
 }
 
 const PLAYED = new Set(["clip", "youtube", "video", "sky"]);
+
+// Звук большого кадра звукового мода: свой первый звук мода, иначе первый звук строк пака; не звуковой мод или звука нет — ничего.
+function stageSoundOf({ view, kind, soundEntries, scope }) {
+  if (!view.isSound && kind !== WIDE_SOUND) return null;
+  const own = (Array.isArray(view.mod.audio) ? view.mod.audio : []).find((one) => typeof one?.url === "string" && one.url !== "");
+  if (own) {
+    const label = own.title || own.name || view.mod.name;
+    return { url: own.url, label, scope, burst: soundBurst({ title: label, weaponIds: view.mod.domain?.sound?.weapons }) };
+  }
+  const row = soundEntries.find((entry) => entry.facts.url);
+  return row ? { url: row.facts.url, label: row.facts.name, scope, burst: row.facts.burst } : null;
+}
 
 // Подпись ролика — та же, что у него в предпросмотре: сутки таймцикла, очередь карабина или ролик со звуком.
 const clipName = (item) =>
@@ -377,6 +442,9 @@ function DrawerBody({
 
 export default function WideCard({ view, page, kind, opening, pageRef }) {
   useTr();
+  /* Какие режимы живой петли записаны (кнопка «Предпросмотр» у трассера, попаданий и килла и живой кадр карточки); пока манифест не прочитан — как раньше. Манифест читается,
+     только если у мода или его частей есть вид с петлёй. */
+  useLoopAvailability(modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]));
   const copy = cardWideCopy(view.language);
   const items = useSceneItems({ kind, page });
   /* После «назад» из редактора выбранный ствол тот же, а не первый кадр (`editor-return.js`: выбор запоминается вместе с прокруткой). */
@@ -386,20 +454,17 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       items.findIndex((entry) => entry.key === view.returnPick),
     ),
   );
-  // Что открыто поверх страницы: панель «Состав», ролик или картинка в предпросмотре и окна готовых предпросмотров.
+  // Поверх страницы — только панель «Состав»; вид, запущенный в кадре галереи (`live`: ключ кадра, род вида и его данные), живёт на месте картинки.
   const [drawer, setDrawer] = useState(false);
-  const [layer, setLayer] = useState(null);
-  const [model, setModel] = useState(null);
-  const [person, setPerson] = useState(false);
-  const [preview, setPreview] = useState(null);
+  const [live, setLive] = useState(null);
   // Сколько частей сборки включено из скольких (приезжает из панели «Состав»): «Установить 7 из 8» в шапке и внизу панели.
   const [counts, setCounts] = useState(null);
   const entriesRef = useRef([]);
-  const [modPreview, setModPreview] = useState(null);
   const [off, setOff] = useState(() => new Set());
   const [offSounds, setOffSounds] = useState(() => new Set());
   const [favorites, toggleFavorite] = useCatalogFavorites();
-  const { playing, play } = useSoundPlayer(`pult-sounds:${view.mod.id}`);
+  /* Один проигрыватель у кадра, списка «Звуки мода» и строк панели «Состав»: нажатый в кадре звук горит и в строке. */
+  const soundScope = `mod-sounds:${view.mod.id || view.mod.name || ""}`;
 
   const tiles = useMemo(() => weaponTiles(page.contents), [page.contents]);
   const selection = useMemo(
@@ -422,6 +487,16 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     () => soundSelection(soundEntries, offSounds),
     [soundEntries, offSounds],
   );
+  /* Звук большого кадра (владелец, 05.12.2026): у звукового мода обложка — волна, и в кадре она живая полоска голоса; играет свой первый
+     звук мода, у пака — первый звук его строк. Окна поверх страницы у звука больше нет. */
+  const stageSound = useMemo(
+    () => stageSoundOf({ view, kind, soundEntries, scope: soundScope }),
+    [view, kind, soundEntries, soundScope],
+  );
+  /* Полоска встаёт на место обложки — первой картинки ленты; остальные фото мода, если они есть, остаются фото. */
+  const coverKey = items.find((entry) => entry?.item?.type === "image")?.key;
+  const soundOf = (entry) =>
+    stageSound && entry?.key === coverKey ? stageSound : null;
   const current = items[Math.min(active, items.length - 1)] ?? null;
   const frameColour = useFrameColour({
     mod: view.mod,
@@ -449,8 +524,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
 
   /* ---------- предпросмотр по виду мода ---------- */
 
-  /* Что открывает нажатие на кадр: ролик, YouTube и сутки играют в карточке; одежда — на персонаже (если у вещи есть модель); мод с живым видом (миникарта, прицел, таймцикл) — он; ствол с
-     моделью — 3D; часть редукса с видом — её окно; остальное — картинка. */
+  /* Что запускает нажатие на кадр (всё — в самом кадре): ролик, YouTube и сутки играют; одежда — на персонаже (если у вещи есть модель); мод с живым видом (миникарта, прицел, таймцикл) —
+     он; ствол с моделью — 3D; часть редукса с видом — её вид; остальное — картинка остаётся картинкой. */
   const previewFor = (entry) => {
     if (!entry) return { type: "image" };
     if (PLAYED.has(entry.item.type)) return { type: "player" };
@@ -463,9 +538,15 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
             kind,
             current: entry,
             contents: page.contents,
-            kindOfPart: partWorkshopKind,
+            kindOfPart: previewKindOfMod,
           });
     return liveTargetOf({ current: entry, target }) ?? { type: "image" };
+  };
+  /* Живая петля на кадре части-эффекта (трассер, попадания, килл-эффект): часть кадра и режим, у которого есть записанная петля; иначе кадр остаётся картинкой. */
+  const liveOf = (entry) => {
+    if (kind !== WIDE_REDUX || !entry?.key?.startsWith("part:")) return null;
+    const own = page.contents.find((tile) => tile?.mod && `part:${tile.mod.id}` === entry.key);
+    return own && loopPreviewModeOfPart(own.mod) ? own.mod : null;
   };
   const badgeOf = (entry) => {
     const { item } = entry;
@@ -485,28 +566,29 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       return { play: false, live: true, label: tr("Живой предпросмотр") };
     return null;
   };
+  /* Нажатие на текущий кадр: его вид встаёт прямо в кадр. Кадр-звук играет на месте сам (полоска голоса), у просто фото вида нет — ничего не открывается. */
   const openEntry = (entry) => {
+    if (!entry || soundOf(entry)) return;
     const found = previewFor(entry);
-    const poster = posterOf(entry?.item, page.headCover);
-    if (found.type === "player") setLayer({ type: "player", entry });
-    else if (found.type === "person") setPerson(true);
-    else if (found.type === "mod") setModPreview({ poster });
-    else if (found.type === "model")
-      setModel({
-        model: found.model,
-        name: found.name || view.mod.name,
-        preview: entry?.item?.src || "",
-      });
-    else if (found.type === "part") setPreview({ ...found, poster });
-    else setLayer({ type: "image", entry });
+    if (found.type === "image") return;
+    setLive({ ...found, key: entry.key, entry, poster: posterOf(entry.item, page.headCover) });
   };
   const openAt = (index) => openEntry(items[index]);
+  /* Другой кадр — вид прежнего снимается: на месте снова картинка, сцена отпускает своё. */
+  const choose = (index) => {
+    setActive(index);
+    setLive(null);
+  };
+  const stopLive = useCallback(() => setLive(null), []);
+  const registerEscape = useLiveEscape(Boolean(live), stopLive);
 
-  // Строка панели «Состав» показывает свой кадр: его предпросмотр открывается поверх панели; часть редукса без кадра, но с видом, открывает окно вида.
+  // Строка панели «Состав» показывает свой кадр: панель закрывается, кадр части встаёт текущим, и его вид (если он есть) запускается в кадре.
   const showComponent = (id) => {
     const index = stageIndexOf(items, id);
     if (index < 0) return;
     setActive(index);
+    setLive(null);
+    setDrawer(false);
     openAt(index);
   };
   const previewOf = (id) =>
@@ -514,20 +596,88 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       kind: WIDE_REDUX,
       current: { key: `part:${id}` },
       contents: page.contents,
-      kindOfPart: partWorkshopKind,
+      kindOfPart: previewKindOfMod,
     });
   const previewComponent = {
     can: (id) => Boolean(previewOf(id)),
+    /* «Предпросмотр» строки — вид части в кадре: у части с кадром он встаёт текущим; у части без кадра вид встаёт в текущий кадр (на фото — его картинка). */
     open: (id) => {
       const wanted = previewOf(id);
-      if (!wanted) return;
-      const own = items[stageIndexOf(items, id)];
-      setPreview({
+      if (!wanted || items.length === 0) return;
+      const own = stageIndexOf(items, id);
+      const index = own >= 0 ? own : Math.min(active, items.length - 1);
+      const entry = items[index];
+      setActive(index);
+      setDrawer(false);
+      setLive({
         ...wanted,
-        poster: posterOf(own?.item, page.headCover),
+        key: entry.key,
+        entry,
+        poster: posterOf(entry.item, page.headCover),
       });
     },
   };
+
+  /* ---------- вид в кадре ---------- */
+
+  const liveLabel = (found) => {
+    if (found.type === "player") return badgeOf(found.entry)?.label || "";
+    if (found.type === "person") return tr("Примерка на персонаже");
+    if (found.type === "model") return tr("3D-предпросмотр");
+    const kind = found.type === "mod" ? previewKindOfMod(view.mod) : found.kind;
+    return liveKindLabel(kind, view.language);
+  };
+  const liveNode = (found) => {
+    if (found.type === "player")
+      return (
+        <div className="xw-player">
+          <PlayerBody view={view} entry={found.entry} page={page} />
+        </div>
+      );
+    if (found.type === "person" || found.type === "model") {
+      const person = found.type === "person";
+      return (
+        <div className="mod-model-stage">
+          <ModelView
+            model={person ? page.frameModel : found.model}
+            preview={
+              person
+                ? found.entry?.item?.src || page.headCover
+                : found.entry?.item?.src || ""
+            }
+            name={person ? view.mod.name : found.name || view.mod.name}
+            kind={person ? "clothing" : "weapon"}
+            language={view.language}
+            mod={person ? view.mod : null}
+            colour={person ? frameColour : ""}
+          />
+        </div>
+      );
+    }
+    const mod = found.type === "mod";
+    const kind = mod ? previewKindOfMod(view.mod) : found.kind;
+    if (!kind) return null;
+    return (
+      <Suspense fallback={null}>
+        <InlinePreview
+          kind={kind}
+          part={mod ? view.mod : found.part}
+          language={view.language}
+          poster={found.poster}
+          registerEscape={registerEscape}
+        />
+      </Suspense>
+    );
+  };
+  /* Вид стоит только на своём кадре и только пока страница видна (не открывается редактор). */
+  const stage =
+    live && !opening && current?.key === live.key
+      ? {
+          node: liveNode(live),
+          label: liveLabel(live),
+          kind: live.type === "part" ? live.kind : live.type,
+        }
+      : null;
 
   /* ---------- слова тегов ---------- */
 
@@ -545,14 +695,20 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     if (page.motionOnly && current?.item.type === "clip") return tr("ролик");
     return "";
   };
+  // Призовой пак: состава нет, а страница та же ганпаковая — вид и число стволов из данных самого пака (`prize-pack.js`).
+  const prize = isPrizeGunpack(view.mod);
   const kicker =
-    kind === WIDE_GUN
+    kind === WIDE_GUN || prize
       ? tr("Ганпак")
       : kind === WIDE_REDUX
         ? tr("Редукс")
         : view.kicker;
-  const summary =
-    kind === WIDE_GUN
+  const prizeGuns = prize ? prizeGunCount(view.mod) : 0;
+  const summary = prize
+    ? prizeGuns
+      ? copy.weapons(prizeGuns)
+      : ""
+    : kind === WIDE_GUN
       ? copy.weapons(selection.total)
       : kind === WIDE_REDUX
         ? modComponentsLabel(
@@ -581,9 +737,6 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       : packKind === WIDE_SOUND
         ? soundSel
         : null;
-  const toggleSound = (facts) => () => {
-    play(facts.url, facts.url, { burst: facts.burst }).catch(() => {});
-  };
   const pencil = packKind ? (
     <Button
       variant="secondary"
@@ -654,11 +807,15 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
           actions={
             <ActionRow
               layout="bar"
-              like={like}
+              // у подарка календаря и карты витрины сердечка нет, как и на плитке
+              like={isGrantedMod(view.mod) ? null : like}
               caption={countCaption}
               lead={pencil}
               tail={
-                <ModShareLink modId={view.mod.id} copy={view.copy} compact />
+                // подарок календаря и карта витрины скрыты у всех, кроме получившего: по ссылке сайт мода не покажет
+                isGrantedMod(view.mod) ? null : (
+                  <ModShareLink modId={view.mod.id} copy={view.copy} compact />
+                )
               }
             />
           }
@@ -669,10 +826,14 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
             view={view}
             items={items}
             active={active}
-            onActive={setActive}
+            onActive={choose}
             onOpen={openAt}
             badgeOf={badgeOf}
+            liveOf={liveOf}
+            soundOf={soundOf}
             cover={page.headCover}
+            stage={stage}
+            onStop={stopLive}
           />
         ) : (
           <div
@@ -766,79 +927,10 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
                   setOff((value) => toggledOff(value, id, on)),
                 toggleSound: (id, on) =>
                   setOffSounds((value) => toggledOff(value, id, on)),
-                play: (facts) => (
-                  <RowPlay
-                    on={facts.url === playing}
-                    label={
-                      facts.url === playing
-                        ? soundCopy(view.language).stop
-                        : soundCopy(view.language).play
-                    }
-                    onToggle={toggleSound(facts)}
-                  />
-                ),
+                play: (facts) => <RowPlay facts={facts} scope={soundScope} />,
               }}
             />
           </SideDrawer>
-        )}
-        {layer?.type === "image" && (
-          <ImagePreview
-            view={view}
-            entry={layer.entry}
-            onClose={() => setLayer(null)}
-          />
-        )}
-        {layer?.type === "player" && (
-          <PlayerPreview
-            view={view}
-            entry={layer.entry}
-            page={page}
-            onClose={() => setLayer(null)}
-          />
-        )}
-        {person && page.frameModel && (
-          <ModelWindow
-            model={page.frameModel}
-            preview={current?.item?.src || page.headCover}
-            name={view.mod.name}
-            kind="clothing"
-            language={view.language}
-            mod={view.mod}
-            colour={frameColour}
-            onClose={() => setPerson(false)}
-          />
-        )}
-        {model && (
-          <ModelWindow
-            model={model.model}
-            preview={model.preview}
-            name={model.name}
-            kind="weapon"
-            language={view.language}
-            onClose={() => setModel(null)}
-          />
-        )}
-        {modPreview && (
-          <Suspense fallback={null}>
-            <ModPreviewWindow
-              mod={view.mod}
-              language={view.language}
-              poster={modPreview.poster}
-              onClose={() => setModPreview(null)}
-            />
-          </Suspense>
-        )}
-        {preview && (
-          <Suspense fallback={null}>
-            <PreviewWindow
-              title={view.mod.name}
-              kind={preview.kind}
-              part={preview.part}
-              language={view.language}
-              poster={preview.poster}
-              onClose={() => setPreview(null)}
-            />
-          </Suspense>
         )}
         <Fragment>{view.dialogs}</Fragment>
       </div>

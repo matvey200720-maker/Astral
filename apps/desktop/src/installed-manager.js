@@ -5,7 +5,6 @@ import path from "node:path";
 import { inOperation } from "@modovik/install-engine/operation-scope.js";
 import * as libraryStatus from "./library-status.js";
 import * as chainApi from "./native-restore-chain.js";
-import * as libraryRemoval from "./library-removal.js";
 
 const META_FILE = "astral-meta.json";
 const DEFAULT_TITLE = "Работа мастерской";
@@ -35,6 +34,7 @@ const FAMILY_NAMES = {
   "Групповые метки": ["group-marker-patches"],
   "Настройка автомобиля": ["wheel-smoke-patches"],
   "Фонари": ["lamp-studio-patches"],
+  "Листопад": ["tree-leaves-patches"],
   "Эффекты": ["ptfx-patches"],
   "Вода": ["water-patches"],
   "Растительность": ["vegetation-patches"],
@@ -182,7 +182,10 @@ function workRemovable(point, place) {
   return blocking ? { ok: false, reason: blocking[0] } : { ok: true };
 }
 
-const resolvePatchFolder = (point, run) => libraryRemoval.resolvePatchDirectory(point.patch, run.tools.stateDir);
+/* Корзина (`library-removal.js`, ~77 КБ) нужна менеджеру только при разборе и снятии — грузится по вызову, а не при старте (09.12.2026, потолок `tests/main-startup-imports.test.js`). */
+const loadLibraryRemoval = () => import("./library-removal.js");
+
+const resolvePatchFolder = async (point, run) => (await loadLibraryRemoval()).resolvePatchDirectory(point.patch, run.tools.stateDir);
 
 async function describeWork(point, next, run) {
   const hint = run.hints[`native:${point.id}`] || {};
@@ -412,7 +415,7 @@ async function buildPlan(ctx, ids, tools) {
     .map(([id]) => ({ code: "unknown-item", id, message: UNKNOWN_ITEM_MESSAGE }));
   const { natives, mods } = libraryRequests(lookups.filter(([, item]) => item));
 
-  const plan = await libraryRemoval.planLibraryRemoval({ gameRoot: ctx.gameRoot, targetId: ctx.targetId, natives, mods }, tools);
+  const plan = await (await loadLibraryRemoval()).planLibraryRemoval({ gameRoot: ctx.gameRoot, targetId: ctx.targetId, natives, mods }, tools);
   const { remove, blocked, rebuild } = planRemoval(index, plan);
   const { estimate, copies } = planEstimate(plan, tools);
 
@@ -518,7 +521,7 @@ async function carryOut(ctx, ids, tools, opts) {
   };
 
   const request = { gameRoot: ctx.gameRoot, targetId: ctx.targetId, natives, mods };
-  const outcome = await settled(() => libraryRemoval.removeLibraryItems(request, withProgress));
+  const outcome = await settled(async () => (await loadLibraryRemoval()).removeLibraryItems(request, withProgress));
   if ("error" in outcome) {
     const { error } = outcome;
     failed.push(...plan.remove.map((item) => ({ id: item.id, reason: error?.code || "failed", message: String(error?.message || error) })));

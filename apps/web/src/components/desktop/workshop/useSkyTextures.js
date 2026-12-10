@@ -4,6 +4,12 @@ import { useState, useEffect } from "react";
 
 const PNG = { type: "image/png" };
 
+/*
+ * Луна стоит в кадре так, как лежит в файле (27.11.2026, приёмка «Своей картинки»): `UNPACK_FLIP_Y_WEBGL` для `ImageBitmap` WebGL игнорирует, поэтому лист луны переворачивается здесь, при
+ * создании (опыт в Electron: красная верхняя строка 2×2 при FLIP_Y = true всё равно лежала в нижней половине). Только луна: звёзды, облака и солнце идут, как шли.
+ */
+const bitmapOptions = (slot) => (slot === "moon" ? { imageOrientation: "flipY" } : undefined);
+
 function view(status, images = null, message = "") {
   return { status, images, message };
 }
@@ -27,7 +33,7 @@ const useSkyTextures = (gameRoot) => {
           }
           for (const slot of Object.keys(textures)) {
             const blob = new Blob([textures[slot]], PNG);
-            const bitmap = await createImageBitmap(blob);
+            const bitmap = await createImageBitmap(blob, bitmapOptions(slot));
             if (cancelled) return bitmap.close?.();
             images[slot] = bitmap;
           }

@@ -9,6 +9,23 @@ export function parseDownloadHostAllowlist(value) {
     .filter(Boolean);
 }
 
+/*
+ * Ссылка на YouTube, которую окно отдаёт системному браузеру, когда её открывают новым окном: плеер ролика в рамке
+ * (`YoutubeStage.jsx`) — «Смотреть на YouTube», название ролика, канал. Только https и только хосты самого YouTube;
+ * всё прочее — пустая строка, и новое окно просто не открывается.
+ */
+const YOUTUBE_LINK_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
+
+export function youtubeLinkOf(raw) {
+  try {
+    const url = new URL(String(raw || ""));
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    return YOUTUBE_LINK_HOSTS.has(url.hostname.toLowerCase()) ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard = null }) {
   const ipcNonce = randomBytes(32).toString("base64url");
   let trustedRendererContents = null;
@@ -140,10 +157,20 @@ export function createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard
     return handler();
   };
 
-  const bindRenderer = (webContents, webUrl) => {
+  const bindRenderer = (webContents, webUrl, { shell = null, openExternal = null } = {}) => {
     trustedRendererContents = webContents;
     trustedRendererOrigin = new URL(webUrl).origin;
-    webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    /* Новых окон Electron окно не открывает никогда. Ссылка на YouTube (кнопка «Смотреть на YouTube» и название ролика
+       в плеере карточки мода — они открываются новым окном) уходит в системный браузер (владелец 05.12.2026) тем же
+       путём, что «открыть ссылку» окна (`openUrl`: из-под администратора — через проводник). `main.js` отдаёт `shell`. */
+    if (!openExternal && shell) {
+      openExternal = async (url) => (await import("./elevation.js")).openUrl(shell, url);
+    }
+    webContents.setWindowOpenHandler((details) => {
+      const link = openExternal ? youtubeLinkOf(details?.url) : "";
+      if (link) Promise.resolve().then(() => openExternal(link)).catch(() => {});
+      return { action: "deny" };
+    });
     const blockUnexpectedNavigation = (event, target) => {
       if (!allowedRenderer(target)) event.preventDefault();
     };

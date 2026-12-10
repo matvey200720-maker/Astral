@@ -1,0 +1,117 @@
+/* Полоска голоса (`VoiceStrip.jsx`, владелец 05.12.2026): единственный вид звука в окне — тот же рисунок, что у обложки звукового мода.
+   Столбик — отрезок с круглыми концами без растяжения штриха, толщина — 5/8 шага столбика от ширины рисунка (`cqi`): на любой ширине
+   столбик круглый, тихий — точка. Слоёв два: весь рисунок и сыгранная часть поверх, срезанная по `--voice-progress`.
+   Ход звука пишет в стиль только играющая полоска; переходов на кадрах нет. */
+
+.desktop-app {
+  & .voice-strip {
+    --voice-ink: var(--astral-ink);
+    --voice-rest: .94;
+    --voice-quiet: .3;
+
+    appearance: none;
+    color: var(--voice-ink);
+    background: none;
+    border: 0;
+    border-radius: var(--astral-radius-sm);
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    width: 100%;
+    gap: 12px;
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+
+    &:disabled,
+    &[aria-disabled="true"] {
+      cursor: default;
+      opacity: .5;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--astral-line-focus);
+      outline-offset: 2px;
+    }
+  }
+
+  & .voice-strip-art {
+    container-type: inline-size;
+    position: relative;
+    min-width: 0;
+    height: 28px;
+    flex: 1 1 0;
+    display: block;
+
+    & svg {
+      overflow: visible;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    & path {
+      vector-effect: non-scaling-stroke;
+      stroke: currentcolor;
+      stroke-linecap: round;
+      stroke-width: clamp(1.5px, calc(100cqi / 64 * .625), 22px);
+      fill: none;
+    }
+  }
+
+  & .voice-strip-wave {
+    opacity: var(--voice-rest);
+    transition: opacity var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  & .voice-strip-played {
+    opacity: var(--voice-rest);
+    clip-path: inset(0 100% 0 0);
+  }
+
+  & .voice-strip:not(:disabled):hover .voice-strip-wave {
+    opacity: .72;
+  }
+
+  /* Звук ещё читается: ряд точек вполсилы. */
+  & .voice-strip[data-empty] .voice-strip-wave {
+    opacity: .45;
+  }
+
+  /* Играет или стоит на паузе: сыгранное светлое, остальное приглушено. */
+  & .voice-strip:is([data-state="playing"], [data-state="paused"]) {
+    & .voice-strip-wave {
+      opacity: var(--voice-quiet);
+    }
+
+    & .voice-strip-played {
+      clip-path: inset(0 calc((1 - var(--voice-progress, 0)) * 100%) 0 0);
+    }
+  }
+
+  /* Строка списка: имя слева, длина справа (их кладёт владелец полоски детьми). */
+  & .voice-strip[data-size="row"] {
+    min-height: 40px;
+  }
+
+  /* Большой кадр страницы мода и обложка карточки: полоска во весь кадр на тёмном поле обложки звука, середина — на 40 % высоты,
+     поля по бокам — 7 %, как у `waveformPng`. */
+  & .voice-strip:is([data-size="stage"], [data-size="card"]) {
+    background:
+      radial-gradient(60% 45% at 50% 38%, color-mix(in srgb, var(--astral-ink) 7%, transparent), transparent 64%),
+      var(--astral-bg);
+    border-radius: inherit;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+
+    & .voice-strip-art {
+      position: absolute;
+      inset: 6.25% 7% auto;
+      height: 67.5%;
+    }
+  }
+}

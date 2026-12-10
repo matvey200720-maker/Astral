@@ -36,6 +36,8 @@ import {
   rewriteActions,
 } from "./scaleform-avm1.js";
 import { transplantKillMarkerGfx } from "./kill-marker-gfx.js";
+import { transplantSniperFrames } from "./reticle-sniper-transplant.js";
+import { SNIPER_DONOR_FILE } from "./reticle-sniper-author.js";
 import {
   HUD_GFX_TARGET,
   parameterRegisters,
@@ -1813,6 +1815,59 @@ function weaponFileActions(weaponFiles) {
   });
 }
 
+/**
+ * Пакет одной оптики автора (часть «Прицел на снайперку» без своего обычного прицела): кадры оптики переносятся в тот
+ * `hud_reticle.gfx`, что стоит в игре сейчас (`targetGfx`: штатный, свой прицел Astral или прицел другого мода), остальное в нём —
+ * байт в байт. Файл автора — рядом с патчем, для пересборки.
+ */
+export async function buildSniperScopePatch({ targetGfx, sniperDonor, cacheRoot } = {}) {
+  if (!Buffer.isBuffer(targetGfx)) throw new TypeError("hud_reticle.gfx must be a Buffer.");
+  if (!Buffer.isBuffer(sniperDonor)) throw new TypeError("Author scope must be a Buffer.");
+  const transplanted = sniperTransplant(targetGfx, sniperDonor);
+  const gfx = transplanted.buffer;
+  const root = path.resolve(cacheRoot || path.join(os.tmpdir(), "astral-reticle-patches"));
+  const patchDirectory = path.join(root, randomUUID());
+  await fs.mkdir(path.join(patchDirectory, "payload"), { recursive: true });
+  await fs.writeFile(path.join(patchDirectory, "payload", "hud_reticle.gfx"), gfx, { flag: "wx" });
+  await fs.writeFile(path.join(patchDirectory, SNIPER_DONOR_FILE), sniperDonor, { flag: "wx" });
+  const action = {
+    Type: "Replace",
+    TargetPath: GFX_TARGET,
+    SourcePath: "payload/hud_reticle.gfx",
+    Size: gfx.length,
+    Sha256: sha256(gfx),
+    IsWholeReplaceNestedRpf: false,
+  };
+  const manifest = {
+    ReduxName: "Astral Majestic / GTA5RP sniper scope",
+    ParsedAt: new Date().toISOString(),
+    TotalPatchSize: gfx.length,
+    Actions: [action],
+  };
+  await fs.writeFile(path.join(patchDirectory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
+  return {
+    patch: patchDirectory,
+    target: GFX_TARGET,
+    size: gfx.length,
+    sha256: action.Sha256,
+    killMarker: { kept: false },
+    sniperAuthor: { transplanted: true, copied: transplanted.copied, scopeOnly: true },
+  };
+}
+
+/* Перенос оптики автора. Любой сбой переноса (отказ или нечитаемый файл автора) — отказ с кодом в самом сообщении: `code` ошибки
+   через границу окон Electron не доезжает, окно переводит по коду. */
+function sniperTransplant(target, donor) {
+  try {
+    return transplantSniperFrames(target, donor);
+  } catch (error) {
+    throw Object.assign(
+      new Error(`RETICLE_SNIPER_TRANSPLANT: ${String(error?.message || error)}`),
+      { code: "RETICLE_SNIPER_TRANSPLANT" },
+    );
+  }
+}
+
 export async function buildReticlePatch({
   baseGfx,
   configuration,
@@ -1824,6 +1879,12 @@ export async function buildReticlePatch({
   hudGfx = null,
   /* mp_gamer_info.gfx (полоска HP над игроком) в пакет прицела больше не
      едет: у неё свой редактор и свой патч (`target-hp-customizer.js`). */
+  /* hud_reticle.gfx автора части «Прицел на снайперку» (`reticle-sniper-author.js`, sha256 уже сверен): его кадры оптики
+     переносятся в собранный прицел последними (`transplantSniperFrames`). Отказ переноса — отказ сборки, в игру ничего не идёт. */
+  sniperDonor = null,
+  /* Класть ли файл автора рядом с патчем (пересборке). Оптика, сохранённая из файла в игре (`reticle-customizer.js`), не кладётся:
+     пересборка снова возьмёт её из игры. */
+  storeDonor = true,
 } = {}) {
   const base = await fs.readFile(path.resolve(String(baseGfx || "")));
   const compiled = compileReticleGfx(base, configuration);
@@ -1840,7 +1901,11 @@ export async function buildReticlePatch({
     throw new Error(
       "В игре стоит знак на килле, но его словаря hud_reticle.ytd в update.rpf нет — прицел не собрать, не потеряв знак.",
     );
-  const gfx = marker.buffer;
+  /* Оптика автора — поверх всего, что собрано (и знака на килле): номера символов переноса берутся свободными в готовом файле. */
+  const transplanted = sniperDonor
+    ? sniperTransplant(marker.buffer, sniperDonor)
+    : null;
+  const gfx = transplanted ? transplanted.buffer : marker.buffer;
   const gfxSha256 = sha256(gfx);
   const root = path.resolve(
     cacheRoot || path.join(os.tmpdir(), "astral-reticle-patches"),
@@ -1850,6 +1915,11 @@ export async function buildReticlePatch({
   await fs.mkdir(payloadDirectory, { recursive: true });
   const payload = path.join(payloadDirectory, "hud_reticle.gfx");
   await fs.writeFile(payload, gfx, { flag: "wx" });
+  /* Файл автора — рядом с патчем, не в `payload` и не в действиях: в игру он не пишется, его берёт пересборка (`patch-recompose.js`). */
+  if (sniperDonor && storeDonor)
+    await fs.writeFile(path.join(patchDirectory, SNIPER_DONOR_FILE), sniperDonor, {
+      flag: "wx",
+    });
   const actions = [
     {
       Type: "Replace",
@@ -1920,5 +1990,9 @@ export async function buildReticlePatch({
     killMarker: marker.transplanted
       ? { kept: true, signature: marker.signature }
       : { kept: false },
+    /* Оптика автора: перенесена ли и сколько символов с ней пришло. */
+    sniperAuthor: transplanted
+      ? { transplanted: true, copied: transplanted.copied, kept: !storeDonor }
+      : { transplanted: false },
   };
 }

@@ -1,9 +1,10 @@
 // Облачные медиа по хэшу: определение типа, адрес медиа-хоста, кэширующий обработчик.
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { audioKind, videoKind } from "@modovik/publishing/node";
+import { audioKind, videoKind } from "./closed-part/part-08.js";
 import { createThumbCacheKeeper, createThumbnailer, thumbFileOf, thumbWidthOf } from "./media-thumb.js";
+import { SPLIT_FROM } from "./cdn-parts.js";
 
 export const CLOUD_MEDIA_MAX_BYTES = 64 * 2 ** 20;
 export const NEWS_MEDIA_MAX_BYTES = 1572864;
@@ -186,10 +187,56 @@ async function publishFile({ folder, file, bytes, type }) {
   }
 }
 
+/*
+ * Крупный объект — частями (08.12.2026, слово владельца: «чтобы маппинг с Majestic, интерьеры — всё быстро загружалось»). Одно соединение с CDN даёт ~0,85 МБ/с:
+ * модель маппинга в 30 МБ шла ~35 с. С пулом частей (`pool`, `cdn-parts.js`; `server.js` даёт его, пока `ASTRAL_CDN_PARTS` не 0) первый поход просит
+ * `Range: bytes=0-<SPLIT_FROM−1>`: картинка меньше 2 МиБ приходит этим же ответом целиком (как раньше, одним запросом), а у крупного объекта из заголовка
+ * `Content-Range` известен размер — он идёт частями в несколько соединений под общим потолком процесса. Обрывок частей лежит в `<кэш>/.partial/`: обрыв,
+ * повтор или перезапуск Astral докачивают только недостающие части. Хэш и тип сверяются по всему объекту, как раньше.
+ */
+const PARTIAL_FOLDER = ".partial";
+/*
+ * Прогрев по наведению (`X-Astral-Warm: hover`, `model-file-warm.js` в окне; ведущая 08.12): только мелкое — объект больше `WARM_HOVER_MAX_BYTES` не качается,
+ * ответ 204 без кэша (щелчок возьмёт его как обычно). На сессию службы прогрев берёт не больше `WARM_SESSION_BYTES`. Части прогрева идут в полосе `warm` общего
+ * шлюза (уступают окну и «Загрузкам»); окно попросило тот же объект — его части переходят в `front`. Без пула частей (`ASTRAL_CDN_PARTS=0`) прогрева нет, как раньше.
+ * Ответ прогреву — 204 без тела и без кэша браузера: объект ждёт в кэше службы, и настоящий запрос сцены обязательно дойдёт сюда (так служба видит, что объект взяли).
+ * Самоочистка, как у петель FX («только текущее»): скачанный прогревом объект помечается в `.warm/<хэш>`; первый настоящий запрос метку снимает, а помеченное
+ * с прошлого запуска служба при старте убирает — наведённое, но не открытое, не копится в кэше.
+ */
+const WARM_FOLDER = ".warm";
+const WARM_HOVER_MAX_BYTES = 20 * 2 ** 20;
+const WARM_SESSION_BYTES = 2 ** 30;
+const WARM_SKIPPED = Symbol("warm-skipped");
+/* Обрывок, к которому не возвращались столько, — уходит при запуске службы. */
+const PARTIAL_KEEP_MS = 3 * 24 * 60 * 60_000;
+
+function rangeTotal(reply) {
+  if (reply.status !== 206) return 0;
+  const total = /\/(\d+)\s*$/.exec(String(reply.headers?.get?.("content-range") || ""));
+  return total ? Number(total[1]) : -1;
+}
+
+async function sweepPartials(folder, now = Date.now()) {
+  const names = await readdir(folder).catch(() => []);
+  for (const name of names) {
+    const file = join(folder, name);
+    const info = await stat(file).catch(() => null);
+    if (info && now - info.mtimeMs > PARTIAL_KEEP_MS) await rm(file, { force: true }).catch(() => {});
+  }
+}
+
 // Кэш объектов по хэшу и общая загрузка: одновременные запросы одного хэша делят один поход.
 class ObjectStore {
-  constructor({ origin, cacheRoot, fetchImpl, maxBytes, accept, timing = MEDIA_TIMING }) {
-    Object.assign(this, { origin, cacheRoot, fetchImpl, maxBytes, accept, timing });
+  constructor({ origin, cacheRoot, fetchImpl, maxBytes, accept, timing = MEDIA_TIMING, pool = null }) {
+    Object.assign(this, { origin, cacheRoot, fetchImpl, maxBytes, accept, timing, pool });
+    this.warmBytes = 0;
+    /* Метки прогрева этого запуска и прошлых (`staleWarm`: их убирает `sweepWarm`, если раньше не попросили по-настоящему). */
+    this.warmMarks = new Set();
+    this.staleWarm = new Set();
+    if (pool) {
+      void sweepPartials(join(cacheRoot, PARTIAL_FOLDER));
+      void this.sweepWarm();
+    }
     this.pending = new Map();
     this.gate = createGate(Math.max(1, timing.concurrency));
   }
@@ -210,21 +257,90 @@ class ObjectStore {
       .catch(() => null);
   }
 
-  // Один поход: предел до первых байт, предел простоя тела, отмена при обоих.
-  async attempt(hash) {
+  // Один поход: предел до первых байт, предел простоя тела, отмена при обоих. С пулом частей — сначала начало объекта (`ranged`, см. выше).
+  async attempt(hash, ranged = Boolean(this.pool), entry = { lane: "front" }) {
     const controller = new AbortController();
     const { firstByteMs, idleMs } = this.timing;
+    const init = { redirect: "error", credentials: "omit", signal: controller.signal };
+    if (ranged) init.headers = { Range: `bytes=0-${SPLIT_FROM - 1}` };
     const reply = await within(
-      Promise.resolve().then(() => this.fetchImpl(this.urlOf(hash), { redirect: "error", credentials: "omit", signal: controller.signal })),
+      Promise.resolve().then(() => this.fetchImpl(this.urlOf(hash), init)),
       firstByteMs,
       controller,
       "первые байты",
     );
     vetReply(reply, this.maxBytes);
+    const total = ranged ? rangeTotal(reply) : 0;
+    if (entry.lane === "warm" && !entry.counted) {
+      const size = total > 0 ? total : Number(reply.headers.get("content-length")) || 0;
+      if (size > WARM_HOVER_MAX_BYTES || this.warmBytes + size > WARM_SESSION_BYTES) {
+        await reply.body.cancel().catch(() => {});
+        return WARM_SKIPPED;
+      }
+      entry.counted = true;
+      this.warmBytes += size;
+    }
+    if (total !== 0 && (total < 0 || total > SPLIT_FROM)) {
+      await reply.body.cancel().catch(() => {});
+      /* Часть без размера в `Content-Range` — не угадываем: тот же поход целиком, как раньше. */
+      if (total < 0) return this.attempt(hash, false, entry);
+      return this.attemptInParts(hash, total, entry);
+    }
     const bytes = await drain(reply.body, this.maxBytes, { idleMs, controller });
     const type = this.vet(bytes, hash);
     await this.save(hash, bytes, type);
     return type;
+  }
+
+  /* Объект `total` байт — частями через пул. Сеть не отдала часть и со второго раза — отказ с `retryable`: повтор службы докачает с обрывка. */
+  async attemptInParts(hash, total, entry = { lane: "front" }) {
+    if (total > this.maxBytes) throw new Error("Объект больше потолка.");
+    const partial = join(this.cacheRoot, PARTIAL_FOLDER, `${hash}.partial`);
+    const dropPartial = () => Promise.all([rm(partial, { force: true }), rm(`${partial}.done`, { force: true })]).catch(() => {});
+    let bytes;
+    try {
+      entry.job = this.pool.fetchFile(this.urlOf(hash), total, { lane: entry.lane, maxBytes: this.maxBytes, partial });
+      ({ bytes } = await entry.job.promise);
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error("Медиа-хост не отдал объект."), { retryable: true });
+    }
+    let type;
+    try {
+      type = this.vet(bytes, hash);
+    } finally {
+      await dropPartial();
+    }
+    await this.save(hash, bytes, type);
+    return type;
+  }
+
+  warmMarkOf(hash) {
+    return join(this.cacheRoot, WARM_FOLDER, hash);
+  }
+
+  async markWarm(hash) {
+    this.warmMarks.add(hash);
+    await mkdir(join(this.cacheRoot, WARM_FOLDER), { recursive: true });
+    await writeFile(this.warmMarkOf(hash), "");
+  }
+
+  /* Объект попросили по-настоящему — он больше не прогрев. */
+  unmarkWarm(hash) {
+    const marked = this.warmMarks.delete(hash);
+    if (this.staleWarm.delete(hash) || marked) void rm(this.warmMarkOf(hash), { force: true }).catch(() => {});
+  }
+
+  /* При запуске: объекты, скачанные прогревом прошлых запусков и так и не открытые, уходят вместе с меткой. */
+  async sweepWarm() {
+    const folder = join(this.cacheRoot, WARM_FOLDER);
+    const names = (await readdir(folder).catch(() => [])).filter(isHash);
+    for (const hash of names) this.staleWarm.add(hash);
+    for (const hash of names) {
+      if (!this.staleWarm.delete(hash) || this.pending.has(hash)) continue;
+      const file = this.pathOf(hash);
+      await Promise.all([rm(file, { force: true }), rm(`${file}.type`, { force: true })]).catch(() => {});
+      await rm(join(folder, hash), { force: true }).catch(() => {});
+    }
   }
 
   // Адрес объекта на медиа-хосте, проверка пришедших байтов и запись в кэш: у превью (ниже) своё.
@@ -241,11 +357,11 @@ class ObjectStore {
   }
 
   /* Поход с повторами: сбой сети, зависание и 5xx повторяются с нарастающей паузой (вне очереди — паузу не держит место), остальное — сразу отказ. Исчерпано — ошибка с кодом (зависание — 504). */
-  async download(hash) {
+  async download(hash, entry = { lane: "front" }) {
     const { retries, pausesMs } = this.timing;
     for (let attemptNo = 0; ; attemptNo += 1) {
       try {
-        return await this.gate(() => this.attempt(hash));
+        return await this.gate(() => this.attempt(hash, undefined, entry));
       } catch (error) {
         /* Зависание повторяется один раз: оно уже стоило полного предела, а соединение окна всё это время занято; третий такой круг только задерживает остальные обложки (плита фото сама попросит ещё раз). */
         const limit = error instanceof MediaStall ? Math.min(retries, 1) : retries;
@@ -258,20 +374,42 @@ class ObjectStore {
     }
   }
 
-  obtain(hash) {
-    if (!this.pending.has(hash)) {
-      this.pending.set(hash, this.download(hash).finally(() => this.pending.delete(hash)));
+  /* Один поход на хэш. `warm` — прогрев по наведению; окно попросило объект, который греется, — поход становится его просьбой (`front`). */
+  obtain(hash, warm = false) {
+    let entry = this.pending.get(hash);
+    if (!entry) {
+      entry = { lane: warm ? "warm" : "front", job: null, counted: false };
+      entry.promise = this.download(hash, entry)
+        .then(async (loaded) => {
+          /* Метка — только тому, что взял сам прогрев: окно, которое попросило объект по ходу, сделало его своим. */
+          if (entry.lane === "warm" && typeof loaded === "string") await this.markWarm(hash).catch(() => {});
+          return loaded;
+        })
+        .finally(() => this.pending.delete(hash));
+      this.pending.set(hash, entry);
+    } else if (!warm && entry.lane === "warm") {
+      entry.lane = "front";
+      entry.job?.promote();
     }
-    return this.pending.get(hash);
+    return entry.promise;
   }
 
-  // { type } — объект есть; { status } — отвечать этим кодом.
-  async acquire(hash) {
+  // { type } — объект есть; { status } — отвечать этим кодом; { skipped } — прогрев не взял объект (велик или исчерпан потолок сессии).
+  async acquire(hash, { warm = false } = {}) {
     const type = await this.cachedType(hash);
-    if (type !== null) return { type };
+    if (type !== null) {
+      if (!warm) this.unmarkWarm(hash);
+      return { type };
+    }
     if (!this.origin) return { status: 404 };
-    return this.obtain(hash).then(
-      (loaded) => ({ type: loaded }),
+    if (warm && !this.pool) return { skipped: true };
+    return this.obtain(hash, warm).then(
+      /* Прогрев отказался от объекта, а окно ждало его вместе с ним, — окно идёт за ним само. */
+      (loaded) => {
+        if (loaded === WARM_SKIPPED) return warm ? { skipped: true } : this.acquire(hash);
+        if (!warm) this.unmarkWarm(hash);
+        return { type: loaded };
+      },
       (error) => ({ status: error?.status || 502 }),
     );
   }
@@ -422,8 +560,9 @@ export function createCloudMediaHandler({
   fetchImpl = (...args) => fetch(...args),
   timing = MEDIA_TIMING,
   thumbs = READY_THUMBS,
+  pool = null,
 }) {
-  const store = new ObjectStore({ origin, cacheRoot, fetchImpl, maxBytes, accept, timing: { ...MEDIA_TIMING, ...timing } });
+  const store = new ObjectStore({ origin, cacheRoot, fetchImpl, maxBytes, accept, timing: { ...MEDIA_TIMING, ...timing }, pool });
   /* Набор превью не назван (или адрес медиа-хоста пуст) — путь прежний. */
   const ready = origin && isHash(String(thumbs?.set || "")) ? new ReadyThumbStore(store, thumbs.set) : null;
   const readyWidths = new Set(thumbs?.widths ?? []);
@@ -443,8 +582,15 @@ export function createCloudMediaHandler({
     const resizing = Boolean(width && thumbnail);
     if (resizing) thumbnail.prepare?.();
 
-    const found = await store.acquire(hash);
+    /* Прогрев по наведению (`model-file-warm.js`): только мелкое, в полосе прогрева. */
+    const warm = String(request.headers?.["x-astral-warm"] ?? "").toLowerCase() === "hover";
+    const found = await store.acquire(hash, { warm });
     if (found.status) return finish(response, found.status);
+    /* Прогреву тело не нужно: объект уже в кэше службы (или прогрев его не взял), а браузер не должен запомнить ответ — сцена спросит службу сама. */
+    if (warm || found.skipped) {
+      response.setHeader("Cache-Control", "no-store");
+      return finish(response, 204);
+    }
 
     const original = { file: store.pathOf(hash), type: found.type };
     const served = resizing ? await pickRendition(response, thumbnail, original, width) : original;
@@ -482,9 +628,13 @@ function supervisedThumbnailer(cacheRoot) {
   return createThumbnailer({ onMade });
 }
 
-function handlerFromProfile(profile, runtimeRoot, env) {
+function handlerFromProfile(profile, runtimeRoot, env, { fetchImpl, pool } = {}) {
   const cacheRoot = join(runtimeRoot, profile.folder);
   const settings = { origin: profile.toOrigin(env[profile.variable]), cacheRoot, ...profile.limits };
+  /* Походы на CDN под общим потолком соединений (`server.js`, `cdn-parts.js` `share`): прогрев FX уступает картинкам каталога. */
+  if (fetchImpl) settings.fetchImpl = fetchImpl;
+  /* Крупные объекты — частями (`attemptInParts`); без пула — одним запросом, как раньше (`ASTRAL_CDN_PARTS=0`). */
+  if (pool) settings.pool = pool;
   if (profile.watchesThumbs) settings.thumbnail = supervisedThumbnailer(cacheRoot);
   if (profile.thumbsVariable) {
     const named = String(env[profile.thumbsVariable] || "").trim().toLowerCase();
@@ -497,6 +647,6 @@ function handlerFromProfile(profile, runtimeRoot, env) {
   return createCloudMediaHandler(settings);
 }
 
-export const cloudMediaFromEnv = (runtimeRoot, env = process.env) => handlerFromProfile(PROFILES.cloud, runtimeRoot, env);
+export const cloudMediaFromEnv = (runtimeRoot, env = process.env, options = {}) => handlerFromProfile(PROFILES.cloud, runtimeRoot, env, options);
 
 export const newsMediaFromEnv = (runtimeRoot, env = process.env) => handlerFromProfile(PROFILES.news, runtimeRoot, env);

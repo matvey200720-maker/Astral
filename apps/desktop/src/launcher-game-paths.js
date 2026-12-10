@@ -111,7 +111,7 @@ function realMajesticFolder() {
 }
 
 /** Пишется ли в настоящий prefs Majestic, а не в песочницу стенда или временную копию тестов. */
-const majesticIsReal = (env) => !qaLaunchers(env) && samePath(majesticFolder(env), realMajesticFolder());
+export const majesticIsReal = (env = process.env) => !qaLaunchers(env) && samePath(majesticFolder(env), realMajesticFolder());
 /** Пишется ли в настоящий реестр RAGE-MP: ни стенда, ни подмены записи. */
 const rageIsReal = (tools) => !tools.writeRage && !qaLaunchers();
 
@@ -249,13 +249,73 @@ async function writeRecord(stateDir, record) {
 }
 
 /**
+ * Где сейчас стоит путь игры в лаунчерах — только чтение, ничего не пишется.
+ * `state`: `absent` (лаунчера нет) | `on-copy` (путь уже на второй папке) | `elsewhere` (лаунчер есть, а путь другой или не записан).
+ * `majesticRunning` — открытый Majestic держит настройки в памяти и перепишет файл (`pointLaunchersAt` его не трогает).
+ * `where` (27.11.2026, независимое чтение): куда смотрит лаунчер — `copy` (вторая папка) | `original` (исходная папка ЭТОЙ копии: ради неё копия и делалась) |
+ * `other` (третья, чужая папка: человек так настроил сам — настойчивой плашки это не повод) | `unset` (лаунчер есть, путь не записан) | `absent` | `unknown`
+ * (исходная папка не названа — так отвечают вызовы без `originalPath`).
+ *
+ * @returns {Promise<{ majestic: { state: string, where: string, path: string | null }, rage: { state: string, where: string, path: string | null }, majesticRunning: boolean }>}
+ */
+export async function launchersStatus({ copyPath, originalPath = null, env = process.env, tools = {} }) {
+  const majestic = await majesticGamePath(env);
+  const rage = await rageGamePath(tools);
+  const majesticPath = majestic.persisted?.path || null;
+  const majesticState = !majestic.installed ? "absent" : samePath(majesticPath, copyPath) ? "on-copy" : "elsewhere";
+  const rageState = rage === null ? "absent" : samePath(rage, copyPath) ? "on-copy" : "elsewhere";
+  const whereOf = (state, folder) => {
+    if (state === "absent") return "absent";
+    if (state === "on-copy") return "copy";
+    if (!folder) return "unset";
+    if (!originalPath) return "unknown";
+    return samePath(folder, originalPath) ? "original" : "other";
+  };
+  return {
+    majestic: { state: majesticState, where: whereOf(majesticState, majesticPath), path: majesticPath },
+    rage: { state: rageState, where: whereOf(rageState, rage), path: rage },
+    majesticRunning: majesticState === "elsewhere" ? await majesticRunning(tools) : false,
+  };
+}
+
+/* Слова итога для журнала приложения: каждый итог `pointLaunchersAt` и `restoreLaunchers` называется, а не молчит (журнал игрока 27.11.2026: итога не было видно вовсе). */
+const OUTCOME_WORDS = Object.freeze({
+  switched: "путь переключён на вторую папку",
+  same: "путь уже на второй папке",
+  other: "путь в чужой папке, настроенной самим человеком, не трогаю",
+  absent: "лаунчера нет",
+  "launcher-open": "лаунчер открыт, путь не тронут",
+  blocked: "путь не записан (папка не подходит лаунчеру)",
+  failed: "путь записать не удалось",
+  restored: "прежний путь возвращён",
+  left: "путь уже другой, не трогаю",
+  unknown: "итог неизвестен",
+});
+
+/** Итоги, после которых человеку надо что-то сделать: лаунчер всё ещё смотрит не на вторую папку. */
+export const LAUNCHER_NEEDS_ACTION = Object.freeze(["launcher-open", "blocked", "failed", "unknown"]);
+
+/** Строка итога для журнала: `Majestic: …; RAGE MP: …`. */
+export function launcherOutcomeLine(result) {
+  const word = (value) => OUTCOME_WORDS[value] || String(value || "итог неизвестен");
+  return `Majestic: ${word(result?.majestic)}; RAGE MP: ${word(result?.rage)}`;
+}
+
+/** Нужно ли предупредить: хоть один лаунчер остался не на второй папке по итогу. */
+export const launcherOutcomeNeedsAction = (result) =>
+  [result?.majestic, result?.rage].some((value) => LAUNCHER_NEEDS_ACTION.includes(value));
+
+/**
  * Направить лаунчеры серверов на вторую папку. Повторный вызов ничего не
  * меняет; прежний путь каждого лаунчера помнится один раз — первый.
  *
+ * `leave` — лаунчеры, которых не трогать (`["rage"]`): человек сам настроил их на свою, третью папку (кнопка «Переключить путь» не должна
+ * молча менять чужую настройку); их итог — `other`.
+ *
  * @returns {Promise<{ majestic: string, rage: string }>} для каждого:
- *   `switched` | `same` | `absent` | `launcher-open` | `blocked` (заслон) | `failed`
+ *   `switched` | `same` | `absent` | `launcher-open` | `blocked` (заслон) | `failed` | `other` (в `leave`, путь не тронут)
  */
-export async function pointLaunchersAt({ copyPath, stateDir, env = process.env, tools = {} }) {
+export async function pointLaunchersAt({ copyPath, stateDir, leave = [], env = process.env, tools = {} }) {
   const record = await readRecord(stateDir);
   const entry = record.copies[recordKey(copyPath)] || { copyPath: path.resolve(copyPath) };
   const result = { majestic: "absent", rage: "absent" };
@@ -263,6 +323,7 @@ export async function pointLaunchersAt({ copyPath, stateDir, env = process.env, 
   const majestic = await majesticGamePath(env);
   if (majestic.installed) {
     if (samePath(majestic.persisted?.path, copyPath)) result.majestic = "same";
+    else if (leave.includes("majestic")) result.majestic = "other";
     else if (await majesticRunning(tools)) result.majestic = "launcher-open";
     else if (majesticIsReal(env) && (await launcherPathBlock(copyPath, { env, check: tools.fileExists }))) result.majestic = "blocked";
     else {
@@ -281,6 +342,7 @@ export async function pointLaunchersAt({ copyPath, stateDir, env = process.env, 
   const rage = await rageGamePath(tools);
   if (rage !== null) {
     if (samePath(rage, copyPath)) result.rage = "same";
+    else if (leave.includes("rage")) result.rage = "other";
     else if (rageIsReal(tools) && (await launcherPathBlock(copyPath, { env, check: tools.fileExists }))) result.rage = "blocked";
     else {
       const fresh = !entry.rage;

@@ -38,7 +38,6 @@ import {
   hasGameSettingsBridge,
   readGameSettings,
   restoreGameSettings,
-  sanitizeDesktopErrorMessage,
 } from "../../api.js";
 import { useRememberedScroll, useRememberedState } from "../../section-memory.js";
 import MouseSection from "./MouseSection.jsx";
@@ -49,6 +48,10 @@ import {
   graphicsLocale,
   graphicsTemplateText,
 } from "./graphics-copy.js";
+import {
+  graphicsPartialText,
+  graphicsRefusalText,
+} from "./graphics-failure.js";
 import { refreshServerTemplates, useServerTemplates } from "./graphics-remote.js";
 import {
   deleteOwnTemplate,
@@ -144,7 +147,9 @@ function gameLine(copy, game, bridge, tile) {
           ? gl.template(tile.label, vram)
           : gl.custom(vram);
   const eds = editionsOf(game);
-  return eds ? `${text} · ${copy.editions(eds)}` : text;
+  const line = eds ? `${text} · ${copy.editions(eds)}` : text;
+  /* Клиент Majestic читает настройки из своей папки: строка говорит, что шаблон ляжет и туда. */
+  return game?.found && bridge && game.majestic ? `${line} · ${gl.majestic}` : line;
 }
 
 function tileOption(t, copy, liveId, recId) {
@@ -223,11 +228,18 @@ function useGameLink(copy, notify, onApplied) {
   const occupy = async (kind, launch, afterwards) => {
     setBusy(kind);
     try {
-      await launch();
-      afterwards();
+      const answer = await launch();
+      /* Записано не во все файлы («GTAV Enhanced» не пустил, Legacy лёг): одно сообщение — где встало и где нет, вместо «готово». */
+      const partial = graphicsPartialText(answer, kind, copy.majesticFailed);
+      afterwards(Boolean(partial));
+      /* «Документы» записаны, профиль Majestic отказал — второе сообщение, а не тишина. */
+      const majestic = answer?.majestic;
+      if (partial) notify(partial, "error");
+      else if (majestic && (majestic.applied === false || majestic.restored === false))
+        notify(copy.majesticFailed, "error");
       await reload();
     } catch (failure) {
-      notify(sanitizeDesktopErrorMessage(failure), "error");
+      notify(graphicsRefusalText(failure), "error");
     } finally {
       setBusy(null);
     }
@@ -241,8 +253,8 @@ function useGameLink(copy, notify, onApplied) {
           values,
           id: tile.own || tile.id === "new" ? "" : tile.id,
         }),
-      () => {
-        notify(copy.applied(tile.label));
+      (partial) => {
+        if (!partial) notify(copy.applied(tile.label));
         if (onApplied) onApplied();
       },
     );
@@ -250,7 +262,9 @@ function useGameLink(copy, notify, onApplied) {
     occupy(
       "restore",
       () => restoreGameSettings(),
-      () => notify(copy.restored),
+      (partial) => {
+        if (!partial) notify(copy.restored);
+      },
     );
 
   return { busy, game, restore, write };

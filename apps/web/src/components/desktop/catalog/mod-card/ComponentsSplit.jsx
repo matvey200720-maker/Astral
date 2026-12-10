@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { CaretDown, CaretRight, Check, Pause, Play, Warning } from "../../../ui/icons.jsx";
+import { CaretDown, CaretRight, Check, Warning } from "../../../ui/icons.jsx";
 import Button from "../../../ui/Button.jsx";
 import Checkbox from "../../../ui/Checkbox.jsx";
 import PickTile from "../../../ui/PickTile.jsx";
+import SoundStrip from "../../../ui/voice-strip/SoundStrip.jsx";
 import { ENTRY_ART_PX, PANEL_ART_PX } from "../../../../utils/cover-thumb.js";
 import { tr } from "../../../../locales/ui.js";
 import "./components-split.css";
@@ -21,7 +22,7 @@ import "./components-split.css";
  *    в ней не читается (обложка эффектов — значок огня);
  *  • `hint` — откуда кадр («Мини-карта нарисована Astral…», «рендер модели из пака»): только подсказкой у большого кадра, словом на кадре и под ним — нельзя (CLAUDE.md);
  *  • `check` — отметка в строке (`{ checked, onChange, label }`): окно «Новая сборка» отмечает, что войдёт;
- *  • `installed` — стоит ли (галочка в списке); `listen` — только у звука со своим файлом: `{ on, label, length, toggle }`, у части без звука ▶ нет;
+ *  • `installed` — стоит ли (галочка в списке); `listen` — только у звука со своим файлом: `{ on, url, name, length, burst, scope, onError }` (полоска голоса на кадре), у части без звука её нет;
  *  • `actions` — действия панели (`PartActions` и свои), `onOpen` — «Открыть» (страница части, быстрый просмотр, окно эффектов), `openLabel` — своё слово.
  *
  * Список листается сам, стрелки вверх и вниз выбирают следующий и ведут фокус. Модель в 3D открывает глаз «Смотреть в 3D» у действий (окно `ModelWindow` поверх).
@@ -32,21 +33,13 @@ import "./components-split.css";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
 
+/* Звук на большом кадре — полоска голоса (05.12.2026, вместо кнопки ▶ со временем): нажал — играет тут же, второе нажатие — пауза. */
 function ListenButton({ listen }) {
   if (!listen) return null;
   return (
-    <Button
-      variant="secondary"
-      size="md"
-      className={cx("mod-components-listen", listen.on && "is-on")}
-      icon={listen.on ? <Pause weight="fill" /> : <Play weight="fill" />}
-      ariaLabel={listen.label}
-      title={listen.label}
-      aria-pressed={listen.on}
-      onClick={listen.toggle}
-    >
-      {listen.length || tr("Послушать")}
-    </Button>
+    <SoundStrip source={listen.url} scope={listen.scope} burst={listen.burst} label={listen.name} className="mod-components-listen" onError={listen.onError}>
+      {listen.length ? <span className="mod-components-listen-length">{listen.length}</span> : null}
+    </SoundStrip>
   );
 }
 

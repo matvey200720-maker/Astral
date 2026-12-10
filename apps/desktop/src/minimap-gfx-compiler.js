@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
+import { MINIMAP_FRONTEND_ENTRY, MINIMAP_GFX_ENTRY } from "./minimap-live-file.js";
 import {
   MINIMAP_ARMOUR_RUNTIME_SCALE,
   MINIMAP_BAR_ICON,
@@ -38,6 +39,7 @@ import {
   minimapFrameRects,
   minimapGameScreen,
   minimapIconRect,
+  minimapMapShape,
   minimapNeedsIconImages as contractNeedsIconImages,
   minimapNumberCounter,
   minimapNumberFields,
@@ -47,6 +49,8 @@ import {
   minimapOverlayCell,
   minimapOverlaySheetPixels,
   minimapOverlayTimeline,
+  minimapShapeActive,
+  minimapShapeOutlinePolygons,
   minimapShowsIndicatorIcons,
   minimapShowsNumbers,
   minimapTierFills,
@@ -66,6 +70,10 @@ import {
 import { minimapGpsWaypoint } from "@modovik/minimap-contract/gps-marker";
 import { GPS_HUD_TARGET, GPS_ICON_TARGET } from "@modovik/minimap-contract/gps";
 import { patchGpsRouteLine } from "./minimap-gps-line.js";
+import {
+  contourPlacements,
+  minimapContourSidePlans,
+} from "./minimap-contour.js";
 import { MINIMAP_WIDE_SCENE_MARK } from "./minimap-film-damage.js";
 import { addPauseGuard, rootScaleMinimapScene } from "./minimap-root-scale.js";
 import { RADAR_ZOOM_LEVELS, buildRadarZoomMeta } from "@modovik/vector-map";
@@ -141,9 +149,8 @@ import {
  * делает игра). Геометрия теперь одна с редактором —
  * `@modovik/minimap-contract`.
  */
-export const MINIMAP_GFX_ENTRY =
-  "x64/patch/data/cdimages/scaleform_minimap.rpf/minimap.gfx";
-export const MINIMAP_FRONTEND_ENTRY = "common/data/ui/frontend.xml";
+/* Записи — в `minimap-live-file.js`: их берёт проверка фильма при запуске, не загружая сборщик. */
+export { MINIMAP_FRONTEND_ENTRY, MINIMAP_GFX_ENTRY };
 /* Дальность обзора радара — таблица ступеней, та же, что у большой карты.
    Штатный файл лежит в common.rpf; в update.rpf его кладут поверх. */
 export const MINIMAP_ZOOM_ENTRY = "common/data/ui/mapzoomdata.meta";
@@ -160,6 +167,8 @@ const MAX_CUSTOM_IMAGE_BYTES = 1024 * 1024;
 const EXTRA_TARGETS = new Set([GPS_HUD_TARGET, GPS_ICON_TARGET]);
 const EXTRA_TARGET_PATTERNS = Object.freeze([
   /^update:\/x64\/levels\/gta5\/paths\.rpf\/nodes\d{1,6}\.ynd$/,
+  /* Нетронутые файлы автора части («большой режим», `part-author-files.js`): фильмы радара интерьеров рядом с `minimap.gfx`. */
+  /^update:\/x64\/patch\/data\/cdimages\/scaleform_minimap\.rpf\/int[0-9a-z_]{1,60}\.gfx$/i,
   new RegExp(
     `^update:/x64/patch/data/lang/(?:${MINIMAP_DISTANCE_LANGUAGES.join("|")})_rel\\.rpf/global\\.gxt2$`,
   ),
@@ -1354,6 +1363,16 @@ function patchMinimapActionScript(
     vitalCodes.push({ plan, code });
   }
 
+  /* Ленты по контуру карты (`minimap-contour.js`): на каждое изменение запаса — кадр ленты и видимость ступеней, после
+     смены кадра радара — снова. В развёрнутом радаре лент нет: обращение к ним там уходит в никуда, как у значков. */
+  const contourPlans = minimapContourSidePlans(configuration);
+  const contourCodes = [];
+  for (const plan of contourPlans ? contourPlans.sides : []) {
+    const code = vitalIconCode(plan, program.pool);
+    tailOf(plan.method, plan.previous, plan.value).code.push(code);
+    contourCodes.push({ plan, code });
+  }
+
   for (const tailEdit of tails.values()) {
     const body =
       tailEdit.method === "SET_PLAYER_HEALTH"
@@ -1440,6 +1459,7 @@ function patchMinimapActionScript(
     NUMBER_SIDES.length ||
     fillCodes.length ||
     vitalCodes.length ||
+    contourCodes.length ||
     presenceCodes.length
   ) {
     const [bound] = matchesExactly(
@@ -1481,6 +1501,14 @@ function patchMinimapActionScript(
             "astral-plate-target-ready",
           ),
         ),
+        ...contourCodes.flatMap((item) =>
+          guardedCode(
+            item.plan.value,
+            item.code,
+            program.pool,
+            `astral-${item.plan.key}-contour-ready`,
+          ),
+        ),
       ]),
     });
   }
@@ -1516,6 +1544,7 @@ function patchMinimapActionScript(
       NUMBER_SIDES.length > 0 ||
       fillCodes.length > 0 ||
       vitalCodes.length > 0 ||
+      contourCodes.length > 0 ||
       presenceCodes.length > 0 ||
       [...tails.values()].some((tail) => tail.lead.length > 0),
   });
@@ -2230,6 +2259,13 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
   };
 
   const vitalPlan = minimapVitalPlan(configuration);
+  /* Полосы по контуру карты (07.12.2026, `minimap-contour.js`): в малом радаре вместо прямых полос — ленты по форме
+     карты; штатные полосы и подложки остаются под своими именами пустыми. Развёрнутый радар — с прямыми полосами. */
+  const contourPlans =
+    frame.scale === 1 ? minimapContourSidePlans(configuration) : null;
+  const straight = !contourPlans;
+  const healthShown = widgets.healthBar.visible && straight;
+  const armourShown = widgets.armorBar.visible && straight;
   const health = barPieces(frame, widgets.healthBar, thicknessScale, false, "healthBar");
   const armour = barPieces(frame, widgets.armorBar, thicknessScale, true, "armorBar");
   const bar = (visible, pieces, fill) =>
@@ -2238,13 +2274,13 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
   const customTrack = effects.trackMode === "custom";
   const bars = [
     {
-      visible: widgets.healthBar.visible,
+      visible: healthShown,
       pieces: health,
       track: BAR_DEPTH.healthTrack,
       outline: BAR_DEPTH.healthOutline,
     },
     {
-      visible: widgets.armorBar.visible,
+      visible: armourShown,
       pieces: armour,
       track: BAR_DEPTH.armourTrack,
       outline: BAR_DEPTH.armourOutline,
@@ -2276,43 +2312,35 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
   children.push(
     placeObject2({
       depth: BAR_DEPTH.healthTrough,
-      characterId: bar(
-        widgets.healthBar.visible && !customTrack,
-        health,
-        TRACK_FILL,
-      ),
+      characterId: bar(healthShown && !customTrack, health, TRACK_FILL),
       matrix: health.matrix,
       name: "healthTrough",
     }),
     placeObject2({
       depth: BAR_DEPTH.armourTrough,
-      characterId: bar(
-        widgets.armorBar.visible && !customTrack,
-        armour,
-        TRACK_FILL,
-      ),
+      characterId: bar(armourShown && !customTrack, armour, TRACK_FILL),
       matrix: armour.matrix,
       name: "armourTrough",
     }),
     placeObject2({
       depth: BAR_DEPTH.healthBarRed,
-      characterId: bar(widgets.healthBar.visible, health, DAMAGE_FILL),
+      characterId: bar(healthShown, health, DAMAGE_FILL),
       matrix: health.matrix,
       name: "healthBarRed",
     }),
     placeObject2({
       depth: BAR_DEPTH.healthBar,
-      characterId: bar(widgets.healthBar.visible, health, barFill),
+      characterId: bar(healthShown, health, barFill),
       matrix: health.matrix,
       name: "healthBar",
-      clipDepth: images.fills?.health ? BAR_DEPTH.healthFill : 0,
+      clipDepth: images.fills?.health && straight ? BAR_DEPTH.healthFill : 0,
     }),
     placeObject2({
       depth: BAR_DEPTH.armourBar,
-      characterId: bar(widgets.armorBar.visible, armour, barFill),
+      characterId: bar(armourShown, armour, barFill),
       matrix: armour.matrix,
       name: "armourBar",
-      clipDepth: images.fills?.armour ? BAR_DEPTH.armourFill : 0,
+      clipDepth: images.fills?.armour && straight ? BAR_DEPTH.armourFill : 0,
     }),
   );
   /* Анимированная заливка — под маской своей полосы (`buildFillSprite`). */
@@ -2321,7 +2349,7 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
     ["armour", armour, BAR_DEPTH.armourFill],
   ]) {
     const plan = images.fills?.[side];
-    if (!plan) continue;
+    if (!plan || !straight) continue;
     children.push(
       placeObject2({
         depth,
@@ -2337,6 +2365,17 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
       }),
     );
   }
+
+  /* Ленты по контуру карты — сплошным цветом ступени (анимированная заливка идёт вдоль прямой полосы). */
+  children.push(
+    ...contourPlacements({
+      plans: contourPlans,
+      effects,
+      radar: frame.radar,
+      allocate,
+      definitions,
+    }),
+  );
 
   /* Контур полос: рамка внутри полосы, поверх заливок. В развёрнутом радаре
      линия тоньше на штатный множитель — как и сами полосы. */
@@ -2404,7 +2443,8 @@ function buildBarsSprite(model, frame, configuration, images, allocate) {
         "astralArmourBarIcon",
       ],
     ]) {
-      if (!widgets[key].visible) continue;
+      /* Значок у начала прямой полосы: у лент по контуру его нет. */
+      if (!widgets[key].visible || !straight) continue;
       const { place } = pieces;
       const size = place.thickness * MINIMAP_BAR_ICON.size;
       const along =
@@ -2894,6 +2934,33 @@ function floatNumberSprite(model, frame, effects, kind, allocate, definitions) {
 function outlineShape(container, scale, configuration, allocate, definitions) {
   const { outline } = configuration.frame;
   if (!outline.enabled) return null;
+  /* Форма карты (скругление, круг, 07.12.2026): в малом радаре обводка идёт по форме — лентой снаружи её края, как в
+     окне. Развёрнутый радар прямоугольный, обводка там прежняя. */
+  const shape = scale === 1 ? minimapMapShape(configuration) : null;
+  if (minimapShapeActive(shape)) {
+    const contours = minimapShapeOutlinePolygons(
+      shape,
+      minimapUnitsToScene(outline.width),
+    );
+    if (!contours.length) return null;
+    const radar = container.radar;
+    const sx = radar.width / MINIMAP_RADAR.width;
+    const sy = radar.height / MINIMAP_RADAR.height;
+    const [shapeId] = allocate(1);
+    definitions.push(
+      definePolygonsShape(
+        shapeId,
+        contours.map((contour) =>
+          contour.map(([x, y]) => [
+            radar.x + (x - MINIMAP_RADAR.x) * sx,
+            radar.y + (y - MINIMAP_RADAR.y) * sy,
+          ]),
+        ),
+        [...hexToRgb(outline.color), minimapOpacityToAlpha(outline.opacity)],
+      ),
+    );
+    return shapeId;
+  }
   const lines = minimapFrameRects(
     container.radar,
     minimapUnitsToScene(outline.width) * MINIMAP_TWIPS * scale,
@@ -3534,7 +3601,8 @@ function patchMinimapDisplayList(buffer, configuration, images) {
   const model = resolveMinimapModel(buffer);
   const { index } = model;
   /* Номеров с запасом: у GIF своя фигура на каждый кадр (до 48 на картинку). */
-  const pool = allocateCharacterIds(index, 1200);
+  /* Номеров с запасом: ленты по контуру карты — по 101 кадру на сторону (07.12.2026). */
+  const pool = allocateCharacterIds(index, 1500);
   let cursor = 0;
   const allocate = (count) => {
     if (cursor + count > pool.length)
@@ -4531,7 +4599,13 @@ export async function buildMinimapPatch({
     const bytes = Buffer.isBuffer(item.bytes)
       ? item.bytes
       : Buffer.from(item.bytes || []);
-    return { file, target: String(item.target), bytes };
+    /* `Import` кладёт файл, а если он в архиве уже есть, заменяет: так ставятся файлы автора, которых в update.rpf может не быть. */
+    return {
+      file,
+      target: String(item.target),
+      bytes,
+      type: item.action === "Import" ? "Import" : "Replace",
+    };
   });
   if (
     new Set(extras.map((item) => item.file.toLowerCase())).size !==
@@ -4611,7 +4685,7 @@ export async function buildMinimapPatch({
         ]
       : []),
     ...extras.map((item) => ({
-      Type: "Replace",
+      Type: item.type,
       TargetPath: item.target,
       SourcePath: `payload/${item.file}`,
       Size: item.bytes.length,

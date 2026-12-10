@@ -8,6 +8,8 @@ import * as drafts from "../../../../features/workshop/works/gun-draft-store.js"
 import * as attachmentTools from "./gun-attachments.js";
 import { fill, nounWords, trKey, trProps } from "./gun-copy.js";
 import * as gunModels from "./gun-models.js";
+import * as donors from "./gun-donors.js";
+import { locateLegacyGame } from "../../../../features/workshop/install-queue/game-root.js";
 import * as studio from "@modovik/gun-studio";
 import * as genderTools from "@modovik/clothing/gender";
 import * as identity from "@modovik/rpf-inspector/weapon-identity";
@@ -128,9 +130,11 @@ function weaponHandsReason(model, { slotId = "" } = {}) {
   return HOLDABLE_ANYWHERE.has(source) || onShelf ? "" : tr(NO_GAME_GRIP);
 }
 
+/* Донор (модель другого ствола на этом, `gun-donors.js`): поза — ствола полки, рукоять — донора; модель в игре держится за свою кость `Gun_GripR`. */
 function readWeaponHands({ model, gameRoot, slotId }) {
   const gameModel = model.source === "game" ? model.weaponId : shelfGameModel(slotId);
-  return desktop.readWeaponInHands({ gameRoot, model: gameModel });
+  const grip = donors.donorModelOf(model, slotId);
+  return desktop.readWeaponInHands({ gameRoot, model: gameModel, ...(grip ? { grip } : {}) });
 }
 
 // Оружие: цель установки ─────────────────────────────────────────────────────
@@ -178,10 +182,18 @@ function catalogTake(model, items) {
 
 const TAKE_RULES = new Map([["catalog", catalogTake]]);
 
-function weaponStockTarget({ model, gameModel, catalogItems }) {
+/* Донор берётся в «Мои паки» под этот ствол (`as`): Desktop переименует его файлы под модель полки, и пак встанет в игру на её место. */
+function donorTake(take, model, gameModel, slotId) {
+  const donor = take ? donors.donorModelOf(model, slotId) : "";
+  if (!donor) return take;
+  return { ...take, name: `${take.name} (${weaponSlotName(slotId)})`, as: { from: donor, to: gameModel } };
+}
+
+function weaponStockTarget({ model, gameModel, catalogItems, slotId }) {
   const installable = STOCK_SOURCES.has(model?.source);
   const rule = TAKE_RULES.get(model?.source);
-  const take = rule ? rule(model, catalogItems) : null;
+  const take = donorTake(rule ? rule(model, catalogItems) : null, model, gameModel, slotId);
+  const reason = take?.as ? DONOR_SKIN_REASON : take ? CATALOG_SKIN_REASON : FOREIGN_SKIN_REASON;
   return targetRecord({
     head: [
       ["key", gameModel],
@@ -190,7 +202,7 @@ function weaponStockTarget({ model, gameModel, catalogItems }) {
     files: studio.weaponTextureFiles(gameModel),
     installable,
     mid: [["take", take]],
-    reason: installable ? "" : tr(take ? CATALOG_SKIN_REASON : FOREIGN_SKIN_REASON),
+    reason: installable ? "" : tr(reason),
   });
 }
 
@@ -203,12 +215,17 @@ function weaponTarget(model, slotId, options = {}) {
   const gameModel = source === "game" ? model.weaponId : shelfGameModel(slotId);
   if (!gameModel) return null;
   const build = WEAPON_TARGET_BUILDERS.get(source) ?? weaponStockTarget;
-  return build({ model, gameModel, catalogItems });
+  return build({ model, gameModel, catalogItems, slotId });
 }
 
-async function takeCatalogSkin({ item, name }) {
+/* Донор (`take.as`): Desktop берёт его под ствол полки, магазин донора или цели — из игры игрока (нет игры — магазин цели остаётся штатным, ответ это скажет). */
+async function takeCatalogSkin({ item, name, as = null }) {
   const { manifest, baseUrl } = await wardrobe.catalogPackageOf(item);
-  return gunpack.takeCatalogWeapon({ manifest, baseUrl, name });
+  if (!as) return gunpack.takeCatalogWeapon({ manifest, baseUrl, name });
+  const gameRoot = await locateLegacyGame("").catch(() => "");
+  const pack = await gunpack.takeCatalogWeapon({ manifest, baseUrl, name, as, ...(gameRoot ? { gameRoot } : {}) });
+  if (pack?.id) donors.rememberDonorPack(pack.id, as.from);
+  return pack;
 }
 
 function weaponAttachmentsOf(target, selection) {
@@ -548,6 +565,9 @@ const PACK_SUMMARY = trKey(
 const CATALOG_SKIN_REASON = trKey(
   "Скин каталога ставится в игру со своей текстурой и твоей покраской: «Применить» само возьмёт ствол в «Мои паки» (Astral скачает его файлы) и запечёт покраску в его собственные текстуры. Нарисованное остаётся.",
 );
+const DONOR_SKIN_REASON = trKey(
+  "Модель другого ствола встаёт в игру на место этого: «Применить» само возьмёт её в «Мои паки» под его именем (Astral скачает её файлы) и запечёт покраску в её собственные текстуры. Держится она за свою рукоять, обвесы — этого ствола. Нарисованное остаётся.",
+);
 const FOREIGN_SKIN_REASON = trKey(
   "Покраска этой модели в игру не ставится: Astral запекает её в текстуры заводского ствола, а у этой модели они свои. Выбери в «Моделях» модель «Как в игре», ствол из «Моих паков» или забери текстуры PNG.",
 );
@@ -773,7 +793,8 @@ const weaponProfile = assemble([
       ["read", readWeaponHands],
     ]),
   ],
-  ["catalogModels", gunModels.weaponCatalogModels],
+  /* Доноры полки — из памяти выбора (`gun-donors.js`); студия передаёт свой список в `options.donors`, чтобы выбор сразу встал в «Модели». */
+  ["catalogModels", (slotId, items, options) => gunModels.weaponCatalogModels(slotId, items, options?.donors ?? donors.readDonorPicks(slotId))],
   ["readCatalogModel", null],
   [
     "skin",

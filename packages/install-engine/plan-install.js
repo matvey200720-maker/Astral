@@ -18,8 +18,10 @@ import {
   addCarrierRegistryArchive,
 } from "./registry-composers.js";
 import { LIVE_CARRIER_TARGETS, UPDATE_CONTENT_CARRIER_TARGETS, carrierOfTarget, isSubpackCarrier } from "./carrier-targets.js";
-import { actionOverStockAbsent, isAstralOwnEntry } from "./astral-paths.js";
+import { actionOverStockAbsent, isAstralOwnEntry, isStockAbsentEntry } from "./astral-paths.js";
 import { explainPreflightRefusal } from "./preflight-refusal.js";
+import { platformOfFolder } from "./rockstar-mode/platform.js";
+import { readLinkedCopy } from "./linked-copy.js";
 import { gameStillThere, settleTargetPlace } from "./moved-target.js";
 import { planCatalogAppend, UPDATE_RPF as APPEND_UPDATE_RPF } from "./append-item.js";
 import { FAST_WEAPON_DLC_TARGET } from "./fast-weapon-dlc.js";
@@ -53,7 +55,7 @@ import { translateCheckedOverlays } from "./overlays-update-install.js";
 import { hostSkipSet, hostWorksOver, rememberHostStanding } from "./host-standing.js";
 import { WAITING_SAME_VERSION, rememberRefusedRelease } from "./stock-guard.js";
 import { nativeWorksUnder } from "./foreign-entries.js";
-import { settleAudioSlotLayer, stripAudioSlotsLayer, withoutAudioSlotsLayer } from "./audio-slot-layer.js";
+import { awcBankSignatures, settleAudioSlotLayer, stripAudioSlotsLayer, withoutAudioSlotsLayer } from "./audio-slot-layer.js";
 
 /* Отказ «компонент ждёт новой версии, а пакет прежний» (`stock-guard.js`) запоминается в сохранённом состоянии: установка, которой отказали, своей копии не сохраняла. */
 async function refuseWaitingSameVersion(error, { stateDir, targetKey }) {
@@ -62,6 +64,31 @@ async function refuseWaitingSameVersion(error, { stateDir, targetKey }) {
     if (rememberRefusedRelease(saved, { targetKey, modId: error.modId, releaseId: error.releaseId })) await writeState(saved, stateDir);
   }
   throw error;
+}
+
+/* Папка игры для слов отказа проверки: магазин по её файлам, у второй папки Astral — режим из метки (ссылки или полная копия). Не прочиталось — без папки. */
+async function refusalFolder(root) {
+  try {
+    const folder = platformOfFolder(root);
+    if (!folder.linked) return folder;
+    return { ...folder, mode: (await readLinkedCopy(root).catch(() => null))?.mode || "link" };
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Чья запись, на которой отказала проверка (`preflight-refusal.js`): верхний слой другой работы в состоянии — её работа; запись такого вида, что пишет только Astral
+ * (папка слоя, свои пакеты, копии деревьев), без слоя — след прежней установки самого Astral; иначе — неизвестно (игра или чужие программы).
+ */
+function refusedEntryOwner({ target, archiveTarget, entry, modId }) {
+  const key = String(entry ?? "").toLowerCase();
+  const record = target?.archives?.[archiveTarget]?.entries || {};
+  const layers = record[entry]?.layers || record[Object.keys(record).find((name) => name.toLowerCase() === key)]?.layers || [];
+  const other = [...layers].reverse().find((layer) => layer?.modId && layer.modId !== modId);
+  if (other) return { kind: "work", modId: other.modId };
+  if (isAstralOwnEntry(archiveTarget, entry, { ours: true }) || isStockAbsentEntry(archiveTarget, entry)) return { kind: "astral" };
+  return null;
 }
 
 /*
@@ -90,6 +117,7 @@ export async function planPackage({
   placesDlcHost = null,
   roadsDlcHost = null,
   roadsDlcBHost = null,
+  treesDlcHost = null,
 }) {
   await recoverPendingTransactions({ stateDir });
   if (requireSignature && !verifyManifest(manifest, publicKey))
@@ -228,7 +256,7 @@ export async function planPackage({
            установки в игре нет: их основа — хост, который собрало
            приложение (`own-dlcs.js`). */
         return {
-          archivePath: ownDlcHostFor(file.target, { audioDlcHost, vegetationDlcHost, vegetationDlcBHost, vegetationDlcCHost, texturesDlcHost, texturesDlcBHost, texturesDlcCHost, placesDlcHost, roadsDlcHost, roadsDlcBHost }),
+          archivePath: ownDlcHostFor(file.target, { audioDlcHost, vegetationDlcHost, vegetationDlcBHost, vegetationDlcCHost, texturesDlcHost, texturesDlcBHost, texturesDlcCHost, placesDlcHost, roadsDlcHost, roadsDlcBHost, treesDlcHost }),
           baseKind: "own-host",
         };
       };
@@ -322,6 +350,10 @@ export async function planPackage({
           operations: probe.operations,
           baseKind: probe.baseKind,
           modId: parsed.id,
+          /* Папка игры — для совета окна: у магазинов своя проверка целостности, вторую папку Astral собирают заново (`preflight-refusal.js`). */
+          folder: await refusalFolder(root),
+          /* Чья запись: работа Astral или сам Astral — окно не шлёт человека в Steam, где «моды из update.rpf пропадут» (`preflight-refusal.js`). */
+          owner: (entry) => refusedEntryOwner({ target, archiveTarget, entry, modId: parsed.id }),
         });
       }
       rpfCompatibility.push({
@@ -463,6 +495,7 @@ export async function installPackageBatch({
   placesDlcHost = null,
   roadsDlcHost = null,
   roadsDlcBHost = null,
+  treesDlcHost = null,
   /* Самопроверка до подмены файлов в игре (`dlc-archive-check.js`): `dlcVerifier` — пакеты дополнения, `layerVerifier` — контейнеры слоя Astral в update.rpf; отказ — ошибка, в игру ничего не записано. */
   dlcVerifier = null, layerVerifier = null,
   /* Проверка чужих правок в сборке человека (`foreign-entries.js`); без неё — проверка, которую зарегистрировало приложение. */
@@ -602,6 +635,7 @@ export async function installPackageBatch({
             placesDlcHost,
             roadsDlcHost,
             roadsDlcBHost,
+            treesDlcHost,
           }),
         );
       }
@@ -637,6 +671,8 @@ export async function installPackageBatch({
       throw new Error(
         "Сначала завершите сеанс Vanilla Guard и восстановите профиль.",
       );
+    /* Слои звуковых банков до укладки пакетов: по ним видно, какие банки эта установка изменила. */
+    const standingBanks = awcBankSignatures(target);
     target.gameRoot = root;
     target.edition = edition || target.edition || null;
     target.dlcRegistrations ||= {};
@@ -691,7 +727,7 @@ export async function installPackageBatch({
         engineInstall: engine,
         moveDownloads,
         affectedPaths,
-        hosts: { audioDlcHost, vegetationDlcHost, vegetationDlcBHost, vegetationDlcCHost, texturesDlcHost, texturesDlcBHost, texturesDlcCHost, placesDlcHost, roadsDlcHost, roadsDlcBHost },
+        hosts: { audioDlcHost, vegetationDlcHost, vegetationDlcBHost, vegetationDlcCHost, texturesDlcHost, texturesDlcBHost, texturesDlcCHost, placesDlcHost, roadsDlcHost, roadsDlcBHost, treesDlcHost },
         settleStale: () =>
           staleManaged
             ? Promise.resolve(staleManaged)
@@ -707,8 +743,9 @@ export async function installPackageBatch({
       throw new Error("Контейнер в носителе требует подготовленного слоя Astral в update.rpf: регистрировать его негде.");
     /* Контейнер в подпакете штатного пакета (`dlc<N>.rpf`, `subpack-closure.js`): его регистрация и число подпакетов лежат в `content.xml` и `setup2.xml` хозяина — архив хозяина попадает в `affected` вместе с подпакетом. */
     await addSubpackHostArchives({ target, archives: affectedPaths, root, paths, targetKey, signal, onProgress });
-    /* Слот памяти звука под банки паков: поднят, понижен или снят вместе с ними (`audio-slot-layer.js`). Сбор архивов ниже уже видит слой. */
-    if (await tracedStep("слот звука", () => settleAudioSlotLayer({ audioSlotSettler, target, targetKey, paths, signal, onProgress }))) affectedPaths.add(ASTRAL_UPDATE_TARGET);
+    /* Слот памяти звука под банки паков: поднят, понижен или снят вместе с ними (`audio-slot-layer.js`). Сбор архивов ниже уже видит слой.
+       Банк, чьи слои эта установка не меняла (его пак стоит с прежних времён), пересчитывается «по возможности»: сбой его замера установку не роняет (`audio-slots.js`). */
+    if (await tracedStep("слот звука", () => settleAudioSlotLayer({ audioSlotSettler, target, targetKey, paths, signal, onProgress, standingBanks }))) affectedPaths.add(ASTRAL_UPDATE_TARGET);
     /* «Одна запись вместо двух» (`ops-build.js`, 19.11.2026): `update.rpf` не собирается в кэш, если подмене разрешена
        установка из операций и движок умеет два шага — собрать рядом с живым файлом, дать приложению проверить, подменить.
        Кто исполнит отложенную сборку, решается ниже; не движок — она делается прежним способом по тому же запросу. */

@@ -74,6 +74,7 @@ import { nativeRestorePointsRoot } from "./native-restore-chain.js";
 import { clothingReplaceReplayRecord } from "./clothing-replace-replay.js";
 import { atomicWrite } from "./ytd-bake.js";
 import { needsBodySkin, withGameBodySkin } from "./clothing-body-skin.js";
+import { ensureUpdateRoom, withUpdateRoom } from "./update-room.js";
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 const ENTRY =
@@ -1097,42 +1098,66 @@ export async function installClothingReplacePackages(
     /* Одежда freemode через контейнер в update.rpf (20.11.2026, `clothing-update-install.js`): только при `ASTRAL_CLOTHING_VIA_UPDATE`; пусто — ничего не добавляется. */
     ...container,
   };
-  const installed = new Array(built.length);
   /*
-   * Вещи без подмены движком — одной транзакцией (02.11.2026): набор перчаток Majestic на 14 вещей
-   * в трёх паках игры пересобирал 3-гигабайтный mpheist/dlc.rpf десять раз и копировал его в игру
-   * десять раз (513 с). Теперь каждый тронутый архив собирается и ложится в игру один раз; записи
-   * установки — по-прежнему своя на каждую вещь. Подставная установка тестов (`deps.install`) — по одной.
+   * Место в update.rpf (журнал игрока 06.12.2026, слово владельца «всё должно влезать»; `update-room.js`): вещи в контейнер сверяются
+   * заранее по размерам файлов. Не влезает — дороги и растительность молча уезжают в полосы (ход — «Освобождаю место в архиве игры…»),
+   * и вещь встаёт. Оценка промахнулась и движок всё же отказал «архив за пределом» (до записи в игру) — то же и установка ещё раз.
    */
-  const batched = built.map((item, index) => ({ item, index })).filter(({ item }) => !engineInstallOf(item));
-  const batchInstall = deps.installBatch || (deps.install ? null : installLocalClothingReplacePackages);
-  if (batched.length > 1 && batchInstall) {
-    const [{ item: lead }] = batched;
-    const state = await batchInstall({
-      ...installOptions(lead, stateDir, common),
-      manifest: undefined,
-      packageRoot: undefined,
-      packages: batched.map(({ item, index }) => ({
-        manifest: item.manifest,
-        packageRoot: item.directory,
-        replaceModIds: replacementIds(plans[index]),
-        origin: originOf(item),
-      })),
+  const room = {
+    stateDir,
+    targetId: first.targetId,
+    gameRoot: first.gameRoot,
+    assertRuntimeSafety: () => deps.assertRuntimeSafety?.(game),
+    onStage: (stage) => deps.onProgress?.({ dependent: { ...stage, base: "room" } }),
+  };
+  const containerBytes = built
+    .filter(toContainer)
+    .reduce((sum, item) => sum + (item.manifest.files || []).reduce((total, file) => total + (Number(file?.size) || 0), 0), 0);
+  if (containerBytes > 0)
+    await (deps.ensureUpdateRoom || ensureUpdateRoom)({
+      ...room,
+      wantedBytes: containerBytes,
+      releasedModIds: plans.flatMap((plan) => replacementIds(plan)),
     });
-    for (const { index } of batched) installed[index] = state;
-  }
-  for (const [index, item] of built.entries()) {
-    if (installed[index]) continue;
-    const engineInstall = engineInstallOf(item);
-    installed[index] = await (deps.install || installLocalClothingReplacePackage)(
-      installOptions(item, stateDir, {
-        ...common,
-        origin: originOf(item),
-        replaceModIds: replacementIds(plans[index]),
-        ...(engineInstall ? { engineInstall } : {}),
-      }),
-    );
-  }
+  const installed = new Array(built.length);
+  const installAll = async () => {
+    /*
+     * Вещи без подмены движком — одной транзакцией (02.11.2026): набор перчаток Majestic на 14 вещей
+     * в трёх паках игры пересобирал 3-гигабайтный mpheist/dlc.rpf десять раз и копировал его в игру
+     * десять раз (513 с). Теперь каждый тронутый архив собирается и ложится в игру один раз; записи
+     * установки — по-прежнему своя на каждую вещь. Подставная установка тестов (`deps.install`) — по одной.
+     */
+    const batched = built.map((item, index) => ({ item, index })).filter(({ item }) => !engineInstallOf(item));
+    const batchInstall = deps.installBatch || (deps.install ? null : installLocalClothingReplacePackages);
+    if (batched.length > 1 && batchInstall) {
+      const [{ item: lead }] = batched;
+      const state = await batchInstall({
+        ...installOptions(lead, stateDir, common),
+        manifest: undefined,
+        packageRoot: undefined,
+        packages: batched.map(({ item, index }) => ({
+          manifest: item.manifest,
+          packageRoot: item.directory,
+          replaceModIds: replacementIds(plans[index]),
+          origin: originOf(item),
+        })),
+      });
+      for (const { index } of batched) installed[index] = state;
+    }
+    for (const [index, item] of built.entries()) {
+      if (installed[index]) continue;
+      const engineInstall = engineInstallOf(item);
+      installed[index] = await (deps.install || installLocalClothingReplacePackage)(
+        installOptions(item, stateDir, {
+          ...common,
+          origin: originOf(item),
+          replaceModIds: replacementIds(plans[index]),
+          ...(engineInstall ? { engineInstall } : {}),
+        }),
+      );
+    }
+  };
+  await (deps.withUpdateRoom || withUpdateRoom)(installAll, room);
   /* Проект вещи: по её маршруту (`clothing-route.js`), иначе — по запросу окна. */
   const serverOf = (item) => item.route?.server ?? item.server ?? origin?.server ?? "";
   /* Журнал (13.11.2026): куда легла каждая вещь — архив, путь записи, ped/компонент/номер; запись в Astral Clothing DLC при Majestic — предупреждение. */

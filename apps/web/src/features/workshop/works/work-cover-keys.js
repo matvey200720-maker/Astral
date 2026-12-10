@@ -1,4 +1,4 @@
-import { storedStateName } from "../../../stored-json.js";
+import { workSignature } from "../install-queue/signature.js";
 import { listWorkshopWorks } from "./workshop-works.js";
 import { slotCoverKey } from "./work-covers.js";
 
@@ -8,6 +8,10 @@ import { slotCoverKey } from "./work-covers.js";
  * `build:<длина кода>:<имя>`, под которыми снимков не лежит никогда, поэтому в сборке всегда стоял запасной вид.
  *
  * Порядок: проект студии → сохранённая работа → снимок поставленного без сохранения (`slot:<плитка>`, его пишет «Применить»).
+ *
+ * Сборка — снимок (04.12.2026, владелец: «сборка меняется сама»): её карточка берёт сначала свой снимок (`buildWorkCoverKey`, он ложится при
+ * создании сборки), потом снимок живой работы, только если та же по содержимому, а не по имени, — см. `buildEntryCoverKeys`. Библиотека и «Мои
+ * работы» спрашивают у живой работы то, что в ней лежит сейчас.
  */
 
 /* Ключи, под которыми снимки лежат на самом деле (`work-covers.js`). */
@@ -36,13 +40,53 @@ export function workCoverKeys(work) {
 }
 
 /**
- * Ключи снимка работы из кода сборки: проект из кода, сохранённая работа того же вида и имени, а если в игре стоит именно она (тот же снимок или то же
- * имя: код сборки держит правку в своём виде, строка может отличаться) — снимок поставленного. На чужой машине снимка нет: у работы запасной вид.
+ * Что проверить у записи сборки: живые работы того же вида и имени и снимок, что стоит на месте работы в игре. `shape` — содержимое записи
+ * (`templateShape` шаблона её кода); без него проверять нечего. `pending: false` — кандидатов нет, ключей не будет, и ждать нечего.
  */
-export function buildEntryCoverKeys(entry, { state = null, projectId = "", installedState = null } = {}) {
-  const saved = listWorkshopWorks().find((item) => item.workKind === entry?.workKind && item.name === entry?.name)?.key;
-  const keys = [projectId ? `project:${projectId}` : "", saved];
-  const inGame = Boolean(installedState) && (installedState === state || storedStateName(installedState) === entry?.name);
-  if (inGame) keys.push(slotCoverKey(entry?.slotId));
-  return [...new Set(keys.filter(Boolean))];
+export function buildCoverPlan(entry, { shape = null, installedState = null } = {}) {
+  const none = { entry, shape, saved: [], installedState: null, pending: false };
+  if (!entry || typeof shape !== "string") return none;
+  const saved = listWorkshopWorks().filter((item) => item.workKind === entry.workKind && item.name === entry.name);
+  const standing = typeof installedState === "string" && installedState ? installedState : null;
+  return { ...none, saved, installedState: standing, pending: saved.length > 0 || standing !== null };
 }
+
+/* Строка правки живой работы совпала с записью — содержимое то же; иначе — сверка по тому, что выйдет из кода. */
+async function sameContent(shape, state, shapeOf) {
+  if (state === shape) return true;
+  return (await shapeOf()) === shape;
+}
+
+/**
+ * Ключи снимка работы из кода сборки, по порядку: сохранённая работа того же вида и имени и, если в игре стоит она же, снимок поставленного
+ * (`slot:<плитка>`). Работа годится, только когда её содержимое то же, что в записи: сборка — снимок, и новая работа с тем же именем
+ * (другие эффекты, другой прицел) её картинкой не становится. Совпадения нет — ключей нет, и у работы запасной вид: её рисует запись.
+ */
+export async function matchBuildCoverKeys(plan) {
+  if (!plan?.pending) return [];
+  const { entry, shape, saved, installedState } = plan;
+  try {
+    /* Сверка тянет за собой упаковку работ в код: библиотека, что берёт ключи отсюда, этого не грузит. */
+    const { shapeOfInstalled, shapeOfSavedWork } = await import("./build-work-match.js");
+    const verdicts = await Promise.all([
+      ...saved.map((item) => sameContent(shape, item.state, () => shapeOfSavedWork(item))),
+      installedState === null
+        ? false
+        : sameContent(shape, installedState, () => shapeOfInstalled(entry.workKind, entry.name, installedState)),
+    ]);
+    const keys = saved.filter((item, at) => verdicts[at]).map((item) => item.key);
+    if (verdicts[saved.length]) keys.push(slotCoverKey(entry.slotId));
+    return [...new Set(keys.filter(Boolean))];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Ключ снимка, который сборка держит у себя (`features/builds/build-own-covers.js`): по коду записи, а код и есть содержимое работы.
+ * Правят или удаляют работу в мастерской — снимок сборки остаётся, и карточка выглядит так же, как в миг создания.
+ */
+export const buildWorkCoverKey = (code) => `build-work:${workSignature(String(code ?? ""))}`;
+
+/** Те же ключи одним вызовом: план и сверка. */
+export const buildEntryCoverKeys = (entry, options) => matchBuildCoverKeys(buildCoverPlan(entry, options));

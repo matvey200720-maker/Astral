@@ -39,7 +39,6 @@ import {
   Warning,
   Wrench,
 } from "../../ui/icons.jsx";
-import { getLibraryStatus } from "../../../api.js";
 import {
   installedBundles,
   useBundleActions,
@@ -49,6 +48,8 @@ import { isAuthorUnknown, modAuthor } from "../../../features/catalog/catalog-au
 import { modelScaleOf, packGuns, packWithoutGun, rememberSize } from "../../../features/library/pack-card-model.js";
 import { OPTIMIZER_ROW_ID } from "../../../features/library/optimization-units.js";
 import { libraryGroups } from "../../../features/library/library-groups.js";
+import { useLibraryStatus } from "../../../features/library/useLibraryStatus.js";
+import { LIBRARY_NO_EDITOR_SLOT_IDS } from "../../../features/library/library-work-slots.js";
 import { packProgress } from "../../../features/library/gunpack-state.js";
 import { rpWordsKey, useRpWords } from "../../../features/library/useRpWords.js";
 import {
@@ -120,7 +121,6 @@ import {
   marksFromUnits,
   readParkedWorkshopUnits,
   readWorkshopInstallUnits,
-  reconcileWorkshopInstallRecords,
 } from "../../../workshop-library.js";
 import { coveredWords } from "../../../features/library/covered-words.js";
 import { useLibrarySelection } from "../../../features/library/LibraryRemoval.jsx";
@@ -204,6 +204,7 @@ import {
 } from "../../../features/workshop/edition-support.js";
 import { EditionNoticeContext } from "../../ui/edition-notice.js";
 import { EditorBackContext } from "../../ui/editor-back-context.js";
+import { EditorRemovalContext } from "../../ui/editor-removal-context.js";
 import { editorReturnLabel, homeReturnLabel } from "../../../features/catalog/editor-return.js";
 import { cartReturnLabel } from "../../../features/cart/cart-return.js";
 import { downloadsReturnLabel } from "../../../features/downloads/downloads-return.js";
@@ -805,8 +806,8 @@ export function Catalog({
     slotCatalog,
     /* Обвесы скачанных ганпаков — в «Вид из каталога» студии ствола. */
     installed,
-    /* Полка оружия мастерской на экране: стволы пака греются у Desktop (`pack-warm.js`). */
-    weaponsOpen: mode === "workshop" && section === "gunpacks",
+    /* Полка мастерской на экране: у оружия греются стволы пака (`pack-warm.js`), у редакторов — место первой зоны «Зон» (`warmZonesEntry`). */
+    workshopShelf: mode === "workshop" ? section : "",
   });
   /* Названный переход и «Открыть в мастерской» уходят из редакторов
      совсем, а не в тот, из которого редактор открыли. */
@@ -1166,15 +1167,6 @@ export function Catalog({
   }, [installed, editors.isOpen, checkRevision, workshopDone]);
   /* Слова про GTA 5 RP у плитки работы («Дороги · Поставлено … · На GTA 5 RP видно: …»): из записи установки, пока мод стоит (`useRpWords.js`); режим выключен — пусто. */
   const rpWords = useRpWords(installUnits, copyLocale);
-  /*
-   * Стоит ли установленное в игре на самом деле — только в библиотеке.
-   *
-   * Проверка идёт в фоне и экран не держит: полка рисуется сразу, а
-   * предупреждение появляется, если архив игры оказался не тем, что оставил
-   * Astral. Перепроверяется там же, где меняются отметки: после установки,
-   * снятия и закрытия редактора.
-   */
-  const [libraryStatus, setLibraryStatus] = useState(null);
   const [restoring, setRestoring] = useState(false);
   /* Открытая карточка ганпака в библиотеке v2: `{ mod, slotId }` (`features/library/LibraryPackCard.jsx`). */
   const [packCard, setPackCard] = useState(null);
@@ -1183,52 +1175,16 @@ export function Catalog({
     `${section}:${selectedSlot || ""}:${editors.isOpen}`,
   );
   const installedSignature = installed.join("\n");
-  /* «Заменён»: место мода целиком занял более новый слой («новый мод старше», 18.11.2026; `covered-words.js`). */
-  const coveredWordsOf = (modId) => (isLibrary ? coveredWords({ covered: libraryStatus?.covered, modId, mods: data.mods, units: installUnits }) : "");
-  useEffect(() => {
-    /* Мастерская сверяет точки работ тоже: ушедшие с проверкой файлов игры
-       работы не должны значиться стоящими в игре (задача 2 ТЗ 10.10.2026). */
-    if (!isLibrary) {
-      if (!gameTargetId || !onLibraryStatus) return undefined;
-      let cancelled = false;
-      getLibraryStatus({ targetId: gameTargetId })
-        .then((status) => !cancelled && onLibraryStatus(status))
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
-    }
-    let cancelled = false;
-    getLibraryStatus({ targetId: gameTargetId || "" })
-      .then((status) => {
-        if (cancelled) return;
-        setLibraryStatus(status || null);
-        onLibraryStatus?.(status);
-        /* Записи, чьи точки переставила корзина, а ответ до окна не дошёл,
-           находят свою точку по патчу. */
-        if (
-          reconcileWorkshopInstallRecords(
-            globalThis.localStorage,
-            status?.native?.items,
-          )
-        )
-          setInstallUnits(readWorkshopInstallUnits());
-      })
-      .catch(() => {
-        if (!cancelled) setLibraryStatus(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
+  /* Стоит ли установленное в игре на самом деле и записи по следам: `features/library/useLibraryStatus.js`. */
+  const libraryStatus = useLibraryStatus({
     isLibrary,
     gameTargetId,
-    installedSignature,
-    editors.isOpen,
-    restoring,
     onLibraryStatus,
-    workshopDone,
-  ]);
+    setInstallUnits,
+    refreshKey: `${installedSignature}|${editors.isOpen}|${restoring}|${workshopDone}`,
+  });
+  /* «Заменён»: место мода целиком занял более новый слой («новый мод старше», 18.11.2026; `covered-words.js`). */
+  const coveredWordsOf = (modId) => (isLibrary ? coveredWords({ covered: libraryStatus?.covered, modId, mods: data.mods, units: installUnits }) : "");
   const installedWorkshopSlotSignature = workshopModIndex.installedWorkshopMods
     .map((mod) => mod.catalogSlot)
     .filter(Boolean)
@@ -2093,7 +2049,7 @@ export function Catalog({
                       {Number(mod.downloads || 0).toLocaleString(locale)}
                     </span>
                   </div>
-                  <button
+                  {!mod.adventGift && !mod.weeklyPick && <button
                     type="button"
                     className={`astral-pack-like${liked ? " is-liked" : ""}`}
                     aria-label={packCatalogCopy.favorites}
@@ -2105,7 +2061,7 @@ export function Catalog({
                     }}
                   >
                     <Heart weight={liked ? "fill" : "regular"} />
-                  </button>
+                  </button>}
                 </div>
                 {action && (
                   <button
@@ -2969,7 +2925,7 @@ export function Catalog({
         edit = { type: "editor", slotId: slot.weaponSlot || lastWeaponSlot((id) => workshopWeaponSlots.some((item) => item.id === id)), section: "gunpacks", catalog: workshopModIndex.modsForSection("gunpacks") };
       } else if (tab === "graphics" && !mod) {
         const mark = editorMarkIn(sectionId, slot);
-        if (mark && workshopEditorExists({ slotId: slot.id, section: sectionId })) edit = { type: "editor", slotId: slot.id, section: sectionId, variant: mark.sourceModId ? { id: mark.sourceModId, sourceModId: mark.sourceModId, name: mark.name, isUserWork: true } : null };
+        if (mark && !LIBRARY_NO_EDITOR_SLOT_IDS.includes(slot.id) && workshopEditorExists({ slotId: slot.id, section: sectionId })) edit = { type: "editor", slotId: slot.id, section: sectionId, variant: mark.sourceModId ? { id: mark.sourceModId, sourceModId: mark.sourceModId, name: mark.name, isUserWork: true } : null };
       }
       return { mod, edit };
     };
@@ -3052,6 +3008,7 @@ export function Catalog({
     librarySelectionFor,
     libraryActions,
     askRemoval,
+    editorRemovalFor,
     trash,
     removingIds,
     renderLibraryRemoval,
@@ -3084,8 +3041,9 @@ export function Catalog({
      решает реестр в features/workshop/useWorkshopEditors.jsx. Пока его кусок
      едет — каркас редактора серыми плашками, а не сетка карточек. */
   if (editors.open) {
-    const { Component, props, key } = editors.open;
-    return (
+    const { Component, props, key, slotId: editorSlotId } = editors.open;
+    return editors.under(
+      <EditorRemovalContext.Provider value={editorRemovalFor(editorSlotId)}>
       <EditorBackContext.Provider
         value={editors.returnPage === "detail" ? editorReturnLabel(locale) : editors.returnPage === "home" ? homeReturnLabel(locale) : editors.returnPage === "cart" ? cartReturnLabel(locale) : editors.returnPage === "downloads" ? downloadsReturnLabel(locale) : ""}
       >
@@ -3099,8 +3057,11 @@ export function Catalog({
               {...props}
             />
           </React.Suspense>
+          {/* «Снять из игры» из «⋯» редактора: то же окно удаления, что у строки библиотеки. */}
+          {renderLibraryRemoval()}
         </EditionNoticeContext.Provider>
       </EditorBackContext.Provider>
+      </EditorRemovalContext.Provider>
     );
   }
 
@@ -3431,7 +3392,7 @@ export function Catalog({
    * и так же снимается (`workshop/optimizer/OptimizerPage.jsx`, 03.10.2026).
    * Стоит под вкладками мастерской — см. ниже, в самой странице.
    */
-  return (
+  return editors.over(
     <div
       ref={setWorkshopRoot}
       data-hold-as="catalog-v3"
@@ -3588,7 +3549,7 @@ export function Catalog({
 
       {!isLibrary && section === "optimization" && !selectedSlot && (
         <React.Suspense fallback={<WorkshopStudioFallback />}>
-          <WorkshopOptimizer embedded locale={copyLocale} onNotice={onNotice} />
+          <WorkshopOptimizer embedded locale={copyLocale} onNotice={onNotice} isAdmin={isAdmin} />
         </React.Suspense>
       )}
 

@@ -12,16 +12,62 @@
  * `scripts/prepare-hangar-house-sheets.mjs` — пока их нет, строка «Окна» в окне не показывается и ничего не красится: «мастерская = игра», заглушек цветом нет). Работа со старым полем
  * `room` читается без ошибки: поле игнорируется (нутро комнаты больше не красится), у прежних работ отпечаток «Применить» не меняется.
  *
- * Форма поля: `{ mode: "standard" | "colour", paint?: { walls?, windows? } }`, где у каждой тронутой поверхности `{ mode: "standard" | "colour", colour }`. «Как в игре» помнит цвет, но в
+ * Форма поля: `{ mode: "standard" | "colour", paint?: { walls?, windows?, roof? } }` («Крыша» — с 25.11.2026, ниже `HANGAR_HOUSE_ROOF`), где у каждой тронутой поверхности `{ mode: "standard" | "colour", colour }`. «Как в игре» помнит цвет, но в
  * игру не пишет. Режим дома — «colour», если хоть у одной поверхности «Свой цвет».
  */
 
 import { normalizeHangarPaint } from "./hangar-paint.js";
 import HOUSE_INVENTORY from "./inventory/hangar-house.js";
 
-export const HANGAR_HOUSE_SURFACES = Object.freeze(["walls", "windows"]);
-/* Цвет по умолчанию у поверхности (пока человек не выбрал): светлые блоки, голубоватое стекло. */
-export const HANGAR_HOUSE_COLOURS = Object.freeze({ walls: "#bebcb6", windows: "#7f9bb3" });
+export const HANGAR_HOUSE_SURFACES = Object.freeze(["walls", "windows", "roof"]);
+/* Цвет по умолчанию у поверхности (пока человек не выбрал): светлые блоки, голубоватое стекло, крыша — средний цвет листа гофры (`inventory/hangar-house.js`, тот же, что у стен «Снаружи»). */
+export const HANGAR_HOUSE_COLOURS = Object.freeze({ walls: "#bebcb6", windows: "#7f9bb3", roof: "#b6bfb8" });
+
+/*
+ * Крыша домика (владелец через лида 1, 25.11.2026: «главное чтобы её домик красился: стекла, стенки и крыша домика»). Отдельного листа у неё нет: это шесть треугольников сетки гофры стен «Снаружи»
+ * (`ap1_01_corrugone`, сетка 5 моделей корпуса `hei_` и `ap1_01_c_sthbld3.ydr`, номера 262–267, замер 25.11.2026) — плоскость лицом вверх на высоте −7,707 над домиком, 180 м². Тот же лист у остальной гофры
+ * корпуса, поэтому крыша красится своей копией листа `ap1_01_corrugone_aroof` (`recolor-sheet-split.js`: треугольники уходят в свою геометрию, красится копия, стены остаются со своим листом).
+ * Деления нет, пока у «Крыши» не задан свой цвет: файлы корпуса те же байты, крыша красится со стенами «Снаружи», как раньше.
+ *
+ * Треугольники ищутся по геометрии, а не по номерам: лицом вверх (нормаль по высоте ≥ 0,99), центр в коробке над домиком (оси игры, Z вверх: X, Y — по горизонтали, высота — отдельно).
+ * Те же числа читают установщик (оси модели, Y вверх, `up: "y"`) и сцена кадра (`up: "z"`, высота сцены выше высоты игры на `lift`).
+ */
+export const HANGAR_HOUSE_ROOF = Object.freeze({
+  from: "ap1_01_corrugone",
+  to: "ap1_01_corrugone_aroof",
+  box: Object.freeze({ x: Object.freeze([17.5, 44.5]), y: Object.freeze([-29.5, 0.5]), height: Object.freeze([-7.85, -7.55]) }),
+  up: 0.99,
+  /* Высота сцены кадра выше высоты игры на столько (замер по сцене: −7,707 → 3,197). */
+  sceneLift: 10.904,
+});
+
+/**
+ * Номера треугольников крыши домика у сетки `{ positions, indices }`: лицом вверх, центр в коробке `HANGAR_HOUSE_ROOF.box`. `up` — какая ось сетки смотрит вверх: «y» (rage-drawable, оси модели:
+ * игра = (x, −z, y)) или «z» (сцена кадра: игра = (x, y, z − lift)). Сетка без крыши — пустой список.
+ */
+export function hangarHouseRoofTriangles(mesh, { up = "y", lift = 0 } = {}) {
+  const positions = mesh?.positions || [];
+  const indices = mesh?.indices || [];
+  const game = (vertex) => {
+    const at = vertex * 3;
+    const [x, y, z] = [positions[at], positions[at + 1], positions[at + 2]];
+    return up === "y" ? [x, -z, y] : [x, y, z - lift];
+  };
+  const { box } = HANGAR_HOUSE_ROOF;
+  const out = [];
+  for (let at = 0; at + 2 < indices.length; at += 3) {
+    const [a, b, c] = [game(indices[at]), game(indices[at + 1]), game(indices[at + 2])];
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const length = Math.hypot(normal[0], normal[1], normal[2]);
+    if (!length || normal[2] / length < HANGAR_HOUSE_ROOF.up) continue;
+    const centre = [0, 1, 2].map((axis) => (a[axis] + b[axis] + c[axis]) / 3);
+    if (centre[0] < box.x[0] || centre[0] > box.x[1] || centre[1] < box.y[0] || centre[1] > box.y[1] || centre[2] < box.height[0] || centre[2] > box.height[1]) continue;
+    out.push(at / 3);
+  }
+  return out;
+}
 
 const plain = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 
@@ -54,7 +100,9 @@ export function buildHangarHouseSheets(sheets = HOUSE_INVENTORY.sheets || {}) {
     if (!name || !HANGAR_HOUSE_SURFACES.includes(record?.surface) || !finite(record.ref)) continue;
     /* `copy` — лист лежит в общем словаре района: файл и адрес (числа и пути, без пикселей); без него лист встроен в файлы ангара. */
     const copy = record.copy?.file && record.copy?.at ? Object.freeze({ file: String(record.copy.file), at: String(record.copy.at) }) : null;
-    out[name] = Object.freeze({ surface: record.surface, ref: record.ref, colour: record.colour || "#808080", files: Object.freeze([...(record.files || [])]), ...(copy ? { copy } : {}) });
+    /* `split` — лист-копия части сетки (крыша: свои треугольники общего листа корпуса, `from` — лист-источник). */
+    const split = record.split?.from ? Object.freeze({ from: String(record.split.from).toLowerCase() }) : null;
+    out[name] = Object.freeze({ surface: record.surface, ref: record.ref, colour: record.colour || "#808080", files: Object.freeze([...(record.files || [])]), ...(copy ? { copy } : {}), ...(split ? { split } : {}) });
   }
   return Object.freeze(out);
 }
@@ -92,7 +140,26 @@ export function hangarHouseSheetLook(project, sheet, table = sheetsNow()) {
   if (!record || !project) return null;
   const paint = paintOf(project.house, record.surface);
   if (!paint || paint.mode !== "colour") return null;
-  return { kind: "tint", colour: paint.colour, ref: record.ref, brightness: 1, clean: false };
+  /* Крыша — гофра, как стены «Снаружи»: лист чистится так же, и опорная яркость у неё та же, что у них (`split`); у блоков и стекла чистки нет. */
+  return { kind: "tint", colour: paint.colour, ref: record.ref, brightness: 1, clean: Boolean(record.split) };
+}
+
+/** Лист-копия крыши из описи: `{ name, from }` или `null`, пока крыши в описи нет (числа снимает скрипт описи). */
+export function hangarHouseRoofSheet(table = sheetsNow()) {
+  const found = Object.entries(table).find(([, record]) => record.surface === "roof" && record.split);
+  return found ? { name: found[0], from: found[1].split.from } : null;
+}
+
+/** Лист описи делит сетку с соседями (крыша), а не лежит в файле своим: `true` для листа-копии. */
+export const hangarHouseSheetIsSplit = (sheet, table = sheetsNow()) => Boolean(table[String(sheet || "").toLowerCase()]?.split);
+
+/**
+ * Что делить в файлах корпуса: `{ from, to }` только когда у «Крыши» задан свой цвет и лист в описи; иначе `null` — файлы корпуса остаются как есть, а крыша красится со стенами «Снаружи».
+ */
+export function hangarHouseRoofSplit(project, table = sheetsNow()) {
+  const roof = hangarHouseRoofSheet(table);
+  if (!roof || !hangarHouseSheetLook({ house: normalizeHangarHouse(project?.house) }, roof.name, table)) return null;
+  return { from: roof.from, to: roof.name };
 }
 
 /**

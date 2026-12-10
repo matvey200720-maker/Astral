@@ -1,7 +1,7 @@
 import * as provisioner from "./loader-provisioner.js";
 import * as studioModule from "./gunpack-studio.js";
 import * as install from "./gunpack-install.js";
-import * as inbox from "./gunpack-catalog.js";
+import * as inbox from "./closed-part/part-01.js";
 import * as glb from "./gunpack-glb.js";
 import * as fromCatalog from "./gunpack-from-catalog.js";
 import * as looks from "./attachment-looks.js";
@@ -181,6 +181,8 @@ export function registerGunpackStudioIpc({ IPC, ...rest }) {
         publicKey,
         allowedHosts: trust.allowedHosts,
         allowInsecureLocalhost: trust.allowInsecureLocalhost,
+        /* Донор под другим стволом (`request.as`): магазин донора или цели — из игры игрока, тем же чтением, что обвесы в кадре. */
+        gameParts: gameAttachmentFiles ? gameFiles : null,
       });
       return vouch(s, pack);
     }),

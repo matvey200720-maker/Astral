@@ -9,6 +9,7 @@ import { buildWorksCopyFor } from "../builds/build-works-copy.js";
 import { coverTiles, pendingWithoutPhoto } from "../builds/cover-tiles.js";
 import { modPhoto } from "../builds/mod-faces.js";
 import { copyFlow } from "../../components/desktop/builds/build-flows.js";
+import { useShortCodeDialog } from "../workshop/works/ShortCodeDialog.jsx";
 import ProfileIcon from "./profile-icons.jsx";
 
 const JOINER = " · ";
@@ -152,6 +153,7 @@ export default function BuildsTab({
   const copy = useMemo(() => buildsCopyFor(language), [language]);
   const worksCopy = useMemo(() => buildWorksCopyFor(language), [language]);
   const sizeOf = getModSize || (() => 0);
+  const copiedCode = useShortCodeDialog();
   const open = (profile) => {
     remember("builds:opened", profile);
     onNavigate?.("profiles");
@@ -161,7 +163,11 @@ export default function BuildsTab({
       profile,
       { showCopiedBuild: () => onNotice?.(copy.copied) },
       { copy, onNotice: (text) => onNotice?.(text) },
-    ).catch(() => onNotice?.(copy.copyFailed));
+    )
+      .then((result) => {
+        if (result?.short && result.copied) copiedCode.show(result.code);
+      })
+      .catch(() => onNotice?.(copy.copyFailed));
   return (
     <>
       {/* Плитки «Новая сборка» здесь больше нет (владелец 18.11.2026: «её быть не должно»): создают сборку на странице «Сборки».
@@ -196,6 +202,7 @@ export default function BuildsTab({
           </small>
         </div>
       </div>
+      {copiedCode.dialog}
     </>
   );
 }

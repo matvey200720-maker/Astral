@@ -13,13 +13,13 @@ export default Object.freeze({
   files: [],
   scene: {
     url: "/assets/workshop/hangar/scene.bin",
-    bytes: 831258,
-    sha256: "e25ada0d3f85c90b0f3315dd392951a6cb3e7b9447400e7d6aac378ee7a4ce13",
+    bytes: 831333,
+    sha256: "c422767daf54f6a1cc5b8a1d8f6ccb2339cd8d807f6bcd4996420344812662bd",
     selection: {
       url: "/assets/workshop/hangar/hangar.selmap",
-      bytes: 1903,
+      bytes: 1918,
       sha256:
-        "58928d6a10f77198685bd4e242bc00158973778234ab222d7da08f540a89dc88",
+        "bebce3abbe659dbb6d06c0021b2885872edc4ef3769637daed71f9f2526f5e2b",
       version: 1,
     },
   },

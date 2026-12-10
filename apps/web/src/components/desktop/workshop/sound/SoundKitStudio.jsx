@@ -64,6 +64,7 @@ import {
   hasDesktopBridge,
   sanitizeDesktopErrorMessage,
 } from "../../../../api.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 import { useWorkshopInstalls } from "../../../../features/workshop/install-queue/index.js";
 import { workshopInstallStatusOf } from "../../../../features/workshop/install-queue/queue.js";
 import { useWorkActions } from "../../../../features/workshop/works/useWorkActions.jsx";
@@ -384,11 +385,8 @@ export default function SoundKitStudio({
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) =>
-            item?.path &&
-            String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGame({ path: legacy.path, id: legacy.id });
       })
       .catch(() => {});

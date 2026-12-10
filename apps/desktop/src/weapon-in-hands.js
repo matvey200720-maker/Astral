@@ -258,22 +258,30 @@ export async function weaponGrip({ gameRoot, model }, context, stateDir, tools =
  * «В руках» для окна: `{ model, pose, body, hand }` — GLB тела в позе и
  * матрица (оси glTF, по столбцам), на которую ставится модель ствола из
  * витрины: кисть в позе × (рукоять ствола)⁻¹.
+ *
+ * `grip` — модель, за рукоять которой держат (07.12.2026, «выбрать из другого
+ * ганпака»: пулемёт на карабине). Поза — ствола `model`: в игре анимации даёт
+ * сам ствол (карабин), а рукоять — кость `Gun_GripR` модели, что стоит на нём
+ * (пулемёта): её скелет едет в игру вместе с ней. Без `grip` — рукоять `model`.
  */
 export async function readWeaponInHands(input, context, stateDir, tools = {}) {
   const model = String(input?.model || "").trim().toLowerCase();
   if (!WEAPON_MODEL.test(model) || !weaponByModel(model))
+    throw refusal("WEAPON_MODEL", "Этот ствол Astral не знает.");
+  const held = String(input?.grip || "").trim().toLowerCase() || model;
+  if (!WEAPON_MODEL.test(held) || !weaponByModel(held))
     throw refusal("WEAPON_MODEL", "Этот ствол Astral не знает.");
   const gameRoot = String(input?.gameRoot || "");
   if (!gameRoot || !path.isAbsolute(gameRoot)) throw refusal("WEAPON_SKIN_GAME", "Выберите папку GTA V Legacy.");
   const pose = poseForWeapon(model);
   const [body, grip] = await Promise.all([
     readPosedBody({ gameRoot, pose }, context, stateDir, tools),
-    weaponGrip({ gameRoot, model }, context, stateDir, tools),
+    weaponGrip({ gameRoot, model: held }, context, stateDir, tools),
   ]);
   if (body.bytes.length > MAX_BODY_BYTES) throw refusal("WEAPON_MODEL_LARGE", "Персонаж слишком велик для редактора.");
   const inverse = grip ? invertAffine(grip) : null;
   const hand = rageMatrixToGltf(inverse ? multiplyMatrices(body.hand, inverse) : body.hand);
-  return { model, pose: pose.id, hand, joints: body.joints || null, body: asArrayBuffer(body.bytes) };
+  return { model, grip: held, pose: pose.id, hand, joints: body.joints || null, body: asArrayBuffer(body.bytes) };
 }
 
 /**

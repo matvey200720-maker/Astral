@@ -792,6 +792,49 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     updateCamera();
   }
 
+  /*
+   * Плита петли (`docs/fx-loops.md`): тот же кадр игры с глубиной, но на каждом кадре показа. `setFrame` на каждый кадр создавал бы текстуру и 8 МБ
+   * строк глубины заново, поэтому здесь текстуры живут между кадрами, меняется только картинка. `image` — `ImageBitmap` или холст в обычном порядке
+   * строк (сверху вниз): переворот делает прямоугольник фона (`uPhotoRect`), а не загрузка, которой у `ImageBitmap` нет. `depth` — как у `setFrame`.
+   */
+  let plateTexture = null;
+  let plateRows = null;
+  let plateCamera = null;
+  function updatePlate({ image, depth, camera: frameCamera }) {
+    if (!plateTexture) {
+      plateTexture = new THREE.Texture(image);
+      plateTexture.colorSpace = THREE.NoColorSpace;
+      plateTexture.flipY = false;
+      plateTexture.generateMipmaps = false;
+      plateTexture.minFilter = THREE.LinearFilter;
+      plateTexture.magFilter = THREE.LinearFilter;
+    } else plateTexture.image = image;
+    plateTexture.needsUpdate = true;
+    backdropMaterial.uniforms.uPhoto.value = plateTexture;
+    backdropMaterial.uniforms.uPhotoRect.value.set(0, 1, 1, -1);
+    if (depth) {
+      const { width, height, data } = depth;
+      if (!depthTexture || !plateRows || depthTexture.image.data !== plateRows || depthTexture.image.width !== width || depthTexture.image.height !== height) {
+        plateRows = new Float32Array(width * height);
+        depthTexture?.dispose();
+        depthTexture = new THREE.DataTexture(plateRows, width, height, THREE.RedFormat, THREE.FloatType);
+        depthTexture.minFilter = THREE.NearestFilter;
+        depthTexture.magFilter = THREE.NearestFilter;
+      }
+      for (let y = 0; y < height; y += 1) plateRows.set(data.subarray((height - 1 - y) * width, (height - y) * width), y * width);
+      depthTexture.needsUpdate = true;
+      shared.depthTexture = depthTexture;
+      backdropMaterial.uniforms.uDepth.value = depthTexture;
+      backdropMaterial.uniforms.uHasDepth.value = 1;
+    }
+    state.backdrop = null;
+    state.frame = { camera: frameCamera, aspect: image.width && image.height ? image.width / image.height : state.frame?.aspect || 16 / 9 };
+    if (plateCamera !== frameCamera) {
+      plateCamera = frameCamera;
+      updateCamera();
+    }
+  }
+
   /** Мировая точка персонажа по доле картинки (0…1 слева и сверху). */
   function figurePoint(u, v) {
     const backdrop = state.backdrop;
@@ -1111,6 +1154,7 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     setBackdropImage,
     setPlate,
     setFrame,
+    updatePlate,
     setMeshes,
     /* Свои сетки сцены (кадр фонарей: украшения столба); `[]` — убрать. */
     setSceneObjects: (objects) => {

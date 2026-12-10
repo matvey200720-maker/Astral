@@ -59,7 +59,7 @@ async function atomicWrite(file, text) {
  * `stages` — её стадии (стиль мира, ЧБ-мир).
  * Неудача записи установку не роняет: пересобрать поверх сможет окно.
  */
-export async function rememberLayerWork({ stateDir, targetId, set, modId, project = null, images = null, state = null, step = null, stages = null, detail = null, over = null }) {
+export async function rememberLayerWork({ stateDir, targetId, set, modId, project = null, images = null, state = null, step = null, stages = null, detail = null, over = null, arenaMod = null }) {
   const file = workFile(stateDir, targetId, set);
   if (!file || !modId) return false;
   let pictures = images && typeof images === "object" ? images : null;
@@ -79,6 +79,8 @@ export async function rememberLayerWork({ stateDir, targetId, set, modId, projec
     ...(Number.isInteger(detail) && detail !== 128 ? { detail } : {}),
     /* Моды каталога, поверх чьих файлов собран пакет (арена, 16.10). */
     ...(Array.isArray(over) && over.length ? { over: over.map(String) } : {}),
+    /* Правка листов мода арены (`arena-mod-overlay.js`): на какой версии какого мода она собрана. Мод ушёл или обновился — правка снимается и не переигрывается (`recolor-customizer.js: rebuild`). */
+    ...(arenaMod && typeof arenaMod.modId === "string" && typeof arenaMod.modVersion === "string" ? { arenaMod: { modId: arenaMod.modId, modVersion: arenaMod.modVersion } } : {}),
   };
   try {
     await atomicWrite(file, JSON.stringify(work));
@@ -219,20 +221,26 @@ export function announceStage(onStage, set, state) {
  * (`dependentFailures`): работа снизу уже стоит, отказ пакета сверху её не
  * отменяет.
  */
-export async function rebuildDependents({ stateDir, targetId, gameRoot, covered = {}, assertRuntimeSafety = null, onStage = null }) {
+export async function rebuildDependents({ stateDir, targetId, gameRoot, covered = {}, assertRuntimeSafety = null, onStage = null, note = (line) => console.warn(`[astral] ${line}`), clock = Date.now }) {
   const out = {};
   const failures = [];
   const step = async (set, info, leftKey) => {
     if (!info?.files) return;
     /* Пересборка пакета поверх — минуты (растительность: ~14 из 23 минут на сильном ПК), и окну надо знать, что идёт именно она (22.11.2026). */
     announceStage(onStage, set, "start");
+    /* Почему и сколько (09.12.2026): без этой строки в журнале не видно, какой файл позвал пересборку соседа и сколько она отняла. `why` — имена файлов, что пакет и работа делят (`recolor-customizer.js: withWhy`). */
+    const began = clock();
+    const why = Array.isArray(info.why) && info.why.length ? `общие файлы: ${info.why.join(", ")}${info.files > info.why.length ? ` (всего ${info.files})` : ""}` : `общих файлов: ${info.files}`;
+    note(`Пересборка «${set}» поверх новой работы: ${why}.`);
     try {
       const result = await rebuildLayer(set, { stateDir, targetId, gameRoot, modId: info.modId, assertRuntimeSafety });
       if (result) out[set] = result;
       else out[leftKey] = info;
+      note(`Пересборка «${set}» ${result ? "готова" : "отложена окну"} за ${Math.round((clock() - began) / 1000)} с.`);
       announceStage(onStage, set, "done");
     } catch (error) {
       failures.push({ set, files: info.files, message: messageOf(error) });
+      note(`Пересборка «${set}» не удалась за ${Math.round((clock() - began) / 1000)} с: ${messageOf(error).slice(0, 160)}.`);
       announceStage(onStage, set, "failed");
     }
   };
@@ -283,6 +291,19 @@ async function arenaFileNames() {
   return arenaNames;
 }
 
+/*
+ * Страховка правок мода арены без работы. Сначала дешёвая сверка по состоянию установок (лёгкий `arena-mod-standing.js`): правки не стоит — сборщик арены НЕ зовётся. У арены на старте стоит заглушка,
+ * что грузит модуль перекраски (`deferred-ipc.js`), и без этой сверки каждая установка и снятие любого мода будили бы его у всех (секунда заморозки и память).
+ */
+async function sweepStandingOverlays({ stateDir, targetId, gameRoot, assertRuntimeSafety, readState = null }) {
+  const [{ inspectProfile }, { standingOverlayItems }] = await Promise.all([import("@modovik/install-engine"), import("./arena-mod-standing.js")]);
+  const state = await (readState || inspectProfile)({ stateDir }).catch(() => null);
+  if (!standingOverlayItems(state, targetId).length) return null;
+  const sweep = rebuilders.get("arenas");
+  const swept = sweep ? await sweep(null, { gameRoot, assertRuntimeSafety }) : null;
+  return swept?.removed?.length ? swept : null;
+}
+
 /**
  * Работа арены собирается поверх поставленного мода арены (16.10): мод
  * поставили — работу надо собрать поверх его файлов, сняли тот, на чьих
@@ -290,9 +311,11 @@ async function arenaFileNames() {
  * `added` — записи поставленных (`{ modId, archiveEntries }`). Работы арены
  * нет или мод её не касается — `null`; иначе итог пересборки.
  */
-export async function rebuildArenaOverMods({ stateDir, targetId, gameRoot, removed = [], added = [], assertRuntimeSafety = null, onStage = null }) {
+export async function rebuildArenaOverMods({ stateDir, targetId, gameRoot, removed = [], added = [], assertRuntimeSafety = null, onStage = null, readState = null }) {
   const work = await readLayerWork({ stateDir, targetId, set: "arenas" });
-  if (!work) return null;
+  /* Правка листов мода держится не за файл работы (условие «сирота», 03.12.2026): работу мог стереть откат арены или она не записалась, а правка без мода этой версии должна уйти. Сборщик без работы
+     только снимает такие правки по состоянию установок. */
+  if (!work) return sweepStandingOverlays({ stateDir, targetId, gameRoot, assertRuntimeSafety, readState });
   const gone = removed.map(String);
   const names = added.length ? await arenaFileNames() : null;
   const touches = (record) =>
@@ -301,8 +324,13 @@ export async function rebuildArenaOverMods({ stateDir, targetId, gameRoot, remov
       const place = String(entry?.entry || "").toLowerCase();
       return /^x64\/astral\/[a-z0-9_]+\.rpf\/[^/]+$/.test(place) && names.has(place.split("/").pop());
     });
-  const hit = (work.over || []).some((modId) => gone.includes(modId)) || added.some(touches);
-  if (!hit) return null;
+  /* Правка листов мода: мод снят или поставлен заново (другая версия) — правка либо снимается, либо собирается заново (`rebuild`). */
+  const editedMod = work.arenaMod?.modId || "";
+  const hit = (work.over || []).some((modId) => gone.includes(modId)) || added.some(touches) || Boolean(editedMod && (gone.includes(editedMod) || added.some((record) => record?.modId === editedMod)));
+  if (!hit) {
+    /* Работа арены тут ни при чём, но правка мода без своего мода (чужая работа стёрта, обрыв) всё равно снимается. */
+    return sweepStandingOverlays({ stateDir, targetId, gameRoot, assertRuntimeSafety, readState });
+  }
   announceStage(onStage, "arenas", "start");
   try {
     return await rebuildLayer("arenas", { stateDir, targetId, gameRoot, modId: work.modId, assertRuntimeSafety });

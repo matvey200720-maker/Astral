@@ -27,9 +27,11 @@
 
 import { TIMECYCLE_SAMPLES, SAMPLE_COUNT, celestialDirections } from "./samples.js";
 import { createRainbow, normalizeRainbow } from "./rainbow.js";
-import { MOON_SIZE_LIMIT, normalizeBody } from "./sky-body.js";
+import { IMAGE_BODY_KIND, MOON_SIZE_LIMIT, normalizeBody } from "./sky-body.js";
+import { OWN_PICTURE_BRIGHTNESS } from "./sky-image.js";
 import { normalizeStarSheet } from "./sky-stars.js";
 import { atmosphereIsNeutral, normalizeAtmosphere } from "./atmosphere.js";
+import { normalizeSnowGround, normalizeSnowfall, snowfallIsNeutral } from "./snow.js";
 import { lightIsNeutral, normalizeLight } from "./light.js";
 import { cloudSizeIsNeutral, normalizeCloudSize } from "./cloud-size.js";
 import { auroraIsNeutral, normalizeAurora } from "./aurora.js";
@@ -168,7 +170,7 @@ export const LOOK_LIMITS = Object.freeze({
      — предел: диск в игре и так на пороге белого (`sky_sun_hdr` до 220), и
      выше пересвет съедал полнеба. */
   sunGlow: Object.freeze({ min: 0, max: 2 }),
-  /* Размер луны — множитель к штатному `sky_moon_disc_size`: лист луны в игре 128×128 и выше предела мылит (`sky-body.js`, `MOON_SIZE_LIMIT`). */
+  /* Размер луны — множитель к штатному `sky_moon_disc_size`: лист луны в игре 128×128, на крупном диск мягче (`sky-body.js`, `MOON_SIZE_LIMIT`). */
   moonSize: Object.freeze({ min: 0, max: MOON_SIZE_LIMIT }),
   moonBrightness: Object.freeze({ min: 0, max: 6 }),
   stars: Object.freeze({ min: 0, max: 8 }),
@@ -369,6 +371,10 @@ export function createLook() {
     moonBody: null,
     /* Свой лист звёзд (`sky-stars.js`); `null` — звёзды игры. */
     starSheet: null,
+    /* Падающий снег и метель (`snow.js`): цвет, непрозрачность, скорость, густота, видимость; `null` — как в игре. Выключатели снега — в `weather`. */
+    snowfall: null,
+    /* Снег на земле (`snow.js: normalizeSnowGround`): доля покрова 0..1, правка шейдера игры; `null` — как в игре. */
+    snowGround: null,
   };
 }
 
@@ -503,6 +509,8 @@ export function normalizeLook(raw) {
     comet: normalizeComet(raw.comet),
     moonBody: normalizeBody(raw.moonBody),
     starSheet: normalizeStarSheet(raw.starSheet),
+    snowfall: normalizeSnowfall(raw.snowfall),
+    snowGround: normalizeSnowGround(raw.snowGround),
   };
 }
 
@@ -574,6 +582,8 @@ export function lookIsNeutral(look) {
     cometIsNeutral(it.comet) &&
     appliedMoonBody(it.moonBody) === null &&
     it.starSheet === null &&
+    snowfallIsNeutral(it.snowfall) &&
+    it.snowGround === null &&
     weatherIsNeutral(it.weather)
   );
 }
@@ -767,9 +777,32 @@ export function setComet(look, patch) {
 
 export function setMoonBody(look, patch) {
   const current = normalizeLook(look);
-  if (patch === null || patch === undefined) return normalizeLook({ ...current, moonBody: null });
+  if (patch === null || patch === undefined) return ownPictureBrightness(normalizeLook({ ...current, moonBody: null }), current);
   const same = current.moonBody && (!patch.kind || patch.kind === current.moonBody.kind);
-  return normalizeLook({ ...current, moonBody: normalizeBody({ ...(same ? current.moonBody : {}), ...patch }) });
+  return ownPictureBrightness(normalizeLook({ ...current, moonBody: normalizeBody({ ...(same ? current.moonBody : {}), ...patch }) }), current);
+}
+
+/*
+ * Своя картинка вместо луны и «Яркость луны» (27.11.2026): когда вместо луны впервые выбрали картинку, слоты с нетронутой яркостью (ровно 1) встают на
+ * `OWN_PICTURE_BRIGHTNESS` — иначе рисунок выгорает в белый; когда картинку убрали, слоты, что стоят ровно на нём, возвращаются на 1. Правленные человеком слоты и
+ * смена одной картинки на другую яркость не трогают. Поле то же, что у ползунка, — `moon.brightness`.
+ */
+function ownPictureBrightness(next, before) {
+  const was = before.moonBody?.kind === IMAGE_BODY_KIND;
+  const is = next.moonBody?.kind === IMAGE_BODY_KIND;
+  if (was === is) return next;
+  if (is) {
+    /* Умолчание ставится на нетронутые слоты (ровно 1) и запоминается в теле: вернуть потом можно только эти слоты. */
+    const auto = next.slots.flatMap((slot, index) => (slot.moon.brightness === 1 ? [index] : []));
+    if (!auto.length) return next;
+    const slots = next.slots.map((slot, index) => (auto.includes(index) ? { ...slot, moon: { ...slot.moon, brightness: OWN_PICTURE_BRIGHTNESS } } : slot));
+    return normalizeLook({ ...next, slots, moonBody: { ...next.moonBody, autoSlots: auto } });
+  }
+  /* Картинку убрали: на 1 возвращаются слоты, что ставило умолчание и что до сих пор стоят ровно на нём; слот, где человек поставил своё (в том числе тоже 0,4 до выбора картинки), остаётся. */
+  const auto = new Set(before.moonBody.autoSlots || []);
+  if (!auto.size) return next;
+  const slots = next.slots.map((slot, index) => (auto.has(index) && slot.moon.brightness === OWN_PICTURE_BRIGHTNESS ? { ...slot, moon: { ...slot.moon, brightness: 1 } } : slot));
+  return normalizeLook({ ...next, slots });
 }
 
 /**
@@ -801,6 +834,42 @@ export function setChameleonWeather(look, on) {
 export function setGrayFrame(look, on) {
   const current = normalizeLook(look);
   return normalizeLook({ ...current, weather: { ...current.weather, grayFrame: Boolean(on) } });
+}
+
+/** Падающий снег и метель (`snow.js`): `null` — как в игре; правка по полям. */
+export function setSnowfall(look, patch) {
+  const current = normalizeLook(look);
+  if (patch === null || patch === undefined) return normalizeLook({ ...current, snowfall: null });
+  return normalizeLook({ ...current, snowfall: normalizeSnowfall({ ...(current.snowfall || {}), ...patch }) });
+}
+
+/** Снег на земле: доля покрова 0..1; `null` или 1 — как в игре. */
+export function setSnowGround(look, share) {
+  return normalizeLook({ ...normalizeLook(look), snowGround: normalizeSnowGround(share) });
+}
+
+/*
+ * «Снег» целиком (3.12) — те же выключатели и вечная погода, второго состояния нет: «выключен» — снега и метели не бывает (все снежные
+ * погоды становятся ясным днём), «всегда» — вечная снежная погода вместе с хамелеоном (любая погода сервера выглядит ею).
+ */
+export const SNOW_ALWAYS_WEATHERS = Object.freeze(["XMAS", "SNOWLIGHT", "SNOW", "BLIZZARD"]);
+const SNOWY_ETERNAL = new Set([...SNOW_ALWAYS_WEATHERS, "SNOW_HALLOWEEN"]);
+
+/** `always` | `off` | `game` (снегопад бывает) | `partial` (снегопад выключен, метель оставлена). */
+export function snowMode(look) {
+  const weather = normalizeLook(look).weather;
+  if (SNOWY_ETERNAL.has(weather.eternal)) return "always";
+  if (weather.snow !== false) return "game";
+  return weather.blizzard === false ? "off" : "partial";
+}
+
+/** `mode` — `game` | `off` | `always`; `kind` — какая погода держится «всегда». Чужую вечную погоду (дождь, ясно) не трогает. */
+export function setSnowMode(look, mode, kind = SNOW_ALWAYS_WEATHERS[0]) {
+  const current = normalizeLook(look);
+  if (mode === "always") return setChameleonWeather(setEternalWeather(current, SNOWY_ETERNAL.has(kind) ? kind : SNOW_ALWAYS_WEATHERS[0]), true);
+  const base = SNOWY_ETERNAL.has(current.weather.eternal) ? setEternalWeather(setChameleonWeather(current, false), null) : current;
+  const on = mode !== "off";
+  return normalizeLook({ ...base, weather: { ...base.weather, snow: on, blizzard: on } });
 }
 
 /** Выключатель погоды. */

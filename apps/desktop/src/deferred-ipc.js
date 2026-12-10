@@ -2,6 +2,7 @@
 // уже после показа окна (главный процесс Electron).
 import { installSettingsPackage, planSettingsPackage } from "./settings-package.js";
 import { installRebuilderStubs } from "./layer-works.js";
+import { readBetaBuildConfig } from "./beta/build-config.js";
 
 const words = (text) => text.trim().split(/\s+/);
 
@@ -44,9 +45,9 @@ const CHANNELS = {
     WORKSHOP_PLAN_TARGET_HP WORKSHOP_APPLY_TARGET_HP WORKSHOP_READ_GROUP_MARKERS
     WORKSHOP_PLAN_GROUP_MARKERS WORKSHOP_APPLY_GROUP_MARKERS WORKSHOP_READ_BLIP_ICONS
     WORKSHOP_PLAN_BLIP_ICONS WORKSHOP_APPLY_BLIP_ICONS WORKSHOP_PLAN_RETICLE WORKSHOP_APPLY_RETICLE
-    WORKSHOP_PLAN_MINIMAP WORKSHOP_APPLY_MINIMAP WORKSHOP_CHECK_MINIMAP_FILM
-    WORKSHOP_APPLY_MINIMAP_FILM_REPAIR WORKSHOP_REPORT_MINIMAP_FILM
+    WORKSHOP_PLAN_MINIMAP WORKSHOP_APPLY_MINIMAP
   `),
+  "minimap-film": words("WORKSHOP_CHECK_MINIMAP_FILM WORKSHOP_APPLY_MINIMAP_FILM_REPAIR WORKSHOP_REPORT_MINIMAP_FILM"),
   "interior-editor": words(`
     WORKSHOP_INTERIOR_CAPABILITIES WORKSHOP_PLAN_INTERIOR WORKSHOP_APPLY_INTERIOR
     WORKSHOP_REMOVE_INTERIOR
@@ -64,10 +65,10 @@ const CHANNELS = {
   timecycle: words(`
     WORKSHOP_READ_TIMECYCLE WORKSHOP_SKY_TEXTURES WORKSHOP_CLOUD_HATS WORKSHOP_CLOUD_HAT_TEXTURE
     WORKSHOP_PLAN_TIMECYCLE WORKSHOP_SKY_RAINBOW WORKSHOP_SKY_RAINBOW_STATUS WORKSHOP_SKY_SOURCES
-    WORKSHOP_SKY_SOURCE WORKSHOP_APPLY_TIMECYCLE
+    WORKSHOP_SKY_SOURCE WORKSHOP_APPLY_TIMECYCLE WORKSHOP_SKY_GROUND_SNOW
   `),
   "project-interiors": words(`
-    WORKSHOP_PROJECT_INTERIORS_STATE WORKSHOP_PROJECT_INTERIORS_ADD_SOURCE
+    WORKSHOP_SERVER_INTERIORS_PACK WORKSHOP_SERVER_INTERIORS_PLAN WORKSHOP_PROJECT_INTERIORS_STATE WORKSHOP_PROJECT_INTERIORS_ADD_SOURCE
     WORKSHOP_PROJECT_INTERIORS_REMOVE_SOURCE WORKSHOP_PROJECT_INTERIORS_CATALOG
     WORKSHOP_PROJECT_INTERIORS_SCENE WORKSHOP_PROJECT_INTERIORS_SHEETS
     WORKSHOP_PROJECT_INTERIORS_CDN_STATE WORKSHOP_PROJECT_INTERIORS_CDN_FETCH
@@ -75,14 +76,13 @@ const CHANNELS = {
   `),
   "selection-markup": words("WORKSHOP_SELECTION_MARKUP"),
   "lamp-studio": words("WORKSHOP_READ_LAMPS WORKSHOP_PLAN_LAMPS WORKSHOP_APPLY_LAMPS"),
+  "tree-leaves": words("WORKSHOP_READ_TREE_LEAVES WORKSHOP_READ_TREE_FRAME WORKSHOP_PLAN_TREES WORKSHOP_APPLY_TREES"),
   wallbang: words("WORKSHOP_PLAN_WALLBANG WORKSHOP_APPLY_WALLBANG"),
   animals: words(`
     ANIMALS_LIST ANIMALS_READ WORKSHOP_PLAN_ANIMALS WORKSHOP_APPLY_ANIMALS
   `),
-  "wheel-smoke": words(`
-    WORKSHOP_READ_WHEEL_SMOKE WORKSHOP_READ_WHEEL_SMOKE_CAR WORKSHOP_PLAN_WHEEL_SMOKE
-    WORKSHOP_APPLY_WHEEL_SMOKE
-  `),
+  "wheel-smoke-read": words("WORKSHOP_READ_WHEEL_SMOKE WORKSHOP_READ_WHEEL_SMOKE_CAR WORKSHOP_READ_VEHICLE_SIRENS"),
+  "wheel-smoke": words("WORKSHOP_PLAN_WHEEL_SMOKE WORKSHOP_APPLY_WHEEL_SMOKE"),
   recolor: words(`
     WORKSHOP_PLAN_RECOLOR WORKSHOP_CANCEL_RECOLOR_PLAN WORKSHOP_TEXTURES WORKSHOP_SHOP_SCENE
     WORKSHOP_WORLD_PLACE_SCENE WORKSHOP_FONT_SOURCES WORKSHOP_APPLY_ZONES WORKSHOP_APPLY_FACTORY
@@ -91,7 +91,7 @@ const CHANNELS = {
     WORKSHOP_APPLY_VINEWOOD WORKSHOP_APPLY_BUSSTOPS WORKSHOP_APPLY_MSLZONES
     WORKSHOP_APPLY_FLOATLOGO WORKSHOP_APPLY_AIRSHIPS WORKSHOP_APPLY_SHOPS WORKSHOP_APPLY_BILLBOARDS
     WORKSHOP_APPLY_CAPTZONES WORKSHOP_APPLY_SCHEDULE WORKSHOP_APPLY_FLAGS WORKSHOP_APPLY_ATMS
-    WORKSHOP_APPLY_PROJECTINTERIORS WORKSHOP_APPLY_MAJESTICINTERIORS WORKSHOP_APPLY_ROADS
+    WORKSHOP_APPLY_PROJECTINTERIORS WORKSHOP_APPLY_MAJESTICINTERIORS WORKSHOP_APPLY_SERVERINTERIORS WORKSHOP_APPLY_ROADS
   `),
   "workshop-tools": words("WORKSHOP_TOOLS_STATUS WORKSHOP_TOOLS_PROVISION WORKSHOP_TOOLS_REVEAL"),
   "sound-studio": words(`
@@ -106,8 +106,9 @@ const CHANNELS = {
     WORKSHOP_PLAN_OPTIMIZATION_LAYER WORKSHOP_APPLY_OPTIMIZATION_LAYER WORKSHOP_PLAN_OPTIMIZER
     WORKSHOP_APPLY_OPTIMIZER WORKSHOP_ROLLBACK_OPTIMIZER
   `),
+  "ptfx-read": words("WORKSHOP_READ_PTFX"),
   ptfx: words(`
-    WORKSHOP_READ_PTFX WORKSHOP_PLAN_PTFX WORKSHOP_APPLY_PTFX WORKSHOP_READ_KILL_EFFECT
+    WORKSHOP_PLAN_PTFX WORKSHOP_APPLY_PTFX WORKSHOP_READ_KILL_EFFECT
     WORKSHOP_PLAN_KILL_EFFECT WORKSHOP_APPLY_KILL_EFFECT WORKSHOP_READ_SCREEN_HITS
     WORKSHOP_PLAN_SCREEN_HITS WORKSHOP_APPLY_SCREEN_HITS
   `),
@@ -116,8 +117,9 @@ const CHANNELS = {
     ANIMATIONS_ADD_SOURCE ANIMATIONS_REMOVE_SOURCE ANIMATIONS_PLAN_INSTALL ANIMATIONS_APPLY_INSTALL
     ANIMATIONS_REMOVE_INSTALL ANIMATIONS_INSTALLED
   `),
+  "weapon-icons": words("WORKSHOP_READ_WEAPON_ICONS"),
   gunpack: words(`
-    WORKSHOP_LIST_GUNPACKS WORKSHOP_READ_WEAPON_ICONS WORKSHOP_CHOOSE_GUNPACK
+    WORKSHOP_LIST_GUNPACKS WORKSHOP_CHOOSE_GUNPACK
     WORKSHOP_IMPORT_GUNPACK WORKSHOP_GUNPACK_MODEL WORKSHOP_GAME_RUNNING WORKSHOP_GAME_WEAPON_MODEL
     WORKSHOP_VERIFY_WEAPON_SKIN WORKSHOP_GAME_WEAPON_IN_HANDS WORKSHOP_GAME_STANDING_BODY
     WORKSHOP_GAME_COMBAT_DECALS WORKSHOP_GAME_CLOTHING_LIST CLOTHING_GAME_TATTOOS
@@ -151,6 +153,7 @@ const CHANNELS = {
     WORKSHOP_CHOOSE_ARENA_HALL_FOLDER WORKSHOP_CHOOSE_ARENA_SOURCE WORKSHOP_INSPECT_ARENA_SOURCE
     WORKSHOP_PLAN_ARENA WORKSHOP_APPLY_ARENA WORKSHOP_REMOVE_ARENA
   `),
+  "place-preview": words("WORKSHOP_PLACE_PREVIEW"),
   reshade: words("RESHADE_READ RESHADE_APPLY RESHADE_REMOVE"),
   "stock-reset": words(`
     STOCK_RESET_SCAN STOCK_RESET_PROGRESS STOCK_RESET_APPLY STOCK_RESET_VERIFY
@@ -365,6 +368,8 @@ const MODULES = [
       ["blipIconsGuard", "значков карты", "Значки карты"],
     ]),
   ),
+  /* Проверка фильма мини-карты — окно спрашивает её через 20 с после старта: свой маленький модуль, без прицела и мини-карты (30.11.2026). */
+  lazy("minimap-film", () => import("./minimap-film-ipc.js"), "registerMinimapFilmIpc", extend([["minimapGuard", "мини-карты", "Мини-карта"]])),
   lazy(
     "interior-editor",
     () => import("./interior-editor-ipc.js"),
@@ -385,13 +390,17 @@ const MODULES = [
   lazy("project-interiors", () => import("./project-interiors-ipc.js"), "registerProjectInteriorsIpc", extend([["dialog", "dialog"]])),
   lazy("selection-markup", () => import("./selection-markup-ipc.js"), "registerSelectionMarkupIpc", asIs),
   lazy("lamp-studio", () => import("./lamp-studio-ipc.js"), "registerLampStudioIpc", asIs),
+  lazy("tree-leaves", () => import("./tree-leaves-ipc.js"), "registerTreeLeavesIpc", asIs),
   lazy("wallbang", () => import("./wallbang-ipc.js"), "registerWallbangIpc", asIs),
   lazy("animals", () => import("./animals/animals-ipc.js"), "registerAnimalsIpc", asIs),
+  /* Каналы чтения, которые окно зовёт само, — свои маленькие модули без сборщиков редактора (03.12.2026): дым, база эффектов, значки стволов. */
+  lazy("wheel-smoke-read", () => import("./wheel-smoke-read-ipc.js"), "registerWheelSmokeReadIpc", extend([])),
   lazy("wheel-smoke", () => import("./wheel-smoke-ipc.js"), "registerWheelSmokeIpc", asIs),
   lazy("recolor", () => import("./recolor-ipc.js"), "registerRecolorIpc", asIs),
   lazy("workshop-tools", () => import("./workshop-tools-ipc.js"), "registerWorkshopToolsIpc", extend([["shell", "shell"]])),
   lazy("sound-studio", () => import("./sound-studio-ipc.js"), "registerSoundStudioIpc", extend([["runtimeGuard", "звукового пака", "Звуковой пак"]])),
   lazy("optimizer", () => import("./optimizer-ipc.js"), "registerOptimizerIpc", optimizerArgument),
+  lazy("ptfx-read", () => import("./ptfx-read-ipc.js"), "registerPtfxReadIpc", extend([])),
   lazy(
     "ptfx",
     () => import("./ptfx-ipc.js"),
@@ -411,6 +420,7 @@ const MODULES = [
       ["installGuard", "замены анимаций", "Анимации"],
     ]),
   ),
+  lazy("weapon-icons", () => import("./weapon-icons-ipc.js"), "registerWeaponIconsIpc", extend([])),
   lazy(
     "gunpack",
     () => import("./gunpack-ipc.js"),
@@ -422,7 +432,7 @@ const MODULES = [
   ),
   lazy(
     "publisher",
-    () => import("./publisher-ipc.js"),
+    () => import("./closed-part/part-03.js"),
     "registerPublisherIpc",
     extend([
       ["dialog", "dialog"],
@@ -439,6 +449,8 @@ const MODULES = [
       ["findGame", "findGame"],
     ]),
   ),
+  /* Предпросмотр мест части — без модуля арены (30.11.2026). */
+  lazy("place-preview", () => import("./place-preview-ipc.js"), "registerPlacePreviewIpc", extend([])),
   lazy("reshade", () => import("./reshade-ipc.js"), "registerReshadeIpc", extend([])),
   lazy(
     "stock-reset",
@@ -453,6 +465,7 @@ const MODULES = [
       (context) => ({
         installOptions: () => context.desktopStorage().installOptions(),
         userDataDir: () => context.app.getPath("userData"),
+        indexSignatureRequired: () => readBetaBuildConfig({ app: context.app }).stockIndexSigned === true,
       }),
     ),
   ),

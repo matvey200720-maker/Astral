@@ -88,9 +88,12 @@ export function registerStockResetIpc({
   userDataDir,
   resourcesPath = () => process.resourcesPath,
   manifestOrigin = () => process.env.ASTRAL_STOCK_MANIFEST_ORIGIN || process.env.ASTRAL_CLOUD_ORIGIN || null,
+  /* Сборка требует подпись оглавления описей (`ASTRAL_STOCK_INDEX_SIGNED`, читает deferred-ipc). */
+  indexSignatureRequired = () => false,
   runScan = scanInWorker,
   readProfile = inspectProfile,
   verifyAction = platformVerifyAction,
+  markModified = async ({ modified }) => modified,
 }) {
   const jobs = new Map();
   const job = (targetId) => {
@@ -141,6 +144,7 @@ export function registerStockResetIpc({
             localDirs: [process.env.ASTRAL_STOCK_MANIFESTS, resourcesPath() && path.join(resourcesPath(), "stock-manifests")],
             cacheDir: manifestCache(),
             origin: manifestOrigin(),
+            requireIndexSignature: indexSignatureRequired() === true,
           },
         },
         (progress) => {
@@ -168,7 +172,9 @@ export function registerStockResetIpc({
   }
 
   async function view(scanResult) {
+    const { stateDir } = await installOptions();
     return publicScan(scanResult, {
+      modified: await markModified({ stateDir, gameRoot: scanResult.gameRoot, modified: scanResult.modified }),
       astral: { mods: scanResult.footprint.mods, files: scanResult.totals.astral, vanillaGuard: scanResult.footprint.vanillaGuard },
       verify: {
         ...scanResult.verify,

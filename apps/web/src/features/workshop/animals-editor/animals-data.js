@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ANIMALS } from "@modovik/climb-contract/animals";
 import { detectInstallations, hasDesktopBridge, listAnimals, readAnimal } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 
 /** Папка GTA V Legacy, найденная Astral: `""`, пока не нашлась. */
 export function useGameRoot() {
@@ -18,7 +19,8 @@ export function useGameRoot() {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find((item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy");
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});

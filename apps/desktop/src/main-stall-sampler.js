@@ -10,7 +10,15 @@
  * потока и сразу пишет в журнал самый тяжёлый стек — пока поток ещё стоит.
  *
  * Наблюдатель спит, пока сторож не взведён (нет работы), и снимает один
- * профиль на одно замирание.
+ * профиль на одно замирание. Разбор профиля — `main-stall-profile.js`.
+ *
+ * Выход (08.12.2026, «Главный поток стоит 11,5 с» при закрытии у владельца 03, 05, 06 и 08.12). После `quit` цикл
+ * событий кончается, и Node, разбирая процесс, ждёт каждый поток и запросы пула libuv: поток посреди долгого
+ * машинного вызова держит процесс, а наблюдатель видел в этом замирание. Стенд (разбор
+ * `docs/beta/incident-2026-12-08-exit-stall-and-focus-repeats.md`): поток в машинном вызове 20 с — выход 21 с и та же
+ * строка «11,5 с; поток в машинном коде». Теперь `quitting(allowKill)` переводит наблюдателя в режим выхода: профиль
+ * не снимается, а простой дольше `exitGraceMs` пишется как есть — и, если записи на диск не идёт (`allowKill`), процесс
+ * завершается сразу.
  */
 
 import path from "node:path";
@@ -24,22 +32,41 @@ const STACK_ALONE_MS = 30_000;
 
 /**
  * `{ arm(), beat(), disarm(), consumeStack(), close() }` — такты сторожа.
- * Порог стека — тот же, что у отчёта о стопе (2 с). `consumeStack(ms)` отдаёт
- * стек этого замирания отчёту о стопе: готовый — сразу, снимаемый — когда
- * снимется (не дольше `ms`), иначе `null`. Поток не поднялся — все вызовы пустые:
- * сторож работает, как прежде.
+ * Порог стека — тот же, что у отчёта о стопе (2 с).
+ *
+ * Метка замирания — отметка, после которой поток замолчал: `beat()` возвращает
+ * прежнюю, наблюдатель шлёт ту, при которой решил снимать. `consumeStack(ms, mark)`
+ * отдаёт отчёту о стопе только стек с этой меткой (03.12.2026: отчёту доставался
+ * стек прошлого замирания, короче порога отчёта): готовый — сразу, снимаемый —
+ * когда снимется (не дольше `ms`), иначе `null`. Поток не поднялся — все вызовы
+ * пустые. `spawn` и `clock` подменяются в тестах.
  */
-export function createStallSampler({ userData, stallMs = 2000, sampleMs = 1500, workerUrl = WORKER_URL, logFile = null, onStack = null } = {}) {
+export function createStallSampler({
+  userData,
+  stallMs = 2000,
+  sampleMs = 1500,
+  workerUrl = WORKER_URL,
+  logFile = null,
+  onStack = null,
+  exitGraceMs = 3000,
+  spawn = trackedWorker,
+  clock = Date.now,
+} = {}) {
   const shared = new SharedArrayBuffer(24);
   const flags = new Int32Array(shared, 0, 4);
   const times = new Float64Array(shared, 16, 1);
   let worker = null;
-  /* Последний готовый стек и ожидающие отчёта о стопе. */
+  /* Последний готовый стек и ожидающие отчёта о стопе (каждый — со своей меткой). */
   let latest = null;
   const waiters = [];
+  const wakeWaiters = (mark, entry) => {
+    for (let index = waiters.length - 1; index >= 0; index -= 1) {
+      if (waiters[index].mark === mark) waiters.splice(index, 1)[0].wake(entry);
+    }
+  };
   try {
-    worker = trackedWorker("stall-sampler", workerUrl, {
-      workerData: { shared, stallMs, sampleMs, userData, logFile: logFile || path.join(userData, APP_LOG_FILE) },
+    worker = spawn("stall-sampler", workerUrl, {
+      workerData: { shared, stallMs, sampleMs, exitGraceMs, userData, logFile: logFile || path.join(userData, APP_LOG_FILE) },
     });
     worker.unref();
     worker.on("error", () => {
@@ -48,13 +75,13 @@ export function createStallSampler({ userData, stallMs = 2000, sampleMs = 1500, 
     worker.on("message", (message) => {
       if (message?.type !== "stall") return;
       if (message.failed) {
-        latest = null;
-        for (const wake of waiters.splice(0)) wake(null);
+        if (latest?.message.mark === message.mark) latest = null;
+        wakeWaiters(message.mark, null);
         return;
       }
-      const entry = { message, at: Date.now(), used: false };
+      const entry = { message, used: false };
       latest = entry;
-      for (const wake of waiters.splice(0)) wake(entry);
+      wakeWaiters(message.mark, entry);
       /* Стек не забрали за `STACK_ALONE_MS` — отчёт команде отдельно (20.10), как и раньше. */
       setTimeout(() => {
         if (entry.used) return;
@@ -73,11 +100,14 @@ export function createStallSampler({ userData, stallMs = 2000, sampleMs = 1500, 
     get alive() {
       return Boolean(worker);
     },
+    /** Отметка такта; возвращает прежнюю — метку замирания, если этот такт опоздал. */
     beat() {
-      times[0] = Date.now();
+      const before = times[0];
+      times[0] = clock();
+      return before;
     },
     arm() {
-      times[0] = Date.now();
+      times[0] = clock();
       Atomics.store(flags, 0, 1);
       Atomics.notify(flags, 0);
     },
@@ -86,29 +116,42 @@ export function createStallSampler({ userData, stallMs = 2000, sampleMs = 1500, 
       Atomics.notify(flags, 0);
     },
     /**
-     * Стек замирания для отчёта о стопе: готовый — сразу, иначе ждёт, пока
-     * рабочий поток его снимет (не дольше `ms`). `null` — стека не будет.
-     * Ждёт и тогда, когда стек ещё не начат: отчёт о стопе идёт на первом
-     * такте после разморозки, раньше сигнала рабочего потока.
+     * Приложение выходит (`quit`): тактов больше не будет. Простой дольше `exitGraceMs` — процесс ждёт чужую работу
+     * (поток в машинном вызове, пул libuv); `allowKill` — записи на диск нет, процесс можно завершить сразу.
      */
-    consumeStack(ms = 4000) {
-      if (latest && !latest.used && Date.now() - latest.at < STACK_ALONE_MS) {
+    quitting(allowKill) {
+      Atomics.store(flags, 2, allowKill ? 1 : 0);
+      Atomics.store(flags, 1, 1);
+    },
+    /**
+     * Стек замирания с меткой `mark` для отчёта о стопе: готовый — сразу, иначе
+     * ждёт, пока рабочий поток его снимет (не дольше `ms`). `null` — стека не будет.
+     * Ждёт и тогда, когда стек ещё не начат: отчёт о стопе идёт на первом
+     * такте после разморозки, раньше сигнала рабочего потока. Без метки стека
+     * нет: чей он, сказать нельзя.
+     */
+    consumeStack(ms = 4000, mark = undefined) {
+      if (mark === undefined) return Promise.resolve(null);
+      if (latest && !latest.used && latest.message.mark === mark) {
         latest.used = true;
         return Promise.resolve(latest.message);
       }
       if (!worker) return Promise.resolve(null);
       return new Promise((resolve) => {
-        const wake = (entry) => {
-          clearTimeout(timer);
-          if (entry) entry.used = true;
-          resolve(entry ? entry.message : null);
+        const waiter = {
+          mark,
+          wake(entry) {
+            clearTimeout(timer);
+            if (entry) entry.used = true;
+            resolve(entry ? entry.message : null);
+          },
         };
         const timer = setTimeout(() => {
-          const at = waiters.indexOf(wake);
+          const at = waiters.indexOf(waiter);
           if (at >= 0) waiters.splice(at, 1);
           resolve(null);
         }, ms);
-        waiters.push(wake);
+        waiters.push(waiter);
       });
     },
     async close() {
@@ -116,37 +159,4 @@ export function createStallSampler({ userData, stallMs = 2000, sampleMs = 1500, 
       worker = null;
     },
   };
-}
-
-/*
- * Самый тяжёлый стек профиля: лист с наибольшим собственным временем и
- * цепочка его вызовов. Служебные узлы (простой, сборщик) — только если
- * ничего другого нет.
- */
-const SERVICE = new Set(["(idle)", "(program)", "(root)"]);
-
-export function heaviestStack(profile, depth = 14) {
-  const nodes = new Map((profile?.nodes || []).map((node) => [node.id, node]));
-  const parent = new Map();
-  for (const node of nodes.values()) for (const child of node.children || []) parent.set(child, node.id);
-  const self = new Map();
-  const samples = profile?.samples || [];
-  const deltas = profile?.timeDeltas || [];
-  for (let index = 0; index < samples.length; index += 1) self.set(samples[index], (self.get(samples[index]) || 0) + (deltas[index] || 0));
-  const total = [...self.values()].reduce((sum, value) => sum + value, 0);
-  const ranked = [...self].filter(([id]) => nodes.has(id)).sort((a, b) => b[1] - a[1]);
-  const pick = ranked.find(([id]) => !SERVICE.has(nodes.get(id).callFrame.functionName)) || ranked[0];
-  if (!pick) return { top: "нет данных", text: "", share: 0 };
-  const frameOf = (node) => {
-    const { functionName, url, lineNumber } = node.callFrame;
-    const where = url ? `${String(url).split(/[\\/]/).slice(-2).join("/")}:${lineNumber + 1}` : "";
-    return `${functionName || "(анонимная)"}${where ? ` ${where}` : ""}`;
-  };
-  const lines = [];
-  for (let id = pick[0], step = 0; id !== undefined && step < depth; id = parent.get(id), step += 1) {
-    const node = nodes.get(id);
-    if (!node || node.callFrame.functionName === "(root)") break;
-    lines.push(frameOf(node));
-  }
-  return { top: lines[0] || "нет данных", text: lines.join("\n"), share: total ? pick[1] / total : 0 };
 }

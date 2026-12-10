@@ -12,6 +12,7 @@
 
 import { legacyRuntimeGuard } from "./legacy-runtime-guard.js";
 import { createWallbangService } from "./wallbang-customizer.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 export function registerWallbangIpc({
   IPC,
@@ -22,19 +23,14 @@ export function registerWallbangIpc({
   operations = null,
   runtimeGuard = legacyRuntimeGuard("прострелов", "Прострелы"),
 }) {
-  let servicePromise;
-  const service = () => {
-    if (!servicePromise)
-      servicePromise = installOptions().then(({ stateDir }) =>
-        createWallbangService({
-          stateDir,
-          /* Фазы пересборки уходят в окно: без них «Применить» молчит
-             десятки секунд, и это выглядит как зависание. */
-          onProgress: (status) => operations?.report(status),
-        }),
-      );
-    return servicePromise;
-  };
+  const service = serviceForStateDir(installOptions, ({ stateDir }) =>
+    createWallbangService({
+      stateDir,
+      /* Фазы пересборки уходят в окно: без них «Применить» молчит
+         десятки секунд, и это выглядит как зависание. */
+      onProgress: (status) => operations?.report(status),
+    }),
+  );
 
   handleIpc(IPC.WORKSHOP_PLAN_WALLBANG, (event, input) =>
     trusted(event, async () => (await service()).plan(safeInput(input))),

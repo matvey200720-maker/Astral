@@ -33,6 +33,7 @@ import { provisionArchiveSupport } from "./loader-provisioner.js";
 import { preAstralUpdateArchive } from "./pre-astral-base.js";
 import { callNativeEngine } from "./native-engine.js";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
+import { extractBatchTolerant } from "./rpf-batch-tolerant.js";
 import { extractRpfEntries, patchYtdTextures } from "./rpf-composer.js";
 
 const defaultTools = () => ({
@@ -99,11 +100,16 @@ async function readBases(input, stateDir, tools) {
   const directory = path.join(path.resolve(stateDir || os.tmpdir()), "blip-icon-bases", randomUUID());
   await fs.mkdir(directory, { recursive: true });
   const outputs = (result) => new Map((result?.extracted || []).map((item) => [normalizeEntry(item.entry), item.output]));
+  /*
+   * Партия терпимо (`rpf-batch-tolerant.js`, 03.12.2026): движок ронял обе записи, когда в update.rpf нет одной. Без фильма
+   * `minimap.gfx` пропадал и лист, и человеку причина называлась неверно — «нет листов значков», хотя нет фильма.
+   */
+  const read = (request) => extractBatchTolerant(extract, request, { origin: "blip-icons" });
   const entries = [GPS_ICON_ENTRY, GROUP_MARKER_OVERLAY_ENTRY];
   try {
     let liveFailure = "";
     const live = outputs(
-      await extract({
+      await read({
         archivePath: path.join(gameRoot, "update", "update.rpf"),
         archiveTarget: "update/update.rpf",
         entries,
@@ -118,7 +124,7 @@ async function readBases(input, stateDir, tools) {
     const beforeArchive = await preAstral({ stateDir, gameRoot }).catch(() => null);
     const before = beforeArchive
       ? outputs(
-          await extract({
+          await read({
             archivePath: beforeArchive,
             archiveTarget: "update/update.rpf",
             entries,

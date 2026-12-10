@@ -12,6 +12,7 @@ import { mainWatchdog } from "./main-watchdog.js";
 import { createResourceMonitor } from "./resource-monitor.js";
 import { onHibernate } from "./hibernation-hooks.js";
 import { watchChildProcesses, watchWindowHealth } from "./window-health.js";
+import { workerCensusLine } from "./worker-census.js";
 
 // Текущий монитор ресурсов: одно состояние на процесс — каждый вызов
 // guardStartup перезаписывает его (отчёты до него идут без строки о ресурсах).
@@ -80,9 +81,10 @@ function reportWithSnapshot(report, details) {
 // Время простоя окна приходит числом или объектом с полем ms.
 const hangMs = (event) => (typeof event === "number" ? event : event?.ms);
 
+// Системное окно синхронное: пока человек читает, главный поток стоит — сторож на это время на паузе.
 function showGiveUpBox(dialog, language) {
   const [title, text] = windowGiveUpWords(language());
-  dialog.showErrorBox(title, text);
+  mainWatchdog.pauseWhile(() => dialog.showErrorBox(title, text));
 }
 
 export const guardWindow = (win, dialog, reload, report, language, hang) => {
@@ -120,12 +122,13 @@ async function awaitWithin(start, limitMs) {
 
 const warnToLog = (source, message) => appLog.record({ level: "warn", source, message });
 
-// Приёмник замираний сторожа: строка в журнал и отчёт со стеком замирания.
-const makeStallReceiver = (sampler, hang) => async ({ ms, channels }) => {
-  warnToLog("main", `Главный процесс не отвечал ${oneDecimal(ms / 1000)} с; в работе: ${listChannels(channels)}`);
-  const stack = await awaitWithin(() => sampler.consumeStack(ms), STACK_WAIT_MS);
+// Приёмник замираний сторожа: строка в журнал и отчёт со стеком этого замирания (по метке `mark`; чужой стек не берётся).
+// `note` и `doubt` наблюдателя — можно ли верить стеку как месту замирания (`main-stall-profile.js`).
+export const makeStallReceiver = (sampler, hang, log = warnToLog) => async ({ ms, channels, mark }) => {
+  log("main", `Главный процесс не отвечал ${oneDecimal(ms / 1000)} с; в работе: ${listChannels(channels)}`);
+  const stack = await awaitWithin(() => sampler.consumeStack(ms, mark), STACK_WAIT_MS);
   const base = { type: "main", ms, channels };
-  hang?.(stack ? { ...base, top: stack.top, text: stack.text } : base);
+  hang?.(stack ? { ...base, top: stack.top, text: stack.text, note: stack.note, doubt: stack.doubt } : base);
 };
 
 const writeSlowCall = ({ call, bytes, out, ms }) => {
@@ -153,7 +156,48 @@ function startResourceMonitor(app, describeWork) {
   onHibernate("resource-monitor", hibernation);
 }
 
-export const guardStartup = (app, report, describeWork, Menu, hang) => {
+/*
+ * Выход (08.12.2026): после `quit` цикл событий главного процесса кончается, а Node ждёт потоки и пул libuv. Что было
+ * в работе — строка журнала (по ней видно, чей поток держал выход); записи Chromium сбрасываются на диск сразу, а
+ * наблюдатель переходит в режим выхода: процесс, который ждёт фоновую работу дольше 3 с без записи на диск, он
+ * завершает сам (`main-stall-sampler.js`, `quitting`). Идёт операция (`busy`) или у главного процесса в полёте запрос
+ * к диску (`diskRequests`: чтение от записи не отличить) — выход ждёт их, как раньше.
+ */
+const diskRequestsNow = () => (process.getActiveResourcesInfo?.() || []).filter((name) => /^FSReq|FileHandle/i.test(name)).length;
+
+export function guardExit(app, sampler, { busy = () => false, flushStorage = () => {}, diskRequests = diskRequestsNow, watchdog = mainWatchdog, log = appLog } = {}) {
+  let done = false;
+  app.on?.("quit", () => {
+    if (done) return;
+    done = true;
+    let operation = true;
+    let disk = 0;
+    try {
+      operation = Boolean(busy());
+      disk = diskRequests();
+    } catch {
+      /* не узнали — считаем, что запись идёт: процесс не прерывается */
+    }
+    const writing = operation || disk > 0;
+    log.record({
+      level: "info",
+      source: "app",
+      message: `Выход: потоки ${workerCensusLine()}; в работе: ${listChannels(watchdog.channels())}${operation ? "; идёт операция" : ""}${disk ? `; запросов к диску ${disk}` : ""}`,
+    });
+    /* Сразу на диск: process `exit` (сброс журнала) Electron шлёт раньше этого `quit`, а фоновая запись к концу цикла не успеет. */
+    if (log.flush) log.flush();
+    else log.current?.flush?.();
+    try {
+      flushStorage();
+    } catch {
+      /* сброс записей Chromium — подстраховка */
+    }
+    watchdog.hold();
+    sampler?.quitting?.(!writing);
+  });
+}
+
+export const guardStartup = (app, report, describeWork, Menu, hang, exit = {}) => {
   if (Menu) {
     const packaged = app.isPackaged;
     installApplicationMenu({ Menu, packaged });
@@ -167,6 +211,7 @@ export const guardStartup = (app, report, describeWork, Menu, hang) => {
     ["attachStallReport", makeStallReceiver(sampler, hang)],
   ];
   for (const [method, argument] of watchdogLinks) mainWatchdog[method](argument);
+  guardExit(app, sampler, exit);
 
   attachSlowCallReport(writeSlowCall, { thresholdMs: SLOW_CALL_THRESHOLD_MS });
   holdWatchdogAtLaunch();

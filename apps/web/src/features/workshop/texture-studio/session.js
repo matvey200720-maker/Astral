@@ -31,6 +31,7 @@ import {
   resizeDocument,
   selectLayer,
   serializeDocument,
+  withBackground,
 } from "./engine/document.js";
 import { ADJUST_LABELS } from "./engine/adjust.js";
 import { FILTER_LABELS, filterPadding, normalizeFilterParams } from "./engine/filters.js";
@@ -699,9 +700,11 @@ export function createSession({ width, height, doc = null, background = "#000000
       return { doc: serializeDocument(state.doc), rasters };
     },
     /** Открыть сохранённое: документ и растры слоёв. */
-    async restore(saved) {
-      const next = parseDocument(saved.doc);
-      if (!next) return false;
+    /** `background` — фон, что держит сама поверхность («transparent» у листа со стеклом): он главнее записанного в черновике. */
+    async restore(saved, { background = null } = {}) {
+      const parsed = parseDocument(saved.doc);
+      if (!parsed) return false;
+      const next = withBackground(parsed, background);
       if (next.width !== state.doc.width || next.height !== state.doc.height) {
         store.resize(next.width, next.height);
         compositor.resize();

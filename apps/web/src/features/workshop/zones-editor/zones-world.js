@@ -15,10 +15,16 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { ZONES_INVENTORY, PLACED_ZONES } from "@modovik/climb-contract/recolor/zones";
+import { ZONES_INVENTORY, PLACED_ZONES, ZONE_KINDS } from "@modovik/climb-contract/recolor/zones";
 import { readWorldPlaceScene } from "../../../api.js";
+import { rememberedValue } from "../../../section-memory.js";
 import { detectLegacyGame } from "../install-queue/game-root.js";
-import { loadSceneAsset } from "../model-stage/scene-asset.js";
+import { decodeSceneBuffer, loadSceneAsset } from "../model-stage/scene-asset.js";
+import { placeSheetSizes, planSheetSizes, sceneDistances } from "../model-stage/sheet-budget.js";
+import { textureKey, warmSceneSheets } from "../model-stage/scene-textures.js";
+import { sheetsAheadOf } from "../model-stage/sheet-wants.js";
+import { stageMark, stageMarksOn } from "../model-stage/stage-marks.js";
+import { findZoneItem } from "./zones-text.js";
 
 /* Сколько земли вокруг обвода (м): не меньше этого и не меньше доли его размера. */
 const AROUND = 90;
@@ -40,7 +46,8 @@ const PLAN_SHORT_SIDE = 0.5;
 const PLAN_FAR_CORNER = 8;
 /* Первая часть сцены места (`WORLD_PLACE_PART` настольного приложения). */
 export const WORLD_PLACE_PART = "world-place";
-/* Пролистанные зоны не просим: сборка идёт, когда человек остановился. */
+/* Пролистанные зоны не просим: сборка идёт, когда человек остановился. Первое место кадра (вход в редактор) просится сразу: листать ещё нечего; место под
+   рукой (`worldPlaceAtHand`: собирать нечего) — тоже. */
 const SETTLE_MS = 350;
 /* Ссылок на сцены за сеанс окна: одна сцена — десятки мегабайт. */
 const SOURCES_LIMIT = 6;
@@ -362,17 +369,30 @@ export { NEAR_CAP, NEAR_FLOOR, NEAR_FULL, NEAR_MID, placeSheetSizes, planSheetSi
 
 const sources = new Map();
 
+/* Сборка места по частям для замера (07.12, `report.ms` Astral Desktop): мс каждой части и передача ответа окну (`ipc`: от `sentAt` до прихода). */
+function buildParts(ms) {
+  if (!ms) return null;
+  const { sentAt, ...parts } = ms;
+  return Number.isFinite(sentAt) ? { ...parts, ipc: Date.now() - sentAt } : parts;
+}
+
 /** Сцена места: обещание `{ url }`, `{ reason, desktop }` (сцены нет) или `{ skipped: true }` (пролистано). */
+/** Просьба места к Astral Desktop: то, что входит в ключ его кэша. */
+const placeInput = (place) => ({ origin: place.origin, reach: place.reach, ...(place.plan ? { plan: place.plan, top: place.top } : {}), ...(place.outline ? { outline: place.outline } : {}) });
+
 export function worldPlaceSource(place) {
   if (!sources.has(place.key)) {
     const pending = (async () => {
       const gameRoot = await detectLegacyGame().catch(() => "");
       let answer = null;
+      /* Метки замера (`stage-marks.js`): просьба места и ответ Astral Desktop — сборка или кэш, отдельно от разбора и листов окна. */
+      if (stageMarksOn()) stageMark("place>", place.key.slice(0, 48));
       try {
-        answer = await readWorldPlaceScene({ origin: place.origin, reach: place.reach, ...(place.plan ? { plan: place.plan, top: place.top } : {}), ...(place.outline ? { outline: place.outline } : {}), gameRoot: gameRoot || undefined });
+        answer = await readWorldPlaceScene({ ...placeInput(place), gameRoot: gameRoot || undefined });
       } catch (error) {
         return { reason: String(error?.message || error || ""), desktop: true };
       }
+      if (stageMarksOn()) stageMark("place<", answer?.scene?.byteLength || 0, answer?.cached ? "cache" : answer?.skipped ? "skipped" : "built", answer?.report?.ms?.total ?? "", buildParts(answer?.report?.ms));
       if (!answer) return { reason: "", desktop: false };
       if (answer.skipped) return { skipped: true };
       if (!answer.scene) return { reason: answer.reason || "", desktop: true };
@@ -382,17 +402,38 @@ export function worldPlaceSource(place) {
       if (!result.url && sources.get(place.key) === pending) sources.delete(place.key);
       return result;
     });
-    sources.set(place.key, pending);
-    /* Старые ссылки отпускаются: кадр уже разобрал свою сцену, а вернутся — Astral Desktop отдаст её из кэша. */
-    while (sources.size > SOURCES_LIMIT) {
-      const [oldKey, oldSource] = sources.entries().next().value;
-      sources.delete(oldKey);
-      oldSource.then((result) => {
-        if (result.url) URL.revokeObjectURL(result.url);
-      });
-    }
+    keepSource(place.key, pending);
   }
   return sources.get(place.key);
+}
+
+function keepSource(key, source) {
+  sources.set(key, source);
+  /* Старые ссылки отпускаются: кадр уже разобрал свою сцену, а вернутся — Astral Desktop отдаст её из кэша. */
+  while (sources.size > SOURCES_LIMIT) {
+    const [oldKey, oldSource] = sources.entries().next().value;
+    sources.delete(oldKey);
+    oldSource.then((result) => {
+      if (result.url) URL.revokeObjectURL(result.url);
+    });
+  }
+}
+
+/**
+ * Место под рукой — собирать нечего (07.12): его сцена в памяти окна, уже просится или лежит в кэше Astral Desktop (`cachedOnly`: тогда окно её запоминает, и
+ * `worldPlaceSource` отдаёт её сразу). `false` — место надо собирать: его просят после паузы листания (`SETTLE_MS`), и пролистанное не собирается.
+ */
+export async function worldPlaceAtHand(place) {
+  if (sources.has(place.key)) return true;
+  const gameRoot = await detectLegacyGame().catch(() => "");
+  if (!gameRoot) return false;
+  const answer = await readWorldPlaceScene({ ...placeInput(place), gameRoot, cachedOnly: true }).catch(() => null);
+  if (!answer?.scene) return false;
+  if (!sources.has(place.key)) {
+    if (stageMarksOn()) stageMark("place<", answer.scene.byteLength, "cache", "");
+    keepSource(place.key, Promise.resolve({ url: URL.createObjectURL(new Blob([answer.scene], { type: "application/octet-stream" })) }));
+  }
+  return true;
 }
 
 /* Для тестов: ссылки живут весь сеанс окна. */
@@ -420,16 +461,28 @@ export function useZoneWorldPlace(zone) {
   const place = useMemo(() => (footprints ? zonePlace(zone, footprints) : null), [footprints, zone]);
   const key = place?.key || "";
   const [result, setResult] = useState({ key: "", state: "waiting" });
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
     if (!place) return undefined;
     let alive = true;
-    const timer = setTimeout(() => {
+    let timer = 0;
+    const ask = () => {
+      setAsked(true);
       setResult((current) => (current.key === key ? current : { key, state: "building" }));
       worldPlaceSource(place).then((answer) => {
         if (!alive || answer.skipped) return;
+        /* Метка замера: сцена места в руках окна — из сборки, кэша Desktop или памяти окна. */
+        if (stageMarksOn()) stageMark("place=", answer.url ? 1 : 0);
         setResult(answer.url ? { key, state: "ready", url: answer.url } : { key, state: "missing", reason: answer.reason || "", desktop: answer.desktop !== false });
       });
-    }, SETTLE_MS);
+    };
+    /* Первое место кадра просится сразу. Следующее — сразу, если оно под рукой (память окна или кэш Astral Desktop: собирать нечего), иначе после паузы
+       листания: пролистанные зоны не собираются. */
+    if (!asked) timer = setTimeout(ask, 0);
+    else
+      worldPlaceAtHand(place).then((atHand) => {
+        if (alive) timer = setTimeout(ask, atHand ? 0 : SETTLE_MS);
+      });
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -439,4 +492,125 @@ export function useZoneWorldPlace(zone) {
   }, [key]);
   const own = result.key === key ? result : { key, state: "waiting" };
   return { ...own, place, zones };
+}
+
+/** Точка, от которой кадр меряет близость листов (`sceneDistances`): у плана — где встаёт глаз у ленты (`planFocus`), у обвода — середина его угла. Её же берёт `ZonesStage`. */
+export function placeSheetPoint(place, zone, footprints) {
+  const focus = place.plan ? planFocus(footprints?.get(zone.id), place.origin, { ground: zone.position[2] - place.origin[2] }) : null;
+  if (focus) return focus.point;
+  const corner = place.corner;
+  return corner ? [(corner[0] + corner[2]) / 2 - place.origin[0], (corner[1] + corner[3]) / 2 - place.origin[1], 0] : [0, 0, 0];
+}
+
+/** Размеры листов сцены места (`номер материала → сторона`): у плана — ступени плана, у обвода — по площади; ближе к `point` — крупнее. Её же берёт `ZonesStage`. */
+export function worldSheetSizes(scene, place, point) {
+  const near = sceneDistances(scene, point);
+  return place.plan ? planSheetSizes(scene.materials, near) : placeSheetSizes(scene.materials, undefined, undefined, near);
+}
+
+/*
+ * Места зон заранее (07.12, слово владельца: «сразу, а не через 10 секунд… и это для всего»). Замер 07.12 в настоящем Astral на ПК владельца: первое
+ * открытие места — 14–22 с сборки в Astral Desktop и ещё 4–7 с листов из игры; место из кэша — 0,4–1,7 с, листы с диска. Поэтому Astral Desktop заранее,
+ * фоном, собирает места и читает их листы в свой кэш на диске: соседей зоны в кадре по списку (`AHEAD_STEPS` в обе стороны), пока кадр стоит на своём месте,
+ * и зону, что откроется первой, пока человек на полке мастерской (`warmZonesEntry`). Сборка уступает просьбе человека (`background`), пачки листов —
+ * пачкам кадра (`warm`). Окну байты сцены нужны только, чтобы узнать её листы и их размеры — те же, что попросит кадр (`placeSheetPoint`,
+ * `worldSheetSizes`, `sheetsAheadOf`); сцена разбирается мимо кэша окна и не держится.
+ */
+export const AHEAD_STEPS = 3;
+const AHEAD_PAUSE_MS = 1500;
+/* Места, чьи сцена и листы уже в кэше Astral Desktop в этом сеансе окна. */
+const warmed = new Set();
+
+/** Соседи зоны по списку: следующая, прежняя, через одну… — не дальше `steps` в каждую сторону. */
+export function aheadZones(items, zoneId, steps = AHEAD_STEPS) {
+  const at = items.findIndex((item) => item.id === zoneId);
+  if (at < 0) return [];
+  const out = [];
+  for (let step = 1; step <= steps; step += 1) {
+    if (at + step < items.length) out.push(items[at + step]);
+    if (at - step >= 0) out.push(items[at - step]);
+  }
+  return out;
+}
+
+/**
+ * Одно место заранее: сцена — в кэш Astral Desktop фоном, её листы тех размеров, что попросит кадр, — в кэш листов на диске. Ответ: `ready` — всё на
+ * месте; `low` — у ПК мало памяти или места под это место (обход идёт к следующему); `skipped` — человек попросил своё, фон уступил (или `alive()` погас); `missing` — места нет.
+ */
+export async function warmZonePlace(zone, footprints, zonesAsset, { gameRoot, alive = () => true } = {}) {
+  const place = footprints ? zonePlace(zone, footprints) : null;
+  if (!place || !gameRoot) return "missing";
+  if (warmed.has(place.key)) return "ready";
+  const began = typeof performance !== "undefined" ? performance.now() : 0;
+  const answer = await readWorldPlaceScene({ ...placeInput(place), gameRoot, background: true, withScene: true }).catch(() => null);
+  const outcome = await (async () => {
+    if (!answer) return "missing";
+    if (answer.low) return "low";
+    if (answer.skipped || !alive()) return "skipped";
+    if (!answer.scene) return "missing";
+    const asset = await decodeSceneBuffer(answer.scene).catch(() => null);
+    if (!asset) return "missing";
+    if (!alive()) return "skipped";
+    const merged = mergeZonesIntoPlace(asset, zonesAsset, place);
+    const sizes = worldSheetSizes(merged, place, placeSheetPoint(place, zone, footprints));
+    const list = sheetsAheadOf(merged, (index) => ({ mapSize: sizes.get(index) ?? 512 }), textureKey);
+    await warmSceneSheets(list, { alive });
+    return alive() ? "ready" : "skipped";
+  })();
+  if (outcome === "ready") warmed.add(place.key);
+  if (stageMarksOn()) stageMark("ahead", place.key.slice(0, 48), outcome, answer?.cached ? "cache" : "built", Math.round((typeof performance !== "undefined" ? performance.now() : 0) - began));
+  return outcome;
+}
+
+/** Обход соседей зоны в кадре: после того как своё место встало (`settled`) и кадр постоял `AHEAD_PAUSE_MS`. Смена зоны или выход обход прерывают, место не по памяти ПК пропускается. */
+export function useZonePlacesAhead({ items, zone, footprints, zones, settled }) {
+  const zoneId = zone?.id || "";
+  useEffect(() => {
+    if (!settled || !footprints || !zones || !zoneId) return undefined;
+    let alive = true;
+    const timer = setTimeout(async () => {
+      const gameRoot = await detectLegacyGame().catch(() => "");
+      for (const item of aheadZones(items, zoneId)) {
+        if (!alive) return;
+        /* Человек попросил своё — обход стоит до следующей остановки кадра; памяти мало для этого места — следующее может быть меньше. */
+        const outcome = await warmZonePlace(item, footprints, zones, { gameRoot, alive: () => alive });
+        if (outcome === "skipped") return;
+      }
+    }, AHEAD_PAUSE_MS);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [settled, footprints, zones, zoneId, items]);
+}
+
+let entryWarming = null;
+/**
+ * Зона, что откроется первой (запомненная в разделе или первая зелёная), — заранее, пока человек на полке мастерской: вход в редактор берёт сцену и листы
+ * из кэша. Один раз за сеанс окна; без Astral Desktop и без игры — ничего.
+ */
+export function warmZonesEntry() {
+  if (entryWarming) return entryWarming;
+  entryWarming = (async () => {
+    const gameRoot = await detectLegacyGame().catch(() => "");
+    if (!gameRoot) return "missing";
+    const zonesAsset = await loadSceneAsset(ZONES_INVENTORY.scene.url).catch(() => null);
+    if (!zonesAsset) return "missing";
+    const kind = rememberedValue("zones:kind", ZONE_KINDS[0]);
+    const zone = findZoneItem(rememberedValue("zones:zone", ""), ZONE_KINDS.includes(kind) ? kind : ZONE_KINDS[0]);
+    return warmZonePlace(zone, zoneFootprints(zonesAsset), zonesAsset, { gameRoot });
+  })()
+    .catch(() => "missing")
+    .then((outcome) => {
+      /* Уступили человеку или ПК был занят — на следующем заходе на полку попробуем снова. */
+      if (outcome === "skipped" || outcome === "low") entryWarming = null;
+      return outcome;
+    });
+  return entryWarming;
+}
+
+/* Для тестов: что заранее уже сделано в этом сеансе окна. */
+export function forgetWarmedPlaces() {
+  warmed.clear();
+  entryWarming = null;
 }

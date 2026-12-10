@@ -17,6 +17,10 @@
  * коду в сообщении подбирает слова на шести языках (`installFailure.js`).
  * Исходная строка движка остаётся в конце сообщения, как была.
  *
+ * С 27.11.2026 в сообщении и папка игры («Папка игры: Steam», «…: вторая папка Astral»): чинится отказ по-разному — у Steam, Rockstar Games
+ * Launcher и Epic своя проверка целостности, а вторую папку Astral лаунчер не проверяет вовсе, её собирают заново (журнал тестера 27.11.2026).
+ * Окно подбирает совет по этим словам; в деталях отказа — `folder`.
+ *
  * Чистый модуль: ни файлов, ни зависимостей.
  */
 
@@ -39,6 +43,26 @@ const BASE_WORDS = Object.freeze({
   live: "живом архиве игры",
   "own-host": "собранном хосте Astral",
 });
+
+/*
+ * Папка игры — слова журнала и окна («Папка игры: …»). Вид папки определяет вызывающий (`rockstar-mode/platform.js`: `platformOfFolder`, режим второй
+ * папки — из её метки). Неопознанную папку не называем: совет остаётся общим, по всем магазинам.
+ */
+const FOLDER_WORDS = Object.freeze({
+  steam: "Steam",
+  epic: "Epic Games",
+  rockstar: "Rockstar Games Launcher",
+  link: "вторая папка Astral",
+  copy: "полная копия Astral",
+});
+
+/** Слово папки по её описанию: `{ platform, linked, mode }` → ключ `FOLDER_WORDS` или `null`. */
+export function folderKindOf(folder) {
+  if (!folder || typeof folder !== "object") return null;
+  if (folder.linked) return folder.mode === "copy" ? "copy" : "link";
+  const platform = String(folder.platform || "").toLowerCase();
+  return Object.hasOwn(FOLDER_WORDS, platform) && platform !== "link" && platform !== "copy" ? platform : null;
+}
 
 const key = (value) =>
   String(value ?? "")
@@ -74,12 +98,38 @@ export function preflightRefusalOf(error, operations = []) {
   return { entry, action, side: sideOf(action) };
 }
 
-function sentence({ code, entry, action, archiveTarget, base, modId }) {
+/*
+ * Чья запись (09.12.2026, второй ПК владельца: отказ на копии деревьев, а окно слало человека в Steam — «Моды из update.rpf при этом пропадут»). Запись, которую
+ * оставила работа Astral или сам Astral, проверка целостности игры не лечит: она убрала бы все моды, а решать такой отказ должен Astral — снять ту работу или
+ * переписать след. Слова окна подбирает по меткам «Запись оставила работа «…»» и «Запись оставил сам Astral» (`installFailure.js`); без метки — прежний совет.
+ *
+ *  • `{ kind: "work", modId }` — запись числится слоем другой работы, поставленной в Astral;
+ *  • `{ kind: "astral" }` — запись такого вида пишет только Astral (папка слоя, свои пакеты, копии деревьев), а слоя у неё нет: след прежней установки;
+ *  • `null` — чья запись, неизвестно (игра или чужие программы): совет прежний.
+ */
+const OWNER_ENTRY_WORDS = Object.freeze({
+  work: (owner) => `Запись оставила работа «${owner.modId}». `,
+  astral: () => "Запись оставил сам Astral (прежняя установка). ",
+});
+
+/** Владелец в виде, который уходит в детали отказа: только известные виды, остальное — `null`. */
+function ownerDetail(owner) {
+  if (!owner || typeof owner !== "object") return null;
+  if (owner.kind === "work" && typeof owner.modId === "string" && owner.modId.trim() && !/[«»\r\n]/.test(owner.modId))
+    return { kind: "work", modId: owner.modId.trim() };
+  if (owner.kind === "astral") return { kind: "astral" };
+  return null;
+}
+
+function sentence({ code, entry, action, archiveTarget, base, modId, folder, owner }) {
   const where = [BASE_WORDS[base] || "основе", archiveTarget].filter(Boolean).join(" ");
   const head = `Проверка перед установкой остановила пакет${modId ? ` «${modId}»` : ""}: `;
-  const tail = `Код ${code}; движок: RPF preflight failed: ${entry}`;
-  if (code === PREFLIGHT_CODES.exists)
-    return `${head}запись ${entry} уже лежит в ${where}, а пакет добавляет её как новую (${action}). Её оставила прежняя установка или другая сборка. ${tail}`;
+  const place = FOLDER_WORDS[folder] ? `Папка игры: ${FOLDER_WORDS[folder]}. ` : "";
+  const tail = `${place}Код ${code}; движок: RPF preflight failed: ${entry}`;
+  if (code === PREFLIGHT_CODES.exists) {
+    const whose = owner ? OWNER_ENTRY_WORDS[owner.kind](owner) : "Её оставила прежняя установка или другая сборка. ";
+    return `${head}запись ${entry} уже лежит в ${where}, а пакет добавляет её как новую (${action}). ${whose}${tail}`;
+  }
   if (code === PREFLIGHT_CODES.missing)
     return `${head}записи ${entry} нет в ${where}, а пакет её ${action === "delete" ? "удаляет" : "заменяет"} (${action}). ${tail}`;
   return `${head}запись ${entry} не подходит архиву ${archiveTarget || "игры"}: пакет рассчитан на другое состояние его файлов. ${tail}`;
@@ -94,12 +144,15 @@ function sentence({ code, entry, action, archiveTarget, base, modId }) {
  * @param {Array<{ entry: string, action?: string }>} [context.operations] отправленные операции
  * @param {"composition"|"stored-copy"|"live"|"own-host"} [context.baseKind] на какой основе шла проверка
  * @param {string} [context.modId] пакет, который проверялся
+ * @param {{ platform?: string, linked?: boolean, mode?: string }} [context.folder] папка игры (`platformOfFolder` и режим второй папки)
+ * @param {{ kind: "work", modId: string } | { kind: "astral" } | ((entry: string) => unknown) | null} [context.owner] чья запись (см. выше); функция получает запись из отказа
  */
-export function explainPreflightRefusal(error, { archiveTarget = "", operations = [], baseKind = "", modId = "" } = {}) {
+export function explainPreflightRefusal(error, { archiveTarget = "", operations = [], baseKind = "", modId = "", folder = null, owner = null } = {}) {
   if (!error || String(error.message ?? "").includes(PREFLIGHT_CODES.unknown)) return error;
   const refusal = preflightRefusalOf(error, operations);
   if (!refusal) return error;
   const code = refusal.side ? PREFLIGHT_CODES[refusal.side] : PREFLIGHT_CODES.unknown;
+  const whose = ownerDetail(typeof owner === "function" ? owner(refusal.entry) : owner);
   const detail = {
     code,
     entry: refusal.entry,
@@ -107,8 +160,10 @@ export function explainPreflightRefusal(error, { archiveTarget = "", operations 
     archiveTarget: archiveTarget || null,
     base: baseKind || null,
     modId: modId || null,
+    folder: folderKindOf(folder),
+    ...(code === PREFLIGHT_CODES.exists && whose ? { owner: whose } : {}),
   };
-  const explained = new Error(sentence({ ...detail, archiveTarget, base: baseKind, modId }));
+  const explained = new Error(sentence({ ...detail, archiveTarget, base: baseKind, modId, owner: detail.owner || null }));
   explained.code = PREFLIGHT_ERROR_CODE;
   explained.preflight = detail;
   explained.cause = error;

@@ -14,6 +14,7 @@ import {
 import { buildPlacesContainerManifest, isLocalPlacesContainerManifest } from "@modovik/install-engine/places-container-manifest-trust.js";
 import { RECOLOR_SETS } from "@modovik/install-engine/recolor-manifest-trust.js";
 import { PLACES_DLC_SETS } from "@modovik/install-engine/places-dlc.js";
+import { MAP_CARRIER_PACK, placesMapCarrierEnabled, placesMapCarrierSet } from "@modovik/install-engine/places-map-carrier.js";
 import {
   PLACES_VIA_UPDATE_ENV,
   placesBudgetBytes,
@@ -32,6 +33,8 @@ import {
  * поведение прежнее байт в байт (для Majestic ничего не меняется). Набор едет целиком или отказ с кодом (`PlacesContainerRefusal`).
  * Если режим включён САМ (метка `ASTRAL_RP_MODE_AUTO`), отказ не доходит до человека: набор ставится прежним путём, а в журнал уходит строка с кодом (`placesViaUpdate`).
  * Арена (21.11.2026) едет ЧАСТЬЮ: четыре перекрытия типов игры и всё, что едет только с ними, на RP не кладутся (`arena-rp-parts.js`), остальное — контейнером; ответ плана несёт `chosen` / `refused` для слов окна.
+ * Носитель сетевой карты Majestic (05.12.2026, альфа, выключатель `ASTRAL_PLACES_MAP_CARRIER=mpairraces` ставит режим RP на Majestic, `places-map-carrier.js`): здания и интерьеры кладут СНЯТОЕ с контейнера
+ * в свои архивы пакета mpairraces, которые игра включает набором `GROUP_MAP`; ангар с ним едет частью (без него — отказ, как раньше). Слова окна считают группы носителя видимыми.
  */
 
 const MiB = 1024 * 1024;
@@ -54,8 +57,9 @@ export class PlacesContainerRefusal extends Error {
 export async function placesContainerRequest({ env = process.env, setId, statUpdate, readState, targetId = "", stateDir = "" } = {}) {
   if (!placesUpdateRouteEnabled(env) || !PLACES_DLC_SETS.includes(setId)) return null;
   const answer = placesEligibility(setId);
-  /* Набор с частичным маршрутом (арена, здания): `overrides` и `map-set` для него не отказ, а «часть едет, часть нет» (`finishPlacesContainer`). */
-  const partial = !answer.ok && (answer.code === "overrides" || answer.code === "map-set") && placesPartialSet(setId);
+  /* Набор с частичным маршрутом (арена, здания): `overrides` и `map-set` для него не отказ, а «часть едет, часть нет» (`finishPlacesContainer`). С носителем сетевой карты частью едет и ангар. */
+  const mapCarrier = placesMapCarrierEnabled(env) && placesMapCarrierSet(setId);
+  const partial = !answer.ok && (answer.code === "overrides" || answer.code === "map-set") && (placesPartialSet(setId) || mapCarrier);
   if (!answer.ok && !partial) throw new PlacesContainerRefusal(answer.code, { setId, count: answer.count });
   const state = await readState({ stateDir });
   const installed = state?.targets?.[targetId]?.installed || [];
@@ -66,7 +70,12 @@ export async function placesContainerRequest({ env = process.env, setId, statUpd
   } catch (error) {
     throw new Error(`Не прочитана длина update.rpf: ${error?.message || error}. Места через update.rpf без неё не планируются.`);
   }
-  return { setId, updateLength, auto: placesRouteAuto(env), ...(partial ? { partial: true, code: answer.code, hall: placesRpHallEnabled(setId, env), types: placesRpTypesEnabled(setId, env) } : {}) };
+  return {
+    setId,
+    updateLength,
+    auto: placesRouteAuto(env),
+    ...(partial ? { partial: true, code: answer.code, hall: placesRpHallEnabled(setId, env), types: placesRpTypesEnabled(setId, env), ...(mapCarrier ? { mapCarrier: true } : {}) } : {}),
+  };
 }
 
 /**
@@ -96,6 +105,10 @@ async function partialPlacesManifest({ setId, built, kept, compile }) {
   }
 }
 
+/** Строка журнала про носитель сетевой карты: сколько файлов и что осталось «не видно». */
+const carrierLine = (setId, files, split) =>
+  `Места на Majestic: набор ${setId} — ${files.length} снятых файлов едут носителем сетевой карты (пакет ${MAP_CARRIER_PACK}, набор GROUP_MAP)${split?.refused?.length ? `; не видно: ${split.refused.map(({ id }) => id).join(", ")}` : ""}.`;
+
 /**
  * Проверка собранного по настоящим размерам и манифест контейнерной формы вместо манифеста пакета. До первой записи в игру: не влезло — `PlacesContainerRefusal("over-budget")`.
  * `built` — результат сборки набора (`{ manifest, packageRoot, payloadFiles, summary }`), `statSize` — подмена чтения размера файла (тесты).
@@ -103,17 +116,23 @@ async function partialPlacesManifest({ setId, built, kept, compile }) {
 export async function finishPlacesContainer({ built, request, statSize = async (file) => (await fs.stat(file)).size, compile = null }) {
   const { setId } = request;
   const payload = path.join(built.packageRoot, "payload");
-  /* Штатные наполнители фасада Majestic (26.11.2026) контейнеру не нужны: в update.rpf они ничего не меняют, только занимают место. */
-  const payloadFiles = (built.payloadFiles || []).filter((file) => !file.filler);
+  /* Штатные наполнители фасада Majestic (26.11.2026) контейнеру не нужны: в update.rpf они ничего не меняют, только занимают место. `rpOmit` набора (типы игры с рамками надписи Вайнвуда) на RP не кладётся. */
+  const rpOmit = new Set(RECOLOR_SETS[setId].rpOmit || []);
+  const payloadFiles = (built.payloadFiles || []).filter((file) => !file.filler && !rpOmit.has(file.name));
   /* Частичный набор: в контейнер идёт только то, что без перекрытий; снятое остаётся в сборке (пакетная форма) и в манифест контейнера не попадает. */
   const split = request.partial ? placesRpSplit(setId, payloadFiles.map((file) => file.name), { hall: request.hall === true, types: request.types === true }) : null;
   const carried = split ? new Set(split.kept) : null;
+  /* Носитель сетевой карты: снятое, что он везёт, и группы, что после него видны (`places-map-carrier-split.js`, по требованию: модуль тянет таблицы наборов). */
+  const viaCarrier = split && request.mapCarrier === true ? (await import("@modovik/install-engine/places-map-carrier-split.js")).placesMapCarrierSplit(setId, split) : null;
+  const carrierNames = new Set(viaCarrier?.carried || []);
   /* Билборды (21.11.2026): «видно N из M щитов» — по проекту работы, а не по файлам (`billboards-rp-count.js`, по требованию: сборка щитов в стартовый граф не входит). */
   const shields = split && setId === "billboards" && request.project ? (await import("./billboards-rp-count.js")).billboardsRpShields(request.project, split.kept) : null;
   const files = [];
   for (const file of payloadFiles)
     if ((!carried || carried.has(file.name)) && !(split && file.name === PLACES_RP_MANIFEST)) files.push({ name: file.name, sha256: file.sha256, size: await statSize(path.join(payload, file.name)) });
-  if (!files.length) {
+  const carrierFiles = [];
+  for (const file of payloadFiles) if (carrierNames.has(file.name)) carrierFiles.push({ name: file.name, sha256: file.sha256, size: await statSize(path.join(payload, file.name)) });
+  if (!files.length && !carrierFiles.length) {
     /* Снято всё: нечего положить на RP — отказ с тем же кодом, что у набора целиком (`overrides` или `map-set`; режим включён сам — прежний путь и слова «на GTA 5 RP не видно»). */
     if (split) throw new PlacesContainerRefusal(setId === "billboards" ? "no-visible" : request.code || "overrides", { setId, count: split.dropped.length, total: shields?.total });
     throw new Error("Места через update.rpf: сборка не дала ни одного файла.");
@@ -143,14 +162,28 @@ export async function finishPlacesContainer({ built, request, statSize = async (
   }
   const answer = selectPlacesSet({ setId, files, budget });
   if (!answer.fits) throw new PlacesContainerRefusal(answer.code, { setId, needMiB: miB(answer.cost), budgetMiB: miB(budget) });
-  const manifest = buildPlacesContainerManifest(setId, files);
+  const manifest = buildPlacesContainerManifest(setId, files, { carrier: carrierFiles });
   if (!isLocalPlacesContainerManifest(manifest, "Legacy")) throw new Error("Собранный набор не прошёл строгую проверку доверия (форма контейнера).");
-  return { ...built, manifest, summary: { ...(built.summary || {}), ...(split ? { files: files.length } : {}), entry: `x64/astral/${RECOLOR_SETS[setId].container}`, archive: "update/update.rpf", viaUpdate: { set: setId, bytes: answer.bytes, cost: answer.cost, budget, lines: split ? [placesRpLine(setId, split)] : [], ...(split ? { chosen: split.chosen, refused: split.refused, droppedParts: [] } : {}), ...(shown ? { shields: shown } : {}) } }, viaUpdate: true };
+  return { ...built, manifest, summary: { ...(built.summary || {}), ...(split ? { files: files.length } : {}), entry: `x64/astral/${RECOLOR_SETS[setId].container}`, archive: "update/update.rpf", viaUpdate: {
+        set: setId,
+        bytes: answer.bytes,
+        cost: answer.cost,
+        budget,
+        lines: split ? [placesRpLine(setId, split), ...(carrierFiles.length ? [carrierLine(setId, carrierFiles, viaCarrier)] : [])] : [],
+        ...(split ? { chosen: viaCarrier && carrierFiles.length ? viaCarrier.chosen : split.chosen, refused: viaCarrier && carrierFiles.length ? viaCarrier.refused : split.refused, droppedParts: [] } : {}),
+        ...(carrierFiles.length ? { mapCarrier: { pack: MAP_CARRIER_PACK, files: carrierFiles.length } } : {}),
+        ...(shown ? { shields: shown } : {}),
+      },
+    },
+    viaUpdate: true,
+  };
 }
 
 /**
  * Сборка набора мест с режимом контейнера. `build()` — прежняя сборка (как без режима). Режим выключен — ровно её результат. Режим включён: проверка набора до сборки, сборка, проверка и манифест
  * контейнерной формы. Отказ: включённый человеком — ошибка с кодом; включённый САМ (метка режима RP) — результат прежней сборки (пакет) и строка журнала `note`.
+ * `note(line, level)`: `level` — "warn" только у отката на пакет `astral_places` (RAGE MP его не подключает: человек ничего не увидит), у остальных строк маршрута он пуст. Вызывающая сторона
+ * кладёт строки в журнал приложения (09.12.2026: без них нельзя было доказать, каким путём прошла арена владельца; `console.warn` главного процесса в «Логи» не попадает).
  */
 export async function placesViaUpdate({ env = process.env, setId, statUpdate, readState, targetId, stateDir, build, note = (line) => console.warn(`[astral] ${line}`), statSize, compile, project = null } = {}) {
   let request = null;
@@ -158,7 +191,7 @@ export async function placesViaUpdate({ env = process.env, setId, statUpdate, re
     request = await placesContainerRequest({ env, setId, statUpdate, readState, targetId, stateDir });
   } catch (error) {
     if (!(error instanceof PlacesContainerRefusal) || !placesRouteAuto(env)) throw error;
-    note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`);
+    note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`, "warn");
     return annotateRpFallback(await build(), rpFallbackInfo("places", error.code));
   }
   const built = await build();
@@ -169,7 +202,7 @@ export async function placesViaUpdate({ env = process.env, setId, statUpdate, re
     return done;
   } catch (error) {
     if (!(error instanceof PlacesContainerRefusal) || !request.auto) throw error;
-    note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`);
+    note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`, "warn");
     return annotateRpFallback(built, rpFallbackInfo("places", error.code));
   }
 }

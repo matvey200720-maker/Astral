@@ -26,6 +26,7 @@ import {
 import { occupantOf, useOccupiedClothingState } from "./clothing-occupied.js";
 import { useGameRows } from "./useGameClothing.js";
 import { useUiLanguage } from "../../locales/ui.js";
+import { useModelReachState } from "./model-reach.js";
 
 const NO_TAGS = Object.freeze([]);
 const OFF = Object.freeze({
@@ -87,6 +88,10 @@ export function useDefaultTarget(mod, catalog = NO_TAGS, version = "") {
   const wanted = useMemo(() => defaultTargetWanted(mod), [mod]);
   const language = useUiLanguage();
   const gameRows = useGameRows(Boolean(wanted));
+  /* Верх: цель не должна прятать руку дальше, чем доходит рукав вещи (торс под вещью игры, `torso-fit.js`). Размах — по GLB витрины; пока он читается, цель не выбирается: иначе она сменилась бы на глазах. */
+  const { reach, ready: reachReady } = useModelReachState(
+    wanted?.wear.component === "jbib" ? mod?.model : "",
+  );
   /* Записи установки читаются, только когда карточке нужна цель по умолчанию: страница мода не одежды за профилем не ходит. */
   const { occupied, ready: occupiedReady } = useOccupiedClothingState(
     "",
@@ -121,7 +126,8 @@ export function useDefaultTarget(mod, catalog = NO_TAGS, version = "") {
   return useMemo(() => {
     if (!wanted || !picker) return wanted ? { ...OFF, state: "loading" } : OFF;
     if (wanted.beard) return { ...OFF, state: "beard", beard: true };
-    if (!gameRows.ready || !occupiedReady) return { ...OFF, state: "loading" };
+    if (!gameRows.ready || !occupiedReady || !reachReady)
+      return { ...OFF, state: "loading" };
     const rows = gameRows.rows;
     const items = rows
       ? mergeAssortmentCached(
@@ -135,6 +141,7 @@ export function useDefaultTarget(mod, catalog = NO_TAGS, version = "") {
       items,
       local: rows ? majesticLocalOf(rows) : null,
       colours,
+      reach,
       occupantOf: (item) => occupantOf(occupied, item, ""),
     });
     if (answer.item) {
@@ -182,5 +189,7 @@ export function useDefaultTarget(mod, catalog = NO_TAGS, version = "") {
     occupiedReady,
     twin,
     twinColours,
+    reach,
+    reachReady,
   ]);
 }

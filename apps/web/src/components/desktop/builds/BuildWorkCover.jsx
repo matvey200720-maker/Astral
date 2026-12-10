@@ -1,10 +1,12 @@
 import { installedEditorState } from "../../../features/workshop/works/workshop-works.js";
 import { readWorkCode } from "../../../features/workshop/works/work-transfer.js";
-import { buildEntryCoverKeys } from "../../../features/workshop/works/work-cover-keys.js";
+import { templateShape } from "../../../features/workshop/works/build-work-match.js";
+import { buildCoverPlan, buildWorkCoverKey, matchBuildCoverKeys } from "../../../features/workshop/works/work-cover-keys.js";
 import WorkCover from "../../../features/workshop/works/WorkCover.jsx";
 import { useEffect, useMemo, useState } from "react";
 
 const RETRYABLE = ["short-busy", "short-unavailable"];
+const NO_KEYS = Object.freeze([]);
 
 // Память файла общая для всех показов: готовые ответы (по коду) и чтения, которые ещё идут.
 function createLedger(capacity) {
@@ -49,13 +51,14 @@ export const forgetDecodedCovers = () => {
 const asText = (raw) => (typeof raw === "string" ? raw : JSON.stringify(raw));
 
 // Из ответа чтения берётся только первый шаблон; всё остальное — окончательное «ничего».
+// `shape` — содержимое записи для сверки с живыми работами: у проекта студии id из кода каждый раз новый, по id работу не найти.
 function distill(reply) {
   try {
     const first = reply?.templates?.[0];
     if (!first) return null;
     const { state, project } = first;
     const source = state || project;
-    return { state: source ? asText(source) : null, projectId: project?.id || "" };
+    return { state: source ? asText(source) : null, shape: templateShape(first) };
   } catch {
     return null;
   }
@@ -72,13 +75,11 @@ async function consult(code) {
   return { answer: distill(reply), final: true };
 }
 
-const keysFor = (entry, answer) => {
-  if (answer === undefined) return [];
-  return buildEntryCoverKeys(entry, {
-    state: answer?.state ?? null,
-    projectId: answer?.projectId ?? "",
-    installedState: installedEditorState(entry.slotId),
-  });
+// Что сверять у записи: живые работы того же вида и имени и то, что стоит в игре. Сборка — снимок, поэтому картинку живой работы берёт
+// лишь та, чьё содержимое совпало с записью (`work-cover-keys.js`); имени мало.
+const planFor = (entry, answer) => {
+  if (answer === undefined) return null;
+  return buildCoverPlan(entry, { shape: answer?.shape ?? null, installedState: installedEditorState(entry.slotId) });
 };
 
 const BuildWorkCover = (props) => {
@@ -101,11 +102,29 @@ const BuildWorkCover = (props) => {
     };
   }, [code]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- ключи зависят от полей записи, а не от её объекта
-  const coverKeys = useMemo(() => keysFor(entry, answer), [answer, code, name, slotId, workKind]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- план зависит от полей записи, а не от её объекта
+  const plan = useMemo(() => planFor(entry, answer), [answer, code, name, slotId, workKind]);
+
+  // Сверять нечего — ключей нет сразу, без мигания; есть что сверять — пустое место, пока сверка не кончилась.
+  const [checked, setChecked] = useState({ plan: null, keys: NO_KEYS });
+  useEffect(() => {
+    if (!plan?.pending) return undefined;
+    const watch = { live: true };
+    matchBuildCoverKeys(plan).then((keys) => {
+      if (watch.live) setChecked({ plan, keys });
+    });
+    return () => {
+      watch.live = false;
+    };
+  }, [plan]);
+
+  let liveKeys;
+  if (plan !== null) liveKeys = plan.pending ? (checked.plan === plan ? checked.keys : undefined) : NO_KEYS;
+  // Свой снимок сборки — первым: он лежит с создания и от правок в мастерской не меняется.
+  const coverKeys = useMemo(() => (liveKeys === undefined ? undefined : [buildWorkCoverKey(code), ...liveKeys]), [code, liveKeys]);
 
   const work = useMemo(() => {
-    if (answer === undefined) return null;
+    if (answer === undefined || coverKeys === undefined) return null;
     const key = `build:${code.length}:${name}`;
     return { key, workKind, slotId, section, state: answer?.state ?? null, coverKeys };
   }, [answer, code, name, workKind, slotId, section, coverKeys]);

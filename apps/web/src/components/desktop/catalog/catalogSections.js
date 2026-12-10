@@ -59,7 +59,7 @@ export const catalogKinds = Object.freeze([
 // Полка мастерской → подраздел улучшений: полки одной группы через «+» делят подраздел с тем же номером.
 export const IMPROVEMENT_SLOT_LABELS = Object.freeze(
   Object.fromEntries(
-    "roads mapping billboards busstops flags atms project-interiors majestic-interiors vinewood float-logo schedule shops+gas-stations+interior mega-mall ashan factory hangar arenas forbidden-zones capt-zones msl-zones climbing wallbang lights vegetation water optimization+fast-entry"
+    "roads mapping billboards busstops flags atms project-interiors majestic-interiors vinewood float-logo schedule shops+gas-stations+interior mega-mall ashan factory hangar arenas forbidden-zones capt-zones msl-zones climbing wallbang lights+trees vegetation water optimization+fast-entry"
       .split(" ")
       .flatMap((group, at) => group.split("+").map((slot) => [slot, IMPROVEMENT_SUBCATEGORIES[at]])),
   ),

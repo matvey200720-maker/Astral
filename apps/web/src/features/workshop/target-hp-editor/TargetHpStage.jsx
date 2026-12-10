@@ -1,5 +1,6 @@
 import { MagnifyingGlassPlus, Monitor } from "../../../components/ui/icons.jsx";
 import { RETICLE_STAGE } from "@modovik/reticle-contract";
+import { OwnColour, ownColourOf } from "../../../components/ui/ColorSwatches.jsx";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { StageBar, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import HudPreviewWindow from "../../../components/desktop/workshop/hud-preview/HudPreviewWindow.jsx";
@@ -28,9 +29,16 @@ export const TARGET_HP_BACKDROPS = Object.freeze([
   Object.freeze({ id: "light", label: "Светлый фон", colour: "#dfe3e8", swatch: "#dfe3e8" }),
 ]);
 
+/* Цвет подложки кадра: плитка по коду или свой цвет «#rrggbb»; null — штатный тёмный фон окна. */
+export function targetHpBackdropColour(backdrop) {
+  return ownColourOf(backdrop) || TARGET_HP_BACKDROPS.find((item) => item.id === backdrop)?.colour || null;
+}
+
 function BackdropPicker({ value, onChange }) {
+  const own = ownColourOf(value);
+  const label = tr("Фон под игроками");
   return (
-    <div className="target-hp-backdrops" role="radiogroup" aria-label="Фон под игроками">
+    <div className="target-hp-backdrops" role="radiogroup" aria-label={label}>
       {TARGET_HP_BACKDROPS.map((item) => (
         <button
           type="button"
@@ -44,6 +52,7 @@ function BackdropPicker({ value, onChange }) {
           onClick={() => onChange(item.id)}
         />
       ))}
+      <OwnColour label={label} value={own} lit={Boolean(own)} onChange={onChange} />
     </div>
   );
 }
@@ -58,7 +67,7 @@ export default function TargetHpStage({ config, view, onView, backdrop, onBackdr
   const height = RETICLE_STAGE.height / zoom;
   const left = (focus?.x || 0) - width / 2;
   const top = (focus?.y || 0) - height / 2;
-  const colour = TARGET_HP_BACKDROPS.find((item) => item.id === backdrop)?.colour;
+  const colour = targetHpBackdropColour(backdrop);
   return (
     <div className="target-hp-stage" data-frost="off">
       <div className="target-hp-scene">

@@ -133,7 +133,8 @@ const CHECK_DELAY_MS = 250;
 
 /** Что с кодом: `ready` с разобранным кодом или `error` с причиной. */
 async function checkWorkCode(value, accept) {
-  if (!findWorkCode(value))
+  /* Поле для кода: адрес без «ASTRAL-» тоже адрес (`work-code.js`). */
+  if (!findWorkCode(value, { bare: true }))
     return { state: "error", value, error: { reason: "unknown" } };
   try {
     return {

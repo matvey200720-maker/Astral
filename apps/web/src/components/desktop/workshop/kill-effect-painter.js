@@ -102,30 +102,68 @@ export function matteWall(width, height) {
 /* Зерно рисуется один раз в тайл и дальше только повторяется: генерировать
    шум на каждый кадр — это тратить кадровое время на то, чего не видно. */
 const grainTiles = new Map();
+const LIVE_TILE = 96;
 
-function noiseTile(size) {
-  const cached = grainTiles.get(size);
-  if (cached) return cached;
-  const canvas = blankCanvas(96, 96);
-  const context = canvas.getContext("2d");
-  const image = context.createImageData(canvas.width, canvas.height);
+/*
+ * Зерно с семенем — для неподвижного кадра, который обязан повторяться до
+ * байта (обложка части в печи): `Math.random` даёт новый рисунок на каждый
+ * заход. Тайл крупнее живого: в редакторе зерно бежит, и повтор через 96
+ * точек не виден, а на стоп-кадре он читался бы сеткой.
+ */
+export const SEEDED_TILE = 512;
+
+/* mulberry32: целочисленный шаг, один и тот же ряд на любой машине. */
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Точки тайла зерна (RGBA, серые, непрозрачные): клетки `size` × `size`,
+ * яркость клетки 90…166 — вокруг середины, чтобы наложение «overlay» не
+ * светлило и не темнило кадр в среднем. `random` — источник чисел 0…1.
+ */
+export function fillGrainPixels(data, edge, size, random) {
   const step = Math.max(1, size);
-  for (let y = 0; y < canvas.height; y += step) {
-    for (let x = 0; x < canvas.width; x += step) {
-      const value = 90 + Math.random() * 76;
-      for (let dy = 0; dy < step && y + dy < canvas.height; dy += 1) {
-        for (let dx = 0; dx < step && x + dx < canvas.width; dx += 1) {
-          const index = ((y + dy) * canvas.width + (x + dx)) * 4;
-          image.data[index] = value;
-          image.data[index + 1] = value;
-          image.data[index + 2] = value;
-          image.data[index + 3] = 255;
+  for (let y = 0; y < edge; y += step) {
+    for (let x = 0; x < edge; x += step) {
+      const value = 90 + random() * 76;
+      for (let dy = 0; dy < step && y + dy < edge; dy += 1) {
+        for (let dx = 0; dx < step && x + dx < edge; dx += 1) {
+          const index = ((y + dy) * edge + (x + dx)) * 4;
+          data[index] = value;
+          data[index + 1] = value;
+          data[index + 2] = value;
+          data[index + 3] = 255;
         }
       }
     }
   }
+  return data;
+}
+
+/** Точки тайла зерна с семенем: одно семя и размер клетки — одни и те же байты. */
+export function seededGrainPixels(size, seed, edge = SEEDED_TILE) {
+  return fillGrainPixels(new Uint8ClampedArray(edge * edge * 4), edge, size, seededRandom(seed));
+}
+
+function noiseTile(size, seed = null) {
+  const seeded = seed !== null;
+  const key = seeded ? `${size}:${seed}` : size;
+  const cached = grainTiles.get(key);
+  if (cached) return cached;
+  const edge = seeded ? SEEDED_TILE : LIVE_TILE;
+  const canvas = blankCanvas(edge, edge);
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(edge, edge);
+  fillGrainPixels(image.data, edge, size, seeded ? seededRandom(seed) : Math.random);
   context.putImageData(image, 0, 0);
-  grainTiles.set(size, canvas);
+  grainTiles.set(key, canvas);
   return canvas;
 }
 
@@ -288,6 +326,9 @@ export function paintKillEffect({
   frame,
   elapsed = 0,
   grain = true,
+  /* Семя зерна: число — рисунок зерна один и тот же от захода к заходу
+     (обложка части), null — живое зерно редактора. */
+  grainSeed = null,
   /* Своя сцена вместо стены (обложка каталога, 17.10): картинка, на которой
      видны чёрная виньетка, размытие и линза — на ровной тёмной стене эффект
      из одной виньетки и размытия выходил пустым кадром. */
@@ -410,7 +451,7 @@ export function paintKillEffect({
 
   if (grain && frame.grain) {
     const pattern = context.createPattern(
-      noiseTile(frame.grain.size),
+      noiseTile(frame.grain.size, grainSeed),
       "repeat",
     );
     context.save();

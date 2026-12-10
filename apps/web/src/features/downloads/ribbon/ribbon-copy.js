@@ -60,6 +60,8 @@ export function ribbonCopyFor(language) {
       say("Записываем в игру"),
     ],
     stageStopped: say("остановлено"),
+    stageWaiting: say("ждёт ответа"),
+    needAnswer: say("Нужен твой ответ"),
     stageLocked: say("прерывать нельзя"),
     fileCount: (count) => `${count} ${noun(FILE_COUNT, count)}`,
     ready: say("Готово"),

@@ -16,6 +16,7 @@ import {
   chooseGameInstallation,
   detectInstallations,
 } from "../../../../api.js";
+import { resolveGameTarget } from "../../../../features/workshop/install-queue/game-root.js";
 import {
   createWorkshopProject,
   WORKSHOP_RELEASED_MODULE_IDS,
@@ -64,7 +65,8 @@ function ProjectWizard({ onClose, onCreate }) {
     setPathStatus(t("Ищем установленную игру…"));
     try {
       const installations = await detectInstallations();
-      const found = installations.find((item) => item.path);
+      /* Первая найденная игра — правилом окна (`resolveGameTarget`): у оригинала со второй папкой Rockstar — вторая. */
+      const found = resolveGameTarget(installations.filter((item) => item?.path));
       if (found) {
         setForm((current) => ({ ...current, gamePath: found.path }));
         setPathStatus(

@@ -60,6 +60,8 @@ const localFirstRunQaMode = process.argv.includes(
 );
 /* Реклама — только явно: главный процесс с ASTRAL_ADS_ENABLED=1 (Т-165). */
 const adsEnabled = process.argv.includes("--astral-ads=1");
+/* «Интерьеры серверов» открывает главный процесс на alpha, release и dev (`server-interiors-flag.js`). */
+const serverInteriorsOn = process.argv.includes("--astral-server-interiors=1");
 let queuedDeepLink = "";
 const deepLinkListeners = new Set();
 
@@ -191,6 +193,7 @@ contextBridge.exposeInMainWorld("modovik", {
   localDeveloperMode,
   localFirstRunQaMode,
   adsEnabled,
+  serverInteriors: { enabled: serverInteriorsOn },
   demoContext: demoMode
     ? {
         account: {
@@ -221,7 +224,16 @@ contextBridge.exposeInMainWorld("modovik", {
   cancelLoginCloud: () => invoke(IPC.CLOUD_LOGIN_CANCEL),
   getCloudLoginLink: () => invoke(IPC.CLOUD_LOGIN_LINK),
   getCloudSession: () => invoke(IPC.CLOUD_SESSION),
-  getCloudCatalog: () => invoke(IPC.CLOUD_CATALOG),
+  /* `known` — `revision` каталога, который у окна уже есть: ответ может прийти разницей к нему (catalog-0812). */
+  getCloudCatalog: (known) => (Number.isSafeInteger(known) && known >= 0 ? invoke(IPC.CLOUD_CATALOG, known) : invoke(IPC.CLOUD_CATALOG)),
+  /* Тот же ответ частями (perf-catalog-ui-0912): `from` — с какого мода, `limit` — сколько; первая часть (`from` 0) — голова с `part.total`. */
+  getCloudCatalogPart: (known, from, limit) =>
+    invoke(
+      IPC.CLOUD_CATALOG_PART,
+      Number.isSafeInteger(known) && known >= 0 ? known : null,
+      from,
+      ...(limit === undefined ? [] : [limit]),
+    ),
   getCloudNews: () => invoke(IPC.CLOUD_NEWS),
   getCloudShowcase: (place) => invoke(IPC.CLOUD_SHOWCASE, place),
   sendCloudShowcaseEvents: (events) =>
@@ -236,6 +248,10 @@ contextBridge.exposeInMainWorld("modovik", {
   getCloudDownloadGrant: (modID, level) => (level ? invoke(IPC.CLOUD_DOWNLOAD_GRANT, modID, String(level)) : invoke(IPC.CLOUD_DOWNLOAD_GRANT, modID)),
   getCloudRating: (modID) => invoke(IPC.CLOUD_CATALOG_RATING_GET, modID),
   setCloudRating: (input) => invoke(IPC.CLOUD_CATALOG_RATING_SET, input),
+  getAdventState: () => invoke(IPC.ADVENT_STATE),
+  claimAdventDay: (input) => invoke(IPC.ADVENT_CLAIM, input),
+  reportAdventEvent: (input) => invoke(IPC.ADVENT_EVENT, input),
+  getWeeklyState: () => invoke(IPC.WEEKLY_STATE),
   getCloudFavorites: () => invoke(IPC.CLOUD_LIBRARY_FAVORITES),
   setCloudFavorite: (input) => invoke(IPC.CLOUD_LIBRARY_SET_FAVORITE, input),
   getCloudBuilds: () => invoke(IPC.CLOUD_LIBRARY_BUILDS),
@@ -350,7 +366,7 @@ contextBridge.exposeInMainWorld("modovik", {
   removeAnimationInstall: (input) => invoke(IPC.ANIMATIONS_REMOVE_INSTALL, input),
   listInstalledAnimations: (input) => invoke(IPC.ANIMATIONS_INSTALLED, input),
   verifyWeaponSkin: (input) => invoke(IPC.WORKSHOP_VERIFY_WEAPON_SKIN, input),
-  workshopGameRunning: () => invoke(IPC.WORKSHOP_GAME_RUNNING),
+  workshopGameRunning: (input) => invoke(IPC.WORKSHOP_GAME_RUNNING, input),
   listGameClothing: (input) => invoke(IPC.WORKSHOP_GAME_CLOTHING_LIST, input),
   listServerClothing: () => invoke(IPC.CLOTHING_SERVER_LIST),
   listGameClothingItems: () => invoke(IPC.CLOTHING_GAME_ITEMS),
@@ -424,8 +440,11 @@ contextBridge.exposeInMainWorld("modovik", {
   readCloudHatTexture: (input) => invoke(IPC.WORKSHOP_CLOUD_HAT_TEXTURE, input),
   setSkyRainbow: (input) => invoke(IPC.WORKSHOP_SKY_RAINBOW, input),
   inspectSkyRainbow: (input) => invoke(IPC.WORKSHOP_SKY_RAINBOW_STATUS, input),
+  setSkyGroundSnow: (input) => invoke(IPC.WORKSHOP_SKY_GROUND_SNOW, input),
   listSkySources: (input) => invoke(IPC.WORKSHOP_SKY_SOURCES, input),
   takeSkySource: (input) => invoke(IPC.WORKSHOP_SKY_SOURCE, input),
+  serverInteriorsPack: (input) => invoke(IPC.WORKSHOP_SERVER_INTERIORS_PACK, input),
+  serverInteriorsPlan: (input) => invoke(IPC.WORKSHOP_SERVER_INTERIORS_PLAN, input),
   readProjectInteriorsState: (input) => invoke(IPC.WORKSHOP_PROJECT_INTERIORS_STATE, input),
   addProjectInteriorsSource: (input) => invoke(IPC.WORKSHOP_PROJECT_INTERIORS_ADD_SOURCE, input),
   removeProjectInteriorsSource: (input) => invoke(IPC.WORKSHOP_PROJECT_INTERIORS_REMOVE_SOURCE, input),
@@ -440,6 +459,10 @@ contextBridge.exposeInMainWorld("modovik", {
   planTimecycle: (input) => invoke(IPC.WORKSHOP_PLAN_TIMECYCLE, input),
   applyTimecycle: (input) => invoke(IPC.WORKSHOP_APPLY_TIMECYCLE, input),
   readLampStudio: (input) => invoke(IPC.WORKSHOP_READ_LAMPS, input),
+  readTreeLeaves: (input) => invoke(IPC.WORKSHOP_READ_TREE_LEAVES, input),
+  readTreeFrame: (input) => invoke(IPC.WORKSHOP_READ_TREE_FRAME, input),
+  planTreeStudio: (input) => invoke(IPC.WORKSHOP_PLAN_TREES, input),
+  applyTreeStudio: (input) => invoke(IPC.WORKSHOP_APPLY_TREES, input),
   planLampStudio: (input) => invoke(IPC.WORKSHOP_PLAN_LAMPS, input),
   applyLampStudio: (input) => invoke(IPC.WORKSHOP_APPLY_LAMPS, input),
   planWallbang: (input) => invoke(IPC.WORKSHOP_PLAN_WALLBANG, input),
@@ -487,6 +510,8 @@ contextBridge.exposeInMainWorld("modovik", {
       projectinteriors: IPC.WORKSHOP_APPLY_PROJECTINTERIORS,
       /* «Интерьеры Majestic RP» (Хелпер 7, 25.10.2026). */
       majesticinteriors: IPC.WORKSHOP_APPLY_MAJESTICINTERIORS,
+      /* «Интерьеры серверов» (27.11.2026). */
+      serverinteriors: IPC.WORKSHOP_APPLY_SERVERINTERIORS,
       roads: IPC.WORKSHOP_APPLY_ROADS,
     }[input?.set];
     if (!channel)
@@ -509,6 +534,12 @@ contextBridge.exposeInMainWorld("modovik", {
     invoke(IPC.WORKSHOP_ARENA_HALL_MANIFEST, input),
   loadArenaHallPiece: (input) => invoke(IPC.WORKSHOP_ARENA_HALL_PIECE, input),
   readArenaModHall: (input) => invoke(IPC.WORKSHOP_ARENA_MOD_HALL, input),
+  readPlacePreview: (input) => invoke(IPC.WORKSHOP_PLACE_PREVIEW, input),
+  onPlacePreviewProgress: (listener) => {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on(IPC.WORKSHOP_PLACE_PREVIEW_PROGRESS, wrapped);
+    return () => ipcRenderer.removeListener(IPC.WORKSHOP_PLACE_PREVIEW_PROGRESS, wrapped);
+  },
   chooseArenaHallFolder: () => invoke(IPC.WORKSHOP_CHOOSE_ARENA_HALL_FOLDER),
   chooseArenaSource: () => invoke(IPC.WORKSHOP_CHOOSE_ARENA_SOURCE),
   inspectArenaSource: (input) =>
@@ -613,6 +644,7 @@ contextBridge.exposeInMainWorld("modovik", {
   /* «Дым из-под колёс» (задача 1 ТЗ 11.10.2026, вечер). */
   readWheelSmoke: (input) => invoke(IPC.WORKSHOP_READ_WHEEL_SMOKE, input),
   readWheelSmokeCar: (input) => invoke(IPC.WORKSHOP_READ_WHEEL_SMOKE_CAR, input),
+  readVehicleSirens: (input) => invoke(IPC.WORKSHOP_READ_VEHICLE_SIRENS, input),
   planWheelSmoke: (input) => invoke(IPC.WORKSHOP_PLAN_WHEEL_SMOKE, input),
   applyWheelSmoke: (input) => invoke(IPC.WORKSHOP_APPLY_WHEEL_SMOKE, input),
   readReshade: (input) => invoke(IPC.RESHADE_READ, input),
@@ -761,6 +793,8 @@ contextBridge.exposeInMainWorld("modovik", {
   createRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_CREATE, input),
   syncRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_SYNC, input),
   deleteRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_DELETE, input),
+  checkLauncherPaths: (input) => invoke(IPC.ROCKSTAR_LAUNCH_CHECK, input),
+  pointLauncherPaths: (input) => invoke(IPC.ROCKSTAR_LAUNCHERS_POINT, input),
   /* Режим Rockstar (05.11.2026). */
   rebuildRockstarMode: (input) => invoke(IPC.ROCKSTAR_MODE_REBUILD, input),
   armRockstarMode: (input) => invoke(IPC.ROCKSTAR_MODE_ARM_NOW, input),

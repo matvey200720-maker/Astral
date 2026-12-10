@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { downloadSignedPackage, trustedPackageUrl, verifyManifest } from "@modovik/install-engine";
 import { BLANK_MODEL_BYTES, BLANK_MODEL_FILE } from "./arena-blank.js";
@@ -15,9 +15,12 @@ const wholeName = (body) => new RegExp(`^${body}$`, "i");
 
 // Белый список имён файлов по видам части (то же, что у окна и у разбора обложек): [вид, шаблон].
 const KIND_PATTERNS = [
-  ["timecycle", wholeName(anyOf(raw`w_[a-z0-9_]+\.xml`, raw`clouds\.xml`, raw`cloudkeyframes\.xml`, raw`timecycle_mods_\d+\.xml`, raw`visualsettings\.dat`))],
+  ["timecycle", wholeName(anyOf(raw`w_[a-z0-9_]+\.xml`, raw`clouds\.xml`, raw`cloudkeyframes\.xml`, raw`weather\.xml`, raw`timecycle_mods_\d+\.xml`, raw`visualsettings\.dat`))],
   ["kill-effects", wholeName(anyOf(raw`timecycle_mods_\d+\.xml`, raw`visualsettings\.dat`))],
   ["minimap", wholeName(raw`minimap\.gfx`)],
+  /* Нетронутые файлы автора, что ставятся вместе с работой («большой режим»): редактор их не читает, а ставит как есть. */
+  ["minimap-author", wholeName(anyOf(raw`minimap\.ytd`, raw`int[0-9a-z_]+\.gfx`))],
+  ["timecycle-author", wholeName(anyOf(raw`timecycle_mods_\d+\.xml`, raw`visualsettings\.dat`))],
   ["crosshair", wholeName(raw`hud_reticle\.gfx`)],
   ["sniper-crosshair", wholeName(raw`hud_reticle\.gfx`)],
   ["large-map", wholeName(raw`minimap(_sea)?_\d+_\d+\.ytd`)],
@@ -27,6 +30,7 @@ const KIND_PATTERNS = [
   ["minimap-position", wholeName(raw`frontend\.xml`)],
   ["blood-routing", wholeName(anyOf(raw`bloodfx\.dat`, raw`bloodfx-routing\.json`, raw`bloodfx-base\.dat`))],
   ["screen", wholeName(raw`graphics\.ytd`)],
+  ["tracers", wholeName(anyOf(raw`tracer\.dds`, raw`tracer-work\.code`, raw`ptfx_bullet_tr?acer[a-z0-9_]*\.dds`))],
   ["weapon-sounds", wholeName(raw`[a-z0-9_]+\.awc`)],
   ["arena-blank", BLANK_MODEL_FILE],
   [
@@ -43,10 +47,15 @@ const KIND_PATTERNS = [
 
 export const PART_FILE_KINDS = Object.freeze(Object.fromEntries(KIND_PATTERNS));
 
+/* Виды «большого режима»: файлы автора ставятся как есть, поэтому читаются только с проверенной подписью и версией из ссылки. */
+export const AUTHOR_FILE_KINDS = Object.freeze(["minimap-author", "timecycle-author"]);
+const isAuthorKind = (kind) => AUTHOR_FILE_KINDS.includes(kind);
+
 const REFUSALS = {
   kind: ["PART_KIND", "Эту часть мастерская не открывает."],
   noPackage: ["PART_PACKAGE", "У этой части нет пакета."],
   badSignature: ["PART_PACKAGE", "Цифровая подпись пакета недействительна."],
+  version: ["PART_VERSION", "Файлы автора обновились — откройте часть заново."],
   tooLarge: ["PART_TOO_LARGE", "Файлы части слишком большие для мастерской."],
   empty: ["PART_EMPTY", "В пакете части нет файлов для мастерской."],
 };
@@ -75,6 +84,9 @@ const DOWNLOAD_FIELDS = [
 
 const downloadRequest = (source) => Object.fromEntries(DOWNLOAD_FIELDS.map(([key, read]) => [key, read(source)]));
 
+// Нужна ли запись виду: одно правило и для «что качаем», и для «что читаем» (в `PartCollector.consider` тот же отбор).
+const isWantedEntry = (file, pattern) => Boolean(hasUsableSource(file) && pattern.test(lastSegment(entryOf(file))));
+
 // Собирает файлы вида из скачанного пакета: по одному, строго внутри корня, с общим потолком размера.
 class PartCollector {
   files = [];
@@ -91,13 +103,19 @@ class PartCollector {
 
   async consider(file) {
     const { root, pattern } = this;
-    if (!hasUsableSource(file)) return;
+    if (!isWantedEntry(file, pattern)) return;
     const entry = entryOf(file);
     const name = lastSegment(entry);
-    if (!pattern.test(name)) return;
 
     const source = resolve(root, file.source);
     if (!source.startsWith(root + sep)) return;
+
+    // Размер узнаём до чтения: файл, с которым общий предел будет превышен, в память не берём (предел тот же,
+    // что был, честные части он не задевает); размер из манифеста обязан сойтись с диском.
+    const info = await stat(source);
+    if (!info.isFile()) throw refusal("noPackage");
+    if (this.#total + info.size > MAX_TOTAL_BYTES) throw refusal("tooLarge");
+    if (Number.isFinite(file.size) && file.size !== info.size) throw refusal("noPackage");
 
     const data = await readFile(source);
     this.#total += data.byteLength;
@@ -108,7 +126,14 @@ class PartCollector {
 
 async function readPlainKind({ input, context, deps, manifest, id, pattern }) {
   const source = { input, context, deps, manifest };
-  const downloaded = await (deps.download || downloadSignedPackage)(downloadRequest(source));
+  // Качаем только нужные записи, не весь пакет: нужных нет — сети не трогаем (исход тот же, PART_EMPTY).
+  const wanted = (manifest.files || []).filter((file) => isWantedEntry(file, pattern));
+  if (wanted.length === 0) throw refusal("empty");
+  // Заявленный размер нужных записей выше общего предела — отказ до скачивания; без числового размера проверит диск.
+  const declared = wanted.reduce((sum, file) => sum + (Number.isFinite(file.size) && file.size > 0 ? file.size : 0), 0);
+  if (declared > MAX_TOTAL_BYTES) throw refusal("tooLarge");
+  const request = { ...downloadRequest(source), only: (file) => isWantedEntry(file, pattern) };
+  const downloaded = await (deps.download || downloadSignedPackage)(request);
   const collector = new PartCollector(resolve(downloaded.packageRoot), pattern);
   for (const file of downloaded.manifest?.files || manifest.files || []) {
     if (collector.full) break;
@@ -116,6 +141,19 @@ async function readPlainKind({ input, context, deps, manifest, id, pattern }) {
   }
   if (collector.files.length === 0) throw refusal("empty");
   return { id, files: collector.files };
+}
+
+/*
+ * Файлы автора для большого режима: подпись манифеста проверяется до скачивания (и ещё раз внутри `downloadSignedPackage`),
+ * версия пакета обязана совпасть с версией из ссылки работы на часть (`input.expectVersion`) — чужую версию молча не кладём.
+ */
+async function readAuthorFiles(job) {
+  const { input, deps, manifest } = job;
+  const verify = deps.verify || verifyManifest;
+  if (!verify(manifest, deps.publicKey)) throw refusal("badSignature");
+  const expected = String(input?.expectVersion ?? "");
+  if (!expected || String(manifest.version) !== expected) throw refusal("version");
+  return readPlainKind(job);
 }
 
 const importSheets = () => import("./part-sheets.js");
@@ -178,5 +216,6 @@ export async function readCatalogPartFiles(input, context, deps) {
   if (!PACKAGE_ID.test(id) || !manifest?.version) throw refusal("noPackage");
 
   const job = { input, context, deps, manifest, id };
+  if (isAuthorKind(kind)) return readAuthorFiles({ ...job, pattern });
   return kind === "arena-blank" ? readArenaBlanks(job) : readPlainKind({ ...job, pattern });
 }

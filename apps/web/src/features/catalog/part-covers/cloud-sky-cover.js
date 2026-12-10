@@ -14,6 +14,7 @@ import {
 import { createSkyRendererAsync } from "../../../components/desktop/workshop/sky-renderer.js";
 import { SKY_STILLS } from "./sky-clip-plan.js";
 import { cloudShare, skyProjectOf } from "./cloud-sky-project.js";
+import { skyDomeOf } from "./part-sky-input.js";
 
 /** Взгляды кандидатов: на восток, на запад и на север (на юг в полдень — солнце, оно выбеливает кадр), подъём — не ниже, чтобы горизонт не съедал небо. */
 const YAWS = Object.freeze([Math.PI / 2, (Math.PI * 3) / 2, 0]);
@@ -58,6 +59,8 @@ export async function cloudSkyFrames({
     const hats = await loadCloudHats(gameRoot).catch(() => null);
     if (!hats) return { reason: "no-hats" };
     renderer.setCloudHats(hats);
+    /* Словарь неба соседней части (`skydome.ytd`): его текстуры шума — в облака купола вместо игровых. */
+    renderer.setSkyDomeDictionary?.(skyDomeOf(files));
     const frameAt = (hour) => blockSkyAt(base, { project: parsed, hour });
     const layers = new Set();
     for (const still of SKY_STILLS)

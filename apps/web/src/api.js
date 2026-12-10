@@ -1,8 +1,9 @@
-import { qaDesktopBridge } from "./qa-desktop-bridge.js";
+import { qaDesktopBridge } from "./closed-part/part-16.js";
 import { API_ROUTES } from "@modovik/contracts/api";
 import { downloadsAcceleratedNow } from "./features/downloads/accelerated.js";
 import { tr } from "./locales/ui.js";
 import { takeProjectPacks } from "./features/workshop/project-interiors-editor/project-pack-store.js";
+import { createCloudCatalogFeed } from "./features/onboarding/cloud-catalog-feed.js";
 import {
   gateWorkshopWrite,
   isWorkshopWriteMethod,
@@ -689,6 +690,18 @@ export async function deleteRockstarCopy(input) {
     throw new Error("Вторая папка игры удаляется только в приложении Astral.");
   return desktop.deleteRockstarCopy(input);
 }
+/* Плашка «игра запущена не из папки с модами» (27.11.2026): где стоят лаунчеры и откуда запущена игра; без приложения — `null`. */
+export async function checkLauncherPaths(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.checkLauncherPaths) return null;
+  return desktop.checkLauncherPaths(input);
+}
+export async function pointLauncherPaths(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.pointLauncherPaths)
+    throw new Error("Путь в лаунчерах переключается только в приложении Astral.");
+  return desktop.pointLauncherPaths(input);
+}
 export function onRockstarDelivery(listener) {
   return desktopBridge()?.onRockstarDelivery?.(listener) || (() => {});
 }
@@ -1008,6 +1021,17 @@ export async function inspectSkyRainbow(input) {
  * только перезапуском Astral: прежний заказал бы радугу новому хосту старым
  * форматом, а готовые облака не узнал бы вовсе. Признак — его новый канал.
  */
+export function skyGroundSnowCurrent() {
+  const desktop = desktopBridge();
+  return !desktop || typeof desktop.setSkyGroundSnow === "function";
+}
+/* Снег на земле — два числа в шейдере игры (`update2.rpf`). Ставится вместе с небом; отдельным вызовом — снятие. */
+export async function setSkyGroundSnow(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.setSkyGroundSnow)
+    throw new Error("Снег на земле меняется только в Astral Desktop.");
+  return desktop.setSkyGroundSnow(input);
+}
 export function skyInstallerCurrent() {
   const desktop = desktopBridge();
   return !desktop || typeof desktop.inspectSkyRainbow === "function";
@@ -1029,6 +1053,21 @@ function projectInteriorsBridge(name) {
   const desktop = desktopBridge();
   if (typeof desktop?.[name] !== "function") throw new Error("Интерьеры проектов доступны только в Astral Desktop.");
   return desktop;
+}
+/*
+ * «Интерьеры серверов» (27.11.2026): набор файлов интерьера по аккаунту. `action`: "ensure" (по умолчанию; ждёт, пока набор на диске и стоит источником
+ * проекта), "status" (ход загрузки), "cancel". Ответ: `{ ok, error: { code, retryAfterSec } }` либо `{ phase, received, total, error }`.
+ */
+export async function serverInteriorsPack(input) {
+  return projectInteriorsBridge("serverInteriorsPack").serverInteriorsPack(input);
+}
+/*
+ * «Интерьеры серверов»: сухой план — что не установится для текущей работы, ДО кнопки «Установить» (28.11.2026). Ничего не пишет ни в игру, ни на диск.
+ * Вход — как у «Применить»: `{ project: работа, gameRoot, images? }`. Ответ: `{ ok: true, empty, ytyp, files, bytes, interiors, unexpressed, skipped, … }`
+ * либо `{ ok: false, refusal: { key, template, args } }` (отказ установки словами: окно переводит `template` и вставляет `args`).
+ */
+export async function serverInteriorsPlan(input) {
+  return projectInteriorsBridge("serverInteriorsPlan").serverInteriorsPlan(input);
 }
 export async function readProjectInteriorsState(input) {
   return projectInteriorsBridge("readProjectInteriorsState").readProjectInteriorsState(input);
@@ -1071,6 +1110,12 @@ export async function applyTimecycleCustomization(input) {
   const desktop = desktopBridge();
   if (!desktop?.applyTimecycle)
     throw new Error("Установка неба доступна только в Astral Desktop.");
+  /* Своя картинка вместо луны: пиксели лежат в хранилище окна и едут вместе с проектом (base64, по каналу идёт JSON); главный процесс сверяет их с ссылкой вида. */
+  const moonBody = input?.project?.look?.moonBody;
+  if (moonBody?.kind === "image") {
+    const { skyImagesForApply } = await import("./features/workshop/sky-image/sky-image-file.js");
+    return desktop.applyTimecycle({ ...input, skyImages: await skyImagesForApply(moonBody) });
+  }
   return desktop.applyTimecycle(input);
 }
 /*
@@ -1083,6 +1128,36 @@ export async function readLampStudio(input) {
   const desktop = desktopBridge();
   if (!desktop?.readLampStudio) return null;
   return desktop.readLampStudio(input);
+}
+/** Листопад из игры игрока для кадра деревьев: правила-доноры и их листы. Без рабочего стола — `null`. */
+export async function readTreeLeaves(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readTreeLeaves) return null;
+  return desktop.readTreeLeaves(input);
+}
+/** Дерево кадра из игры игрока одним GLB: `{ status, glb, tree }` или `{ status: "unavailable", reason }`. Без рабочего стола — `null`. */
+export async function readTreeFrame(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readTreeFrame) return null;
+  return desktop.readTreeFrame(input);
+}
+/** Умеет ли эта сборка ставить деревья (гирлянды и листопад) в игру. */
+export function treeStudioSupported() {
+  return typeof desktopBridge()?.applyTreeStudio === "function";
+}
+/** План деревьев: что станет с пакетом моделей и будет ли патч листопада. */
+export async function planTreeStudio(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.planTreeStudio)
+    throw new Error("Деревья ставятся только в Astral Desktop.");
+  return desktop.planTreeStudio(input);
+}
+/** «Применить» деревьев: пакет моделей, затем патч листопада. */
+export async function applyTreeStudio(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.applyTreeStudio)
+    throw new Error("Деревья ставятся только в Astral Desktop.");
+  return desktop.applyTreeStudio(input);
 }
 /** Умеет ли эта сборка ставить фонари в игру. */
 export function lampStudioSupported() {
@@ -1253,6 +1328,7 @@ export async function applyOptimizationLayer(input) {
     );
   return desktop.applyOptimizationLayer(input);
 }
+
 /** Умеет ли эта сборка ставить воду в игру. Браузер — нет, и это не ошибка. */
 export function waterApplySupported() {
   return Boolean(desktopBridge()?.applyWater);
@@ -1342,6 +1418,22 @@ export async function readArenaModHall(input) {
   const desktop = desktopBridge();
   if (!desktop?.readArenaModHall) return null;
   return desktop.readArenaModHall(input);
+}
+/**
+ * Предпросмотр мест части в окне каталога (WP5, 26.11.2026): `{ kind: "stat", manifest, baseUrl, scenes }` → `{ version, kind, scenes, sheets, stats }` либо `{ refused: { code, message } }`
+ * (причина отказа — кодом `PLACE_*`, а не текстом ошибки). Вне Astral Desktop канала нет: ответ `null`; окно с Desktop без этого канала (веб-пак выкладывают отдельно от базы) тоже `null`.
+ */
+export function placePreviewSupported() {
+  return Boolean(desktopBridge()?.readPlacePreview);
+}
+export async function readPlacePreview(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readPlacePreview) return null;
+  return desktop.readPlacePreview(input);
+}
+/** Ход скачивания и разбора файлов части для плашки предпросмотра: `{ id, kind, phase: "download" | "read", fraction, doneBytes, totalBytes, files }`. Возвращает отписку. */
+export function onPlacePreviewProgress(listener) {
+  return desktopBridge()?.onPlacePreviewProgress?.(listener) || (() => {});
 }
 export async function loadArenaHallPiece(input) {
   const desktop = desktopBridge();
@@ -1684,6 +1776,12 @@ export async function readWheelSmokeCar(input) {
   const desktop = desktopBridge();
   if (!desktop?.readWheelSmokeCar) return null;
   return desktop.readWheelSmokeCar(input);
+}
+/** Машина с маячками из игры: `{ status, glb, car, entry }`; `null`, если главный процесс её не знает. */
+export async function readVehicleSirens(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readVehicleSirens) return null;
+  return desktop.readVehicleSirens(input);
 }
 /** Умеет ли эта сборка ставить дым из-под колёс в игру. */
 export function wheelSmokeSupported() {
@@ -2313,6 +2411,23 @@ export async function workshopGameRunning() {
     return false;
   }
 }
+
+/**
+ * Мешает ли фоновому прогреву игра (08.12): запущена любая GTA V или клиент
+ * сервера (FiveM, alt:V, RAGE MP) — диск и канал им. Не узнать — «мешает».
+ * Без Astral Desktop — не мешает.
+ */
+export async function workshopWarmBlocked() {
+  const desktop = desktopBridge();
+  if (!desktop?.workshopGameRunning) return false;
+  try {
+    return Boolean(
+      (await desktop.workshopGameRunning({ warm: true }))?.running,
+    );
+  } catch {
+    return true;
+  }
+}
 /* Модель ствола из игры игрока — для раздела «Вид» мастерской. */
 export function gameWeaponModelsAvailable() {
   return Boolean(desktopBridge()?.readGameWeaponModel);
@@ -2650,9 +2765,11 @@ export async function getCloudCatalog(options = {}) {
   /* Паки «Интерьеров проектов» — данные редактора, а не моды: полки их не видят. */
   return takeProjectPacks(await loadCloudCatalog(desktop, options));
 }
+/* Каталог окна: целиком один раз, дальше — разницей к нему (catalog-0812). */
+const cloudCatalogFeed = createCloudCatalogFeed({ bridge: () => desktopBridge() });
 async function loadCloudCatalog(desktop, options) {
   try {
-    return await desktop.getCloudCatalog();
+    return await cloudCatalogFeed.load();
   } catch (cloudError) {
     if (options.signal?.aborted) throw options.signal.reason;
     try {
@@ -2685,7 +2802,8 @@ export async function getCloudNews() {
 /** Каталог, который главный процесс присылает сам: первые страницы и
  * свежий после запомненного. Ответ — отписка. */
 export function onCloudCatalog(listener) {
-  return desktopBridge()?.onCloudCatalog?.((catalog) => listener(takeProjectPacks(catalog))) || (() => {});
+  if (!desktopBridge()?.onCloudCatalog) return () => {};
+  return cloudCatalogFeed.subscribe((catalog) => listener(takeProjectPacks(catalog)));
 }
 /* Ссылка на мод облачного каталога для Discord (Т-29): строит её Astral
    Desktop — адрес облака знает он. */

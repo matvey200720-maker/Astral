@@ -6,6 +6,8 @@ import {
   canvasForAspect,
   minimapDistanceActive,
   minimapGameScreen,
+  minimapMapShape,
+  minimapShapeActive,
   minimapZoomActive,
   readMinimapFrontend,
 } from "@modovik/minimap-contract";
@@ -22,6 +24,11 @@ import {
 } from "@modovik/minimap-contract/gps";
 import { GROUP_MARKERS } from "@modovik/minimap-contract/group-markers";
 import { carryOverlays } from "./group-marker-overlay-gfx.js";
+import {
+  authorFilesReport,
+  minimapAuthorExtras,
+  readAuthorFiles,
+} from "./part-author-files.js";
 import { gpsPatchFiles } from "./gps-customizer.js";
 import {
   UPDATE_ARCHIVE,
@@ -39,6 +46,7 @@ import {
   verifyMinimapBase,
 } from "./minimap-gfx-compiler.js";
 import { extractRpfEntry } from "./rpf-composer.js";
+import { readLiveGameFile } from "./minimap-live-file.js";
 import {
   MINIMAP_GRAPHICS_TARGET,
   prepareMinimapBlurMask,
@@ -112,17 +120,8 @@ const ZOOM_LIVE = Object.freeze({
   entry: MINIMAP_ZOOM_ENTRY,
 });
 
-/** Файл игры по записи архива — байтами. */
-export async function readLiveGameFile({ gameRoot, archive, entry, output }) {
-  await extractRpfEntry({
-    archivePath: path.join(gameRoot, archive),
-    entry,
-    output,
-    gameRoot,
-    edition: "Legacy",
-  });
-  return fs.readFile(output);
-}
+/* Чтение живого файла — в `minimap-live-file.js`: его берёт и проверка фильма при запуске, без этого модуля. */
+export { readLiveGameFile };
 
 const defaultTools = () => ({
   native: callNativeEngine,
@@ -262,6 +261,8 @@ async function materialize(input, context, stateDir, tools) {
       ? input.imageAssets
       : {};
   const wantsIcons = minimapNeedsIconImages(configuration);
+  /* Проверка входа — до любой работы с игрой: нечитаемый файл автора отказывает сразу. */
+  const authorFiles = readAuthorFiles("minimap", input.authorFiles);
   const base = await resolveMinimapBase({ gameRoot, stateDir }, tools);
   /* Размытие убирается текстурой из живого архива игрока, а не из базы
      мини-карты: в graphics.ytd лежит чужое, и оно обязано пережить установку
@@ -274,6 +275,10 @@ async function materialize(input, context, stateDir, tools) {
   /* Непрозрачность карты — яркость той же маски (задача 1 ТЗ 17.10.2026):
      `null` — как в игре, маску ради неё не трогаем. */
   const mapOpacity = hidesMap ? null : normalized.layout.map.opacity;
+  /* Форма карты (скругление, круг, место под полосы по контуру, 07.12.2026) — та же маска, площадка по форме
+     (`minimap-blur.js`). Скрытой карте форма не нужна. */
+  const mapShape = hidesMap ? null : minimapMapShape(normalized);
+  const shaped = minimapShapeActive(mapShape);
   const { blurMask, readGameText, readGameFile, gpsFiles, distanceFiles } = {
     ...defaultTools(),
     ...tools,
@@ -320,7 +325,7 @@ async function materialize(input, context, stateDir, tools) {
     tools,
   );
   const mask =
-    removesBlur || hidesMap || mapOpacity !== null
+    removesBlur || hidesMap || mapOpacity !== null || shaped
       ? await blurMask(
           {
             gameRoot,
@@ -330,6 +335,7 @@ async function materialize(input, context, stateDir, tools) {
             hide: hidesMap,
             sharpen: removesBlur,
             opacity: mapOpacity,
+            ...(shaped ? { shape: mapShape } : {}),
           },
           tools,
         )
@@ -339,6 +345,11 @@ async function materialize(input, context, stateDir, tools) {
   const zoomBase = minimapZoomActive(normalized.zoom)
     ? await readZoomBase(gameRoot, workDirectory, readGameText)
     : null;
+  /* Нетронутые файлы автора части («большой режим») ложатся снизу, файлы редактора и метки GPS — сверху. */
+  const author = minimapAuthorExtras({
+    authorFiles: authorFiles.files,
+    editorFiles: [...(gps?.files || []), ...(distance?.files || [])].map((item) => item.file),
+  });
   try {
     const generated = await buildMinimapPatch({
       baseGfx: baseGfxFile,
@@ -387,7 +398,11 @@ async function materialize(input, context, stateDir, tools) {
         ? { file: mask.file, target: MINIMAP_GRAPHICS_TARGET }
         : null,
       zoomBase,
-      extraFiles: [...(gps?.files || []), ...(distance?.files || [])],
+      extraFiles: [
+        ...(gps?.files || []),
+        ...(distance?.files || []),
+        ...author.extras,
+      ],
       /* Экран игры игрока (ТЗ 11.10.2026, день): форма из settings.xml и
          безопасная зона профиля — кадр встаёт на экран его игры, а не
          только «Экрана» редактора. Нет данных — экран редактора. */
@@ -397,6 +412,13 @@ async function materialize(input, context, stateDir, tools) {
     return {
       ...generated,
       gameRoot,
+      /* Файлы автора части, что ушли тем же патчем (имена), и какие уступили редактору или не подошли. */
+      authorFiles: authorFilesReport({
+        written: author.extras.map((item) => item.file),
+        overridden: author.overridden,
+        skipped: authorFiles.skipped,
+        status: input.authorStatus,
+      }),
       /* Что ушло от метки и маршрута — для строки «В процессе»: словами
          мини-карты (размер и прозрачность метки — в minimap.gfx). */
       gps: {
@@ -424,6 +446,8 @@ async function materialize(input, context, stateDir, tools) {
         removed: Boolean(mask?.file),
         /* Своя непрозрачность карты: `null` — как в игре. */
         opacity: mapOpacity,
+        /* Форма карты: скругление 1…100 (100 — круг); у прямоугольника ключа нет. */
+        ...(shaped ? { rounding: mapShape.rounding } : {}),
         textures: mask?.textures || [],
         reason: mask?.unavailable || "",
       },
@@ -615,6 +639,7 @@ export async function applyMinimapCustomization(
     zoom: generated.zoom,
     gps: generated.gps,
     distance: generated.distance,
+    authorFiles: generated.authorFiles,
     unsupported: generated.unsupported,
     /* Посчитанное не выбрасывается: где встал кадр, какие строки ушли в frontend.xml, под какой экран. */
     placement: generated.placement,

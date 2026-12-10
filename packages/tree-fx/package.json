@@ -1,0 +1,13 @@
+{
+  "name": "@modovik/tree-fx",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.js": "./*.js",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@modovik/street-light-contract": "*"
+  }
+}

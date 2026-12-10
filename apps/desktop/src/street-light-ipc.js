@@ -1,4 +1,5 @@
 import { createStreetLightCustomizerService } from "./street-light-customizer.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 function exact(value, fields, label) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -25,20 +26,13 @@ export function registerStreetLightIpc({
   loaders = null,
 }) {
   const loaderState = async () => (await desktopStorage().installOptions()).stateDir;
-  let servicePromise;
-  const service = async () => {
-    if (!servicePromise)
-      servicePromise = desktopStorage()
-        .installOptions()
-        .then(({ stateDir }) =>
-          createService({
-            stateDir,
-            listGames,
-            gameProcessRunning,
-          }),
-        );
-    return servicePromise;
-  };
+  const service = serviceForStateDir(() => desktopStorage().installOptions(), ({ stateDir }) =>
+      createService({
+        stateDir,
+        listGames,
+        gameProcessRunning,
+      }),
+  );
   handleIpc(IPC.WORKSHOP_STREET_LIGHT_CAPABILITIES, (event) =>
     trusted(event, async () => (await service()).capabilities()),
   );

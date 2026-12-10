@@ -42,7 +42,50 @@ export {
   defaultMuzzleSmoke,
   muzzleSmokeOf,
   muzzleShellOf,
+  muzzleBurstOf,
+  muzzleHasBursts,
+  muzzleParticleTune,
+  flashLooks,
+  withMuzzleBurst,
 } from "./project.js";
+
+export {
+  BURST_CARRIERS,
+  MUZZLE_BURST_ALIVE_CAP,
+  MUZZLE_FLASH_EVENTS,
+  MUZZLE_RULE_EVENT_CAP,
+  burstFitsFlash,
+  burstLayerProblems,
+  flashEventCount,
+  MUZZLE_BURST_DEFAULT_RATE,
+  MUZZLE_BURST_DIRECTIONS,
+  MUZZLE_BURST_LIMITS,
+  MUZZLE_BURST_MODES,
+  MUZZLE_BURST_SETS,
+  burstAlive,
+  burstAppearanceKey,
+  burstGlyphKey,
+  burstCountFor,
+  burstEmitterCount,
+  burstHasPicture,
+  burstNeedsTexture,
+  burstPictureKey,
+  burstTexturePlan,
+  burstTextureName,
+  defaultMuzzleBurst,
+  findBurstDirection,
+  findBurstSet,
+  muzzleBurstLayer,
+  parseMuzzleBurst,
+} from "./muzzle-burst.js";
+
+export {
+  MUZZLE_FLASH_SECONDS,
+  flashAlive,
+  flashSeconds,
+  muzzleLoad,
+  settleMuzzleLoad,
+} from "./muzzle-load.js";
 
 export {
   DEFAULT_SMOKE_DONOR,
@@ -168,6 +211,7 @@ export {
   IMPACT_RULE_NAMES,
   hueColour,
   impactRuleDigest,
+  missingTuneTargets,
   ruleEventCount,
   ruleParticleTexture,
   ruleEventParticles,

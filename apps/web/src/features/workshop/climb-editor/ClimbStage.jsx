@@ -26,6 +26,7 @@ import { trFill } from "../../../locales/tr-fill.js";
 import { CLIMB_SLOTS } from "@modovik/climb-contract";
 import ChoiceTile from "../../../components/ui/ChoiceTile.jsx";
 import Button from "../../../components/ui/Button.jsx";
+import { OwnColour, ownColourOf } from "../../../components/ui/ColorSwatches.jsx";
 import Select from "../../../components/ui/Select.jsx";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { StageBar, StageBusy, StageNote } from "../../../components/ui/StageOverlay.jsx";
@@ -64,13 +65,16 @@ const NOTES = Object.freeze({
   texture: "Текстура в натуральную величину поверх шахматки. Клетки — это прозрачность: где они видны, там и в игре пусто.",
 });
 
+/* Фон — плитка набора или свой цвет из палитры Astral («#rrggbb» в том же значении). */
 function BackdropPicker({ value, onChange }) {
   useTr();
+  const own = ownColourOf(value);
+  const label = tr("Фон под метками");
   return (
     <div
       className="climb-backdrops"
       role="radiogroup"
-      aria-label={tr("Фон под метками")}
+      aria-label={label}
     >
       {CLIMB_BACKDROPS.map((item) => (
         <button
@@ -85,6 +89,7 @@ function BackdropPicker({ value, onChange }) {
           onClick={() => onChange(item.id)}
         />
       ))}
+      <OwnColour label={label} value={own} lit={Boolean(own)} onChange={onChange} />
     </div>
   );
 }
@@ -192,6 +197,7 @@ export default function ClimbStage({
   onCamera = null,
 }) {
   useTr();
+  const ownBackdrop = ownColourOf(backdrop);
   /* «Набор / На стене / Текстура» — другой кадр (3D-место с метками, текстура): сперва «Обновляю…», потом
      пересборка (19.10.2026, лаг правки). */
   const viewSwitch = useStageSwitch(askedView);
@@ -214,7 +220,8 @@ export default function ClimbStage({
     <div className={`climb-stage is-${view}`} data-frost="off">
       {view === "set" ? (
         <div
-          className={`climb-set is-${backdrop}`}
+          className={`climb-set is-${ownBackdrop ? "custom" : backdrop}`}
+          style={ownBackdrop ? { "--climb-backdrop": ownBackdrop } : undefined}
           role="group"
           aria-label={tr("Метки набора")}
         >

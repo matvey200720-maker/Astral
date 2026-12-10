@@ -1,0 +1,185 @@
+/* Плитка «Деревья: гирлянды и листопад»: ступени настроек и список деревьев по группам. */
+.trees-scope {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trees-scope-levels {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.trees-scope-target {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.trees-list {
+  display: grid;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.trees-list-group {
+  display: grid;
+  gap: 2px;
+}
+
+.trees-list-group > h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 4px;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-micro);
+  font-weight: 600;
+}
+
+.trees-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  /* Строка выбирается пальцем: не ниже мишени 28 px (аудит «hit-target»). */
+  min-height: 28px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--astral-radius-sm);
+  background: transparent;
+  color: var(--astral-ink);
+  font: inherit;
+  font-size: var(--astral-text-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.trees-row:hover {
+  background: var(--astral-surface-hover);
+}
+
+.trees-row.is-selected {
+  border-color: var(--astral-accent);
+  background: var(--astral-surface-hover);
+}
+
+.trees-row-name {
+  /* Имя не уступает места пометкам: не хватает ширины — пометки переходят под него. */
+  flex: 1 1 9em;
+  min-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trees-mark {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--astral-accent);
+  border-radius: var(--astral-radius-xs);
+  color: var(--astral-ink);
+  font-size: var(--astral-text-micro);
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.trees-mark.is-quiet {
+  border-color: var(--astral-line);
+  color: var(--astral-ink-muted);
+  font-weight: 400;
+}
+
+/* Кадр дерева: холст на всё место сцены, как у «Настройки автомобиля». */
+.ui-editor-shell[data-layout="studio"] .trees-stage {
+  position: absolute;
+  inset: 0;
+  display: block;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.trees-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--fx-plate);
+}
+
+.trees-frame > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.trees-frame > canvas:focus-visible {
+  outline: 2px solid var(--astral-line-focus);
+  outline-offset: -2px;
+}
+
+.trees-frame-failure {
+  margin: 0;
+  padding: 16px;
+  color: var(--fx-muted);
+  font-size: var(--astral-text-small);
+}
+
+.trees-stage-bar > *,
+.trees-stage-bar .ui-segment {
+  flex: none;
+}
+
+/* Режим настройки «Простая / Подробная» и строка списка с «Как у всех» (27.11.2026). */
+.trees-mode {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trees-mode-switch {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.trees-mode-note,
+.trees-scope-source {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.trees-row-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.trees-row-line > .trees-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.trees-row-reset {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--astral-line);
+  border-radius: var(--astral-radius-sm);
+  background: transparent;
+  color: var(--astral-ink-muted);
+  font: inherit;
+  font-size: var(--astral-text-micro);
+  cursor: pointer;
+}
+
+.trees-row-reset:hover {
+  border-color: var(--astral-line-strong);
+  color: var(--astral-ink);
+}

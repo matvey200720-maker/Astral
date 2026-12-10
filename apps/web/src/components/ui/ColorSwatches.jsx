@@ -54,12 +54,44 @@ function swatchButton(spec, { picked, label, ariaName, disabled, onPick }) {
   );
 }
 
+// Свой цвет из значения, где рядом с ним живут и коды образцов («dark», «white»): только запись с «#».
+export const ownColourOf = (value) => (typeof value === "string" && value.startsWith("#") ? normalizeHex(value) : "");
+
 // «Свой цвет»: метка с полем цвета; правки поля идут наружу не чаще раза за кадр.
-function OwnColour({ label, value, lit, disabled, alpha, onAlphaChange, onChange }) {
+// Той же меткой кончают ряды, где образцы — свои (фон кадра, краска машины): плитки остаются, палитра рядом.
+// `wide` — строка «Палитра» со словом под рядом образцов (в быстром ряду): безымянная плитка-радуга палитрой не читалась (слово владельца 09.12.2026).
+export function OwnColour({ label, value, lit, disabled, alpha, onAlphaChange, onChange, wide = false }) {
   const { draft, input, commit, flush } = useFrameCoalescedChange(onChange);
   const shown = draft ?? normalizeHex(value);
   const named = lit && shown;
   const title = tr("Свой цвет");
+  const field = h(ColorInput, {
+    className: "ui-color-native",
+    value: shown || "#ffffff",
+    "aria-label": `${label}: ${tr("свой цвет")}`,
+    disabled,
+    alpha,
+    onAlphaChange,
+    onChange(event) {
+      const settled = event.nativeEvent.type === "change";
+      (settled ? commit : input)(event.target.value);
+    },
+    onBlur: flush,
+  });
+  if (wide) {
+    return h(
+      "label",
+      {
+        className: joinClasses("ui-color-swatch is-custom is-wide", lit && "is-active"),
+        style: named ? { "--ui-own-colour": shown } : undefined,
+        title: named ? `${title} ${shown.toUpperCase()}` : tr("Палитра"),
+      },
+      field,
+      h("i", { className: "ui-color-swatch-dot", "aria-hidden": "true" }),
+      h("span", null, named ? `${title} ${shown.toUpperCase()}` : tr("Палитра")),
+      lit && mark(Check),
+    );
+  }
   return h(
     "label",
     {
@@ -67,19 +99,7 @@ function OwnColour({ label, value, lit, disabled, alpha, onAlphaChange, onChange
       style: named ? { background: shown } : undefined,
       title: named ? `${title} ${shown.toUpperCase()}` : title,
     },
-    h(ColorInput, {
-      className: "ui-color-native",
-      value: shown || "#ffffff",
-      "aria-label": `${label}: ${tr("свой цвет")}`,
-      disabled,
-      alpha,
-      onAlphaChange,
-      onChange(event) {
-        const settled = event.nativeEvent.type === "change";
-        (settled ? commit : input)(event.target.value);
-      },
-      onBlur: flush,
-    }),
+    field,
     mark(lit ? Check : Plus),
   );
 }
@@ -100,5 +120,5 @@ export default function ColorSwatches(props) {
   const rootProps = { className: joinClasses("ui-color-swatches is-quick", own.className), role: "group", "aria-label": label, "aria-disabled": disabled || undefined };
   const env = { picked, label, ariaName: own.ariaName, disabled, onPick: onChange };
   const swatches = shown.map((spec) => swatchButton(spec, env));
-  return h("div", rootProps, swatches, h(OwnColour, { label, value, lit, disabled, alpha: own.alpha, onAlphaChange: own.onAlphaChange, onChange }));
+  return h("div", rootProps, swatches, h(OwnColour, { label, value, lit, disabled, alpha: own.alpha, onAlphaChange: own.onAlphaChange, onChange, wide: true }));
 }

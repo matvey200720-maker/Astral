@@ -15,7 +15,12 @@ const addressOf = (item) => (item && typeof item === "object" ? item.src || item
  * @returns {{ src: string, poster: string } | null}
  */
 export function loopOf(mod) {
-  const candidates = [mod?.video, ...(Array.isArray(mod?.videos) ? mod.videos : [])];
-  const found = candidates.find((item) => item && typeof item === "object" && item.loop === true && addressOf(item));
+  const found = loopItemOf(mod);
   return found ? { src: addressOf(found), poster: typeof found.poster === "string" ? found.poster : "" } : null;
+}
+
+/** Запись петли как в каталоге (`mod.video`: `{ type: "video", src, mime, width, height, loop: true, … }`) или `null`. */
+export function loopItemOf(mod) {
+  const candidates = [mod?.video, ...(Array.isArray(mod?.videos) ? mod.videos : [])];
+  return candidates.find((item) => item && typeof item === "object" && item.loop === true && addressOf(item)) || null;
 }

@@ -1,4 +1,5 @@
 import Button from "../../components/ui/Button.jsx";
+import { holdCardStill } from "../../components/ui/MediaCard.jsx";
 import { Check, ShoppingCart } from "../../components/ui/icons.jsx";
 import { tr, useTr } from "../../locales/ui.js";
 import { canGoToCart, partKeyOf } from "./cart-eligibility.js";
@@ -26,7 +27,7 @@ export default function CartButton({
   const label = inCart ? tr("В корзине — убрать") : tr("В корзину");
   if (compact) {
     /* Корень карточки — кнопка, и вложить в неё вторую нельзя: знак держит роль и клавиши сам, как сердце (`MediaCard`). Нажатие,
-       щелчок и клавиши до карточки не доходят — мод не открывается. */
+       щелчок и клавиши до карточки не доходят — мод не открывается; зажатый знак держит карточку на месте, как зажатое сердце (`holdCardStill`). */
     const stop = (event) => event.stopPropagation();
     const act = (event) => {
       event.preventDefault();
@@ -41,7 +42,7 @@ export default function CartButton({
         aria-label={label}
         aria-pressed={inCart}
         title={label}
-        onPointerDown={stop}
+        onPointerDown={holdCardStill}
         onPointerUp={stop}
         onMouseDown={stop}
         onMouseUp={stop}

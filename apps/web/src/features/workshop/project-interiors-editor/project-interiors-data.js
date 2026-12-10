@@ -239,20 +239,20 @@ export function setProjectScenesLimit(limit) {
 }
 
 /** Сцена интерьера: обещание `{ url, eye, surfaces }` или `{ reason, needsGame }`. Одна ссылка на интерьер за сеанс окна. */
-export function projectSceneSource(project, id, mlo = "") {
+export function projectSceneSource(project, id, mlo = "", additions = "", exterior = "", ring = "", place = "") {
   if (!project || !id) return Promise.resolve({ reason: "" });
-  const key = `${project}|${id}|${mlo}`;
+  const key = `${project}|${id}|${mlo}${additions ? `|${additions}` : ""}${exterior?.length ? `|x:${exterior}|r:${ring}|p:${place}` : ""}`;
   if (!scenes.has(key)) {
     const pending = (async () => {
       const gameRoot = await gameRootOnce();
       let answer = null;
       try {
-        answer = await readProjectInteriorsScene({ project, id, ...(mlo ? { mlo } : {}), ...(gameRoot ? { gameRoot } : {}) });
+        answer = await readProjectInteriorsScene({ project, id, ...(mlo ? { mlo } : {}), ...(additions ? { additions } : {}), ...(exterior?.length ? { exterior, ...(ring ? { ring } : {}), ...(place ? { place } : {}) } : {}), ...(gameRoot ? { gameRoot } : {}) });
       } catch (error) {
         return { reason: sanitizeDesktopErrorMessage(error) };
       }
       if (!answer?.scene) return { reason: answer?.reason || "", needsGame: Boolean(answer?.needsGame) };
-      return { url: URL.createObjectURL(new Blob([answer.scene], { type: "application/octet-stream" })), eye: answer.eye, surfaces: answer.surfaces || {}, report: answer.report || {}, bytes: answer.scene.byteLength || 0 };
+      return { url: URL.createObjectURL(new Blob([answer.scene], { type: "application/octet-stream" })), eye: answer.eye, surfaces: answer.surfaces || {}, report: answer.report || {}, bytes: answer.scene.byteLength || 0, ...(answer.portals ? { portals: answer.portals } : {}), ...(answer.place ? { place: answer.place } : {}), ...(answer.openings ? { openings: answer.openings } : {}), ...(answer.cells ? { cells: answer.cells } : {}), ...(answer.whole ? { whole: answer.whole } : {}) };
     })().then((result) => {
       /* Без сцены — не помним: игру подключили или файлы поправили, следующий раз спросим заново. */
       if (!result.url && scenes.get(key) === pending) scenes.delete(key);
@@ -269,19 +269,19 @@ export function projectSceneSource(project, id, mlo = "") {
 }
 
 /** Сцена интерьера для кадра: `{ state: "loading" | "ready" | "missing", url, eye, surfaces, reason, needsGame }`. */
-export function useProjectScene(project, id, mlo = "") {
+export function useProjectScene(project, id, mlo = "", additions = "", exterior = "", ring = "", place = "") {
   const [result, setResult] = useState({ key: "", state: "loading" });
-  const key = `${project}|${id}|${mlo}`;
+  const key = `${project}|${id}|${mlo}${additions ? `|${additions}` : ""}${exterior?.length ? `|x:${exterior}|r:${ring}|p:${place}` : ""}`;
   useEffect(() => {
     let alive = true;
     if (!id) return undefined;
-    projectSceneSource(project, id, mlo).then((answer) => {
+    projectSceneSource(project, id, mlo, additions, exterior, ring, place).then((answer) => {
       if (alive) setResult(answer.url ? { key, state: "ready", ...answer } : { key, state: "missing", reason: answer.reason || "", needsGame: answer.needsGame });
     });
     return () => {
       alive = false;
     };
-  }, [project, id, mlo, key]);
+  }, [project, id, mlo, additions, exterior, ring, place, key]);
   return result.key === key ? result : { key, state: id ? "loading" : "missing", reason: "" };
 }
 
@@ -290,31 +290,54 @@ export function useProjectScene(project, id, mlo = "") {
  * ------------------------------------------------------------------ */
 
 const BATCH = 48;
+/* Листы улицы за проёмами — в четверть размера (`server-interiors-street.js`): их видно издали, через дверь. */
+const STREET_SHEET_SIZE = 256;
+
+/*
+ * Пачек в пути к потоку читателя — не больше этого. Поток один: пачки, отправленные разом, он ведёт вперемешку, и ответы идут комом в конце.
+ * «Снаружи» просит улицу целиком (1800–2250 листов, 39–46 пачек): на холодной папке данных три пачки ответили за 9–14 с, остальные — через
+ * 80–103 с, тишина 63,8 с — дольше терпения заставки к читателю (60 с, `READER_STALL_MS`), и улица открывалась без листов (повтор 04.12, трасса
+ * чтений игры). По две в пути ответы идут ровно, по мере чтения.
+ */
+const IN_FLIGHT = 2;
 
 /**
  * Свой источник листов для общего кадра (`setSceneSheetSource`): листы
  * интерьера и штатных вещей читает главный процесс из файлов игрока. Запросы
- * одного кадра собираются в пачки.
+ * одного кадра собираются в пачки; в пути — не больше `IN_FLIGHT`, следующая уходит по ответу.
  */
 export function projectSheetSource(project, id) {
   let queue = [];
   let timer = 0;
+  let flying = 0;
+  const next = () => {
+    if (!timer && queue.length && flying < IN_FLIGHT) timer = setTimeout(flush, 0);
+  };
   const flush = async () => {
     timer = 0;
+    if (flying >= IN_FLIGHT) return;
     const batch = queue.splice(0, BATCH);
-    if (queue.length) timer = setTimeout(flush, 0);
     if (!batch.length) return;
+    flying += 1;
+    next();
     let answer = null;
     try {
       const gameRoot = await gameRootOnce();
-      answer = await readProjectInteriorsSheets({ project, id, ...(gameRoot ? { gameRoot } : {}), textures: batch.map(({ entry }) => ({ game: entry.game, name: entry.texture, size: 512 })) });
+      answer = await readProjectInteriorsSheets({ project, id, ...(gameRoot ? { gameRoot } : {}), textures: batch.map(({ entry }) => ({ game: entry.game, name: entry.texture, size: entry.street ? STREET_SHEET_SIZE : 512 })) });
     } catch {
       answer = null;
     }
+    flying -= 1;
+    next();
     batch.forEach((item, index) => {
       const buffer = answer?.textures?.[index];
       if (!buffer || typeof createImageBitmap !== "function") {
         item.resolve(null);
+        return;
+      }
+      if (item.bytes) {
+        /* Вид на чужой буфер копируется: кэш окна не должен держать буфер больше листа. */
+        item.resolve({ webp: ArrayBuffer.isView(buffer) && buffer.byteLength !== buffer.buffer.byteLength ? buffer.slice() : buffer });
         return;
       }
       createImageBitmap(new Blob([buffer], { type: "image/webp" }))
@@ -322,13 +345,20 @@ export function projectSheetSource(project, id) {
         .catch(() => item.resolve(null));
     });
   };
-  return (entry) =>
+  const ask = (entry, bytes) =>
     entry?.game
       ? new Promise((resolve) => {
-          queue.push({ entry, resolve });
-          if (!timer) timer = setTimeout(flush, 0);
+          queue.push({ entry, resolve, bytes });
+          next();
         })
       : null;
+  /* Источник ждёт читателя игры: сам говорит заставке, что должен (`owes`, `setSceneSheetSource`). */
+  const read = (entry) => ask(entry, false);
+  /*
+   * Кадру — байтами WebP, а не картинкой (`bytes`, п.2 ведущей 04.12): кэш окна держит байты, кадр распаковывает свою картинку и отпускает её после загрузки
+   * на видеокарту (`scene-textures.js: askSource`, `sheet-release.js`). Прямые вызовы (превью листа, перекраска, прозрачность листов) получают картинку, как прежде.
+   */
+  return Object.assign(read, { owes: true, bytes: (entry) => ask(entry, true) });
 }
 
 /**

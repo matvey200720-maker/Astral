@@ -23,6 +23,7 @@ import {
   readGroupMarkers,
   sanitizeDesktopErrorMessage,
 } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 import Button from "../../../components/ui/Button.jsx";
 import EditorActions from "../../../components/ui/EditorActions.jsx";
 import EditorShell from "../../../components/ui/EditorShell.jsx";
@@ -122,7 +123,8 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find((item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy");
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});
@@ -473,7 +475,7 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
             ...works.items,
             { value: "reset", label: tr("Сбросить всё"), icon: <ArrowCounterClockwise /> },
             ...(installRecord.record
-              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Возвращаем…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
+              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Снимаем из игры…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
               : []),
           ]}
           onMore={(action) => {

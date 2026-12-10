@@ -65,6 +65,13 @@ export function reasonText(reason) {
       return fill(tr("Файл больше {limit} МБ — упрости модель или сожми её картинки."), { limit: (reason.limit || OWN_MODEL_LIMITS.fileBytes) / 1024 / 1024 });
     case "images":
       return fill(tr("Картинок у модели больше {limit} — на стволе украшению хватает трёх. Объедини материалы в редакторе."), { limit: reason.limit });
+    case "ktx2":
+      return tr("Картинки модели сжаты в KTX2 (Basis) — Astral их не читает. Сохрани .glb с картинками PNG или JPEG.");
+    case "vertices":
+      return fill(tr("У модели {n} вершин даже после сварки — больше {limit}: на стволе она не встанет. Упрости её в редакторе (Blender: Decimate)."), {
+        n: number(reason.value),
+        limit: number(reason.limit),
+      });
     case "OWN_MODEL_MISSING":
       return tr("Файла этой модели на компьютере больше нет — принеси .glb заново.");
     default:

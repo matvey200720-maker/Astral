@@ -93,6 +93,7 @@ import { saveArenaTemplatePictures } from "./arena-template-assets.js";
 import { ARENA_SERVER_OPTIONS, ARENA_SIGN_SECTIONS, arenaSignFocus } from "./arena-text.js";
 import { ArenaSubTabs, PanelHint } from "./arena-panel-parts.jsx";
 import RebuiltArenaBanner from "./RebuiltArenaBanner.jsx";
+import ArenaRpNotice from "./ArenaRpNotice.jsx";
 import "../../../components/desktop/workshop/arena/arena-studio.css";
 import { trFill } from "../../../locales/tr-fill.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -1000,6 +1001,7 @@ export default function ArenaStudio({ onExit, onNotice }) {
       inspector={
         <>
           <RebuiltArenaBanner editor={editor} />
+          <ArenaRpNotice project={project} />
           <PanelHint paragraphs={toolHint} />
           <ArenaSubTabs members={members} value={tool} onChange={onToolPicked} server={server} />
           {models.active ? (

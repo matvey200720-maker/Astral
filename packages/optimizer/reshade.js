@@ -1,0 +1,45 @@
+// Закрытая часть Astral: этого модуля нет в открытом репозитории. Заглушка с теми же именами экспортов —
+// без логики, каждый вызов отказывает.
+const closedPart = () => {
+  throw new Error("закрытая часть: её нет в открытом репозитории");
+};
+export const ASTRAL_CARTOON_FX = closedPart;
+export const ASTRAL_COMIC_FX = closedPart;
+export const ASTRAL_FX = closedPart;
+export const ASTRAL_PAINTED_FX = closedPart;
+export const ASTRAL_RETRO_FX = closedPart;
+export const ASTRAL_WATERCOLOR_FX = closedPart;
+export const RESHADE_COMIC_ID = closedPart;
+export const RESHADE_COMIC_PRESET = closedPart;
+export const RESHADE_COMIC_SHADER_FILE = closedPart;
+export const RESHADE_DEFAULT_OVERLAY_KEY = closedPart;
+export const RESHADE_DLSS_FIELDS = closedPart;
+export const RESHADE_EMPTY_PRESET = closedPart;
+export const RESHADE_MENU_KEYS = closedPart;
+export const RESHADE_PACK_FILES = closedPart;
+export const RESHADE_PRESETS = closedPart;
+export const RESHADE_PRESET_FILE = closedPart;
+export const RESHADE_PRESET_FILES = closedPart;
+export const RESHADE_PRESET_IDS = closedPart;
+export const RESHADE_PROJECT_PRESET_IDS = closedPart;
+export const RESHADE_RESERVED_KEY_CODES = closedPart;
+export const RESHADE_SCHEMA = closedPart;
+export const RESHADE_SHADER_FILE = closedPart;
+export const RESHADE_STYLE_IDS = closedPart;
+export const RESHADE_STYLE_PRESETS = closedPart;
+export const RESHADE_TARGETS = closedPart;
+export const RESHADE_TARGET_IDS = closedPart;
+export const describeReshade = closedPart;
+export const normalizeReshadeProject = closedPart;
+export const reshadeIni = closedPart;
+export const reshadeIniWithOverlayKey = closedPart;
+export const reshadeMenuKeyByCode = closedPart;
+export const reshadeMenuKeyByVk = closedPart;
+export const reshadePresetFile = closedPart;
+export const reshadePresetHasComic = closedPart;
+export const reshadePresetIni = closedPart;
+export const reshadePresetLook = closedPart;
+export const reshadePresetTechniques = closedPart;
+export const reshadeProjectIsEmpty = closedPart;
+export const reshadeStyleShader = closedPart;
+export const reshadeStyleShaderFile = closedPart;

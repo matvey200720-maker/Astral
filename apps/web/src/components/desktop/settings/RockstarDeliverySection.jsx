@@ -77,8 +77,12 @@ export default function RockstarDeliverySection({
     try {
       await task();
     } catch (failure) {
+      /* Метка второй папки «на себя» (`ASTRAL_LINKED_COPY_SELF`): отказ словами, а не «Операция не удалась». */
       setError(
-        modeFailureText(failure, language) || humanFailure(failure, language),
+        /ASTRAL_LINKED_COPY_SELF/.test(String(failure?.message || failure))
+          ? text.copySelf
+          : modeFailureText(failure, language) ||
+              humanFailure(failure, language),
       );
     } finally {
       if (alive.current) setBusy("");
@@ -280,9 +284,18 @@ export default function RockstarDeliverySection({
                 <b className="settings-copy-path" title={copy.path}>
                   {middlePath(copy.path, 48)}
                 </b>
-                <small data-tone={copy.outdated ? "attention" : undefined}>
+                <small
+                  data-tone={
+                    copy.outdated ||
+                    (armedDelete === copy.path && status?.mode !== "swap")
+                      ? "attention"
+                      : undefined
+                  }
+                >
                   {armedDelete === copy.path
-                    ? text.copyDeleteNote
+                    ? status?.mode === "swap"
+                      ? text.copyDeleteNote
+                      : `${text.copyDeleteNote} ${text.copyDeleteRisk}`
                     : copy.outdated
                       ? text.copyOutdated
                       : text.copyFresh}

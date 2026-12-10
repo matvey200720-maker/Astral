@@ -552,6 +552,28 @@
     outline: 1.5px solid var(--astral-accent);
     outline-offset: 2px;
   }
+  /* Расцветка без своей текстуры (09.12.2026): пунктирное кольцо цвета предупреждения и метка в углу — модель показывает другую расцветку. */
+  .wear-colour.is-lost .wear-colour-dot {
+    position: relative;
+    border-style: dashed;
+    border-color: var(--astral-warning);
+  }
+  .wear-colour.is-lost .wear-colour-dot::after {
+    content: "!";
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--astral-warning);
+    color: var(--astral-bg);
+    font-size: var(--astral-text-micro);
+    font-weight: 700;
+    line-height: 1;
+  }
 
   /* Подпись «Сохранено» в строке состояния шапки: тише названия вещи. */
   .wear-saved {

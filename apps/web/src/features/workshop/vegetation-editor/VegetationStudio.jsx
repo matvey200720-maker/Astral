@@ -33,8 +33,11 @@ import { useRailGroups } from "../../../components/ui/useRailGroups.jsx";
 import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
+import { takeEditorFocus } from "../editor-links.js";
+import useTreesEditor from "../trees-editor/useTreesEditor.jsx";
 import VegetationInspector from "./VegetationInspector.jsx";
 import VegetationStage from "./VegetationStage.jsx";
+import { treeFxActionProps, treeFxApply } from "./treefx-actions.jsx";
 import { speciesChoices } from "./VegetationWorldFields.jsx";
 import { compileVegetationLooks, percentText } from "./vegetation-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -114,6 +117,22 @@ const VEGETATION_TOOLS = Object.freeze([
     stage: "trees",
     hint: "Подробные модели деревьев вместо моделей игры — файл мода не нужен",
   },
+  /* Гирлянды и листопад деревьев (слово владельца 06.12.2026: «в растительности → деревья → гирлянды и листопад»): работа и кадр
+     свои (`trees-editor/useTreesEditor.jsx`), оболочка и кнопка в игру — общие. Кадр растительности для них не ставится. */
+  {
+    id: "leaffall",
+    label: "Листопад",
+    icon: <Leaf />,
+    group: "trees",
+    hint: "Какие листья падают с деревьев, какого цвета, как быстро и как густо — для всех, для группы или для одного дерева",
+  },
+  {
+    id: "garlands",
+    label: "Гирлянды",
+    icon: <Sparkle />,
+    group: "trees",
+    hint: "Гирлянда на дереве: вид, цвет огоньков, свечение, где висит — для всех, для группы или для одного дерева",
+  },
   {
     id: "variety",
     label: "В разнобой",
@@ -143,10 +162,14 @@ const VEGETATION_TOOLS = Object.freeze([
 const VEGETATION_GROUPS = Object.freeze([
   { id: "leaves", ids: ["foliage", "variety"] },
   { id: "bushes", ids: ["bushes"] },
-  { id: "trees", ids: ["forest", "improved"] },
+  /* Четыре пункта — значком над словом (`tabs`): сегментов из одних значков нет (`design-qa.md`, п. 13). */
+  { id: "trees", ids: ["forest", "improved", "leaffall", "garlands"], tabs: true },
   { id: "grass", ids: ["flowers", "sandy"], label: "Трава и цветы" },
   { id: "templates", ids: ["templates"] },
 ]);
+
+/* Разделы деревьев: кадр и панель у них свои (`useTreesEditor`). */
+const TREE_FX_TOOLS = Object.freeze({ leaffall: "leaves", garlands: "garlands" });
 
 const TOOL_STAGES = Object.freeze(Object.fromEntries(VEGETATION_TOOLS.filter((item) => item.stage).map((item) => [item.id, item.stage])));
 const STAGE_TABS = Object.freeze([...new Set(Object.values(TOOL_STAGES))]);
@@ -165,6 +188,9 @@ export default function VegetationStudio({ onExit, onNotice }) {
   /* Какую траву красить: за городом, в городе или обе сразу — от неё и снимок в кадре. */
   const [grassZone, setGrassZone] = useRememberedState("vegetation:grass-zone", "country");
   const vegetationTab = STAGE_TABS.includes(tab) ? tab : "trees";
+  /* В руке раздел деревьев: «Листопад» или «Гирлянды» — кадр, панель, отмена и «Как в игре» у них от деревьев, а не от растительности. */
+  const treeSection = TREE_FX_TOOLS[tool] || "";
+  const treeFx = Boolean(treeSection);
   /* Какой вид красят своим цветом: от него дерево в кадре «Листвы» и плитка в «Видах деревьев». */
   const [species, setSpecies] = useRememberedState("vegetation:species", "oak");
   const editor = useRecolorEditor({
@@ -181,8 +207,16 @@ export default function VegetationStudio({ onExit, onNotice }) {
     resetLabel: tr("Как в игре"),
     stockLabel: tr("Как в игре"),
     stockMeansRemoval: true,
+    historyKeys: !treeFx,
   });
   const { project, commit, replace } = editor;
+  const trees = useTreesEditor({
+    tool: treeSection || "leaves",
+    active: treeFx,
+    gameRoot: editor.gameRoot,
+    vegetationRecord: editor.installRecord.record,
+    onNotice,
+  });
 
   /* Открытие редактора с сохранённой палитрой старше предела — одна строка, без кнопок. */
   useEffect(() => {
@@ -197,6 +231,14 @@ export default function VegetationStudio({ onExit, onNotice }) {
     },
     [setTool, setTab],
   );
+
+  /* Пришли по прежней ссылке на плитку «Деревья» (`openWorkshopEditor({ slotId: "trees", focus })`) — открываем нужный раздел. */
+  useEffect(() => {
+    const focus = takeEditorFocus("trees");
+    if (focus === "leaves") setTool("leaffall");
+    else if (focus === "garlands") setTool("garlands");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- один раз при открытии
+  }, []);
 
   /* Колонка по группам: значок — группа, внутри неё прежний инструмент выбирает переключатель над панелью. */
   const rail = useRailGroups({ groups: VEGETATION_GROUPS, tools: VEGETATION_TOOLS, tool, onTool, renumber: true });
@@ -223,8 +265,11 @@ export default function VegetationStudio({ onExit, onNotice }) {
   }${project.density.value ? ` · Засаженность +${project.density.value} %` : ""}${project.flowers.mode === "add" ? tr(" · Цветы") : project.flowers.mode === "none" ? tr(" · Без цветов") : ""}${project.improved.enabled ? tr(" · Реалистичные деревья") : ""}${
     project.sandy.enabled ? tr(" · Трава по миру") : ""
   }`;
+  const statusLine = `${status}${trees.empty ? "" : tr(" · Гирлянды и листопад")}`;
   /* Подсказки камеры — у 3D-кадров: дуб и куст; у травы, луга и карты своей камеры нет. */
   const spatial = vegetationTab === "trees" || vegetationTab === "bushes";
+  const actionProps = treeFxActionProps({ editor, trees, treeFx });
+  const apply = treeFxApply({ editor, trees, treeFx, vegetationState: RECOLOR_PROJECTS.vegetation.serialize(project) });
 
   return (
     <EditorShell
@@ -233,43 +278,51 @@ export default function VegetationStudio({ onExit, onNotice }) {
       onBack={onExit}
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская растительности")}
-      status={status}
+      status={statusLine}
       tools={rail.tools}
       tool={rail.tool}
       onTool={rail.onTool}
-      guide={spatial ? editor.guide() : null}
+      guide={treeFx ? trees.guide : spatial ? editor.guide() : null}
       guideKey="vegetation"
       actions={
-        <EditorActions {...editor.actionProps()} apply={editor.apply}>
+        <EditorActions {...actionProps} apply={apply}>
           {editor.gameButtons}
         </EditorActions>
       }
       inspector={
         <>
           {rail.switcher}
-          <VegetationInspector
-            tool={tool}
-            project={project}
-            presetProject={settled}
-            zone={grassZone}
-            onZone={setGrassZone}
-            species={shownSpecies}
-            onSpecies={setSpecies}
-            onPatch={patch}
-            onPreset={onPreset}
-          />
+          {treeFx ? (
+            <div className="fx-inspector recolor-inspector trees-inspector">{trees.inspector}</div>
+          ) : (
+            <VegetationInspector
+              tool={tool}
+              project={project}
+              presetProject={settled}
+              zone={grassZone}
+              onZone={setGrassZone}
+              species={shownSpecies}
+              onSpecies={setSpecies}
+              onPatch={patch}
+              onPreset={onPreset}
+            />
+          )}
         </>
       }
     >
-      <VegetationStage
-        project={deferred}
-        looks={looks}
-        tab={vegetationTab}
-        species={tool === "foliage" ? shownSpecies : null}
-        zone={grassZone === "city" ? "city" : "country"}
-        choice={grassZone}
-        onCamera={editor.onCamera}
-      />
+      {treeFx ? (
+        trees.stage
+      ) : (
+        <VegetationStage
+          project={deferred}
+          looks={looks}
+          tab={vegetationTab}
+          species={tool === "foliage" ? shownSpecies : null}
+          zone={grassZone === "city" ? "city" : "country"}
+          choice={grassZone}
+          onCamera={editor.onCamera}
+        />
+      )}
       {editor.works.dialogs}
     </EditorShell>
   );

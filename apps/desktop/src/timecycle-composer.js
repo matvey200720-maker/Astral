@@ -25,8 +25,36 @@ import {
   mergeTimecycleModifierXml,
   parseTimecycleModifierXml,
 } from "@modovik/install-engine/timecycle-merge.js";
+import { installTraceActive, traceNote } from "@modovik/install-engine/install-trace.js";
 import { extractRpfEntry } from "./rpf-composer.js";
 import { readTimecycleOverlays } from "./workshop-overlays.js";
+
+/*
+ * Файл таймцикла, который не разобрать и с поправками на игру (`timecycle-merge.js`: комментарии, заголовок, лишний закрывающий тег), — словами:
+ * основа игрока — «испорчен другим модом» с файлом и строкой, как у мастерской килл-эффекта (`kill-effect-customizer.js`, `timecycleBreak`):
+ * окно узнаёт этот текст (`installFailure.js`, семейство «timecycle-broken») и говорит на языке человека; пакет каталога — изъян публикации
+ * (семейство «timecycle-package»: проверка целостности игры его не чинит).
+ * Сырое «7:13: unexpected close tag.» человеку не показывается (журнал тестера 27.11.2026).
+ */
+const XML_POSITION = /^(\d+):(\d+):\s*([\s\S]+)$/;
+
+function timecycleRefusal(error, owner, entry) {
+  if (!owner || error?.name === "AbortError") return error;
+  const file = path.posix.basename(String(entry || "").replaceAll("\\", "/"));
+  const message = String(error?.message || error || "").trim();
+  const position = XML_POSITION.exec(message);
+  const where = position ? `: строка ${position[1]}, столбец ${position[2]} (${position[3].trim()})` : ` (${message})`;
+  const text =
+    owner.role === "layer"
+      ? `Файл ${file} в пакете мода «${owner.modId || "?"}» не по правилам XML${where}. Это изъян публикации в каталоге: файлы игры тут ни при чём.`
+      : `Файл ${file} в игре испорчен другим модом${where}`;
+  return Object.assign(new Error(text, { cause: error }), {
+    file,
+    line: position ? Number(position[1]) : null,
+    column: position ? Number(position[2]) : null,
+    timecycleOwner: owner.role,
+  });
+}
 
 function throwIfAborted(signal) {
   if (signal?.aborted) throw signal.reason || new Error("Операция отменена.");
@@ -58,7 +86,7 @@ const overlayDocument = (rootAttributes, nodes) =>
  */
 export function validTimecycleOverlays(baseXml, overlays) {
   if (!baseXml || !overlays?.length) return [];
-  const base = parseTimecycleModifierXml(baseXml);
+  const base = parseTimecycleModifierXml(baseXml, { repairStrayCloseTags: true });
   const byName = new Map(
     base.modifiers.map((modifier) => [modifier.name.toLowerCase(), modifier]),
   );
@@ -175,7 +203,12 @@ export async function materializeTimecycleEntry(
           throw error;
       }
     }
-    if (needsBase && baseXml) documents.push({ xml: baseXml, priority: -1 });
+    /* Чей каждый документ — для слов об испорченном файле (`timecycleRefusal`). */
+    const owners = [];
+    if (needsBase && baseXml) {
+      documents.push({ xml: baseXml, priority: -1 });
+      owners.push({ role: "base" });
+    }
     for (const [index, layer] of composition.entries()) {
       const source = resolveLayerSource(layer.cachePath);
       const bytes = await fs.readFile(source);
@@ -184,6 +217,7 @@ export async function materializeTimecycleEntry(
         createHash("sha256").update(bytes).digest("hex") !== layer.sha256
       )
         throw new Error(`Payload timecycle повреждён: ${entry}`);
+      owners.push({ role: "layer", modId: layer.modId || null });
       documents.push({
         xml: bytes.toString("utf8"),
         priority: layer.merge?.priority ?? 0,
@@ -192,10 +226,32 @@ export async function materializeTimecycleEntry(
         index,
       });
     }
-    for (const overlay of validTimecycleOverlays(baseXml, workshop))
+    let overlays;
+    try {
+      overlays = validTimecycleOverlays(baseXml, workshop);
+    } catch (error) {
+      throw timecycleRefusal(error, { role: "base" }, entry);
+    }
+    for (const overlay of overlays) {
       documents.push({ xml: overlay.xml, priority: overlay.priority });
+      owners.push({ role: "workshop" });
+    }
     throwIfAborted(signal);
-    const merged = mergeTimecycleModifierXml(documents);
+    let merged;
+    try {
+      merged = mergeTimecycleModifierXml(documents, {
+        /* Лишний закрывающий тег убран, как его не видит игра: в журнал — чей файл и сколько. */
+        onRepaired: ({ document, removed }) => {
+          if (installTraceActive())
+            traceNote(
+              `таймцикл ${path.posix.basename(entry)}`,
+              `${owners[document]?.role === "base" ? "основа игры" : owners[document]?.modId || "слой"}: лишний закрывающий тег убран (${removed})`,
+            );
+        },
+      });
+    } catch (error) {
+      throw timecycleRefusal(error, owners[error?.timecycleDocument], entry);
+    }
     const staged = path.join(work, "result.xml");
     await fs.writeFile(staged, merged, "utf8");
     await fs.rename(staged, output);

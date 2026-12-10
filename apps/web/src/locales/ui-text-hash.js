@@ -15,7 +15,7 @@
  */
 
 /** Сколько кусков на язык: каждый — отдельный файл бандла, ниже потолка гейта с запасом. */
-export const UI_TEXT_SHARDS = 4;
+export const UI_TEXT_SHARDS = 6;
 
 /** Хеш строки: целое от 0 до 2^53 − 1. */
 export function uiTextHash(text) {

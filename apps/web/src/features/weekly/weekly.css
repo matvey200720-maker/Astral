@@ -1,0 +1,679 @@
+/*
+ * Страница «Витрина недели» (`WeeklyPage.jsx`, макет «Итог: витрина над корзиной», 05.12.2026). Лист ленивый: едет куском
+ * страницы и весь лежит в одном слое. Кегли, скругления и длительности — из шкал `verify-design-tokens.js`; долгие циклы
+ * (парение рубашек) — keyframes, правило переходов их не касается. Розовый — буст сервера Discord, золотой — поддержка
+ * проекта: это цвета самих знаков, не темы.
+ */
+@layer overrides {
+  @keyframes wk-float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes wk-flip-in {
+    from {
+      transform: rotateY(90deg);
+      opacity: 0.4;
+    }
+    to {
+      transform: rotateY(0);
+      opacity: 1;
+    }
+  }
+
+  .desktop-app .wk-page {
+    --wk-pink: 255, 95, 207;
+    --wk-gold: 242, 196, 109;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 26px 34px 24px;
+    color: var(--astral-ink);
+  }
+
+  /* ---------- шапка: номер недели и отсчёт ---------- */
+
+  .desktop-app .wk-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .desktop-app .wk-head h1 {
+    flex: 1;
+    margin: 0;
+    font-family: var(--astral-font-display);
+    font-size: var(--astral-text-hero);
+    font-weight: 400;
+    line-height: 1.1;
+  }
+
+  .desktop-app .wk-countdown {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .wk-countdown-label {
+    margin-right: 4px;
+    color: var(--astral-ink-faint);
+  }
+
+  .desktop-app .wk-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- вкладки ---------- */
+
+  .desktop-app .wk-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .desktop-app .wk-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid var(--astral-line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--astral-ink-muted);
+    font: inherit;
+    font-size: var(--astral-text-body);
+    cursor: pointer;
+    transition:
+      border-color var(--astral-duration-fast) ease,
+      background-color var(--astral-duration-fast) ease,
+      color var(--astral-duration-fast) ease;
+  }
+
+  .desktop-app .wk-tab:hover {
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .wk-tab.is-active {
+    border-color: rgba(var(--wk-pink), 0.6);
+    background: rgba(var(--wk-pink), 0.1);
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .wk-tab.is-active[data-side="support"] {
+    border-color: rgba(var(--wk-gold), 0.6);
+    background: rgba(var(--wk-gold), 0.1);
+  }
+
+  .desktop-app .wk-tab:not([data-open]) .wk-tab-glyph {
+    filter: grayscale(1);
+    opacity: 0.5;
+  }
+
+  .desktop-app .wk-tab-lock {
+    width: 12px;
+    height: 12px;
+    color: var(--astral-ink-faint);
+  }
+
+  /* ---------- сцена с картами ---------- */
+
+  .desktop-app .wk-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    padding: 26px 20px 18px;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-xl);
+    background:
+      radial-gradient(
+        520px 260px at 50% 40%,
+        rgba(255, 255, 255, 0.04),
+        transparent 70%
+      ),
+      var(--astral-surface-strong);
+  }
+
+  .desktop-app .wk-stage[data-open] {
+    background:
+      radial-gradient(
+        520px 260px at 50% 40%,
+        rgba(var(--wk-pink), 0.13),
+        transparent 70%
+      ),
+      var(--astral-surface-strong);
+  }
+
+  .desktop-app .wk-stage[data-open][data-side="support"] {
+    background:
+      radial-gradient(
+        520px 260px at 50% 40%,
+        rgba(var(--wk-gold), 0.12),
+        transparent 70%
+      ),
+      var(--astral-surface-strong);
+  }
+
+  .desktop-app .wk-fan {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 22px;
+    perspective: 1200px;
+  }
+
+  .desktop-app .wk-slot {
+    margin: 0 -8px;
+    transform: rotate(var(--wk-tilt, 0deg)) translateY(var(--wk-lift, 0px));
+  }
+
+  .desktop-app .wk-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 220px;
+    height: 308px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-surface-strong);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    color: var(--astral-ink);
+  }
+
+  /* Рубашка: косая штриховка, знак стороны в кольце, слово под ним. */
+  .desktop-app .wk-card.is-back {
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 0;
+    border-color: rgba(255, 255, 255, 0.1);
+    background:
+      repeating-linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.035) 0 8px,
+        transparent 8px 16px
+      ),
+      #121214;
+    font: inherit;
+  }
+
+  .desktop-app .wk-card.is-back.is-open {
+    border-color: rgba(var(--wk-pink), 0.55);
+    background:
+      repeating-linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.035) 0 8px,
+        transparent 8px 16px
+      ),
+      radial-gradient(
+        140px 140px at 50% 45%,
+        rgba(var(--wk-pink), 0.24),
+        transparent 70%
+      ),
+      #121214;
+    box-shadow:
+      0 18px 40px rgba(0, 0, 0, 0.55),
+      0 0 28px rgba(var(--wk-pink), 0.12);
+    cursor: pointer;
+    animation: wk-float 3.2s ease-in-out var(--wk-delay, 0s) infinite;
+  }
+
+  .desktop-app .wk-card.is-back.is-open[data-side="support"] {
+    border-color: rgba(var(--wk-gold), 0.55);
+    background:
+      repeating-linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.035) 0 8px,
+        transparent 8px 16px
+      ),
+      radial-gradient(
+        140px 140px at 50% 45%,
+        rgba(var(--wk-gold), 0.22),
+        transparent 70%
+      ),
+      #121214;
+    box-shadow:
+      0 18px 40px rgba(0, 0, 0, 0.55),
+      0 0 28px rgba(var(--wk-gold), 0.12);
+  }
+
+  .desktop-app .wk-ring {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 92px;
+    height: 92px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+  }
+
+  .desktop-app .wk-card.is-closed .wk-ring svg {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+
+  .desktop-app .wk-card.is-open .wk-ring {
+    border-color: rgba(var(--wk-pink), 0.45);
+    filter: drop-shadow(0 0 12px rgba(var(--wk-pink), 0.6));
+  }
+
+  .desktop-app .wk-card.is-open[data-side="support"] .wk-ring {
+    border-color: rgba(var(--wk-gold), 0.45);
+    filter: drop-shadow(0 0 12px rgba(var(--wk-gold), 0.5));
+  }
+
+  .desktop-app .wk-back-word {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .wk-card.is-open .wk-back-word {
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .wk-back-word svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .desktop-app .wk-card.is-open:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 3px;
+  }
+
+  /* Лицо: обложка во всю карту, имя на ней, без подложек; внизу белая «Открыть». */
+  .desktop-app .wk-card.is-front.is-fresh {
+    animation: wk-flip-in 0.36s ease-out;
+  }
+
+  .desktop-app .wk-front-cover {
+    position: relative;
+    flex: 1;
+    background: #121214 center / cover no-repeat;
+  }
+
+  .desktop-app .wk-front-cover::before,
+  .desktop-app .wk-tile-cover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0) 38%,
+      rgba(0, 0, 0, 0.5) 68%,
+      rgba(0, 0, 0, 0.88) 100%
+    );
+    pointer-events: none;
+  }
+
+  .desktop-app .wk-front-done {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #73a68e;
+    font-size: var(--astral-text-small);
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+  }
+
+  .desktop-app .wk-front-done svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .desktop-app .wk-front-text {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    left: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .desktop-app .wk-front-text b {
+    overflow: hidden;
+    font-size: var(--astral-text-strong);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
+    white-space: nowrap;
+  }
+
+  .desktop-app .wk-front-text small,
+  .desktop-app .wk-tile-text small {
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: var(--astral-text-small);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Цвета карты места (варианты одной группы каталога): «‹ подпись N/M ›» над именем, на тёмной плашке поверх обложки. */
+  .desktop-app .wk-variant {
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 2px;
+    max-width: 100%;
+    margin-bottom: 6px;
+    padding: 0;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .wk-variant-step {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--astral-ink);
+    cursor: pointer;
+  }
+
+  .desktop-app .wk-variant-step:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .desktop-app .wk-variant-step:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 1px;
+  }
+
+  .desktop-app .wk-variant-step svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .desktop-app .wk-variant-label {
+    overflow: hidden;
+    min-width: 0;
+    color: var(--astral-ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .desktop-app .wk-variant-count {
+    flex: none;
+    color: rgba(255, 255, 255, 0.6);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .desktop-app .wk-card-open {
+    height: 42px;
+    border: 0;
+    border-top: 1px solid var(--astral-line);
+    border-radius: 0;
+    background: var(--astral-ink);
+    color: #0a0a0b;
+    font: inherit;
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .desktop-app .wk-card-open:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  /* ---------- слова и кнопки под картами ---------- */
+
+  .desktop-app .wk-note {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    text-align: center;
+  }
+
+  .desktop-app .wk-ask {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 10px 16px;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  /* «Забустить в Discord» и «Поддержать проект» — общая кнопка (`Button`), здесь только цвет стороны. */
+  .desktop-app .wk-ask .wk-ask-button {
+    border-color: rgba(var(--wk-pink), 0.55);
+    background: rgba(var(--wk-pink), 0.08);
+    color: var(--astral-ink);
+    font-weight: 600;
+  }
+
+  .desktop-app .wk-ask .wk-ask-button[data-side="support"] {
+    border-color: rgba(var(--wk-gold), 0.55);
+    background: rgba(var(--wk-gold), 0.08);
+  }
+
+  .desktop-app .wk-ask .wk-ask-button:hover {
+    background: rgba(var(--wk-pink), 0.16);
+  }
+
+  .desktop-app .wk-ask .wk-ask-button[data-side="support"]:hover {
+    background: rgba(var(--wk-gold), 0.16);
+  }
+
+  .desktop-app .wk-ask .wk-ask-button .ui-button-trailing {
+    color: var(--astral-ink-muted);
+  }
+
+  /* ---------- история ---------- */
+
+  .desktop-app .wk-history {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .desktop-app .wk-history-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .desktop-app .wk-history-head h2 {
+    flex: 1;
+    margin: 0;
+    font-size: var(--astral-text-strong);
+    font-weight: 600;
+  }
+
+  .desktop-app .wk-history-head span {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .wk-history-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .desktop-app .wk-tile {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-strong);
+  }
+
+  .desktop-app .wk-tile-cover {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    background: #121214 center / cover no-repeat;
+  }
+
+  .desktop-app .wk-tile.is-locked .wk-tile-cover {
+    filter: grayscale(1);
+    opacity: 0.55;
+  }
+
+  .desktop-app .wk-tile-side,
+  .desktop-app .wk-tile-done {
+    position: absolute;
+    top: 7px;
+    display: flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .desktop-app .wk-tile-side {
+    left: 7px;
+  }
+
+  .desktop-app .wk-tile-done {
+    right: 7px;
+    color: #73a68e;
+  }
+
+  .desktop-app .wk-tile-done svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .desktop-app .wk-tile-text {
+    position: absolute;
+    right: 9px;
+    bottom: 7px;
+    left: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .desktop-app .wk-tile-text b {
+    overflow: hidden;
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+    white-space: nowrap;
+  }
+
+  .desktop-app .wk-tile-open {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    border: 0;
+    border-top: 1px solid var(--astral-line);
+    border-radius: 0;
+    background: var(--astral-surface);
+    color: var(--astral-ink);
+    font: inherit;
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--astral-duration-fast) ease;
+  }
+
+  .desktop-app .wk-tile-open:hover:not(:disabled) {
+    background: var(--astral-surface-hover);
+  }
+
+  .desktop-app .wk-tile-open:disabled {
+    color: var(--astral-ink-muted);
+    cursor: default;
+  }
+
+  .desktop-app .wk-tile-open svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .desktop-app .wk-history-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 120px;
+    margin: 0;
+    border: 1px dashed var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  /* Неделя без записанных карт (сервер выложен раньше подборки): место веера не схлопывается. */
+  .desktop-app .wk-fan:has(.wk-week-empty) {
+    align-self: stretch;
+  }
+
+  .desktop-app .wk-fan .wk-week-empty {
+    width: min(100%, 680px);
+    min-height: 308px;
+  }
+
+  .desktop-app .wk-history-empty svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* Узкое окно: история в четыре и в три колонки, карты меньше. */
+  @media (max-width: 1100px) {
+    .desktop-app .wk-history-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 860px) {
+    .desktop-app .wk-history-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .desktop-app .wk-card {
+      width: 180px;
+      height: 252px;
+    }
+  }
+
+  /* Анимации интерфейса выключены: рубашки стоят, карта открывается сразу. */
+  .desktop-app[data-motion="off"] .wk-card.is-back.is-open,
+  .desktop-app[data-motion="off"] .wk-card.is-front.is-fresh {
+    animation: none;
+  }
+}

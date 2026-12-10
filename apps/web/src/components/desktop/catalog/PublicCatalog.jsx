@@ -75,6 +75,10 @@ import { cardProject } from "@modovik/clothing/card-project";
 import useHolds from "../../ui/useHolds.js";
 import ProjectFilter from "../../../features/catalog/ProjectFilter.jsx";
 import {
+  uniqueInSection,
+  uniqueModsOf,
+} from "../../../features/catalog/unique-mods.js";
+import {
   ALL_PROJECTS,
   getProject,
   listedForProject,
@@ -417,8 +421,9 @@ function countStatus(c) {
     ? words.reduxes(c.reduxCards.length)
     : words.modifications(c.visibleCount);
   const note = c.favoritesOnly ? " " + words.inFavorites : "";
-  const tail =
+  const project =
     c.project === ALL_PROJECTS ? "" : " · " + projectName(words, c.project);
+  const tail = c.uniqueOnly ? " · " + tr("Уникальные") : project;
   return {
     text: counted + note + tail,
     tone: "",
@@ -678,6 +683,8 @@ function useSelection() {
     /* «Проект» у одежды: id проекта, пусто — «Все»; с мастерской и выбором сервера не связан. */
     pack: useField("catalog:pack", ""),
     favoritesOnly: useField("catalog:favoritesOnly", false),
+    /* «Уникальные» (`unique-mods.js`): свои личные моды, например из праздничных призов. */
+    unique: useField("catalog:unique", false),
     menuOpen: useField("catalog-menu:open", true),
   };
   const now = {};
@@ -974,6 +981,7 @@ function ToolsBar({
   favorites,
   onToggleFavorites,
   sortMenu,
+  uniqueFilter,
 }) {
   const heart = createElement(Button, {
     variant: "secondary",
@@ -991,7 +999,7 @@ function ToolsBar({
     { className: "catalog-main-tools" },
     searchSlot,
     heart,
-    createElement(ProjectFilter, { words }),
+    createElement(ProjectFilter, { words, unique: uniqueFilter }),
     createElement(SortMenu, sortMenu),
   );
 }
@@ -1079,14 +1087,26 @@ export function PublicCatalog(props) {
 
   // Выдача и сетка.
   const [favoriteIds, toggleFavorite] = useFavoriteSet();
+  /* «Уникальные»: пункт и сужение — только в разделе, где у человека такие есть; там при включённом пункте в выдаче только
+     свои, выбранный проект не учитывается. */
+  const uniqueMods = useMemo(() => uniqueModsOf(showcase), [showcase]);
+  const uniqueHere = useMemo(
+    () => uniqueInSection(uniqueMods, category),
+    [uniqueMods, category],
+  );
+  const uniqueOn = uniqueHere && now.unique;
+  const uniqueFilter = useMemo(
+    () => (uniqueHere ? { on: uniqueOn, set: set.unique } : null),
+    [uniqueHere, uniqueOn, set.unique],
+  );
   const results = useCatalogResults({
-    mods: showcase,
+    mods: uniqueOn ? uniqueMods : showcase,
     category,
     shelf,
     shelves: area.shelves,
     refine: now.refine,
     group: area.members,
-    project,
+    project: uniqueOn ? ALL_PROJECTS : project,
     filters,
     favoritesOnly: now.favoritesOnly,
     favoriteIds,
@@ -1337,7 +1357,8 @@ export function PublicCatalog(props) {
     reduxCards: grid.reduxCards,
     visibleCount: results.visibleMods.length,
     favoritesOnly: now.favoritesOnly,
-    project,
+    project: uniqueOn ? ALL_PROJECTS : project,
+    uniqueOnly: uniqueOn,
     reduxGroup,
   });
   /* Группы фильтров раздела в меню порядка: размер у редуксов; у одежды — «Персонаж» и «Проект». */
@@ -1484,6 +1505,7 @@ export function PublicCatalog(props) {
       createElement(EditionChip, { notice }),
     ),
     createElement(ToolsBar, {
+      uniqueFilter,
       words,
       searchSlot: now.menuOpen ? null : searchField,
       favorites: now.favoritesOnly,
@@ -1612,6 +1634,7 @@ export function PublicCatalog(props) {
     ["searchField", searchField],
     ["favoritesOnly", now.favoritesOnly],
     ["setFavoritesOnly", set.favoritesOnly],
+    ["uniqueFilter", uniqueFilter],
     ["sortMode", now.sort],
     ["setSortMode", set.sort],
     ["sorts", SORT_KEYS],

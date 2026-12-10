@@ -14,10 +14,25 @@
  * встроенными копиями), и кладёт файлы под теми же именами в пакет Astral: перекрытие по именам. Кадр редактора рисует то же (`sheetFrameLook`).
  */
 
-import { normalizeRecolourHex } from "./colour.js";
+import { hexBytes, luma, normalizeRecolourHex } from "./colour.js";
 import { EMBLEM_ASSET } from "./emblems.js";
 
 export const SHEET_MODES = Object.freeze(["standard", "tint", "fill", "picture"]);
+/* Метка новой формулы «Перекрасить»: светлота от средней яркости самого листа (`light: "sheet"` в записи покраски). */
+export const SHEET_LIGHT = "sheet";
+
+/**
+ * Опора тона «Перекрасить» в кадре: яркость пикселя, что станет ровно выбранным цветом. С меткой `light: "sheet"` — яркость среднего цвета листа (`info.colour`;
+ * установка считает её по пикселям — `meanLuma`, `ref: "mean"`), без метки — 0,5, как раньше: светлый лист при 0,5 уходил почти в белый (баг владельца 05.12.2026,
+ * «бежевые стены больницы не красятся»).
+ */
+export function sheetTintRef(look, sheetColour) {
+  if (look?.light !== SHEET_LIGHT) return 0.5;
+  const hex = normalizeRecolourHex(sheetColour, "");
+  if (!hex) return 0.5;
+  const [r, g, b] = hexBytes(hex);
+  return luma(r, g, b) / 255;
+}
 /* Лист не больше 8 пикселей — «плашка»: цвет ей даётся заливкой, как у казино и арены. */
 export const SHEET_PLATE_SIDE = 8;
 const DEFAULT_COLOUR = "#2f80ed";
@@ -51,6 +66,9 @@ export function normalizeSheetLook(input) {
   const source = plain(input);
   const colour = normalizeRecolourHex(source.colour, DEFAULT_COLOUR);
   const mode = SHEET_MODES.includes(source.mode) ? source.mode : "standard";
+  /* Метка «светлота от листа» (`light: "sheet"`, ведущая 05.12.2026): у «Перекрасить» средний пиксель листа становится ровно выбранным цветом. Без метки —
+     прежняя опора 0,5: сохранённые работы и поставленное вид не меняют. */
+  if (mode === "tint" && source.light === SHEET_LIGHT) return { mode, colour, light: SHEET_LIGHT };
   if (mode !== "picture") return { mode, colour };
   const picture = normalizeSheetPicture(source.picture);
   return picture ? { mode, colour, picture } : { mode: "standard", colour };
@@ -139,7 +157,7 @@ export const applySheetsStandard = () => ({});
 /** Отпечаток очереди «Применить»: правленые листы по интерьерам в стабильном порядке. */
 export function sheetsPartSignature(part) {
   const normal = normalizeSheetsPart(part);
-  return JSON.stringify(Object.keys(normal).sort().map((unit) => [unit, Object.keys(normal[unit]).sort().map((tex) => [tex, normal[unit][tex].mode, normal[unit][tex].colour, normal[unit][tex].picture?.asset || ""])]));
+  return JSON.stringify(Object.keys(normal).sort().map((unit) => [unit, Object.keys(normal[unit]).sort().map((tex) => [tex, normal[unit][tex].mode, normal[unit][tex].colour, normal[unit][tex].picture?.asset || "", normal[unit][tex].light || ""])]));
 }
 
 /**
@@ -151,7 +169,7 @@ export function sheetOp(look, { plate = false, rgb = null } = {}) {
   if (normal.mode === "standard") return null;
   if (normal.mode === "picture") return { image: normal.picture.asset, islands: [WHOLE_SHEET], transform: PICTURE_TRANSFORM };
   if (normal.mode === "fill" || (plate && rgb)) return rgb ? { flat: rgb } : { tint: normal.colour };
-  return { tint: normal.colour };
+  return normal.light === SHEET_LIGHT ? { tint: normal.colour, ref: "mean" } : { tint: normal.colour };
 }
 
 /**
@@ -162,9 +180,22 @@ export function sheetOp(look, { plate = false, rgb = null } = {}) {
 export function sheetFrameLook(part, unit, info) {
   const key = String(info?.name || info?.sheet || "").toLowerCase();
   if (!key) return null;
-  const look = normalizeSheetsPart(part)[unit]?.[key];
+  return sheetFrameLookOf(normalizeSheetsPart(part), unit, info);
+}
+
+/**
+ * Тот же облик по части, уже приведённой `normalizeSheetsPart`: кадр спрашивает его у каждого материала сцены, и приводить всю часть на каждый
+ * материал (по всем листам работы) — работа в квадрате. Окно приводит часть один раз на правку и зовёт эту функцию; `sheetFrameLook` для остальных редакторов прежний.
+ */
+export function sheetFrameLookOf(normal, unit, info) {
+  const key = String(info?.name || info?.sheet || "").toLowerCase();
+  if (!key) return null;
+  const look = normal?.[unit]?.[key];
   if (!look) return null;
   if (look.mode === "picture") return { colour: info.colour, picture: look.picture.asset };
+  /* Заливка листа с прозрачностью (стекло, наклейка, вырезной): установка меняет только цвет пикселей, альфа листа остаётся (`recolor-sheets.js`, `flat`) —
+     и кадр рисует цвет по альфе листа (`flat`), а не глухой плашкой (жалоба тестера 02.12: «цвет стекла — непрозрачная заливка»). */
+  if (look.mode === "fill" && info.texture != null && (info.alpha === "blend" || info.alpha === "cutout" || info.decal)) return { colour: look.colour, flat: true };
   if (look.mode === "fill" || info.texture == null) return { colour: look.colour, map: false };
-  return { colour: info.colour, tint: { colour: look.colour, ref: 0.5, brightness: 1 } };
+  return { colour: info.colour, tint: { colour: look.colour, ref: sheetTintRef(look, info.colour), brightness: 1 } };
 }

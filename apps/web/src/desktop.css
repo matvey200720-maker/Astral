@@ -272,7 +272,9 @@ body[data-holds~="desktop-app"] {
   padding-block-start: 22px;
 }
 
-.desktop-app [data-kept].desktop-content {
+/* Полка мастерской под открытым редактором (`features/workshop/kept-shelf.jsx`) прячется так же, как спрятанная страница. */
+.desktop-app [data-kept].desktop-content,
+.desktop-app [data-kept-shelf] {
   content-visibility: hidden;
   overflow-x: hidden;
   overflow-y: hidden;
@@ -283,7 +285,7 @@ body[data-holds~="desktop-app"] {
   min-block-size: 0 !important;
   block-size: 0 !important;
   max-block-size: 0 !important;
-  inline-size: 0;
+  inline-size: 0 !important;
   contain-intrinsic-width: 0;
   contain-intrinsic-height: 0;
   position: absolute;

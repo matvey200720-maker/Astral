@@ -10,6 +10,7 @@
  * Только чтение чужих журналов и папки игры. Игру, Majestic и RAGE MP модуль не запускает.
  */
 import { createCrashStore } from "./store.js";
+import { crashContextSummary } from "./crash-context.js";
 import { scanGameCrashes, sizeLabel } from "./scan.js";
 import { journalEntry, reportText } from "./journal.js";
 import { startGameCrashWatch } from "./watch.js";
@@ -86,10 +87,11 @@ export function startGameCrashJournal({
       /* Время выхода — в самой строке: проверка при каждом старте лаунчера читает stub.log заново, и выход двухдневной давности без времени читался как свежий (17.11.2026). */
       const moment = new Date(quick.t).toISOString().slice(0, 16).replace("T", " ");
       const dumps = (quick.crashLogs || []).slice(0, 3).map((file) => `${file.name} (${sizeLabel(file.size)})`);
+      const context = crashContextSummary(quick.crashContext?.context);
       appLog?.record?.({
         level: "warn",
         source: "game-crash",
-        message: `Игра закрылась ${moment} UTC через ${quick.seconds} с после запуска из Rockstar Launcher (код выхода ${quick.code}), записи о падении в Windows нет: так выглядит окно ошибки самой игры (ERR_…) или закрытие человеком${dumps.length ? `. В папке CrashLogs игры за это время: ${dumps.join(", ")}` : ""}`,
+        message: `Игра закрылась ${moment} UTC через ${quick.seconds} с после запуска из Rockstar Launcher (код выхода ${quick.code}), записи о падении в Windows нет: так выглядит окно ошибки самой игры (ERR_…) или закрытие человеком${dumps.length ? `. В папке CrashLogs игры за это время: ${dumps.join(", ")}` : ""}${context ? `. Состояние игры в crashcontext.log: ${context}` : ""}`,
       });
     }
     if (result.problems.length) appLog?.record?.({ level: "warn", source: "game-crash", message: `Журнал падений: ${result.problems.join("; ")}` });

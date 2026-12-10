@@ -12,7 +12,8 @@ import { createHoverWarm } from "../model-file-warm.js";
 import TileImage from "../TileImage.jsx";
 import Switch from "../../../../ui/Switch.jsx";
 import Slider from "../../../../ui/Slider.jsx";
-import { Fragment, createElement as h, useEffect, useMemo, useReducer } from "react";
+import { Fragment, createElement as h, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import GunDonorBrowse from "./GunDonorBrowse.jsx";
 
 // ---------------------------------------------------------------- запрос
 
@@ -74,7 +75,7 @@ function pageOf(models, limit, pinned) {
 
 function ModelGrid(props) {
   const { models, pinned, searching, limit, grid, dispatch } = props;
-  const { thumbs, thumbFailures, onNeedThumbs, onSelect, packs, activeModelId } = props;
+  const { thumbs, thumbFailures, onNeedThumbs, onSelect, packs, activeModelId, donorOf } = props;
   const page = useMemo(
     () => pageOf(models, limit, searching ? undefined : pinned),
     [models, limit, searching, pinned],
@@ -113,7 +114,7 @@ function ModelGrid(props) {
       selected: model.id === activeModelId,
       media: mediaOf(model),
       title: tr(model.name),
-      meta: model.source === "gunpack" ? model.packName : tr(sourceLabel(model.source)),
+      meta: tileMeta(model, donorOf),
       onClick: () => onSelect(model),
       onPointerEnter: () => hoverWarm.enter(model),
       onPointerLeave: hoverWarm.leave,
@@ -155,6 +156,13 @@ function ModelGrid(props) {
   return h(Fragment, null, h("div", { className: "ui-choice-grid gun-models" }, page.map(tileOf)), pager);
 }
 
+// Приписка плитки: пак у ствола «Моих паков», «Из другого ганпака» у модели другого вида оружия на этом стволе (`gun-donors.js`), иначе источник.
+function tileMeta(model, donorOf) {
+  if (model.source === "gunpack") return model.packName;
+  if (donorOf?.(model)) return tr("Из другого ганпака");
+  return tr(sourceLabel(model.source));
+}
+
 // ---------------------------------------------------------------- вещи
 
 function pickSection(origins, choice, active, variants) {
@@ -193,22 +201,84 @@ function emptyNote({ query, mainEmpty, hasMine, value, gameBusy }) {
 
 // ---------------------------------------------------------------- блоки
 
-function SearchRow({ query, dispatch, onUploadModel }) {
+/* Поле, если ему остаётся меньше, — кнопка «Добавить свою .glb» сжимается до «.glb» (подпись целиком — в подсказке и для чтеца): строка одна на любом языке. */
+const SEARCH_FIELD_MIN = 120;
+const SEARCH_GAP = 8;
+
+/*
+ * Ширина строки поиска с полной подписью кнопки: тесная ли она. Ширину полной кнопки помним, пока она видна (на новом языке — снова полная, мерим заново):
+ * у сжатой своей ширины для этого нет. Без `ResizeObserver` (тесты) строка не сжимается.
+ */
+function useTightRow(row, button, lang) {
+  const [tight, setTight] = useState(false);
+  const full = useRef(0);
+  useLayoutEffect(() => {
+    full.current = 0;
+    setTight(false);
+  }, [lang]);
+  useLayoutEffect(() => {
+    const rowNode = row.current;
+    const buttonNode = button.current;
+    if (!rowNode || !buttonNode || typeof ResizeObserver === "undefined") return undefined;
+    const check = () => {
+      if (!tight) full.current = buttonNode.getBoundingClientRect().width;
+      if (!full.current || !rowNode.clientWidth) return;
+      setTight(rowNode.clientWidth - full.current - SEARCH_GAP < SEARCH_FIELD_MIN);
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(rowNode);
+    return () => observer.disconnect();
+  }, [row, button, tight, lang]);
+  return tight;
+}
+
+/*
+ * Строка поиска «Моделей»: поле и «Добавить свою .glb» — в одну строку (как до «другого ганпака», слово владельца 07.12.2026). Режим выбора донора отдаёт
+ * сюда своё поле («Найти ганпак», «Найти ствол»), кнопка .glb остаётся на месте.
+ */
+function SearchRow({ label, placeholder, value, onChange, onUploadModel }) {
+  const lang = useTr();
+  const row = useRef(null);
+  const upload = useRef(null);
+  const tight = useTightRow(row, upload, lang);
+  const uploadLabel = tr("Добавить свою .glb");
   return h(
     "div",
-    { className: "gun-model-search" },
-    h(TextField, {
-      label: tr("Найти модель"),
-      type: "search",
-      placeholder: tr("Название"),
-      value: query,
-      onChange: (text) => dispatch({ type: "query", text }),
-    }),
+    { className: "gun-model-search", ref: row },
+    h(TextField, { label, type: "search", placeholder, value, onChange }),
     h(
-      Button,
-      { variant: "secondary", size: "sm", icon: h(Icons.UploadSimple), onClick: onUploadModel },
-      tr("Добавить свою .glb"),
+      "span",
+      { className: "gun-model-upload", ref: upload },
+      h(
+        Button,
+        {
+          variant: "secondary",
+          size: "sm",
+          icon: h(Icons.UploadSimple),
+          title: tight ? uploadLabel : undefined,
+          ariaLabel: tight ? uploadLabel : undefined,
+          onClick: onUploadModel,
+        },
+        tight ? ".glb" : uploadLabel,
+      ),
     ),
+  );
+}
+
+/* «Выбрать из другого ганпака» (слово владельца 07.12.2026) — под строкой поиска на всю ширину: модель любого ствола любого пака каталога — на этот ствол. */
+function DonorButton({ onPickDonor }) {
+  return h(
+    Button,
+    {
+      variant: "secondary",
+      size: "sm",
+      className: "gun-model-donor",
+      icon: h(Icons.Stack),
+      title: tr("Модель любого ствола из ганпаков каталога — на этот ствол"),
+      onClick: onPickDonor,
+    },
+    tr("Выбрать из другого ганпака"),
   );
 }
 
@@ -324,7 +394,7 @@ export function ModelShape({ shape }) {
 // ---------------------------------------------------------------- панель
 
 export default function GunViewPanel(props) {
-  const { variants, activeModelId, onSelect, onUploadModel, onRemoveModel, onChooseGame } = props;
+  const { variants, activeModelId, onSelect, onUploadModel, onRemoveModel, onChooseGame, onPickDonor = null, donorOf = null, donorBrowse = null } = props;
   const { compact = false, packs = true, gameSearching = false, gameNote = "", taking = false, activeWorkId = "" } = props;
   const { thumbs = NO_THUMBS, thumbFailures = NO_THUMBS, onNeedThumbs = null, blocked = null, onTake = null } = props;
   const { skin = null, shape = null, origins = null, works = null, onOpenWork = null } = props;
@@ -347,29 +417,46 @@ export default function GunViewPanel(props) {
     onSelect,
     packs,
     activeModelId,
+    donorOf,
     pinned: active,
     searching: query !== "",
     dispatch,
   };
-  const searchRow = h(SearchRow, { query, dispatch, onUploadModel });
+  const searchOf = (field) => h(SearchRow, { ...field, onUploadModel });
+  const searchRow = h(
+    Fragment,
+    null,
+    searchOf({
+      label: tr("Найти модель"),
+      placeholder: tr("Название"),
+      value: query,
+      onChange: (text) => dispatch({ type: "query", text }),
+    }),
+    onPickDonor && h(DonorButton, { onPickDonor }),
+  );
   const shapeNode = shape ? h(ModelShape, { shape }) : null;
   const removeNode = h(RemoveRow, { active, onRemoveModel });
   const rootProps = { className: "ui-panel gun-panel gun-models-panel", "aria-label": tr("Модели") };
 
+  /* «Выбрать из другого ганпака»: на месте сетки моделей — ганпаки, потом стволы пака (`GunDonorBrowse.jsx`); остальное в панели — как было. */
+  const browsing = donorBrowse ? h(GunDonorBrowse, { ...donorBrowse, renderSearch: searchOf }) : null;
+
   if (compact) {
-    const nothing = query !== "" && lineup.length === 0;
+    const nothing = !browsing && query !== "" && lineup.length === 0;
     return h(
       "section",
       rootProps,
-      searchRow,
+      browsing || searchRow,
       nothing && h("p", { className: "gun-hint" }, fill(tr("По запросу «{query}» моделей нет."), { query })),
-      h(ModelGrid, { ...common, models: lineup, grid: "main", limit: state.main }),
+      !browsing && h(ModelGrid, { ...common, models: lineup, grid: "main", limit: state.main }),
       skin && h(SkinBlock, { skin }),
       shapeNode,
       blocked && h(BlockedNote, { blocked, onTake, taking }),
       removeNode,
     );
   }
+
+  if (browsing) return h("section", rootProps, browsing, shapeNode, removeNode);
 
   const sectioned = Boolean(origins) && origins.length > 0;
   const open = sectioned ? pickSection(origins, state.origin, active, variants) : undefined;

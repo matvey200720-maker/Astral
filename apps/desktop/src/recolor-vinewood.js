@@ -15,18 +15,24 @@
  *     и раскладка вершин штатные).
  * «Убрать надпись» — всё пустыми моделями. Модели собирает нативный хост
  * (`compile-sign-models`) одним вызовом.
+ *
+ * Игра отсекает вещь по рамке её архетипа в типах (`.ytyp`), а не по сетке:
+ * крупный логотип выше штатной рамки пропадал целиком, когда рамка уходила из
+ * кадра. Рамки архетипов расширяются по записанным сеткам (`zone-bounds.js`),
+ * типы едут рядом с моделями.
  */
 
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { decodeTextureRef } from "@modovik/rage-drawable";
+import { decodeTextureRef, joaat } from "@modovik/rage-drawable";
 import { encodeDds, fullMipLevels, resample } from "@modovik/dds";
 import {
   VINEWOOD_INVENTORY,
   maskAspect,
   normalizeVinewoodProject,
   splitMesh,
+  trimVinewoodLogo,
   vinewoodEmptyMesh,
   vinewoodLayout,
   vinewoodLetterMesh,
@@ -40,12 +46,19 @@ import {
 } from "@modovik/climb-contract/recolor/vinewood";
 import { decalPlacement } from "@modovik/climb-contract/recolor/decal";
 import { buildEmblemPlates } from "./recolor-emblem.js";
-import { mergeMeshes } from "@modovik/climb-contract/recolor/vinewood-geometry";
+import { mergeMeshes, meshBounds } from "@modovik/climb-contract/recolor/vinewood-geometry";
 import { hideGrimeDecals } from "./recolor-grime.js";
 import { resourceRefs } from "./recolor-sheets.js";
+import { growArchetypeBounds } from "./zone-bounds.js";
 
 const SIGN = VINEWOOD_INVENTORY.vinewood;
 const fileOf = (at) => String(at).split("/").pop();
+
+/* Типы игры с архетипами моделей надписи (имена — `VINEWOOD_TYPE_FILES` проверки доверия, совпадение держит тест). */
+const TYPES_DIR = "x64o.rpf:levels/gta5/_hills/cityhills_02/cityhills_02_metadata.rpf";
+export const VINEWOOD_TYPES = Object.freeze(["cityhills_02_metadata_003.ytyp", "cityhills_02_metadata_004.ytyp", "cityhills_02_metadata_019_strm.ytyp"].map((file) => Object.freeze({ file, at: `${TYPES_DIR}/${file}` })));
+
+const unionBounds = (a, b) => (a ? { min: a.min.map((value, axis) => Math.min(value, b.min[axis])), max: a.max.map((value, axis) => Math.max(value, b.max[axis])) } : b);
 
 /* Лист металла игры (рисунок букв) пикселями: мип около 256 px. */
 async function metalPixels(game) {
@@ -280,6 +293,14 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       return entry;
     };
     let geometryCount = 0;
+    /* Рамка каждой записанной сетки по файлу геометрии. Пустая модель (треугольник в склоне) рамку архетипа не растит. */
+    const boxes = new Map();
+    const emptyMeshes = new WeakSet();
+    const emptyMesh = () => {
+      const mesh = vinewoodEmptyMesh();
+      emptyMeshes.add(mesh);
+      return mesh;
+    };
     /* Сетка → файлы геометрий (по 60 000 вершин): float32 xyz nxyz uv, uint32 индексы. */
     const geometries = async (mesh, shader = 0) => {
       const out = [];
@@ -294,6 +315,7 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
         const indices = new Uint32Array(part.indices);
         const bytes = Buffer.concat([Buffer.from(vertices.buffer), Buffer.from(indices.buffer)]);
         const file = await writeFile(`geometry-${(geometryCount += 1)}.bin`, bytes);
+        if (!emptyMeshes.has(mesh)) boxes.set(file, meshBounds(part));
         out.push({ shader, data: file, vertexCount: count, indexCount: indices.length });
       }
       return out;
@@ -311,13 +333,15 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       lodDist,
       shaders: [{ name: "default", file: "alpha.sps", texture: clear.name }],
       textures: [clear],
-      geometries: await geometries(vinewoodEmptyMesh()),
+      geometries: await geometries(emptyMesh()),
     });
 
     const models = [];
     const report = { mode: project.mode, letters: 0, vertices: 0 };
     const hidden = project.mode === "hidden";
     const logo = project.mode === "logo";
+    /* Логотип без прозрачных полей — тот же, что показывает кадр окна (`trimVinewoodLogo`). */
+    const picture = logo ? trimVinewoodLogo(pictures.logo) : null;
 
     /* Раскладка и маски. */
     let layout = null;
@@ -334,8 +358,8 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       );
       report.letters = layout.letters.length;
     } else if (logo) {
-      if (!pictures.logo) throw new Error("Картинка логотипа не пришла — выберите её ещё раз.");
-      layout = vinewoodLogoLayout(project);
+      if (!picture) throw new Error("Картинка логотипа не пришла — выберите её ещё раз.");
+      layout = vinewoodLogoLayout(project, picture);
     }
 
     const lettersAt = SIGN.models.letters.position;
@@ -344,13 +368,13 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
     /* Буквы (или логотип) вблизи. */
     if (hidden) models.push({ name: SIGN.models.letters.name, kind: "ydr", drawables: [await emptyDrawable(SIGN.models.letters.lodDist)] });
     else if (logo) {
-      const sheetSize = { width: powerOfTwo(pictures.logo.width, 2048), height: powerOfTwo(pictures.logo.height, 2048) };
+      const sheetSize = { width: powerOfTwo(picture.width, 2048), height: powerOfTwo(picture.height, 2048) };
       if (VINEWOOD_LOGO_FAR.opaque) {
         /* Непрозрачная сетка по контуру альфы, лист DXT1, шейдер штатных букв (`default.sps`, корзина 0). Совсем прозрачная картинка — пустая модель. */
-        const cut = vinewoodLogoCutMesh(layout, pictures.logo, { origin: lettersAt, simplify: VINEWOOD_LOGO_FAR.hd.simplify, side: VINEWOOD_LOGO_FAR.hd.side });
+        const cut = vinewoodLogoCutMesh(layout, picture, { origin: lettersAt, simplify: VINEWOOD_LOGO_FAR.hd.simplify, side: VINEWOOD_LOGO_FAR.hd.side });
         if (!cut) models.push({ name: SIGN.models.letters.name, kind: "ydr", drawables: [await emptyDrawable(SIGN.models.letters.lodDist)] });
         else {
-          const sheet = await texture("astral_vw_logo", opaqueLogoSheet(pictures.logo), { format: "DXT1", ...sheetSize });
+          const sheet = await texture("astral_vw_logo", opaqueLogoSheet(picture), { format: "DXT1", ...sheetSize });
           models.push({
             name: SIGN.models.letters.name,
             kind: "ydr",
@@ -358,7 +382,7 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
           });
         }
       } else {
-        const image = await texture("astral_vw_logo", pictures.logo, { format: "DXT5", ...sheetSize });
+        const image = await texture("astral_vw_logo", picture, { format: "DXT5", ...sheetSize });
         const mesh = vinewoodLogoMesh(layout, { origin: lettersAt });
         models.push({
           name: SIGN.models.letters.name,
@@ -407,14 +431,14 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       if (hidden) return emptyDrawable(lod.letters.lodDist, lod.letters.hash);
       if (logo) {
         const sheetWidth = VINEWOOD_LOGO_FAR.lod.sheet;
-        const sheetHeight = powerOfTwo((sheetWidth * pictures.logo.height) / Math.max(1, pictures.logo.width), sheetWidth);
+        const sheetHeight = powerOfTwo((sheetWidth * picture.height) / Math.max(1, picture.width), sheetWidth);
         if (VINEWOOD_LOGO_FAR.opaque) {
-          const cut = vinewoodLogoCutMesh(layout, pictures.logo, { origin: lod.letters.position, simplify: VINEWOOD_LOGO_FAR.lod.simplify, side: VINEWOOD_LOGO_FAR.lod.side });
+          const cut = vinewoodLogoCutMesh(layout, picture, { origin: lod.letters.position, simplify: VINEWOOD_LOGO_FAR.lod.simplify, side: VINEWOOD_LOGO_FAR.lod.side });
           if (!cut) return emptyDrawable(lod.letters.lodDist, lod.letters.hash);
-          const sheet = await texture("astral_vw_logo_lod", opaqueLogoSheet(pictures.logo), { format: "DXT1", width: sheetWidth, height: sheetHeight });
+          const sheet = await texture("astral_vw_logo_lod", opaqueLogoSheet(picture), { format: "DXT1", width: sheetWidth, height: sheetHeight });
           return { hash: lod.letters.hash, lodDist: lod.letters.lodDist, shaders: [{ name: "default", file: "default.sps", texture: sheet.name }], textures: [sheet], geometries: await geometries(cut) };
         }
-        const image = await texture("astral_vw_logo_lod", pictures.logo, { format: "DXT5", width: sheetWidth, height: sheetHeight });
+        const image = await texture("astral_vw_logo_lod", picture, { format: "DXT5", width: sheetWidth, height: sheetHeight });
         return {
           hash: lod.letters.hash,
           lodDist: lod.letters.lodDist,
@@ -447,14 +471,14 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       if (hidden) return emptyDrawable(lod.slod.lodDist, lod.slod.hash);
       if (logo) {
         const sheetWidth = VINEWOOD_LOGO_FAR.slod.sheet;
-        const sheetHeight = powerOfTwo((sheetWidth * pictures.logo.height) / Math.max(1, pictures.logo.width), sheetWidth);
+        const sheetHeight = powerOfTwo((sheetWidth * picture.height) / Math.max(1, picture.width), sheetWidth);
         if (VINEWOOD_LOGO_FAR.opaque) {
-          const cut = vinewoodLogoCutMesh(layout, pictures.logo, { origin: lod.slod.position, simplify: VINEWOOD_LOGO_FAR.slod.simplify, side: VINEWOOD_LOGO_FAR.slod.side, front: true });
+          const cut = vinewoodLogoCutMesh(layout, picture, { origin: lod.slod.position, simplify: VINEWOOD_LOGO_FAR.slod.simplify, side: VINEWOOD_LOGO_FAR.slod.side, front: true });
           if (!cut) return emptyDrawable(lod.slod.lodDist, lod.slod.hash);
-          const sheet = await texture("astral_vw_logo_slod", opaqueLogoSheet(pictures.logo), { format: "DXT1", width: sheetWidth, height: sheetHeight });
+          const sheet = await texture("astral_vw_logo_slod", opaqueLogoSheet(picture), { format: "DXT1", width: sheetWidth, height: sheetHeight });
           return { hash: lod.slod.hash, lodDist: lod.slod.lodDist, shaders: [{ name: "default", file: "default.sps", texture: sheet.name }], textures: [sheet], geometries: await geometries(cut) };
         }
-        const image = await texture("astral_vw_logo_slod", pictures.logo, { format: "DXT5", width: sheetWidth, height: sheetHeight });
+        const image = await texture("astral_vw_logo_slod", picture, { format: "DXT5", width: sheetWidth, height: sheetHeight });
         return {
           hash: lod.slod.hash,
           lodDist: lod.slod.lodDist,
@@ -473,7 +497,7 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
     const glowMesh = (origin) =>
       project.mode === "text" && project.lights
         ? mergeMeshes(layout.letters.map((letter) => vinewoodLetterMesh(letter, masks[letter.index], { origin, simplify: 1.5, sides: false, front: true, lift: 0.08 })))
-        : vinewoodEmptyMesh();
+        : emptyMesh();
     models.push({
       name: fileOf(lod.glow.file).replace(/\.ydd$/, ""),
       kind: "ydd",
@@ -496,6 +520,22 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       const bytes = await fs.readFile(path.join(output, name)).catch(() => null);
       if (!bytes?.length) throw new Error(`Сборка надписи не дала ${name}.`);
       files.push({ name, bytes });
+    }
+    /* Рамки архетипов по записанным сеткам: хеш модели → объединение её геометрий. */
+    const wanted = new Map();
+    for (const model of models)
+      for (const drawable of model.drawables) {
+        const hash = model.kind === "ydd" ? drawable.hash >>> 0 : joaat(model.name) >>> 0;
+        for (const geometry of drawable.geometries) if (boxes.has(geometry.data)) wanted.set(hash, unionBounds(wanted.get(hash), boxes.get(geometry.data)));
+      }
+    if (wanted.size) {
+      for (const type of VINEWOOD_TYPES) {
+        const bytes = await game.read(type.at);
+        if (!bytes) throw new Error(`Файл игры ${type.file} не прочитался — проверьте целостность GTA V.`);
+        const answer = growArchetypeBounds(new Uint8Array(bytes), wanted);
+        if (answer.grown) files.push({ name: type.file, bytes: answer.bytes });
+        report.grownBounds = (report.grownBounds || 0) + answer.grown;
+      }
     }
     /* Штатные буквы в чужих моделях дальнего плана — треугольники сводятся в
        точку: своя надпись или логотип вдали не стоят рядом со штатным
@@ -524,7 +564,7 @@ export async function buildVinewoodFiles(input, { game = null, pictures = {}, co
       report.hiddenLetters = (report.hiddenLetters || 0) + hidden.removed;
     }
     /* Своя надпись вдали — плашками (задача 7 ТЗ 10.10.2026). */
-    const farPlates = vinewoodFarPlates({ project, layout, masks, logo: logo ? pictures.logo : null });
+    const farPlates = vinewoodFarPlates({ project, layout, masks, logo: logo ? picture : null });
     if (farPlates.length) {
       const built = await buildEmblemPlates({
         plates: farPlates,

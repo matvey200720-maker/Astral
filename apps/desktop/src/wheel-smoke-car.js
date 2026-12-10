@@ -20,7 +20,7 @@ export const WHEEL_SMOKE_GAME_CAR = Object.freeze({
 });
 
 // Номер сборщика входит в ключ кэша: меняется то, что попадает в GLB, — меняется номер.
-const BUILDER_VERSION = 2;
+const BUILDER_VERSION = 3;
 const SHEET_MAX_SIZE = 1024;
 const GLB_LIMIT_BYTES = 48 * 1024 * 1024;
 const CACHE_FOLDER = "wheel-smoke-car";
@@ -348,6 +348,20 @@ function reachBounds(bodyBox, wheels, { radius, width }) {
   return { min: bodyBox.min.map(floorHundredths), max: bodyBox.max.map(ceilHundredths) };
 }
 
+/*
+ * Все выхлопные трубы машины — кости `exhaust`, `exhaust_2`, `exhaust_3`…
+ * (у дрифт-машины кадра их четыре, по две с каждой стороны): игра играет
+ * огонь и дым у каждой. Положение — трансляция абсолютной матрицы кости,
+ * порядок — по номеру.
+ */
+function exhaustBones(bones = []) {
+  return bones
+    .map((bone) => ({ match: /^exhaust(?:_(\d+))?$/i.exec(bone?.name || ""), matrix: bone?.matrix }))
+    .filter((item) => item.match && item.matrix?.length)
+    .sort((left, right) => Number(left.match[1] || 1) - Number(right.match[1] || 1))
+    .map((item) => [12, 13, 14].map((cell) => item.matrix[cell]));
+}
+
 export async function buildWheelSmokeCar({ model, dictionaries = [] }, { name = "car" } = {}) {
   const vehicle = readVehicle(model, { inflateRaw });
   if (!vehicle.wheel) throw new Error("У машины в игре нет модели колеса.");
@@ -361,8 +375,10 @@ export async function buildWheelSmokeCar({ model, dictionaries = [] }, { name = 
   const wheels = placeWheels(vehicle, origin, size);
   const bounds = reachBounds(bodyBox, wheels, size);
   const glb = writeGlb({ meshes, materials: book.materials, images: book.images, name });
-  const exhaust = vehicle.exhaust ? vehicle.exhaust.map((value, axis) => thousandths(value - origin[axis])) : null;
-  return { glb, wheels, bounds, exhaust, wheelSide: vehicle.wheel.bone };
+  const inFrame = (position) => position.map((value, axis) => thousandths(value - origin[axis]));
+  const exhaust = vehicle.exhaust ? inFrame(vehicle.exhaust) : null;
+  const exhausts = exhaustBones(vehicle.body.bones).map(inFrame);
+  return { glb, wheels, bounds, exhaust, exhausts, wheelSide: vehicle.wheel.bone };
 }
 
 // ---------- чтение из игры и кэш ----------
@@ -495,7 +511,7 @@ async function buildCar(c) {
   const built = await c.t.buildCar(request, { name: car.model });
   if (built.glb.byteLength > GLB_LIMIT_BYTES) return unavailable(REASON_TOO_BIG);
   c.built = built;
-  const measured = Object.fromEntries(["wheels", "bounds", "exhaust"].map((key) => [key, built[key]]));
+  const measured = Object.fromEntries(["wheels", "bounds", "exhaust", "exhausts"].map((key) => [key, built[key]]));
   c.description = { model: car.model, name: car.name, ...measured };
   return undefined;
 }
@@ -544,6 +560,19 @@ function joinAssembly(c) {
   assembling.set(c.glbPath, started);
   return started;
 }
+
+/* Общие помощники сборки машины кадра — ими же пользуется машина с маячками (`vehicle-sirens-car.js`). */
+export const vehicleFrameParts = Object.freeze({
+  Box,
+  toGame,
+  measureWheel,
+  groundOrigin,
+  placeWheels,
+  reachBounds,
+  collectSheets,
+  encodeSheet,
+  isFlatSheet,
+});
 
 const READ_STAGES = [acceptRoot, stampArchives, deriveKey, readCache, joinAssembly];
 

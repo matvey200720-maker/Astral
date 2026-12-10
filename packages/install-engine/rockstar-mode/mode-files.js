@@ -166,3 +166,34 @@ export async function withTransitionLock(folder, task, { timeoutMs = 30_000, pol
     await remove(file);
   }
 }
+
+/* ------------------- «моды сейчас видны лаунчеру» (29.11.2026) ------------ */
+
+const exposedFile = (folder) => path.join(folder, "exposed.json");
+
+/**
+ * После записи Astral в игру архив с модами остался на месте update.rpf (не вышло
+ * убрать в образ или нечем): лаунчер Rockstar увидит чужой файл. Запись живёт,
+ * пока следующая рамка записи не уберёт моды; страница показывает причину.
+ * `{ files: { <архив>: { reason, at, detail } } }` или `null`.
+ */
+export async function readExposed(folder) {
+  const value = await readJson(exposedFile(folder), {});
+  const files = value.files && typeof value.files === "object" ? value.files : {};
+  return Object.keys(files).length ? { files } : null;
+}
+
+export async function markExposed(folder, rel, { reason, detail = "", at = new Date() } = {}) {
+  const marks = (await readExposed(folder)) || { files: {} };
+  marks.files[rel] = { reason, detail: String(detail || "").slice(0, 300), at: at.toISOString() };
+  await writeJson(exposedFile(folder), marks);
+}
+
+export async function clearExposed(folder, rel = null) {
+  const marks = await readExposed(folder);
+  if (!marks) return;
+  if (rel) delete marks.files[rel];
+  else marks.files = {};
+  if (Object.keys(marks.files).length) await writeJson(exposedFile(folder), marks);
+  else await remove(exposedFile(folder));
+}

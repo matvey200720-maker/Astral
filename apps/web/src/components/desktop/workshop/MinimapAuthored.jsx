@@ -31,8 +31,46 @@ const boxStyle = (item) => ({
 /* Число 0…100 → доля полосы; игра кладёт то же число в `_xscale` и в поле. */
 const share = (value) => Math.max(0, Math.min(100, Number(value) || 0));
 
-export default function AuthoredVitals({ look, demo }) {
+/* Строка цифр шрифтом: `{ paths: [{ d, x }], width }` в единицах шрифта; знака нет в шрифте — null. */
+function layoutDigits(face, text) {
+  if (!face?.nominal) return null;
+  const paths = [];
+  let x = 0;
+  let previous = "";
+  for (const char of text) {
+    const glyph = face.glyphs[char];
+    if (!glyph) return null;
+    x += face.kerning[`${previous}${char}`] || 0;
+    paths.push({ d: glyph.path, x });
+    x += glyph.advance;
+    previous = char;
+  }
+  return { paths, width: x };
+}
+
+/* Цифры глифами шрифта игры (`digitGlyphs`, `minimap-digit-glyphs.js`): строка из контуров на базовой линии поля — так её ставит Scaleform (низ глифа на `верх текста + ascent`), выравнивание по полю без отступов. Шрифта игры нет — null, и цифры идут текстом окна. */
+function glyphDigit(digit, value, glyphs) {
+  const face = glyphs?.[digit.font];
+  const line = layoutDigits(face, String(Math.round(value)));
+  if (!line) return null;
+  const scale = digit.size / face.nominal;
+  const width = line.width * scale;
+  const inner = [digit.x0 + digit.pad, digit.x1 - digit.pad];
+  const left = { left: inner[0], right: inner[1] - width, center: (inner[0] + inner[1] - width) / 2 }[digit.align] ?? (inner[0] + inner[1] - width) / 2;
+  const base = digit.top + face.ascent * scale;
+  return (
+    <g key={`digit-${digit.side}`} data-side={digit.side} fill={digit.color}>
+      {line.paths.map((part, at) => (
+        <path key={at} d={part.d} transform={`translate(${(left + part.x * scale).toFixed(3)} ${base.toFixed(3)}) scale(${scale.toFixed(5)})`} />
+      ))}
+    </g>
+  );
+}
+
+export default function AuthoredVitals({ look, demo, digitGlyphs = null }) {
   const values = { health: share(demo?.health), armor: share(demo?.armor) };
+  const drawn = look.digits.map((digit) => glyphDigit(digit, values[digit.side], digitGlyphs));
+  const typed = look.digits.filter((_, at) => !drawn[at]);
   return (
     <>
       {look.layers.map((layer, index) => (
@@ -60,7 +98,17 @@ export default function AuthoredVitals({ look, demo }) {
           />
         </i>
       ))}
-      {look.digits.map((digit) => (
+      {drawn.some(Boolean) && (
+        <svg
+          className="mmc-authored-glyphs"
+          aria-hidden="true"
+          viewBox={`0 0 ${MINIMAP_SCENE.width} ${MINIMAP_SCENE.height}`}
+          preserveAspectRatio="none"
+        >
+          {drawn}
+        </svg>
+      )}
+      {typed.map((digit) => (
         <b
           key={`digit-${digit.side}`}
           className={`mmc-authored-digit is-font-${digit.font === "$Font2" ? "regular" : "cond"}`}

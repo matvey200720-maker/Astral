@@ -29,7 +29,7 @@ export const RUST_COMMANDS = new Set(
     lamp-archive-scan pack-textures restyle-model compile-mlo-models compile-manifest
     inspect-interior-ytyp inspect-interior-ymap inspect-minimap-tiles ycd-from-xml
     compile-interior-layout inspect-map-files minimap-tile-colours paint-minimap-tiles
-    build-map-patch restyle-drawable decorate-drawable lamp-pole convert-gen9 sample-anim-pose sample-anim-track
+    build-map-patch restyle-drawable decorate-drawable lamp-pole tree-garland convert-gen9 sample-anim-pose sample-anim-track
     downscale-textures
   `),
 );

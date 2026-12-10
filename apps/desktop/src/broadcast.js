@@ -2,6 +2,7 @@ import ipcContract from "@modovik/contracts/ipc";
 import { BrowserWindow } from "electron";
 import { isServiceWindow } from "./service-windows.js";
 import { sendEach } from "./window-send.js";
+import { createCatalogWindowFeed } from "./catalog-window-feed.js";
 
 const { IPC_CHANNELS } = ipcContract;
 
@@ -58,6 +59,11 @@ export function broadcastChannels(state) {
 export function broadcastCloudCatalog(catalog) {
   deliver(IPC_CHANNELS.CLOUD_CATALOG_UPDATED, catalog);
 }
+
+/* Каталог окну — разницей к тому, что оно уже видело (catalog-0812, `catalog-window-feed.js`): событие — `announce`, ответ на запрос — `answer`. */
+export const cloudCatalogFeed = createCatalogWindowFeed({
+  send: broadcastCloudCatalog,
+});
 
 export function broadcastGameCrash(event) {
   deliver(IPC_CHANNELS.GAME_CRASH_EVENT, event);

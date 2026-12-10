@@ -26,7 +26,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveInside } from "./manifest.js";
 import { fingerprintSha256 } from "./file-fingerprint.js";
-import { ShiftBaseRefused, cleanDirectUpdateBase, directBaseReferences } from "./direct-base-cleanup.js";
+import { ShiftBaseRefused, cleanDirectUpdateBase, directBaseReferences, shiftLayerEntries, uncleanShiftBase } from "./direct-base-cleanup.js";
 import { noteReconcile } from "./reconcile-report.js";
 import { copyFileCancellable } from "./transaction.js";
 import { ensureStoredFile } from "./chunk-store.js";
@@ -190,6 +190,9 @@ export async function ensureBaseFile({ target, archiveTarget, paths, targetKey, 
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof ShiftBaseRefused) throw error;
+      /* Последний путь очистки (04.12.2026): не вышло и здесь, а сдвиговый слой стоит — основой стал бы живой архив с уже вобранным сдвигом, и сборка сложила бы его ещё раз. */
+      const shift = shiftLayerEntries(target, { live: true });
+      if (shift.length) throw uncleanShiftBase(shift[0], error);
       console.warn(`[astral-engine] Основа update.rpf по живому архиву не очищена: ${error?.message || error}`);
     }
     if (cleaned?.changed)

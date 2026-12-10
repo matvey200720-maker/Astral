@@ -209,6 +209,7 @@ function lazyById(byId, compute) {
 
 /* Текст поиска досчитывается в простое кусками, пока человек смотрит
    каталог: первая буква запроса не ждёт все 5 000 модов разом. */
+const IDLE_SLICE_MS = 5;
 function warmInIdle(ids, values) {
   const idle =
     globalThis.requestIdleCallback ||
@@ -217,7 +218,9 @@ function warmInIdle(ids, values) {
   let index = 0;
   let handle = 0;
   const step = (deadline) => {
-    while (index < ids.length && deadline.timeRemaining() > 2)
+    /* Кусок не дольше `IDLE_SLICE_MS`: простой у страницы без анимации — до 50 мс, и щелчок или буква, пришедшие посреди куска, ждали бы его конца. */
+    const until = performance.now() + IDLE_SLICE_MS;
+    while (index < ids.length && deadline.timeRemaining() > 2 && performance.now() < until)
       values.get(ids[index++]);
     if (index < ids.length) handle = idle(step);
   };
@@ -377,7 +380,7 @@ export function warmResults(input, whenIdle, budgetMs = 8) {
 /*
  * Выдача на новую букву запроса (31.10.2026, «лаги при вводе в поиск»): пока человек печатает, расчёт идёт не в рендере, а кусками по `SLICE_MS` из очереди задач —
  * между кусками браузер успевает отдать ввод и кадр. Новая буква бросает недосчитанное (`cancel` из эффекта хука), а с готовой выдачей хук перерисовывает страницу сам.
- * В рендере считается только то, что без прежней выдачи показать нечем: первое открытие, смена раздела, порядка, проекта, избранного, фильтров (там нужен точный ответ сразу).
+ * В рендере считается только то, что без прежней выдачи показать нечем: первое открытие, смена раздела, проекта, избранного, фильтров (там нужен точный ответ сразу); порядок с 09.12.2026 считается так же кусками, как запрос.
  * Тесты считают выдачу в рендере, как раньше: `globalThis.__ASTRAL_RESULTS_SYNC__ = true` (`test/setup.js`).
  */
 const SLICE_MS = 6;
@@ -937,13 +940,15 @@ export function useCatalogResults({
   const view = useMemo(() => {
     const held = shown.current;
     if (held?.data === data && held.key === key) return held;
-    const rest = resultsKey({ ...input, filterQuery: "" });
-    const sameConditions = held?.data === data && held.rest === rest;
+    /* Условия без запроса и порядка: меняются только они — на экране прежняя выдача, пока новая считается кусками (09.12.2026, «порядок» тоже: щелчок по
+       сортировке не ждёт расчёта 12 000 карточек в кадре щелчка, сетка перестраивается следом). */
+    const base = resultsKey({ ...input, filterQuery: "", sortMode: "" });
+    const sameConditions = held?.data === data && held.base === base;
     if (sameConditions && !finished(data, key) && asyncResults()) return held;
     let fresh = remembered(data, key, () => resultsSteps(input));
     /* Запрос сменился, а карточки те же (последние буквы слова) — прежний массив: сетка не пересобирается ради выдачи, которая от неё не отличается. */
     if (sameConditions && sameMods(held.value.visibleMods, fresh.visibleMods)) fresh = { ...fresh, visibleMods: held.value.visibleMods };
-    return { data, rest, key, value: fresh, done };
+    return { data, base, key, value: fresh, done };
   }, [input, key, data, done]);
   useEffect(() => {
     shown.current = view;

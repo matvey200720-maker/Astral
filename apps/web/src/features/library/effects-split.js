@@ -5,7 +5,7 @@ import {
   planEffectsWithout,
 } from "../../components/desktop/workshop/effects-install-state.js";
 import { restorePictures } from "../../components/desktop/workshop/effects-stamp.js";
-import { locateLegacyGame } from "../workshop/install-queue/game-root.js";
+import { locateLegacyGame, preferLinkedCopy } from "../workshop/install-queue/game-root.js";
 import {
   REPLACING_INSTALL_STEPS,
   enqueueWorkshopInstall,
@@ -52,14 +52,14 @@ export async function planEffectsSplit({ parts }) {
 }
 
 /* Папка игры — та, что выбрана в оболочке: её библиотека показывает, её и
-   правит. Не нашлась — обычный поиск Legacy. */
+   правит; у оригинала со второй папкой Rockstar — вторая, как у установки
+   (`preferLinkedCopy`). Не нашлась — обычный поиск Legacy. */
 async function gameRootFor(targetId) {
   if (targetId) {
     const installations = await detectInstallations().catch(() => []);
-    const found = (Array.isArray(installations) ? installations : []).find(
-      (item) => item?.id === targetId && item.path,
-    );
-    if (found) return found.path;
+    const list = Array.isArray(installations) ? installations : [];
+    const found = list.find((item) => item?.id === targetId && item.path);
+    if (found) return preferLinkedCopy(list, found).path;
   }
   return locateLegacyGame();
 }

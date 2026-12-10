@@ -112,6 +112,83 @@ export function prepareLogEntries({ result, before = null, after = null, seconds
   return entries;
 }
 
+/** Отказ подготовки одной из частей (хост оружия, хост одежды): одна строка warn; готовая часть — ничего. */
+export function prepareRefusalEntries({ label, result }) {
+  if (!result || typeof result !== "object" || result.status !== "unavailable") return [];
+  return [
+    {
+      level: "warn",
+      source: SOURCE,
+      message: `подготовка игры: ${label} не подготовлен — ${result.reason ? String(result.reason).slice(0, 600) : "причина не названа"}`,
+    },
+  ];
+}
+
+/** Пишет отказ части подготовки в журнал процесса (разбор 01.12.2026: хост оружия не встал, а в «Логах» об этом не было ни слова). */
+export function logPrepareRefusal(input, log = appLog) {
+  try {
+    for (const entry of prepareRefusalEntries(input)) log.record(entry);
+  } catch {
+    /* Строка журнала — не часть подготовки. */
+  }
+}
+
+/*
+ * Вторая папка Rockstar не вышла, и подготовка идёт в саму игру (разбор cg-orig 04.12.2026). Откат на оригинал задуман
+ * (`installer-ipc.js`: «другой диск, нет места — подготовка идёт как раньше»), но молча его делать нельзя: лаунчер Rockstar
+ * вернёт свой update.rpf при следующем запуске, и по журналу должно быть видно, почему моды легли не во вторую папку.
+ * `result` — ответ `ensureCopyFor` (`{ skipped, problems }`, `{ copy: { id: "" } }`) или отказ `provisionOptional` (`{ status: "unavailable", reason }`).
+ */
+export function rockstarCopyFallbackEntries({ game, result }) {
+  if (!result || typeof result !== "object" || result.copy?.id) return [];
+  const why = result.problems?.length
+    ? result.problems.map((problem) => String(problem)).join("; ")
+    : result.reason
+      ? String(result.reason)
+      : result.copy
+        ? "папка собрана, но в списке игр её нет"
+        : "причина не названа";
+  return [
+    {
+      level: "warn",
+      source: SOURCE,
+      message: `подготовка игры: вторая папка Rockstar не вышла — ${why.slice(0, 600)}; готовлю саму игру${game?.path ? ` (${game.path})` : ""}, лаунчер Rockstar может вернуть свой update.rpf`,
+    },
+  ];
+}
+
+/** Пишет откат подготовки со второй папки Rockstar на саму игру. */
+export function logRockstarCopyFallback(input, log = appLog) {
+  try {
+    for (const entry of rockstarCopyFallbackEntries(input)) log.record(entry);
+  } catch {
+    /* Строка журнала — не часть подготовки. */
+  }
+}
+
+/*
+ * Очередь подготовок (разбор cg-orig 04.12.2026): окно перезагрузили, пока шла подготовка, и новая страница начала вторую разом
+ * с первой — четыре-пять минут процессора на ту же работу, а вторая писала в оригинал. Теперь подготовки идут по одной: такая же
+ * (`joined`) получает ответ идущей, другая (`queued`) ждёт её конца. Строка — чтобы по журналу было видно, кто ждал.
+ */
+export function prepareQueueEntries({ kind, targetId, running = [] }) {
+  const now = running.length ? running.join(", ") : "—";
+  if (kind === "joined")
+    return [{ level: "info", source: SOURCE, message: `подготовка игры: такая же уже идёт (цель ${targetId || "—"}) — жду её и беру её ответ` }];
+  if (kind === "queued")
+    return [{ level: "info", source: SOURCE, message: `подготовка игры: цель ${targetId || "—"} ждёт конца идущей подготовки (${now})` }];
+  return [];
+}
+
+/** Пишет строку очереди подготовок. */
+export function logPrepareQueue(input, log = appLog) {
+  try {
+    for (const entry of prepareQueueEntries(input)) log.record(entry);
+  } catch {
+    /* Строка журнала — не часть подготовки. */
+  }
+}
+
 /** Пишет строки подготовки в журнал процесса. Журнал не вправе уронить подготовку. */
 export function logPrepare(input, log = appLog) {
   try {

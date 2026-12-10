@@ -20,8 +20,8 @@ export const frZoneDependentRebuild2211 = {
     "Reconstruction de l'arène par-dessus le mod",
   "Пересобираем пакеты поверх новой работы":
     "Reconstruction des paquets par-dessus le nouveau travail",
-  "Это может занять 20 минут и больше. Не закрывайте Astral":
-    "Cela peut prendre 20 minutes ou plus. Ne fermez pas Astral",
+  "Не закрывайте Astral, пока идёт пересборка":
+    "Ne fermez pas Astral tant que la reconstruction est en cours",
   "Сначала собираем файлы пакета":
     "D'abord, assemblage des fichiers du paquet",
   "Записываем пакет в архив игры":

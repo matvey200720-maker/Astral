@@ -415,11 +415,11 @@ mod tests {
 
     /// Что положить во фрагмент: текстуры основной рисовалки и рисовалки ткани, ткань и стёкла.
     #[derive(Default)]
-    struct Parts<'a> {
-        main: Vec<&'a str>,
-        cloth: Vec<&'a str>,
-        glass: u16,
-        cloth_list: u16,
+    pub(super) struct Parts<'a> {
+        pub(super) main: Vec<&'a str>,
+        pub(super) cloth: Vec<&'a str>,
+        pub(super) glass: u16,
+        pub(super) cloth_list: u16,
     }
 
     /// Цепочка рисовалка → группа → словарь → список с описаниями по `entries`.
@@ -468,7 +468,7 @@ mod tests {
     }
 
     /// Файл фрагмента (RSC7, версия 162): система 0x2000, графика 0x6000.
-    fn fragment_file(parts: &Parts) -> Vec<u8> {
+    pub(super) fn fragment_file(parts: &Parts) -> Vec<u8> {
         let mut body = vec![0u8; 0x8000];
         let mut graphics_at = 0usize;
         put64(&mut body, 0x30, SYSTEM + 0x400);

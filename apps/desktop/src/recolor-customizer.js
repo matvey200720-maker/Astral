@@ -24,6 +24,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { appExpressInstall } from "./express-install.js";
+import { assertWorkshopInstallRoom } from "./install-safety.js";
 import { readStockPackSeniority } from "./carrier-seniority-reader.js";
 import { readHostSubpackInfo } from "./subpack-lane-check.js";
 import { CARRIERS, enabledCarrierIds } from "@modovik/install-engine/carrier-targets.js";
@@ -32,8 +33,8 @@ import { isRoadsContainerRefusal, roadsContainerRequest, roadsFellBackToPacks } 
 import { isVegetationContainerRefusal, vegetationContainerRequest, vegetationFellBackToPacks } from "./vegetation-update-install.js";
 import { annotateRpFallback, rpFallbackInfo } from "./rp-fallback.js";
 import { composedUnreadableError } from "./composed-source-error.js";
-import { rpModeKindsOn, viaContainerOrOld } from "./rp-mode-channel.js";
-import { createHash, randomUUID } from "node:crypto";
+import { PLACES_MAP_CARRIER_ENV, RP_SERVER_ENV, rpModeKindsOn, viaContainerOrOld } from "./rp-mode-channel.js";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { discoverGames } from "@modovik/game-discovery";
@@ -70,22 +71,21 @@ import {
   zoneShape,
   zonesFilePatches,
   zonesProjectIsHidden,
-  zonesShapeChanged,
+  zonesRebuilt,
+  zoneRise,
 } from "@modovik/climb-contract/recolor";
-import { isHeavyShell, modelPagesFromHead, readFileHead } from "./model-pages.js";
-import { hasStockStructure } from "./arena-shell-guard.js";
-import { engineInstallEnabled, inspectProfile, planPackage, uninstallPackage } from "@modovik/install-engine";
+import { engineInstallEnabled, inspectProfile, installLocalArenaModOverlayPackage, loadArenaModTrust, planPackage, uninstallPackage } from "@modovik/install-engine";
 import { applyRoadsViaCarrier } from "./roads-carrier-apply.js";
 import { fingerprintSha256 } from "@modovik/install-engine/file-fingerprint.js";
+import { registrationIndex } from "@modovik/install-engine/container-order.js";
+import { astralContainerOf } from "@modovik/install-engine/astral-paths.js";
 import { installTraceActive, megabytes, tracedStep, traceNote } from "@modovik/install-engine/install-trace.js";
 import {
-  installLocalRecolorPackage,
-  installLocalVegetationPackage,
   installLocalWaterPackage,
   installLocalFontsPackage,
-  installLocalRoadsPackage,
   installLocalProjectInteriorsPackage,
   installLocalMajesticInteriorsPackage,
+  installLocalServerInteriorsPackage,
 } from "@modovik/install-engine/local-packages.js";
 import { FONTS_LIBRARY_ENTRIES, isFontsModId } from "@modovik/install-engine/fonts-manifest-trust.js";
 import { WATER_CONTAINER, isWaterModId } from "@modovik/install-engine/water-manifest-trust.js";
@@ -93,34 +93,27 @@ import { isProjectInteriorsModId } from "@modovik/install-engine/project-interio
 import { PROJECT_INTERIORS_CONTAINER_LABEL, buildProjectInteriorsPackage } from "./project-interiors/install.js";
 import { isMajesticInteriorsModId } from "@modovik/install-engine/majestic-interiors-manifest-trust.js";
 import { MAJESTIC_INTERIORS_CONTAINER_LABEL, buildMajesticInteriorsPackage } from "./recolor-majestic-interiors.js";
+import { isServerInteriorsModId } from "@modovik/install-engine/server-interiors-manifest-trust.js";
+import { SERVER_INTERIORS_CONTAINER_LABEL, buildServerInteriorsPackage } from "./server-interiors/install.js";
 import {
   ROADS_ARCHIVE,
   ROADS_CONTAINER,
-  buildRoadsManifest,
-  isLocalRoadsManifest,
   isRoadsModId,
 } from "@modovik/install-engine/roads-manifest-trust.js";
-import { ROADS_DLC_PACKS, roadsArchiveOf, roadsPackOf } from "@modovik/install-engine/roads-dlc.js";
 import {
   buildRecolorManifest,
   isLocalRecolorManifest,
   isRecolorModId,
   RECOLOR_SETS,
-  recolorRouteOf,
 } from "@modovik/install-engine/recolor-manifest-trust.js";
-import {
-  composeRpfArchive,
-  installRpfPrebuilt,
-  probeRpfArchive,
-  provideLegacyDlcList,
-  provideUpdateContentXml,
-} from "./rpf-composer.js";
+import { installRpfPrebuilt } from "./rpf-composer.js";
 import { nativeRestorePointsRoot } from "./native-restore-chain.js";
 import { keysFromDirectory } from "@modovik/rpf7/node";
 import { decodeFinishImages } from "./finish-bake.js";
 import { writePackageFiles } from "./package-files.js";
+import { arenaModWanted, assembleArenaModOverlay, forgetSignedMod, readSignedMod, rememberSignedMod, withSignedRecords } from "./arena-mod-overlay.js";
+import { isArenaModOverlayId, orphanOverlayIds, standingOverlayItems } from "./arena-mod-standing.js";
 import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisioner.js";
-import { readGameMapNames } from "./game-map-names-host.js";
 import { createGameReader } from "./optimization-layers.js";
 import { buildFactoryEmblems, buildFactoryFiles } from "./recolor-factory.js";
 import { buildHangarFiles } from "./recolor-hangar.js";
@@ -135,25 +128,15 @@ import { astralSetFiles, buildVegetationPackage, openVegetationGame, vegetationS
 import { createVegetationPool } from "./vegetation-build-pool.js";
 import { buildVegetationOffThread } from "./vegetation-build-host.js";
 import { buildRecolorOffThread } from "./recolor-build-host.js";
-import {
-  VEGETATION_ARCHIVE,
-  VEGETATION_CONTAINER,
-  buildVegetationManifest,
-  isLocalVegetationManifest,
-  isVegetationModId,
-} from "@modovik/install-engine/vegetation-manifest-trust.js";
-import { VEGETATION_DLC_ALL_PACKS, VEGETATION_DLC_PACK_C, VEGETATION_LAYOUT_THREE_PACKS, VEGETATION_LAYOUT_TWO_PACKS, vegetationArchiveOf, vegetationPackOf } from "@modovik/install-engine/vegetation-dlc.js";
+import { VEGETATION_ARCHIVE, VEGETATION_CONTAINER } from "@modovik/install-engine/vegetation-manifest-trust.js";
 import { isTexturesModId } from "@modovik/install-engine/textures-manifest-trust.js";
-import { prepareVegetationDlcHosts, vegetationNeedsThirdPack, vegetationNeedsVarietyHost } from "./vegetation-dlc-host.js";
-import { ownDlcVerifier } from "./dlc-archive-check.js";
-import { prepareRoadsDlcHosts } from "./roads-dlc-host.js";
 import { buildRoadsOffThread } from "./roads-build-host.js";
-import { preparePlacesDlcHost } from "./places-dlc-host.js";
-import { isMajesticFillerDictionary, PLACES_DLC_TARGET, PLACES_MAP_SETS, placesMirrorEntryOf, refreshPlacesDlcBase } from "@modovik/install-engine/places-dlc.js";
+import { isMajesticFillerDictionary, PLACES_DLC_SETS, PLACES_DLC_TARGET, PLACES_MAP_SETS, placesMirrorEntryOf } from "@modovik/install-engine/places-dlc.js";
 import { placesViaUpdate } from "./places-update-install.js";
+import { appLog } from "./app-log.js";
 import { normalizeVegetationProject } from "@modovik/climb-contract/recolor/vegetation";
 import { nearPlateTriangles } from "./recolor-lod.js";
-import { readLayerWork, rebuildDependents, rememberLayerWork } from "./layer-works.js";
+import { forgetLayerWork, readLayerWork, rebuildDependents, rememberLayerWork } from "./layer-works.js";
 import { buildMappingFiles, buildMappingLod, buildMappingStockFiles } from "./recolor-mapping.js";
 import { buildArenaFiles, interiorRoomBoxes, unsafeDrawables } from "./recolor-arenas.js";
 import {
@@ -223,6 +206,8 @@ import {
   buildingTitle,
   normalizeBuildingProject,
 } from "@modovik/climb-contract/recolor/buildings";
+/* Общее с переносом поставленного (`places-migration.js`): основа набора, параметры движка, инструменты. */
+import { GAME_SET_HOSTING, engineOptions, onPlacesMapStream, placesMigrationTools, recolorResourceRootBy, setHost, sha256 } from "./places-migration.js";
 /* Подмена по умолчанию для установщика («одна запись вместо двух», выключатель `ASTRAL_ENGINE_INSTALL_OPS`). */
 import "./ops-install.js";
 
@@ -230,34 +215,23 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLAN_TTL_MS = 10 * 60 * 1000;
 const MAX_PLANS = 8;
 const KEEP_PACKAGES = 4;
+/* Строка маршрута дорог и растительности — в журнал приложения («Логи»), а не в консоль главного процесса (09.12.2026: оттуда её никто не вынесет, и по журналу человека не узнать, чем встала работа).
+   Как у `rp-mode-channel.js`: без слова уровня — `warn` (откат на прежний пакет, RAGE MP его не подключает), `"info"` — обычная строка маршрута (что легло в контейнер). Пути журнал чистит сам. */
+const routeNote = (source) => (line, level) => appLog.record({ level: level === "info" ? "info" : "warn", source, message: String(line) });
 
 /*
  * Под какой режим RP собран план (24.11.2026). Растительность и дороги решают «носителем или прежним пакетом» по окружению при сборке плана, а проверка манифеста на «Применить»
  * (`manifest.js`, `carrierEnabled`) читает то же окружение второй раз. Выбор «Где играю» меняет его на лету, и план, собранный минуты назад, мог попасть под другой режим:
  * движок отвергает носитель, у которого слов носителя в окружении уже нет. Слепок — виды, идущие контейнером, и включённые носители; сравнивается на «Применить».
  */
-const rpModeStamp = (env = process.env) => JSON.stringify([rpModeKindsOn(env), enabledCarrierIds(env)]);
+/* Носитель сетевой карты Majestic (`ASTRAL_PLACES_MAP_CARRIER`, альфа) входит в отпечаток: план мест с ним и без него — разные пакеты. */
+const rpModeStamp = (env = process.env) => JSON.stringify([rpModeKindsOn(env), enabledCarrierIds(env), String(env?.[PLACES_MAP_CARRIER_ENV] ?? "").trim().toLowerCase()]);
+/* Сервер для слов окна (`rp-mode-channel.js`: `ASTRAL_RP_SERVER=majestic` в режиме Majestic): план с частью «видно / не видно» или откатом несёт его, окно называет сервер. */
+const rpServerOf = (built, env = process.env) =>
+  String(env?.[RP_SERVER_ENV] ?? "").trim().toLowerCase() === "majestic" && (built?.summary?.viaUpdate || built?.summary?.rpFallback) ? { rpServer: "majestic" } : {};
 const PLAN_STALE = "План установки устарел — нажмите «Применить» ещё раз.";
-
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-const exists = (target) =>
-  fs
-    .access(target)
-    .then(() => true)
-    .catch(() => false);
-
-async function atomicWrite(file, bytes) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  await fs.writeFile(temporary, bytes, { flag: "wx" });
-  try {
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => {});
-    throw error;
-  }
-}
+/* Строка маршрута мест (`placesViaUpdate`) — запись журнала приложения: «warn» у отката на пакет `astral_places` (GTA 5 RP его не подключает), «info» у остальных. Пути журнал чистит сам. */
+const placesRouteNote = (line, level) => appLog.record({ level: level === "warn" ? "warn" : "info", source: "places-route", message: String(line) });
 
 /* ------------------------------------------------------------------ *
  * Наборы
@@ -288,15 +262,19 @@ const SETS = {
         context,
       );
       const bytesOf = (file) => shaped.files.get(file.name) ?? shaped.types.get(file.name) ?? restyled.get(file.name);
-      return { ...built, files: built.files.map((file) => (bytesOf(file) ? { name: file.name, bytes: bytesOf(file) } : file)), shape: shaped.report };
+      /* Свечение вверх с движением (06.12.2026): словари клипов шторки — новыми файлами набора рядом с моделями. */
+      const clips = [...shaped.clips].map(([name, bytes]) => ({ name, bytes }));
+      return { ...built, files: [...built.files.map((file) => (bytesOf(file) ? { name: file.name, bytes: bytesOf(file) } : file)), ...clips], shape: shaped.report };
     },
     summary: (project, patches) => ({
       zones: ZONES_INVENTORY.zones.filter((zone) => zone.placed).length,
       /* Сколько зон каждого вида в игре (ТЗ 17.10.2026, задача 12). */
       kinds: Object.fromEntries(ZONE_KINDS.map((kind) => [kind, ZONES_INVENTORY.zones.filter((zone) => zone.placed && zone.kind === kind).length])),
       hidden: zonesProjectIsHidden(project),
-      ...Object.fromEntries(ZONE_KINDS.map((kind) => [kind, { look: project[kind].look, opacity: project[kind].opacity, perZone: project[kind].perZone, shape: zoneShape(project, kind) }])),
-      shaped: ZONE_KINDS.filter((kind) => zonesShapeChanged(project, kind)),
+      ...Object.fromEntries(
+        ZONE_KINDS.map((kind) => [kind, { look: project[kind].look, opacity: project[kind].opacity, perZone: project[kind].perZone, shape: zoneShape(project, kind), rise: zoneRise(project, kind) }]),
+      ),
+      shaped: ZONE_KINDS.filter((kind) => zonesRebuilt(project, kind)),
       changed: patches.length,
     }),
   },
@@ -1200,13 +1178,8 @@ const GAME_SETS = Object.freeze({
     container: VEGETATION_CONTAINER,
     /* Свой пакет дополнения (задача 10): основу собирает приложение. */
     archive: VEGETATION_ARCHIVE,
-    host: "vegetationHost",
-    /* Игра должна открыть собранные пакеты: строгая самопроверка до записи в игру (26.10.2026). */
-    verifyOwnDlc: true,
-    /* «В разнобой»: работа с постоянными типами копий ставится на свою основу (запросы типов). */
-    hostOptions: (built) => ({ variety: vegetationNeedsVarietyHost(built?.manifest), thirdPack: vegetationNeedsThirdPack(built?.manifest) }),
-    isModId: isVegetationModId,
-    install: "installVegetation",
+    /* Основа пакетов, самопроверка, id пакета и установщик — общие с переносом поставленного (`places-migration.js`). */
+    ...GAME_SET_HOSTING.vegetation,
     async build(input, { gameRoot, stateDir, tools, onProgress, targetId, signal = null }) {
       const project = normalizeVegetationProject(input?.project);
       /* Растительность в контейнеры update.rpf (GTA 5 RP, `ASTRAL_VEGETATION_VIA_UPDATE=container`): без выключателя — `null`, и всё как всегда. */
@@ -1221,6 +1194,7 @@ const GAME_SETS = Object.freeze({
         readState: tools.readState,
         targetId,
         stateDir,
+        note: routeNote("vegetation-route"),
       });
       /* Режим включился сам (`rp-mode-channel.js`): отказ режима уходит строкой в журнал, растительность ставится прежним путём (ниже); явный выключатель отказывает, как раньше. */
       /* Откат на прежний пакет не тихий: ответ несёт `rpFallback` (`rp-fallback.js`), окно говорит, что на GTA 5 RP работы не видно. */
@@ -1231,7 +1205,7 @@ const GAME_SETS = Object.freeze({
           container: () => buildVegetationViaUpdate({ project, container, gameRoot, stateDir, tools, onProgress, signal, targetId }),
           old: () => null,
           isRefusal: isVegetationContainerRefusal,
-          note: (line) => console.warn(`[astral] ${line}`),
+          note: routeNote("vegetation-route"),
           label: "Растительность",
         });
         if (!fellBack) return built;
@@ -1278,11 +1252,8 @@ const GAME_SETS = Object.freeze({
   roads: Object.freeze({
     container: ROADS_CONTAINER,
     archive: ROADS_ARCHIVE,
-    host: "roadsHost",
-    /* Игра должна открыть собранные пакеты дорог: строгая самопроверка до записи в игру (26.10.2026). */
-    verifyOwnDlc: true,
-    isModId: isRoadsModId,
-    install: "installRoads",
+    /* Основа пакетов, самопроверка, id пакета и установщик — общие с переносом поставленного (`places-migration.js`). */
+    ...GAME_SET_HOSTING.roads,
     async build(input, { gameRoot, stateDir, tools, onProgress, signal = null, targetId = "" }) {
       const request = { project: input?.project, images: input?.images || null, stateDir, gameRoot };
       /* Дороги в контейнеры update.rpf (GTA 5 RP, `ASTRAL_ROADS_VIA_UPDATE=container`): без выключателя — `null`, и всё как всегда. */
@@ -1301,6 +1272,7 @@ const GAME_SETS = Object.freeze({
         readState: tools.readState,
         targetId,
         stateDir,
+        note: routeNote("roads-route"),
       });
       const run = (given) =>
         tools.buildRoads ? tools.buildRoads(given, { onProgress }) : (tools.buildRoadsOffThread || buildRoadsOffThread)(given, { onProgress, signal });
@@ -1318,11 +1290,11 @@ const GAME_SETS = Object.freeze({
         },
         old: () => run(request),
         isRefusal: isRoadsContainerRefusal,
-        note: (line) => console.warn(`[astral] ${line}`),
+        note: routeNote("roads-route"),
         label: "Дороги",
       });
       if (fellBack) return annotateRpFallback(built, rpFallbackInfo("roads", refusal?.code || "other"));
-      for (const line of built?.summary?.viaUpdate?.lines || []) console.warn(`[astral] ${line}`);
+      for (const line of built?.summary?.viaUpdate?.lines || []) routeNote("roads-route")(line, "info");
       return { ...built, viaUpdate: true };
     },
   }),
@@ -1356,6 +1328,20 @@ const GAME_SETS = Object.freeze({
     async build(input, { gameRoot, stateDir, tools, onProgress, targetId }) {
       const build = tools.buildMajesticInteriors || buildMajesticInteriorsPackage;
       return build(input?.project, stateDir, { gameRoot, onProgress, keys: input?.keys, targetId, images: input?.images, ...(tools.readState ? { tools: { readState: tools.readState } } : {}) });
+    },
+  }),
+  /*
+   * «Интерьеры серверов» (27.11.2026, только Alpha и dev) — правки интерьера Majestic, GTA 5 RP или Nova RP изменёнными копиями файлов
+   * сервера (из папки игрока) под теми же именами, каждый интерьер в своём контейнере `x64/astral/astral_srv_<номер>.rpf` слоя Astral
+   * (`server-interiors/install.js`). Сборка читает папки игрока и его игру; тесты подменяют сборщик.
+   */
+  serverinteriors: Object.freeze({
+    container: SERVER_INTERIORS_CONTAINER_LABEL,
+    isModId: isServerInteriorsModId,
+    install: "installServerInteriors",
+    async build(input, { gameRoot, stateDir, tools, onProgress, targetId }) {
+      const build = tools.buildServerInteriors || buildServerInteriorsPackage;
+      return build(input?.project, stateDir, { gameRoot, onProgress, keys: input?.keys, targetId, images: input?.images, compile: tools.compile, ...(tools.readState ? { tools: { readState: tools.readState } } : {}) });
     },
   }),
   /*
@@ -1396,13 +1382,8 @@ function setOf(id) {
  * разработке — в репозитории. Переменная окружения — для тестов.
  */
 export async function recolorResourceRoot(setId) {
-  const candidates = [
-    process.env.ASTRAL_RECOLOR_RESOURCES && path.join(process.env.ASTRAL_RECOLOR_RESOURCES, setId),
-    process.resourcesPath && path.join(process.resourcesPath, "recolor", setId),
-    path.resolve(dirname, "../../../resources/recolor", setId),
-  ].filter(Boolean);
-  for (const candidate of candidates) if (await exists(path.join(candidate, SETS[setId].inventory.files[0].name))) return candidate;
-  throw new Error("Файлы набора не найдены рядом с приложением — переустановите Astral.");
+  /* Поиск папки — в `places-migration.js` (проверке поставленной «Арены» он нужен без описей наборов); проба — первый файл описи. */
+  return recolorResourceRootBy(setId, SETS[setId].inventory.files[0].name);
 }
 
 /*
@@ -1489,9 +1470,6 @@ export function buildRecolorFiles(setId, project, resources) {
   return { files, patches };
 }
 
-/* Архив сетевой карты места (`astral_<место>_mp.rpf`, `…_mp_metadata.rpf`): туда идут файлы, что игра включает наборами `GROUP_MAP`. */
-const onPlacesMapStream = (entry) => /^astral_[a-z0-9]+_mp(?:_metadata)?\.rpf$/.test(String(entry?.entry || "").toLowerCase().split("/")[0]);
-
 /** Файлы, что манифест места положил в архив сетевой карты (по списку игры): для записи переигрывания. */
 function mappedNamesOf(manifest) {
   const nameOfSource = (file) => String(file.source).slice("payload/".length);
@@ -1519,12 +1497,6 @@ export const MAJESTIC_STOCK_SOURCES = Object.freeze({
     "sc1_lod_21_22_27_28_34_children.ytd": `${MALL_DISTRICT}/sc1_lod_21_22_27_28_34_children.ytd`,
   }),
 });
-/*
- * Новая раскладка фасада у этих мест — только с новым «Применить»: поставленное раньше подготовка игры не переставляет (слово ведущей 26.11.2026: первым на
- * Majestic подмену моделей увидит человек, поэтому по его нажатию). Автоперенос — после захода на Majestic: убрать место из списка и добирать в переносе
- * недостающие файлы фасада из игры.
- */
-export const MAJESTIC_APPLY_ONLY_SETS = Object.freeze(["megamall"]);
 
 /** Штатные файлы фасада из игры: `[{ name, bytes }]`, все до одного — половина фасада на сетевой карте хуже, чем ничего. */
 async function majesticStockFiles(setId, game) {
@@ -1701,6 +1673,9 @@ export async function buildRecolorPackage(
   /* Файлы, что уже везёт другой поставленный набор, уступаются ему. */
   const yielded = yieldedFiles(built.files, held, lod);
   const own = built.files.filter((file) => !yielded.names.has(file.name.toLowerCase()));
+  /* Правка листов мода арены (04.12.2026): штатных файлов нет, но есть листы мода — набор «arenas» пуст, ставится одна правка (`arena-mod-overlay.js`). Манифест правки соберёт главный процесс. */
+  if (!own.length && built.modOverlay?.length)
+    return { setId, manifest: null, packageRoot: null, project, overlayOnly: true, modOverlay: built.modOverlay, payloadFiles: [], files: [], summary: { ...set.summary(project, patches) } };
   if (!own.length) throw new Error("Всё как в игре — ставить нечего: снимите набор «Откатить».");
   /* Фасад Majestic — все семь, нетронутые штатными. Модель-наполнитель — на старте и в сетевой карте; словарь-наполнитель (и уступленный другому набору) —
      только в сетевой карте: имя на старте остаётся свободным для «Билбордов». */
@@ -1734,6 +1709,8 @@ export async function buildRecolorPackage(
     manifest,
     packageRoot,
     project,
+    /* Листы мода автора — отдельной правкой, не в штатном наборе (`recolor-arenas.js`). */
+    ...(built.modOverlay?.length ? { modOverlay: built.modOverlay } : {}),
     /* Отпечатки файлов пакета — для главного процесса, когда сборка шла в
        своём потоке (`recolor-build-host.js`). */
     /* `filler` — штатный наполнитель фасада Majestic: пакету мест он нужен, контейнеру update.rpf (GTA 5 RP) — нет (`places-update-install.js`). */
@@ -1840,18 +1817,35 @@ const SET_TITLES = Object.freeze({
  * <имя>`): `Map` имя строчными → `{ at, owner }`. Набор с `overMods`
  * (арена, 16.10) собирает свои файлы поверх них, а не из игры: его пакет
  * мест грузится после update.rpf и иначе закрыл бы мод штатной перекраской.
- * Позже поставленный мод с тем же файлом — главнее, как в игре.
+ * Позже поставленный мод с тем же файлом — главнее, как в игре: победитель — контейнер, что в `content.xml` стоит ниже всех
+ * (`registrationIndex` движка: ранг по `installSeq`, затем имя; слово владельца 27.11.2026). Контейнер, которого реестр не знает,
+ * уступает зарегистрированным, а между такими главнее позже стоящая запись, как было.
  */
 export async function modFilesUnder(readState, stateDir, targetId) {
   const state = await readState({ stateDir });
+  const target = state?.targets?.[targetId];
+  const order = registrationIndex(target);
   const files = new Map();
-  for (const item of state?.targets?.[targetId]?.installed || [])
+  const standing = new Map();
+  /* Правка листов мода (`arena-mod-overlay.js`) основой не служит: основа — сам мод. Записи правки пропускаются, а файлы мода под ней читаются из СЛОЯ МОДА в хранилище движка
+     (`layer`), потому что файл в игре — уже правленый. */
+  const overlaid = new Set();
+  for (const item of target?.installed || [])
+    if (isArenaModOverlayId(item?.modId)) for (const entry of item?.archiveEntries || []) overlaid.add(String(entry?.entry || "").toLowerCase());
+  for (const item of target?.installed || []) {
+    if (isArenaModOverlayId(item?.modId)) continue;
     for (const entry of item?.archiveEntries || []) {
       if (String(entry?.target || "").toLowerCase() !== "update/update.rpf") continue;
       const place = String(entry?.entry || "").toLowerCase();
       if (!/^x64\/astral\/[a-z0-9_]+\.rpf\/[^/]+$/.test(place)) continue;
-      files.set(place.split("/").pop(), { at: `update:${place}`, owner: String(item.modId || "") });
+      const name = place.split("/").pop();
+      const rank = order.get(astralContainerOf(place)) ?? -1;
+      if (standing.has(name) && standing.get(name) > rank) continue;
+      standing.set(name, rank);
+      const layer = overlaid.has(place) ? (target.archives?.[entry.target]?.entries?.[entry.entry]?.layers || []).find((candidate) => candidate?.modId === item.modId) : null;
+      files.set(name, { at: `update:${place}`, owner: String(item.modId || ""), ...(layer?.cachePath && layer?.sha256 ? { layer: { cachePath: layer.cachePath, sha256: layer.sha256 } } : {}) });
     }
+  }
   return files;
 }
 
@@ -1972,35 +1966,23 @@ async function assertPackageIntact(built) {
 
 const defaultTools = () => ({
   discover: discoverGames,
-  /* Имена, что игра включает только наборами `GROUP_MAP` (`game-map-names.js`, 26.10.2026), — для переноса поставленного дорог и растительности. */
-  mapNames: readGameMapNames,
+  /* Состояние движка, установщики мест, растительности и дорог, основы их пакетов, сборка архива — общие с переносом поставленного
+     (`places-migration.js`). */
+  ...placesMigrationTools(),
   /* Штатные файлы игры — прямым чтением архивов, только чтение. */
   openGame: async (gameRoot, stateDir) => {
     const keys = await archiveKeysDirectory({ stateDir, provision: provisionArchiveSupport });
     return createGameReader(gameRoot, await keysFromDirectory(keys || ""));
   },
-  /* Нативный хост (плашка эмблемы завода) — его даёт мост окна. */
-  compile: null,
-  readState: inspectProfile,
   plan: planPackage,
-  install: installLocalRecolorPackage,
+  /* Правка листов мода арены каталога: проверки доверия (мод стоит, байты RSC7) — внутри самой установки. */
+  installArenaMod: installLocalArenaModOverlayPackage,
   installWater: installLocalWaterPackage,
-  installVegetation: installLocalVegetationPackage,
   installFonts: installLocalFontsPackage,
-  installRoads: installLocalRoadsPackage,
   installProjectInteriors: installLocalProjectInteriorsPackage,
   installMajesticInteriors: installLocalMajesticInteriorsPackage,
-  vegetationHost: prepareVegetationDlcHosts,
-  /* Самопроверка своих пакетов до подмены файлов в игре (`dlc-archive-check.js`): набор подключает её флагом `verifyOwnDlc`. */
-  verifyOwnDlc: ownDlcVerifier(),
-  roadsHost: prepareRoadsDlcHosts,
-  placesHost: preparePlacesDlcHost,
-  refreshPlacesBase: refreshPlacesDlcBase,
-  composeRpf: composeRpfArchive,
+  installServerInteriors: installLocalServerInteriorsPackage,
   installPrebuilt: installRpfPrebuilt,
-  probeRpf: probeRpfArchive,
-  provideContentXml: provideUpdateContentXml,
-  provideDlcList: provideLegacyDlcList,
 });
 
 /* Установка идёт только в копию игры, которую подтвердил поиск Astral. */
@@ -2024,6 +2006,12 @@ export async function installedRecolor(readState, stateDir, targetId, setId) {
   return (target?.installed || []).filter((item) => own(item?.modId));
 }
 
+/* Работы со своими именами файлов: имена из папок сервера и самого игрока, у игры их нет (`GAME_SETS`, не `SETS`). */
+const OWN_NAME_SETS = new Set(["projectinteriors", "majesticinteriors", "serverinteriors", "fonts"]);
+
+/* Почему пакет поверх зовётся пересобрать: имена файлов работы, что он везёт. Только для журнала — поле не перечисляется, окну и тестам ответ прежний `{ files, modId }`. */
+const withWhy = (cover, names) => Object.defineProperty(cover, "why", { value: [...names].sort().slice(0, 6), enumerable: false });
+
 /*
  * Растительность ставится своим пакетом дополнения, а он грузится после
  * update.rpf: общие с ней дальние планы (Завод, Маппинг, Вода — 61 словарь
@@ -2040,12 +2028,12 @@ export async function underVegetation(readState, stateDir, targetId, built, prev
   /* Файлы и прежней установки набора (задача 3 ТЗ 10.10.2026): часть,
      вернувшаяся к «Стандарту», больше не едет, а растительность всё ещё
      держит её прежний вид — собрать её заново надо и тогда. */
-  const files = new Set(
+  const hit = new Set(
     [...built.manifest.files.map((file) => file.entry), ...previous.flatMap((item) => (item.archiveEntries || []).map((entry) => entry?.entry))]
       .map(leaf)
       .filter((name) => names.has(name)),
-  ).size;
-  return files ? { files, modId: vegetation.modId } : null;
+  );
+  return hit.size ? withWhy({ files: hit.size, modId: vegetation.modId }, hit) : null;
 }
 
 /*
@@ -2062,19 +2050,23 @@ export async function underTextures(readState, stateDir, targetId, built, previo
      у места, ступень их не перекрывает, и пересобирать её незачем. */
   if (SETS[built.setId]) return null;
   const state = await readState({ stateDir });
-  const textures = (state?.targets?.[targetId]?.installed || []).find((item) => isTexturesModId(item?.modId));
+  const stage = (state?.targets?.[targetId]?.installed || []).filter((item) => isTexturesModId(item?.modId));
+  const [textures] = stage;
   if (!textures) return null;
   const leaf = (entry) => String(entry || "").split("/").pop().toLowerCase();
   /* Модели карты пакет везёт тоже (со своими текстурами внутри): модель
      набора, которая уже лежит в пакете ступени, пакет перекрыл бы прежним
      видом. Свои новые модели набора (плашки) в пакет не входят. */
-  const packaged = new Set((textures.archiveEntries || []).map((entry) => leaf(entry?.entry)));
+  const packaged = new Set(stage.flatMap((item) => item.archiveEntries || []).map((entry) => leaf(entry?.entry)));
+  /* Работа со своими именами файлов (интерьеры серверов и проектов, шрифты) ступень не закрывает, пока в ступени нет файла с тем же именем: перепись ступени берёт из контейнеров Astral только имена, что уже есть у игры (`texture-census.js`), а чужое имя («srv_…»)
+     в пакет ступени не попадёт, как ни собирай. Раньше любой `.ytd` такой работы звал пересборку ступени (перепись всей карты), а за ней — растительности (09.12.2026, «20 минут на интерьерах серверов»). */
+  const ownNames = OWN_NAME_SETS.has(built.setId);
   const names = new Set(
     [...built.manifest.files.map((file) => file.entry), ...previous.flatMap((item) => (item.archiveEntries || []).map((entry) => entry?.entry))]
       .map(leaf)
-      .filter((name) => name.endsWith(".ytd") || (/\.(?:ydr|ydd|yft)$/.test(name) && packaged.has(name))),
+      .filter((name) => (name.endsWith(".ytd") && !ownNames) || (/\.(?:ytd|ydr|ydd|yft)$/.test(name) && packaged.has(name))),
   );
-  return names.size ? { files: names.size, modId: textures.modId } : null;
+  return names.size ? withWhy({ files: names.size, modId: textures.modId }, names) : null;
 }
 
 /*
@@ -2096,23 +2088,7 @@ export async function underRoads(readState, stateDir, targetId, built, previous 
       .map(leaf)
       .filter((name) => carried.has(name)),
   );
-  return names.size ? { files: names.size, modId: roads.modId } : null;
-}
-
-/* `hosts` — основы своих пакетов дополнения набора: `{ <опция движка>: путь }`. */
-function engineOptions(built, gameRoot, targetId, stateDir, tools, hosts = null) {
-  return {
-    manifest: built.manifest,
-    packageRoot: built.packageRoot,
-    gameRoot,
-    targetId,
-    edition: "Legacy",
-    stateDir,
-    allowGameRootWrites: true,
-    requireSignature: false,
-    ...(typeof tools.probeRpf === "function" ? { rpfProbe: tools.probeRpf } : {}),
-    ...(hosts || {}),
-  };
+  return names.size ? withWhy({ files: names.size, modId: roads.modId }, names) : null;
 }
 
 /* Растительность в контейнерах update.rpf (GTA 5 RP): сборка идёт тем же потоком, с запросом режима (`vegetation-container-build.js`); строки о снятом — в журнал. */
@@ -2120,20 +2096,8 @@ async function buildVegetationViaUpdate({ project, container, gameRoot, stateDir
   const composed = await astralSetFiles({ gameRoot, stateDir, readState: tools.readState });
   const stores = targetId ? vegetationStores(stateDir, await installedRecolor(tools.readState, stateDir, targetId, "vegetation").catch(() => [])) : [];
   const built = await (tools.buildVegetationOffThread || buildVegetationOffThread)({ project, stateDir, gameRoot, composed, stores, container }, { onProgress, compile: tools.compile, signal });
-  for (const line of built?.summary?.viaUpdate?.lines || []) console.warn(`[astral] ${line}`);
+  for (const line of built?.summary?.viaUpdate?.lines || []) routeNote("vegetation-route")(line, "info");
   return { ...built, viaUpdate: true };
-}
-
-/* Основы пакетов дополнения набора: растительность и дороги — по два своих
-   пакета (задача 4 ТЗ 06.10.2026, задача 6 ТЗ 07.10.2026), места — пакет
-   мест (фикс 1 ТЗ 06.10.2026). */
-async function setHost(setId, { gameRoot, stateDir, tools, built = null }) {
-  /* Дороги в контейнерах update.rpf пакетов не имеют: основы пакетов не готовятся. */
-  if (built?.viaUpdate) return null;
-  if (SETS[setId]) return { placesDlcHost: await tools.placesHost({ stateDir, gameRoot, edition: "Legacy", compile: tools.compile }) };
-  if (!GAME_SETS[setId]?.host) return null;
-  const extra = GAME_SETS[setId].hostOptions?.(built) || {};
-  return tools[GAME_SETS[setId].host]({ stateDir, gameRoot, edition: "Legacy", ...(Object.keys(extra).length ? { ...extra, compile: tools.compile } : {}) });
 }
 
 /* Дороги в полосе штатного пака или подпакета: метка записи называет эту полосу (`x64/levels/gta5/astral_rp_road_<полоса>(_b|_c|_d).rpf` в её архиве), а не `x64/astral` у update2: это метка сводки, не путь записи, и в слова окна не идёт. */
@@ -2158,274 +2122,9 @@ const summaryOf = (built) => ({
   ...built.summary,
 });
 
-/*
- * Места, поставленные до 06.10.2026, лежат в контейнерах update.rpf
- * (`x64/astral/astral_<набор>.rpf`), и пакеты Rockstar перекрывают в игре их
- * типы и карты района: копия словаря дальних моделей не подключалась, и
- * вдали было видно штатное здание (фикс 1). Перенос — те же файлы работы из
- * хранилища движка, без пересборки и без окна: пакет места схемы 2 в пакете
- * мест, прежний уходит заменой. Ответ — `{ migrated: [{ set, from, to }] }`:
- * окно по нему переписывает свою запись установки на новый id.
- */
-/*
- * Растительность и дороги (12.10.2026): их `hei_` файлы — районы mpheist,
- * которые игра включает только в сетевой карте, — теперь в архиве
- * `GROUP_MAP` своего пакета (`vegetationArchiveOf`, `roadsArchiveOf`).
- * Поставленное раньше лежит в частях на старте и переезжает тем же
- * переносом: те же файлы из хранилища движка, новый id. Переносится только
- * работа, что уже стоит в своих пакетах, — прежние раскладки уходят
- * заменой со следующей установкой, как раньше.
- *
- * С 26.10.2026 в архив сетевой карты идут и файлы без `hei_`, что игра включает только наборами `GROUP_MAP` (`apa_*`, `lr_*`, `xm_*`…): их список —
- * `mapNames` из игры игрока (`game-map-names.js`). Игру прочитать не вышло (`mapNames` — `null`) — прежнее правило `hei_`, и файлы, уже лежащие в архиве
- * сетевой карты, на месте и остаются: перенос не гоняет их туда и обратно из-за недоступных ключей.
- */
-const onMapStream = (entry) => String(entry?.entry || "").toLowerCase().split("/")[0].endsWith("_mp.rpf");
-/* Раскладка поставленной растительности: работа на три пакета — схема 5 (версия `5.…`) либо хоть один файл в третьем пакете. Перенос
-   её не меняет: работа, что не поместилась в два пакета, в два и не вернётся. */
-const vegetationLayoutOfInstalled = (item) =>
-  /^5\./.test(String(item?.version || "")) || (item?.archiveEntries || []).some((entry) => String(entry?.target || "").toLowerCase() === VEGETATION_DLC_PACK_C.target)
-    ? VEGETATION_LAYOUT_THREE_PACKS
-    : VEGETATION_LAYOUT_TWO_PACKS;
-const MOVING_GAME_SETS = Object.freeze({
-  vegetation: Object.freeze({
-    targets: VEGETATION_DLC_ALL_PACKS.map((pack) => pack.target),
-    layoutOf: vegetationLayoutOfInstalled,
-    route: (name, mapNames = null, layout = VEGETATION_LAYOUT_TWO_PACKS) => ({ target: vegetationPackOf(name, layout).target, entry: `${vegetationArchiveOf(name, mapNames, layout)}/${name}` }),
-    build: (described, mapNames = null, layout = VEGETATION_LAYOUT_TWO_PACKS) => buildVegetationManifest(described, { mapNames, layout }),
-    trusted: isLocalVegetationManifest,
-    onMapStream,
-  }),
-  roads: Object.freeze({
-    targets: ROADS_DLC_PACKS.map((pack) => pack.target),
-    route: (name, mapNames = null) => ({ target: roadsPackOf(name).target, entry: `${roadsArchiveOf(name, mapNames)}/${name}` }),
-    build: (described, mapNames = null) => buildRoadsManifest(described, { mapNames }),
-    trusted: isLocalRoadsManifest,
-    onMapStream,
-  }),
-});
-
-/* Файл работы из хранилища движка — в пакет переноса жёсткой ссылкой: у
-   растительности это гигабайты, и движок кладёт пакет из своей папки в
-   хранилище тоже ссылкой. Другой том — копия. Размер — для манифеста. */
-async function stageStoredFile(file, destination) {
-  if ((await fingerprintSha256(file.cachePath)) !== file.sha256) throw new Error(`Файл ${file.name} в хранилище движка изменился.`);
-  await fs.mkdir(path.dirname(destination), { recursive: true });
-  await fs.link(file.cachePath, destination).catch(() => fs.copyFile(file.cachePath, destination));
-  return (await fs.stat(destination)).size;
-}
-
-/* Перенос идёт один за раз: подготовку игры окно зовёт и при запуске, и по
-   кнопкам — второй вызов ждёт первый и видит уже перенесённое. */
-let migrationRunning = null;
-export function migrateInstalledPlaces(input) {
-  const run = (migrationRunning || Promise.resolve()).catch(() => {}).then(() => migratePlacesOnce(input));
-  migrationRunning = run;
-  return run;
-}
-
-async function migratePlacesOnce({ gameRoot, targetId, stateDir, tools: overrides = {}, onProgress = null, assertRuntimeSafety = null }) {
-  const tools = { ...defaultTools(), ...overrides };
-  const state = await tools.readState({ stateDir });
-  const target = state?.targets?.[targetId];
-  const migrated = [];
-  const failed = [];
-  if (!target) return { status: "no-target", migrated, failed };
-  const nameOf = (entry) => String(entry?.entry || "").split("/").pop().toLowerCase();
-  /* Имена `GROUP_MAP` игры — один раз на набор за вызов, и только если набор уже стоит (читает свой поток, кэш по отпечатку игры). */
-  const mapNamesBySet = new Map();
-  const mapNamesOf = async (setId) => {
-    if (!mapNamesBySet.has(setId)) mapNamesBySet.set(setId, (await Promise.resolve(tools.mapNames?.({ setId, gameRoot, stateDir })).catch(() => null)) || null);
-    return mapNamesBySet.get(setId);
-  };
-  for (const item of target.installed || []) {
-    const gameSet = Object.keys(MOVING_GAME_SETS).find((id) => GAME_SETS[id].isModId(item?.modId)) || null;
-    const moving = gameSet ? MOVING_GAME_SETS[gameSet] : null;
-    const setId = gameSet || Object.keys(SETS).find((id) => isRecolorModId(item?.modId, id));
-    if (!setId) continue;
-    /* Переносится место, чьи файлы лежат не там, где их кладёт нынешняя
-       схема: в контейнере update.rpf (до 06.10) или одним архивом пакета
-       мест (схема 2 того же дня — она роняла игру на загрузке). */
-    const entries = item.archiveEntries || [];
-    /* Места с архивами сетевой карты (`PLACES_MAP_SETS`) читают список так же, как дороги и растительность: один список на все места (`placesMapCandidates`). */
-    const mapped = moving ? moving.onMapStream : PLACES_MAP_SETS.includes(setId) ? onPlacesMapStream : null;
-    const mapNames = mapped && entries.length ? await mapNamesOf(moving ? gameSet : "places") : null;
-    /* Раскладка работы (у растительности — два пакета или три): место файла считается в ней же. */
-    const layout = moving?.layoutOf ? moving.layoutOf(item) : undefined;
-    const present = new Set(entries.map(nameOf));
-    const mirrorOfEntry = (entry) => {
-      const mirror = moving ? null : placesMirrorEntryOf(setId, nameOf(entry), present);
-      return Boolean(mirror) && String(entry?.target).toLowerCase() === PLACES_DLC_TARGET && String(entry?.entry || "").toLowerCase() === mirror;
-    };
-    /* Мегамолл без фасада в сетевой карте (поставлен до 26.11.2026) в новую раскладку не переносится: она — только с новым «Применить». */
-    const facade = !MAJESTIC_APPLY_ONLY_SETS.includes(setId) || entries.some(mirrorOfEntry);
-    const current = (entry) => {
-      /* Зеркало и наполнитель фасада Majestic на своём месте. */
-      if (facade && mirrorOfEntry(entry)) return true;
-      const route = moving ? moving.route(nameOf(entry), mapNames, layout) : recolorRouteOf(setId, nameOf(entry), mapNames, { facade });
-      if (String(entry?.target).toLowerCase() === route.target && String(entry?.entry || "").toLowerCase() === route.entry.toLowerCase()) return true;
-      /* Список из игры не прочитан: файл, уже лежащий в архиве сетевой карты своего пакета, остаётся там. */
-      return Boolean(mapped && !mapNames && String(entry?.target).toLowerCase() === route.target && mapped(entry));
-    };
-    /* Файл фасада только в сетевой карте и не наполнитель — стена арены с 21.11 по 26.11: на старте её нет, и сюжет показывает штатную. Переносится. */
-    const startNames = new Set(entries.filter((entry) => !mirrorOfEntry(entry)).map(nameOf));
-    const mapOnlyFacade = facade && entries.some((entry) => mirrorOfEntry(entry) && !startNames.has(nameOf(entry)) && !isMajesticFillerDictionary(setId, nameOf(entry)));
-    if (!entries.length || (entries.every(current) && !mapOnlyFacade)) continue;
-    if (moving && !entries.every((entry) => moving.targets.includes(String(entry?.target).toLowerCase()))) continue;
-    /* Место могли уже перенести или снять, пока шли предыдущие. */
-    const now = await tools.readState({ stateDir });
-    if (!(now?.targets?.[targetId]?.installed || []).some((current) => current?.modId === item.modId)) continue;
-    let packageRoot = null;
-    try {
-      const files = [];
-      const taken = new Set();
-      for (const entry of entries) {
-        const name = nameOf(entry);
-        /* Зеркало — вторая запись того же файла: в пакет он идёт один раз. */
-        if (taken.has(name)) continue;
-        taken.add(name);
-        const layer = (target.archives?.[entry.target]?.entries?.[entry.entry]?.layers || []).find((candidate) => candidate.modId === item.modId);
-        if (!layer?.cachePath || !layer?.sha256) throw new Error(`Файла ${name} нет в хранилище движка.`);
-        files.push({ name, cachePath: layer.cachePath, sha256: layer.sha256 });
-      }
-      packageRoot = path.join(stateDir, "recolor", setId, "packages", `migrate-${item.modId.slice(-12)}-${randomUUID().slice(0, 8)}`);
-      const described = [];
-      for (const file of files) {
-        if (moving) {
-          const size = await stageStoredFile(file, path.join(packageRoot, "payload", file.name));
-          described.push({ name: file.name, size, sha256: file.sha256 });
-          continue;
-        }
-        const bytes = await fs.readFile(file.cachePath);
-        if (sha256(bytes) !== file.sha256) throw new Error(`Файл ${file.name} в хранилище движка изменился.`);
-        await atomicWrite(path.join(packageRoot, "payload", file.name), bytes);
-        /* Словарь-наполнитель фасада стоял только в сетевой карте — там и остаётся. */
-        const mapOnly = facade && isMajesticFillerDictionary(setId, file.name) && entries.filter((entry) => nameOf(entry) === file.name).every(mirrorOfEntry);
-        described.push({ name: file.name, size: bytes.length, sha256: file.sha256, ...(mapOnly ? { mapOnly } : {}) });
-      }
-      const manifest = moving ? moving.build(described, mapNames, layout) : buildRecolorManifest(setId, described, { mapNames, facade });
-      if (!(moving ? moving.trusted(manifest, "Legacy") : isLocalRecolorManifest(manifest, "Legacy")))
-        throw new Error("Перенесённый набор не прошёл строгую проверку доверия.");
-      const built = { setId, manifest, packageRoot };
-      /* Работе на три пакета нужна и основа третьего; у остальных перенос берёт основу как раньше. */
-      const host = await setHost(setId, { gameRoot, stateDir, tools, built: layout === VEGETATION_LAYOUT_THREE_PACKS ? built : null });
-      await (moving ? tools[GAME_SETS[setId].install] : tools.install)({
-        ...engineOptions(built, gameRoot, targetId, stateDir, tools, host),
-        replaceModIds: [item.modId],
-        rpfComposer: tools.composeRpf,
-        contentXmlProvider: tools.provideContentXml,
-        dlcListProvider: tools.provideDlcList,
-        assertRuntimeSafety: () => assertRuntimeSafety?.(gameRoot),
-        onProgress,
-        /* Перенесённое читается тем же читателем игры до подмены, что и обычная установка. */
-        ...(moving && GAME_SETS[setId].verifyOwnDlc && typeof tools.verifyOwnDlc === "function" ? { dlcVerifier: tools.verifyOwnDlc } : {}),
-      });
-      /* Запомненная работа пакета (пересборка поверх других наборов) — на новый id. */
-      if (moving) {
-        const work = await readLayerWork({ stateDir, targetId, set: setId });
-        if (work?.modId === item.modId) await rememberLayerWork({ ...work, stateDir, targetId, set: setId, modId: manifest.id });
-      }
-      migrated.push({ set: setId, from: item.modId, to: manifest.id });
-    } catch (error) {
-      failed.push({ set: setId, modId: item.modId, reason: String(error?.message || error) });
-    } finally {
-      /* Пакет переноса нужен только движку на время установки. */
-      if (packageRoot) await fs.rm(packageRoot, { recursive: true, force: true }).catch(() => {});
-    }
-  }
-  /* Основа пакета мест сменилась (схема хоста) — те же места поверх новой
-     основы. Так уходят и пустые «постоянные типы» первой основы 06.10.2026,
-     ронявшие игру на загрузке. */
-  let base = { status: "current" };
-  const placed = (await tools.readState({ stateDir }))?.targets?.[targetId]?.resources?.[PLACES_DLC_TARGET];
-  if (placed?.layers?.length) {
-    try {
-      const host = await tools.placesHost({ stateDir, gameRoot, edition: "Legacy", compile: tools.compile });
-      base = await tools.refreshPlacesBase({ targetId, stateDir, host, rpfComposer: tools.composeRpf, assertRuntimeSafety: () => assertRuntimeSafety?.(gameRoot), onProgress });
-    } catch (error) {
-      base = { status: "failed", reason: String(error?.message || error) };
-    }
-  }
-  const current = (await tools.readState({ stateDir }))?.targets?.[targetId];
-  return {
-    status: migrated.length ? "migrated" : failed.length ? "failed" : "current",
-    migrated,
-    failed,
-    base,
-    sharedFarPlates: sharedFarPlates(current?.installed),
-    heavyShells: await heavyShells(current).catch(() => []),
-    rebuiltShells: await rebuiltServerModels(current).catch(() => []),
-  };
-}
-
-/*
- * Поставленные работы, где дальняя копия плашки зовёт модель самой плашки: так
- * собирали до 30.10.2026, и клиент Majestic на них зависает или падает в меню.
- * Вылечить может только новая сборка из работы («Применить»): картинок здесь нет.
- * `[{ set, modId }]` — окно скажет человеку, какие работы применить заново.
- */
-export function sharedFarPlates(installed) {
-  const stale = [];
-  for (const item of installed || []) {
-    const set = Object.keys(SETS).find((id) => isRecolorModId(item?.modId, id));
-    if (!set) continue;
-    const names = (item.archiveEntries || []).map((entry) => String(entry?.entry || "").split("/").pop().toLowerCase());
-    if (names.some((name) => /^astral_.*_marks_map_lod\.ymap$/.test(name)) && !names.some((name) => name.endsWith("_far.ydr"))) stale.push({ set, modId: item.modId });
-  }
-  return stale;
-}
-
-/*
- * Поставленные работы, где оболочка зала раздута нулевым хвостом страниц: так собирали до 10.11.2026
- * (43 МБ графики и страница 16 МБ при 24 МБ данных; клиент Majestic писал «Invalid asset
- * mj_ma_int3_shell.ydr» и падал, разбор — `docs/beta/incident-2026-11-10-majestic-arena-shell.md`).
- * Файл работы лежит в хранилище движка (`layers[].cachePath`), о размере говорят первые 16 байт его заголовка.
- * Вылечить может только новая сборка из работы («Применить»). `[{ set, modId, name, graphicsMb }]`.
- */
-export async function heavyShells(target, { readHead = readFileHead } = {}) {
-  const heavy = [];
-  for (const item of target?.installed || []) {
-    const set = Object.keys(SETS).find((id) => isRecolorModId(item?.modId, id));
-    if (!set) continue;
-    for (const entry of item.archiveEntries || []) {
-      const name = String(entry?.entry || "").split("/").pop().toLowerCase();
-      if (!/_shell\.ydr$/.test(name)) continue;
-      const layer = (target.archives?.[entry.target]?.entries?.[entry.entry]?.layers || []).find((candidate) => candidate.modId === item.modId);
-      const pages = layer?.cachePath ? modelPagesFromHead(await readHead(layer.cachePath)) : null;
-      if (!isHeavyShell(pages)) continue;
-      heavy.push({ set, modId: item.modId, name, graphicsMb: Math.round(pages.graphics.total / 1048576) });
-      break;
-    }
-  }
-  return heavy;
-}
-
-/*
- * Поставленные работы «Арена», где модель с именем сервера Majestic собрана не со штатным строением: так собирали до 20.11.2026
- * (отдельные листы под поверхности, вшитые полотна и картинки, пересобранная оболочка), и клиент Majestic отвечает
- * «Invalid asset <модель>.ydr» и `abort()` (разбор — `docs/beta/incident-2026-11-20-majestic-arena-shell-rebuilt.md`). Файл работы лежит в
- * хранилище движка (`layers[].cachePath`), штатный образец — в наборе (`resources/recolor/arenas/majestic`). Вылечить может только
- * «Пересобрать безопасно» (новая сборка из работы) или «Снять». `[{ set, modId, names }]`; без набора или файла — пусто.
- */
-export async function rebuiltServerModels(target, { readBytes = (file) => fs.readFile(file).then((bytes) => new Uint8Array(bytes)).catch(() => null), stockOf = null } = {}) {
-  const stock = stockOf || (async (name) => (await readBytes(path.join(await recolorResourceRoot("arenas"), "majestic", name))) || null);
-  const found = [];
-  for (const item of target?.installed || []) {
-    if (!isRecolorModId(item?.modId, "arenas")) continue;
-    const names = [];
-    for (const entry of item.archiveEntries || []) {
-      const name = String(entry?.entry || "").split("/").pop().toLowerCase();
-      if (!/.(ydr|ydd|yft)$/.test(name)) continue;
-      const base = await stock(name);
-      if (!base) continue;
-      const layer = (target.archives?.[entry.target]?.entries?.[entry.entry]?.layers || []).find((candidate) => candidate.modId === item.modId);
-      const bytes = layer?.cachePath ? await readBytes(layer.cachePath) : null;
-      if (bytes && !hasStockStructure(bytes, base, name)) names.push(name);
-    }
-    if (names.length) found.push({ set: "arenas", modId: item.modId, names });
-  }
-  return found;
-}
+/* Перенос поставленных мест, растительности и дорог на нынешнюю раскладку и проверки поставленных работ живут в `places-migration.js`:
+   подготовка игры зовёт их на каждом запуске и не должна грузить ради них описи наборов. Прежние имена — отсюда же. */
+export { MAJESTIC_APPLY_ONLY_SETS, heavyShells, migrateInstalledPlaces, rebuiltServerModels, sharedFarPlates } from "./places-migration.js";
 
 /*
  * Планы живут в главном процессе: установка ставит ровно собранный набор, и
@@ -2516,7 +2215,7 @@ export function createRecolorService({
    * План: собрать набор и сказать, что сделает «Применить». `status` —
    * `install` (набора в игре нет или он другой) или `unchanged`.
    */
-  async function plan(input, { signal = null } = {}) {
+  async function plan(input, { signal = null, localMod = null } = {}) {
     /* Режим RP до сборки: выбор «Где играю» может смениться, пока план собирается (замка записи он не берёт). */
     const modeStamp = rpModeStamp();
     const setId = String(input?.set || "");
@@ -2531,11 +2230,22 @@ export function createRecolorService({
        папку набора, собирают здесь же, как прежде. */
     const inline = typeof overrides.openGame === "function" || Boolean(root) || overrides.recolorInline === true;
     const held = gameSet ? null : await heldByOtherSets(tools.readState, stateDir, targetId, setId);
-    const over = !gameSet && SETS[setId]?.overMods ? await modFilesUnder(tools.readState, stateDir, targetId) : null;
+    const overStock = !gameSet && SETS[setId]?.overMods ? await modFilesUnder(tools.readState, stateDir, targetId) : null;
+    /* Правка листов мода арены каталога (04.12.2026): из окна пришли только id мода и правки листов. Подписанный манифест мода главный процесс берёт у каталога сам и проверяет ключом каталога;
+       записи манифеста едут в сборку (`item.signed`): исходный лист сверяется с ними по sha256. Нет подписанного манифеста — отказ с кодом ARENA_MOD_*, обхода нет. */
+    const modView = setId === "arenas" ? SETS.arenas.normalize(input?.project) : null;
+    const modId = arenaModWanted(setId, modView) ? modView.mod.id : "";
+    let signedMod = null;
+    if (modId) {
+      if (!tools.arenaMod) throw (await loadArenaModTrust()).arenaModRefusal("ARENA_MOD_CATALOG");
+      /* `localMod` — подписанный манифест, сохранённый рядом с работой (только у пересборки): сеть нужна, если его нет; подпись проверяется всё равно. */
+      signedMod = await tools.arenaMod.resolve(modId, { local: localMod });
+    }
+    const over = signedMod && overStock ? withSignedRecords(overStock, modId, signedMod) : overStock;
     /* Места способом RP собираются ПОВЕРХ файлов других работ Astral (дороги, растительность, другие места), что стоят в контейнерах: общее имя иначе выходило бы в игре штатным из-за контейнера, смонтированного выше (`neighbours`, `readOverNeighbours`). */
     const neighbours = !gameSet && rpModeKindsOn(process.env).places ? await astralSetFiles({ gameRoot, stateDir, readState: tools.readState, except: (modId) => isRecolorModId(modId, setId), rpOnly: true }) : null;
     /* Места в контейнеры update.rpf (GTA 5 RP, `ASTRAL_PLACES_VIA_UPDATE=container`): без выключателя `placesViaUpdate` отдаёт ровно прежнюю сборку. */
-    const buildPlaces = async () =>
+    const buildPlacesBase = async () =>
       gameSet
       ? await gameSet.build(input, { gameRoot, stateDir, tools, onProgress, targetId, signal })
       : inline
@@ -2557,22 +2267,56 @@ export function createRecolorService({
             /* Отмена окна снимает поток сборки и процесс движка в нём (`recolor-build-host.js`). */
             { compile: tools.compile, signal },
           );
-    const built = gameSet
-      ? await buildPlaces()
-      : await placesViaUpdate({
-          setId,
-          statUpdate: async () => (await fs.stat(path.join(gameRoot, "update", "update.rpf"))).size,
-          readState: tools.readState,
-          targetId,
-          stateDir,
-          build: buildPlaces,
-          /* Манифест частичной арены на RP собирается заново по едущим файлам (`partialArenaManifest`). */
-          compile: tools.compile,
-          /* Билборды на RP частью: «видно N из M щитов» считается по проекту работы (`billboards-rp-count.js`). */
-          project: input?.project,
-        });
+    /* Листы мода автора собраны отдельным списком (`modOverlay`): он снимается до режима RP (его обёртка пересобирает результат). Штатных файлов нет, одни листы мода — сборка
+       отдаёт «только правка» и режим RP ей не нужен: правка ложится в контейнер самого мода. */
+    let rawOverlay = null;
+    const overlayOnlyStop = Symbol("overlay-only");
+    const buildPlaces = async () => {
+      const result = await buildPlacesBase();
+      if (result?.modOverlay?.length) rawOverlay = result.modOverlay;
+      if (result?.overlayOnly) throw Object.assign(new Error(overlayOnlyStop.description), { overlayOnly: result, stop: overlayOnlyStop });
+      return result;
+    };
+    let built;
+    try {
+      built = gameSet
+        ? await buildPlaces()
+        : await placesViaUpdate({
+            setId,
+            statUpdate: async () => (await fs.stat(path.join(gameRoot, "update", "update.rpf"))).size,
+            readState: tools.readState,
+            targetId,
+            stateDir,
+            build: buildPlaces,
+            /* Манифест частичной арены на RP собирается заново по едущим файлам (`partialArenaManifest`). */
+            compile: tools.compile,
+            /* Билборды на RP частью: «видно N из M щитов» считается по проекту работы (`billboards-rp-count.js`). */
+            project: input?.project,
+            /* Маршрут мест — в журнал приложения («Логи»), а не в консоль главного процесса: оттуда его никто не вынесет (арена владельца 09.12.2026 «не изменилась», каким путём она шла — не доказать). */
+            note: placesRouteNote,
+          });
+      /* Контейнер не включён вовсе (режим RP для мест выключен): ни частичного маршрута, ни отката выше нет — одна строка, что набор ставится пакетом `astral_places`. */
+      if (!gameSet && PLACES_DLC_SETS.includes(setId) && !built.viaUpdate && !built.summary?.rpFallback) placesRouteNote(`Места: набор ${setId} ставится пакетом astral_places (режим RP для мест выключен).`);
+    } catch (error) {
+      if (error?.stop !== overlayOnlyStop) throw error;
+      built = error.overlayOnly;
+    }
+    /* Манифест правки собирает ТОЛЬКО главный процесс из подписанного манифеста мода и байтов сборки (`buildArenaModOverlayManifest`: имена, контейнер, расширения, размеры, RSC7, «мод этой версии стоит»). */
+    let overlay = null;
+    if (signedMod && rawOverlay?.length)
+      overlay = await assembleArenaModOverlay({ modId, signed: signedMod, files: rawOverlay, state: await tools.readState({ stateDir }), targetId, stateDir });
+    if (built.overlayOnly) {
+      if (!overlay) throw (await loadArenaModTrust()).arenaModRefusal("ARENA_MOD_FORM");
+      built = { ...built, manifest: overlay.manifest, packageRoot: overlay.packageRoot, summary: { ...built.summary, entry: overlay.manifest.arenaMod.container } };
+    }
+    if (overlay) {
+      const atop = built.summary?.atop;
+      built = { ...built, summary: { ...built.summary, atop: { files: (atop?.files || 0) + overlay.manifest.files.length, owners: [...new Set([...(atop?.owners || []), modId])] } } };
+    }
     const current = await installedRecolor(tools.readState, stateDir, targetId, setId);
-    const same = current.length === 1 && current[0].modId === built.manifest.id;
+    const standingOverlays = standingOverlayItems(await tools.readState({ stateDir }), targetId);
+    const overlaySame = overlay ? standingOverlays.length === 1 && standingOverlays[0].modId === overlay.manifest.id && standingOverlays[0].version === overlay.manifest.version : standingOverlays.length === 0;
+    const same = built.overlayOnly ? current.length === 0 && overlaySame : current.length === 1 && current[0].modId === built.manifest.id && overlaySame;
     prune();
     const planId = randomUUID();
     /* Работа едет с планом: встанет — её запомнит главный процесс
@@ -2583,12 +2327,13 @@ export function createRecolorService({
       state: typeof input?.state === "string" ? input.state : null,
     };
     /* Пакет, собранный под режим RP (носитель, контейнер), помнит его: на «Применить» режим мог смениться. */
-    plans.set(planId, { built, gameRoot, targetId, work, expiresAt: clock() + PLAN_TTL_MS, ...(built.viaUpdate ? { modeStamp } : {}) });
+    plans.set(planId, { built, gameRoot, targetId, work, overlay, expiresAt: clock() + PLAN_TTL_MS, ...(built.viaUpdate ? { modeStamp } : {}) });
     return {
       planId,
       status: same ? "unchanged" : "install",
       replaces: current.map((item) => item.modId).filter((modId) => modId !== built.manifest.id),
       ...summaryOf(built),
+      ...rpServerOf(built),
     };
   }
 
@@ -2597,7 +2342,76 @@ export function createRecolorService({
    * (`replaceModIds`): набор в игре один. Пакеты других наборов и модов не
    * трогаются.
    */
-  async function apply(input, { assertRuntimeSafety, rebuiltForMode = false } = {}) {
+  async function apply(input, options = {}) {
+    const planned = plans.get(String(input?.planId || ""));
+    const sameGame = planned && planned.gameRoot.toLowerCase() === path.resolve(String(input?.gameRoot || "")).toLowerCase();
+    /* Страховка от обрыва посередине: правка без мода этой версии (мода нет, версия другая, сведений о версии нет, мод лёг поверх неё) снимается до любой установки арены. */
+    if (sameGame && planned.built.setId === "arenas") await sweepOrphanOverlays({ gameRoot: planned.gameRoot, targetId: planned.targetId, assertRuntimeSafety: options.assertRuntimeSafety });
+    /* Арена с правкой листов мода (04.12.2026) или с правкой, что надо снять: штатный набор — как раньше, правка — своим установщиком (`applyArenaModOverlay`). */
+    if (!sameGame || !(planned.overlay || (planned.built.setId === "arenas" && standingOverlayItems(await tools.readState({ stateDir }), planned.targetId).length))) return applyStock(input, options);
+    if (planned.built.overlayOnly) {
+      /* Как у штатного набора: план не для этого набора — отказ словами, и план расходуется. */
+      plans.delete(String(input.planId));
+      if (input?.set && input.set !== planned.built.setId) throw new Error("План собран для другого набора — нажмите «Применить» ещё раз.");
+      return applyArenaModOverlay(planned, options, null);
+    }
+    const stock = await applyStock(input, options);
+    return { ...stock, arenaMod: await applyArenaModOverlay(planned, options, stock) };
+  }
+
+  /**
+   * Правка листов мода: ставится ВТОРОЙ записью после штатного набора (или одна, если штатных файлов нет). Прежние правки других модов и правка, которой в работе больше нет, уходят
+   * тем же движением (`replaceModIds`) или снятием. Проверки доверия (мод этой версии стоит, байты RSC7, подпись) — внутри `installLocalArenaModOverlayPackage`.
+   */
+  async function applyArenaModOverlay(planned, { assertRuntimeSafety, onProgress: report = onProgress } = {}, stock = null) {
+    const { overlay, built, targetId, gameRoot } = planned;
+    await confirmedGame(gameRoot, tools.discover);
+    await assertRuntimeSafety?.(gameRoot);
+    const state = await tools.readState({ stateDir });
+    const standing = standingOverlayItems(state, targetId);
+    const stale = standing.map((item) => item.modId).filter((modId) => !overlay || modId !== overlay.manifest.id);
+    const common = { rpfComposer: tools.composeRpf, contentXmlProvider: tools.provideContentXml, dlcListProvider: tools.provideDlcList, assertRuntimeSafety: () => assertRuntimeSafety?.(gameRoot), onProgress: report };
+    if (!overlay) {
+      for (const modId of stale) await (tools.uninstall || uninstallPackage)({ modId, targetId, stateDir, ...common });
+      await forgetSignedMod({ stateDir, targetId });
+      return { status: "removed", removed: stale };
+    }
+    const standsAlready = standing.some((item) => item.modId === overlay.manifest.id && item.version === overlay.manifest.version);
+    /* Штатный набор арены, что стоял прежде, при работе из одних листов мода уходит той же записью. */
+    const previous = built.overlayOnly ? (await installedRecolor(tools.readState, stateDir, targetId, "arenas")).map((item) => item.modId) : [];
+    if (!standsAlready || previous.length) {
+      await (tools.installArenaMod || installLocalArenaModOverlayPackage)({
+        manifest: overlay.manifest,
+        packageRoot: overlay.packageRoot,
+        gameRoot,
+        targetId,
+        edition: "Legacy",
+        stateDir,
+        replaceModIds: [...new Set([...stale, ...previous])].sort(),
+        ...(typeof tools.probeRpf === "function" ? { rpfProbe: tools.probeRpf } : {}),
+        ...common,
+      });
+    } else for (const modId of stale) await (tools.uninstall || uninstallPackage)({ modId, targetId, stateDir, ...common });
+    await fs.rm(overlay.packageRoot, { recursive: true, force: true }).catch(() => {});
+    /* Подписанный манифест мода — рядом с работой: пересборка берёт его отсюда, сети не просит (подпись проверяется при каждом использовании). */
+    await rememberSignedMod({ stateDir, targetId, modId: overlay.modId, base: overlay.base }).catch(() => {});
+    const arenaMod = { modId: overlay.modId, modVersion: overlay.modVersion };
+    if (built.overlayOnly)
+      await rememberLayerWork({ stateDir, targetId, set: "arenas", modId: overlay.manifest.id, ...(planned.work || {}), over: built.summary?.atop?.owners || null, arenaMod });
+    else await rememberLayerWork({ stateDir, targetId, set: "arenas", modId: built.manifest.id, ...(planned.work || {}), over: built.summary?.atop?.owners || null, arenaMod });
+    if (stock) return { status: standsAlready ? "unchanged" : "installed", layerModId: overlay.manifest.id };
+    return {
+      status: standsAlready && !previous.length ? "unchanged" : "installed",
+      layerModId: overlay.manifest.id,
+      replaced: [...new Set([...stale, ...previous])].sort(),
+      gameRoot,
+      targetId,
+      installedAt: new Date(clock()).toISOString(),
+      ...summaryOf(built),
+    };
+  }
+
+  async function applyStock(input, { assertRuntimeSafety, rebuiltForMode = false } = {}) {
     const gameRoot = path.resolve(String(input?.gameRoot || ""));
     const planId = String(input?.planId || "");
     const planned = plans.get(planId);
@@ -2613,7 +2427,7 @@ export function createRecolorService({
     if (planned.modeStamp !== undefined && planned.modeStamp !== rpModeStamp()) {
       if (rebuiltForMode) throw new Error(PLAN_STALE);
       const again = await plan({ set: built.setId, gameRoot, ...(planned.work || {}) });
-      return apply({ ...input, planId: again.planId }, { assertRuntimeSafety, rebuiltForMode: true });
+      return applyStock({ ...input, planId: again.planId }, { assertRuntimeSafety, rebuiltForMode: true });
     }
     const remember = () =>
       rememberLayerWork({ stateDir, targetId, set: built.setId, modId: built.manifest.id, ...(planned.work || {}), over: built.summary?.atop?.owners || null });
@@ -2633,6 +2447,11 @@ export function createRecolorService({
     /* Набор, чей контейнер должен писать помощник (`writer`), — собственным исполнителем сборки. */
     const setWriter = GAME_SETS[built.setId]?.writer || "";
     const enginePlan = await tracedStep("план установки", () => tools.plan(options));
+    /* Место — сразу после плана, до сборки композитов: пакет растительности в 7 ГБ при ~1,4 ГБ свободных падал на записи в игру через
+       две с половиной минуты сырым `ENOSPC` (журнал игрока 27.11.2026). Отказ с диском и числами, игра и кэш не тронуты. */
+    await tracedStep("проверка места", () =>
+      assertWorkshopInstallRoom({ manifest: built.manifest, plan: enginePlan, gameRoot, stateDir, statfs: tools.statfs }),
+    );
     /*
      * Сменяются прежний пакет этого же набора и работы мастерской на тех же
      * записях — как раньше. Мод каталога раньше уходил из игры молча
@@ -2665,6 +2484,7 @@ export function createRecolorService({
       install({
         ...options,
         replaceModIds: replace,
+        ...(built.origin ? { origin: built.origin } : {}),
         ...(expressInstall ? { expressInstall } : {}),
         rpfComposer: setWriter ? (request) => tools.composeRpf({ ...request, writer: setWriter }) : tools.composeRpf,
         contentXmlProvider: tools.provideContentXml,
@@ -2678,6 +2498,7 @@ export function createRecolorService({
     if ((built.setId === "roads" || built.setId === "vegetation") && built.summary?.viaUpdate?.carrier === true) {
       await applyRoadsViaCarrier({
         label: built.setId === "vegetation" ? "Растительность" : "Дороги",
+        note: routeNote(built.setId === "vegetation" ? "vegetation-route" : "roads-route"),
         standing: current.map((item) => item.modId).filter((modId) => modId !== built.manifest.id),
         uninstall: (modId) =>
           (tools.uninstall || uninstallPackage)({
@@ -2725,14 +2546,83 @@ export function createRecolorService({
 
   /* Пакет набора той же работой — поверх сменившихся файлов снизу. */
   async function rebuild(set, work, { gameRoot, assertRuntimeSafety } = {}) {
-    const { planId } = await plan({
-      set,
-      gameRoot,
-      project: work.project,
-      ...(work.images ? { images: work.images } : {}),
-      ...(work.state ? { state: work.state } : {}),
-    });
+    /* Страховка не зависит от файла работы (условие «сирота», 03.12.2026): правки без мода этой версии снимаются по состоянию установок, работы может и не быть (откат арены стёр её). */
+    if (set === "arenas") {
+      const found = await confirmedGame(path.resolve(String(gameRoot || "")), tools.discover);
+      const removed = await sweepOrphanOverlays({ gameRoot, targetId: String(found.id), assertRuntimeSafety });
+      if (!work) return { status: "swept", removed };
+    }
+    /* Правка листов мода снимается вместе с модом и при смене его версии (условие «б», 03.12.2026): правка помнит, на какой версии мода собрана (`work.arenaMod`). Мод ушёл или стоит другой версии —
+       правка уходит и НЕ переигрывается (работа собирается без листов мода); версия та же — правка собирается заново из подписанного манифеста, как при «Применить». */
+    const dropped = set === "arenas" ? await dropGoneArenaMod(work, { gameRoot, assertRuntimeSafety }) : false;
+    const project = dropped ? { ...work.project, mod: null } : work.project;
+    let planId;
+    try {
+      ({ planId } = await plan({
+        set,
+        gameRoot,
+        project,
+        ...(work.images ? { images: work.images } : {}),
+        ...(work.state ? { state: work.state } : {}),
+      }, { localMod: dropped ? null : await localSignedMod(work, gameRoot) }));
+    } catch (error) {
+      /* В работе были одни листы мода, штатного ничего нет: правка снята, ставить нечего — работа забыта. */
+      if (!dropped || !/Всё как в игре/.test(String(error?.message))) throw error;
+      await forgetLayerWork({ stateDir, targetId: dropped.targetId, set });
+      return { status: "removed", arenaMod: "removed" };
+    }
     return apply({ set, gameRoot, planId }, { assertRuntimeSafety });
+  }
+
+  /** Мод ушёл из игры или стоит другой версии, чем та, на которой собрана правка, — правки мода снимаются; `{ targetId }` — снято, `false` — правка актуальна или её в работе нет. */
+  async function dropGoneArenaMod(work, { gameRoot, assertRuntimeSafety }) {
+    const view = SETS.arenas.normalize(work?.project);
+    if (!arenaModWanted("arenas", view)) return false;
+    const game = await confirmedGame(path.resolve(String(gameRoot || "")), tools.discover);
+    const targetId = String(game.id);
+    const state = await tools.readState({ stateDir });
+    const recorded = work.arenaMod;
+    const { arenaModStands } = await loadArenaModTrust();
+    if (recorded?.modId === view.mod.id && arenaModStands(state, targetId, recorded.modId, recorded.modVersion)) return false;
+    await removeOverlays(standingOverlayItems(state, targetId).map((item) => item.modId), { gameRoot, targetId, assertRuntimeSafety });
+    await forgetSignedMod({ stateDir, targetId });
+    return { targetId };
+  }
+
+  /** Подписанный манифест мода, сохранённый рядом с работой, — для пересборки без сети (`null`, если нет или он от другого мода). */
+  async function localSignedMod(work, gameRoot) {
+    const view = SETS.arenas.normalize(work?.project);
+    if (!arenaModWanted("arenas", view)) return null;
+    const found = await confirmedGame(path.resolve(String(gameRoot || "")), tools.discover);
+    const stored = await readSignedMod({ stateDir, targetId: String(found.id) });
+    return stored?.modId === view.mod.id ? stored : null;
+  }
+
+  const removeOverlays = async (ids, { gameRoot, targetId, assertRuntimeSafety }) => {
+    if (!ids.length) return;
+    await assertRuntimeSafety?.(gameRoot);
+    for (const modId of ids)
+      await (tools.uninstall || uninstallPackage)({
+        modId,
+        targetId,
+        stateDir,
+        rpfComposer: tools.composeRpf,
+        contentXmlProvider: tools.provideContentXml,
+        dlcListProvider: tools.provideDlcList,
+        assertRuntimeSafety: () => assertRuntimeSafety?.(gameRoot),
+        onProgress,
+      });
+  };
+
+  /** Страховка: правки без мода этой версии (мода нет, версия не та, сведений о версии нет, мод лёг поверх) снимаются. Только по состоянию установок. Ответ — снятые id. */
+  async function sweepOrphanOverlays({ gameRoot, targetId, assertRuntimeSafety }) {
+    const state = await tools.readState({ stateDir });
+    const ids = await orphanOverlayIds(state, targetId);
+    if (!ids.length) return [];
+    await confirmedGame(path.resolve(String(gameRoot || "")), tools.discover);
+    await removeOverlays(ids, { gameRoot, targetId, assertRuntimeSafety });
+    if (ids.length >= standingOverlayItems(state, targetId).length) await forgetSignedMod({ stateDir, targetId });
+    return ids;
   }
 
   return Object.freeze({ plan, apply, rebuild });

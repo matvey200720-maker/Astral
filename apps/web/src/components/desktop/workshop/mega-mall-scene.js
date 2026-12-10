@@ -60,6 +60,8 @@ import {
 import { tr } from "../../../locales/ui.js";
 import { isShadowProxy } from "@modovik/climb-contract/recolor/placement";
 import { applyShaderLook, entityDrawnInView } from "./mega-mall-shaders.js";
+import { buildFurLayers, createFurLayerMaterials, furParams, furReady, furTextureList, resolveFurTextures } from "./mega-mall-fur.js";
+import { buildTerrainMesh, createTerrainMaterial, resolveTerrainTextures, terrainReady, terrainTextureList } from "./mega-mall-terrain.js";
 
 /* Схематичная раскладка стен — на время загрузки и для окна без игры. */
 const MALL_SURFACE_LAYOUT = Object.freeze({
@@ -282,6 +284,9 @@ function collectResources(tree) {
       for (const slot of TEXTURE_SLOTS) {
         if (material[slot]?.isTexture) resources.textures.add(material[slot]);
       }
+      /* Картинки шерсти травы (`mega-mall-fur.js`) в гнёзда материала не входят. */
+      for (const texture of furTextureList(material)) resources.textures.add(texture);
+      for (const texture of terrainTextureList(material)) resources.textures.add(texture);
     }
   });
   return resources;
@@ -361,6 +366,8 @@ async function fetchParsedBundle(sectionId, manifest, bundleId) {
   if (!gltf?.scene) {
     return { status: "failed", reason: tr("Бандл не разобрался загрузчиком GLB.") };
   }
+  await resolveFurTextures(gltf);
+  await resolveTerrainTextures(gltf);
   if (known) releaseParsed(known);
   const entry = {
     sha256: String(result.sha256 || ""),
@@ -707,6 +714,12 @@ const DEFAULT_OPTIONS = Object.freeze({
   paintable: Object.freeze([]),
   /* Свет вывески молла стоит у якоря секции Davis; у других секций якорь — другое место, и вывески там нет. */
   signLight: true,
+  /*
+   * Бандлы, чьи детали отбрасывают тень. Окну фасадов хватает здания (`hd`): тени соседей и пропов — лишние проходы
+   * карты на каждом кадре. Кадр неба (`block-view.js`) берёт все, кроме подмен издалека: в игре тень есть у столба и
+   * шкафа так же, как у здания. Читается, когда бандл встаёт в сцену, — задавать до загрузки.
+   */
+  shadowBundles: Object.freeze(["hd"]),
 });
 
 /**
@@ -1404,7 +1417,7 @@ export function createMegaMallScene({
     const anchor = section.anchor;
     const quality = ctx?.quality || "medium";
     const shadows = {
-      castShadow: bundle.id === "hd" && quality !== "low",
+      castShadow: (options.shadowBundles || []).includes(bundle.id) && quality !== "low",
       receiveShadow: bundle.id !== "lod",
     };
     const position = new THREE.Vector3();
@@ -1450,6 +1463,10 @@ export function createMegaMallScene({
           ? mesh.material[0]
           : mesh.material;
         if (!material) continue;
+        /* Шерсть травы с данными конвертера — восемь слоёв по маске, как в игре (`mega-mall-fur.js`). Без них — вырез ниже. */
+        if (furParams(material) && furReady(material) && placeFur(bundle, runtime, mesh, material, shadows)) continue;
+        /* Земля с данными конвертера — четыре слоя по весам, как в игре (`mega-mall-terrain.js`). Без них — один лист ниже. */
+        if (terrainReady(material) && placeTerrain(bundle, runtime, mesh, material, shadows)) continue;
         /*
          * Шейдер игры, который конвертер знает только хешем (`mega-mall-shaders.js`): листве и сетке — вырез по альфе, теневым
          * копиям — только карта теней. Теневая копия в цвет кадра не идёт: лежит в плоскости настоящей детали (плакат щита, ствол
@@ -1526,6 +1543,66 @@ export function createMegaMallScene({
     if (bundle.id === "hd") buildLamps();
     lastLodAt = null;
     for (const key of paintSpecs.keys()) applyPaint(key);
+  }
+
+  /* Шерсть травы: восемь сеток слоёв на меш, восемь материалов — один набор на материал бандла. */
+  function placeFur(bundle, runtime, mesh, material, shadows) {
+    if (!bundle.furMaterials) bundle.furMaterials = new Map();
+    let layerMaterials = bundle.furMaterials.get(material);
+    if (!layerMaterials) {
+      layerMaterials = createFurLayerMaterials(THREE, material);
+      bundle.furMaterials.set(material, layerMaterials);
+    }
+    const built = buildFurLayers(THREE, {
+      geometry: mesh.geometry,
+      bases: runtime.bases,
+      local: mesh.matrixWorld.clone(),
+      materials: layerMaterials,
+      shadows,
+    });
+    if (!built) return false;
+    for (const layer of built.meshes) {
+      bundle.group.add(layer);
+      bundle.draws.push(layer);
+      bundle.drawCalls += 1;
+    }
+    /* Оболочка геометрии — своя; буферы в ней общие с кэшем разобранных. */
+    bundle.draws.push(built.shell);
+    runtime.draws.push(built.draw);
+    for (const texture of furTextureList(material)) bundle.plainTextures.add(texture);
+    for (const layerMaterial of layerMaterials) bundle.materials.add(layerMaterial);
+    const indices = mesh.geometry.index ? mesh.geometry.index.count : mesh.geometry.attributes.position.count;
+    bundle.triangles += Math.floor(indices / 3) * runtime.placements.length * built.meshes.length;
+    return true;
+  }
+
+  /* Земля четырёх слоёв: одна сетка на меш, один материал на материал бандла. */
+  function placeTerrain(bundle, runtime, mesh, material, shadows) {
+    if (!bundle.terrainMaterials) bundle.terrainMaterials = new Map();
+    let terrainMaterial = bundle.terrainMaterials.get(material);
+    if (!terrainMaterial) {
+      terrainMaterial = createTerrainMaterial(THREE, material);
+      bundle.terrainMaterials.set(material, terrainMaterial);
+    }
+    const built = buildTerrainMesh(THREE, {
+      geometry: mesh.geometry,
+      bases: runtime.bases,
+      local: mesh.matrixWorld.clone(),
+      material: terrainMaterial,
+      shadows,
+    });
+    if (!built) return false;
+    bundle.group.add(built.mesh);
+    bundle.draws.push(built.mesh);
+    bundle.drawCalls += 1;
+    /* Оболочка геометрии — своя; буферы в ней общие с кэшем разобранных. */
+    bundle.draws.push(built.shell);
+    runtime.draws.push(built.draw);
+    for (const texture of terrainTextureList(material)) bundle.plainTextures.add(texture);
+    bundle.materials.add(terrainMaterial);
+    const indices = mesh.geometry.index ? mesh.geometry.index.count : mesh.geometry.attributes.position.count;
+    bundle.triangles += Math.floor(indices / 3) * runtime.placements.length;
+    return true;
   }
 
   function ensurePaintUniforms() {

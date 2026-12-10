@@ -3,8 +3,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inOperation } from "./operation-scope.js";
 import { trustedPackageUrl } from "./network-policy.js";
+import { traceNote } from "./install-trace.js";
 export { trustedPackageUrl };
-import { PACKAGE_FILE_DEFAULTS, assertDownloadSpace, createDownloadShare, fetchPackageFileWithRetry, localCopyOf, placeLocalCopy } from "./package-download.js";
 import { mapLimitDynamic } from "./map-limit.js";
 export { announceLaneLimitChanged } from "./map-limit.js";
 import {
@@ -125,6 +125,7 @@ export {
 } from "./direct-base-cleanup.js";
 export { setNativeArchiveHistory } from "./native-history.js";
 export { setUpdateDriftObserver } from "./update-guard.js";
+export { setCarrierSweepObserver } from "./carrier-orphans.js";
 export { setEngineStepRecorder } from "./engine-steps.js";
 export { assertReplayInside, engineInstallEnabled, engineSwapItem, newEngineSwapNames } from "./engine-swap.js";
 export {
@@ -182,6 +183,9 @@ export {
   isLocalArenaManifest,
   LOCAL_ARENA_TRUST,
 } from "./arena-manifest-trust.js";
+/* Правка листов мода арены каталога (вердикт безопасности 03.12.2026): сборка манифеста — только главный процесс; тяжёлый модуль по вызову, в стартовый граф не входит. */
+export { LOCAL_ARENA_MOD_TRUST } from "./container-trust-symbols.js";
+export const loadArenaModTrust = () => import("./arena-mod-trust.js");
 export {
   isLocalWorldMapManifest,
   LOCAL_WORLD_MAP_TRUST,
@@ -276,10 +280,12 @@ export {
   staleCompositeArchives,
 } from "./composite-refresh.js";
 export {
+  installLocalArenaModOverlayPackage,
   installLocalArenaPackage,
   installLocalClimbPackage,
   installLocalInteriorPackage,
   installLocalLampLightsPackage,
+  installLocalTreePackage,
   installLocalMapPackPackage,
   installLocalMegaMallOverlayPackage,
   installLocalSkyRainbowPackage,
@@ -289,6 +295,7 @@ export {
   installLocalAnimalsPackage,
   installLocalProjectInteriorsPackage,
   installLocalMajesticInteriorsPackage,
+  installLocalServerInteriorsPackage,
   installLocalDrawDistancePackage,
   installLocalWeaponSkinPackage,
   installLocalClothingSkinPackage,
@@ -362,9 +369,39 @@ export async function getAstralLayerStatus({
   };
 }
 
+/* Зеркала проверяются как основной адрес; негодное зеркало отбрасывается (оно необязательно), а не роняет загрузку. */
+function trustedMirrorBases(list, policy) {
+  if (!Array.isArray(list) || !list.length) return [];
+  const bases = [];
+  for (const raw of list.slice(0, 3)) {
+    try {
+      const url = trustedPackageUrl(String(raw), policy);
+      if (!bases.some((known) => known.href === url.href)) bases.push(url);
+    } catch (error) {
+      traceNote("зеркало отброшено", String(error?.message || error));
+    }
+  }
+  return bases;
+}
+
+/** Адрес файла на зеркале или `null`, если он выходит за источник или папку зеркала (та же проверка, что у основного адреса). */
+export function mirrorTargetFor(mirror, source) {
+  const folder = new URL(mirror.href.endsWith("/") ? mirror.href : `${mirror.href}/`);
+  const target = new URL(source, folder);
+  return target.origin === folder.origin && target.pathname.startsWith(folder.pathname) ? target : null;
+}
+
+/* В журнал установки: с какого источника пришёл файл — «основной» или зеркало (адрес без пути и пароля). */
+function noteSources(source, servedBy, primary) {
+  const words = servedBy.map((url) => `${new URL(String(url)).host}${String(url) === String(primary) ? " (основной)" : " (зеркало)"}`);
+  traceNote(`источник ${source}`, words.join(", "));
+}
+
 export async function downloadSignedPackage({
   manifest,
   baseUrl,
+  /* Зеркала из разрешения на скачивание (до трёх адресов пакета): тот же путь, что у `baseUrl`, хосты — из того же списка разрешённых. Нет поля — всё прежнее. */
+  mirrorUrls = [],
   publicKey,
   stateDir = DEFAULT_DIR,
   downloadsDir = null,
@@ -383,6 +420,12 @@ export async function downloadSignedPackage({
   downloadLanes = () => 1,
   /* Большие файлы — блоками по Range на нескольких соединениях (`PACKAGE_FILE_DEFAULTS`); тестам нужны свои пороги. */
   parallelFiles = {},
+  /* Части и общий потолок соединений (`cdn-gate.js`, 08.12.2026): файлы от 1 МиБ — блоками, до 8 файлов сразу, всё под шлюзом процесса.
+     `false` — по-старому, байт в байт (`ASTRAL_CDN_PARTS=0`); не задано — по переменной. Полоса шлюза: `front` — человек ждёт (редактор, «Открыть»),
+     `install` — «Загрузки», `warm` — прогрев. `cdnGateImpl` — свой шлюз (тесты). */
+  cdnParts = undefined,
+  cdnLane = "front",
+  cdnGateImpl = null,
   /* Пакет данных «Интерьеров проектов» (`project-interiors-data.js`) качает только редактор: обычная установка его отвергает здесь же, до первого запроса. */
   projectInteriorsData = false,
   /* Только эти файлы пакета (`file => boolean`): подпись и состав проверяются у всего манифеста, а качается лишнее не нужно — «3D» вещи каталога берёт модель и файлы одного
@@ -399,6 +442,15 @@ export async function downloadSignedPackage({
     allowInsecureLocalhost,
     allowedHosts,
   });
+  const mirrorBases = trustedMirrorBases(mirrorUrls, { allowInsecureLocalhost, allowedHosts });
+  /* Модуль загрузки нужен только здесь — грузится по первому скачиванию, а не на старте главного процесса (`tests/main-startup-imports.test.js`). */
+  const { PACKAGE_FILE_DEFAULTS, PACKAGE_FILE_PARTS, PARTS_LANES, assertDownloadSpace, createDownloadShare, fetchPackageFileWithRetry, localCopyOf, partsBlockBytes, placeLocalCopy } = await import("./package-download.js");
+  const { GATE_ACCELERATED, cdnGate, cdnPartsOn } = await import("./cdn-gate.js");
+  const parts = cdnParts ?? cdnPartsOn();
+  const gate = parts ? cdnGateImpl || cdnGate() : null;
+  /* С частями число линий — не предел скорости (его держит шлюз): мелкие файлы идут по нескольку сразу. */
+  const lanes = parts ? () => Math.max(PARTS_LANES, Math.floor(Number(downloadLanes()) || 1)) : downloadLanes;
+  const gatedFetch = gate ? gate.fetch((url, init) => fetch(url, init), cdnLane) : null;
   const paths = statePaths(stateDir);
   const downloadsRoot = downloadsDir
     ? path.resolve(downloadsDir)
@@ -449,7 +501,7 @@ export async function downloadSignedPackage({
   const stopLanes = () => laneAbort.abort();
   signal?.addEventListener?.("abort", stopLanes, { once: true });
   const laneSignal = laneAbort.signal;
-  const fetchOne = async (file) => {
+  const fetchOneFile = async (file) => {
     throwIfAborted(laneSignal);
     const destination = resolveInside(packageRoot, file.source);
     if (
@@ -474,6 +526,13 @@ export async function downloadSignedPackage({
       )
     )
       throw new Error(`URL файла выходит за пределы пакета: ${file.source}`);
+    /* Зеркало, у которого файл выходит за папку пакета (`../`), для этого файла отбрасывается — как проверка основного адреса выше. */
+    const mirrorTargets = mirrorBases.flatMap((mirror) => {
+      const target = mirrorTargetFor(mirror, file.source);
+      if (target) return [target];
+      traceNote("зеркало отброшено", `${file.source}: файл выходит за пределы пакета на ${mirror.host}`);
+      return [];
+    });
     await fs.mkdir(path.dirname(destination), { recursive: true });
     /* Тот же файл уже лежит у Astral — без сети (`package-download.js`). */
     const local = await localCopyOf(file, {
@@ -502,23 +561,39 @@ export async function downloadSignedPackage({
      */
     const accelerated = () => Math.floor(Number(downloadLanes()) || 1) > 1;
     downloading += 1;
-    const { fileBytes, declared } = await fetchPackageFileWithRetry({
+    /* С частями: на файл до 8 соединений (12 — «Ускоренная», она же поднимает потолок шлюза, пока идёт файл), а сколько всего — решает шлюз. */
+    let lowerCeiling = null;
+    const partsConnections = () => {
+      if (!accelerated()) return PACKAGE_FILE_PARTS.connections;
+      lowerCeiling ??= gate.raise(GATE_ACCELERATED);
+      return GATE_ACCELERATED;
+    };
+    const { fileBytes, declared, servedBy } = await fetchPackageFileWithRetry({
       file,
       targetUrl,
+      ...(mirrorTargets.length ? { mirrorUrls: mirrorTargets } : {}),
       destination,
       signal: laneSignal,
       budget,
-      parallel: {
-        connections: () =>
-          Math.max(
-            2,
-            Math.floor(
-              (PACKAGE_FILE_DEFAULTS.connections * (accelerated() ? 2 : 1)) / Math.max(1, downloading),
-            ),
-          ),
-        ...(accelerated() ? { minFileBytes: 16 * 1024 * 1024 } : {}),
-        ...parallelFiles,
-      },
+      ...(gatedFetch ? { fetchImpl: gatedFetch } : {}),
+      parallel: parts
+        ? {
+            ...PACKAGE_FILE_PARTS,
+            connections: partsConnections,
+            blockBytes: partsBlockBytes(Number(file.size) || 0),
+            ...parallelFiles,
+          }
+        : {
+            connections: () =>
+              Math.max(
+                2,
+                Math.floor(
+                  (PACKAGE_FILE_DEFAULTS.connections * (accelerated() ? 2 : 1)) / Math.max(1, downloading),
+                ),
+              ),
+            ...(accelerated() ? { minFileBytes: 16 * 1024 * 1024 } : {}),
+            ...parallelFiles,
+          },
       onBytes: (bytes, size, resumedFrom) => {
         report({
           file: file.source,
@@ -529,7 +604,9 @@ export async function downloadSignedPackage({
       },
     }, { ...networkRetry, onRetry: (attempt) => report({ file: file.source, retrying: attempt }) }).finally(() => {
       downloading -= 1;
+      lowerCeiling?.();
     });
+    if (servedBy) noteSources(file.source, servedBy, targetUrl);
     completed++;
     report({
       file: file.source,
@@ -539,8 +616,31 @@ export async function downloadSignedPackage({
       finished: true,
     });
   };
+  /*
+   * Один и тот же файл пакета в списке несколько раз (трассер: `payload/tracer.dds` на каждую запись ядра) качается один раз:
+   * следующий ждёт первого и берёт готовый файл с диска. С частями оба писали бы в один обрывок `<файл>.<sha>.part`, и первый,
+   * закончив, уносил его из-под второго — ENOENT (ворота 1.0.28, 08.12).
+   */
+  const sameFile = new Map();
+  const fetchOne = async (file) => {
+    let key;
+    try {
+      key = resolveInside(packageRoot, file.source);
+    } catch {
+      return fetchOneFile(file);
+    }
+    if (process.platform === "win32") key = key.toLowerCase();
+    const before = sameFile.get(key);
+    const mine = (before ? before.catch(() => {}) : Promise.resolve()).then(() => fetchOneFile(file));
+    sameFile.set(key, mine);
+    try {
+      return await mine;
+    } finally {
+      if (sameFile.get(key) === mine) sameFile.delete(key);
+    }
+  };
   try {
-    await mapLimitDynamic(downloadableFiles, downloadLanes, fetchOne);
+    await mapLimitDynamic(downloadableFiles, lanes, fetchOne);
   } catch (error) {
     laneAbort.abort();
     throw error;
@@ -615,7 +715,7 @@ async function installRemotePackagesNow({ packages, preparedPackages = [], ...co
                 : event,
             )
         : null;
-      const loaded = await downloadSignedPackage({ ...common, manifest: item.manifest, baseUrl: item.baseUrl, onProgress: scaled });
+      const loaded = await downloadSignedPackage({ ...common, manifest: item.manifest, baseUrl: item.baseUrl, ...(item.mirrorUrls?.length ? { mirrorUrls: item.mirrorUrls } : {}), onProgress: scaled });
       downloaded.push({ ...loaded, replaceModIds: item.replaceModIds ?? [], origin: item.origin ?? null });
     }
     /* Готовые пакеты главного процесса (`preparedPackages`, «прочее ганпака»): качать нечего, доверие несёт `_internalTrust` — его окно передать не может (`rendererInstallPackagesInput` оставляет пакету четыре поля). */

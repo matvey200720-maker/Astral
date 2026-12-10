@@ -22,6 +22,7 @@ import {
   hasDesktopBridge,
   readWorldMapTiles,
 } from "../../../../api.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 import { tr } from "../../../../locales/ui.js";
 
 /** Рисованная подложка: с ней редактор жил до плиток, с ней и остаётся без игры. */
@@ -202,12 +203,8 @@ export async function loadMinimapField({
      ушёл бы в сеть за списком, которого там не бывает. */
   if (!available()) return fallbackField(tr("игра доступна только в приложении"));
   try {
-    const installations = (await detect()) || [];
-    const legacy = installations.find(
-      (item) =>
-        item?.path &&
-        String(item.edition || "Legacy").toLowerCase() === "legacy",
-    );
+    /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+    const legacy = pickLegacy((await detect()) || []);
     if (!legacy?.path) return fallbackField(tr("установка GTA V не найдена"));
     const loaded = await read({ gameRoot: legacy.path });
     if (!loaded?.tiles?.length) return fallbackField(tr("плитки карты не найдены"));

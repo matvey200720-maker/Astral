@@ -510,6 +510,21 @@ export function createStageCamera({
     onChange();
   }
 
+  /*
+   * Глаз — в точку `point` (оси сцены), взгляд прежний: кадр выводит его из стены после «сквозь стены» (`orbit-stage.js`). Только полёт и
+   * вид изнутри; перелёт и возврат домой обрываются — камера встаёт сразу. Ответ — сдвинули ли.
+   */
+  function placeEye(point) {
+    if (!point || (mode !== "fly" && !(mode === "inside" && inside))) return false;
+    const at = fromScene(point);
+    flight = null;
+    settleHome();
+    if (mode === "fly") fly.position.copy(at);
+    else inside.eye.copy(at);
+    onChange();
+    return true;
+  }
+
   /* --- Мышь и клавиатура --- */
 
   const capture = (id) => {
@@ -1146,6 +1161,7 @@ export function createStageCamera({
       };
     },
     toggleFly,
+    placeEye,
     setPlacing,
     setGrab,
     setAutoRotate,
@@ -1198,6 +1214,24 @@ export function createStageCamera({
         target: target.toArray(),
         fly: mode === "fly" ? { eye: fly.position.toArray(), yaw: fly.yaw, pitch: fly.pitch, fov: fly.fov } : null,
       };
+    },
+    /*
+     * Повернуть взгляд на месте — на `{ yaw, pitch }` в осях игры (Z вверх, рыскание от севера к востоку): кадр неба ставит луну посреди кадра
+     * (`sky-aim.js`). Глаз не двигается. Изнутри и в полёте взгляд ложится сразу; на орбите, где камера смотрит на цель, поворачивать нечего —
+     * ответ `false`. Ответ `true` — взгляд повёрнут.
+     */
+    aimAt(next) {
+      if (!next || !Number.isFinite(next.yaw) || !Number.isFinite(next.pitch)) return false;
+      const look = mode === "fly" ? fly : mode === "inside" ? inside : null;
+      if (!look) return false;
+      if (homeward && !flight) {
+        homeward = null;
+        homeTrip.cancel();
+      }
+      look.yaw = next.yaw;
+      look.pitch = clamp(next.pitch, LOOK_PITCH);
+      onChange();
+      return true;
     },
     setPose(next) {
       if (!next || mode === "fly") return;

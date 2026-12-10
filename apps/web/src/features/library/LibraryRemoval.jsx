@@ -571,6 +571,26 @@ export function LibraryRemovalDialog({
           message: modFailureText(item.message, locale),
         });
       }
+      /* «Деревья» сняты из библиотеки так же, как кнопкой редактора: растительность с «В разнобой» на деревьях собрана из прежних деревьев и без них собирается заново (`useTreesEditor.rollback`). */
+      const treeUnits = units.filter((unit) => unit.slots?.includes("trees"));
+      if (
+        treeUnits.length &&
+        treeUnits.every(
+          (unit) =>
+            statusOf(unit)?.tone !== "blocked" && !failedKeys.has(unit.key),
+        )
+      ) {
+        try {
+          const { rebuildVegetationOverTrees } =
+            await import("../workshop/install-queue/tasks/trees.js");
+          await rebuildVegetationOverTrees({ removed: true });
+        } catch (treesError) {
+          failures.push({
+            name: copy.rebuildName,
+            message: removalErrorText(treesError, locale),
+          });
+        }
+      }
       for (const item of result.lost || [])
         failures.push({ name: nameOf(item), message: copy.lostWork });
       /* Моды сняты, а слои каталога поверх работ не встали (чаще всего — нет места на диске): раньше поле главный процесс отдавал, а окно его не читало

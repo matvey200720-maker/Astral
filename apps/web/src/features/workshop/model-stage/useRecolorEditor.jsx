@@ -35,6 +35,7 @@ import Button from "../../../components/ui/Button.jsx";
 import { useSkyHistory } from "../../../components/desktop/workshop/useSkyHistory.js";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
 import { useInstallRecord } from "../useInstallRecord.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 import {
   REPLACING_INSTALL_STEPS,
   applyWorkshopWork,
@@ -64,11 +65,8 @@ function useLegacyGame() {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) =>
-            item?.path &&
-            String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — по тому же правилу, что у «Применить» и установки (`pickLegacy`: выбранная в окне, её вторая папка из Rockstar Games Launcher, первая Legacy). Прежний «первый Legacy в списке» брал оригинал или копию по порядку списка: план собирался под другую цель, чем ставил мод (арена 03.12.2026: мод под оригиналом, план под второй папкой — «Мод арены не поставлен»). */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});
@@ -120,6 +118,13 @@ export function useRecolorEditor({
   installTitle = "",
   /* Подпись той же кнопки, когда она снимает установку («Снять из игры» вместо «Установить»). */
   removeLabel = "",
+  /*
+   * Вопрос перед «Снять из игры»: функция (запись установки) → `{ title, text }` или `null`. Есть вопрос — откат ждёт ответа в `rollbackAsk`
+   * (`{ title, text, confirm, cancel }`), редактор рисует его сам. Без настройки откат идёт сразу.
+   */
+  rollbackConfirm = null,
+  /* Ctrl+Z / Ctrl+Y этой работы: выключает редактор, у которого под рукой вторая работа со своей историей («Растительность» с деревьями). */
+  historyKeys = true,
 }) {
   const restore = useCallback(() => {
     try {
@@ -171,7 +176,7 @@ export function useRecolorEditor({
     };
   }, [saveDraft]);
 
-  useHistoryKeys(history);
+  useHistoryKeys(history, { enabled: historyKeys });
 
   /* --- Мои работы --- */
 
@@ -235,8 +240,28 @@ export function useRecolorEditor({
   const installable = recolorSupported();
 
   /* `onDone` — свой отклик на успех (мастерская арены гасит строку «собрана старой версией»); кнопка передаёт сюда событие — оно не в счёт. */
+  const [asking, setAsking] = useState(null);
+
   async function rollback({ onDone = null } = {}) {
     if (busy || installRecord.rollingBack) return;
+    const question = rollbackConfirm?.(installRecord.record);
+    if (question) {
+      setAsking({ question, onDone });
+      return;
+    }
+    await runRollback(onDone);
+  }
+
+  const rollbackAsk = asking && {
+    ...asking.question,
+    confirm: () => {
+      setAsking(null);
+      void runRollback(asking.onDone);
+    },
+    cancel: () => setAsking(null),
+  };
+
+  async function runRollback(onDone) {
     try {
       await installRecord.rollback();
       if (typeof onDone === "function") onDone();
@@ -398,9 +423,14 @@ export function useRecolorEditor({
     status,
     actionProps,
     apply,
+    /* «Применить» исходного облика снимает установку, а не ставит (`stockMeansRemoval`): оболочка с двумя работами решает по этому, что делать первым. */
+    stock,
     install,
     rollback,
+    rollbackAsk,
     gameButtons,
+    /* Папка найденной GTA V Legacy (пусто — не подключена): редактору, которому нужно спросить у главного процесса заранее. */
+    gameRoot: game.gameRoot,
     installRecord,
     cameraMode,
     onCamera,

@@ -1,6 +1,6 @@
 /*
  * Страница мода — «карточки» (`WideCard.jsx`, 21.11.2026, макет владельца): шапка с действиями, галерея «большой кадр и край следующего», название и теги, разделитель и лента
- * «Подборка модов»; поверх страницы — предпросмотр по клику на кадр и панель справа «Состав». Лист ленивый, едет вместе со страницей мода; правила — целиком в слое `overrides`.
+ * «Подборка модов»; нажатие на кадр запускает его вид прямо в кадре (`.xw-live`, 06.12.2026), поверх страницы — только панель справа «Состав». Лист ленивый, едет вместе со страницей мода; правила — целиком в слое `overrides`.
  * Цвета, углы, кегли и длительности — только токены `packages/astral-design/tokens.css`; размеры 44 (орган), 28 (метка), 76 % (кадр галереи) и 460 (панель) — из макета.
  */
 @layer overrides {
@@ -130,6 +130,7 @@
 
   /* Окно галереи (режет лишнее) и один движущийся ряд кадров `.xw-strip`: сдвиг и плавность — у ряда, а не у каждого кадра (см. `shiftOf` в `CardGallery.jsx`). */
   .desktop-app .mod-wide .xw-track {
+    position: relative;
     overflow: hidden;
     border-radius: var(--astral-radius-lg);
   }
@@ -163,6 +164,20 @@
     cursor: zoom-in;
   }
 
+  /* Текущий кадр без вида (просто фото): нажатие ничего не открывает — окна поверх страницы нет (06.12.2026), и рука не зовёт нажать. */
+  .desktop-app .mod-wide .xw-gallery .xw-slide.is-current.is-still {
+    cursor: default;
+  }
+
+  /* Кадр-звук: в нём живая полоска голоса (`CardGallery.jsx`, `SoundSlide`), нажатие играет звук, а не открывает предпросмотр. */
+  .desktop-app .mod-wide .xw-gallery .xw-slide.is-sound {
+    cursor: default;
+  }
+
+  .desktop-app .mod-wide .xw-slide.is-sound:not(.is-current) {
+    cursor: pointer;
+  }
+
   .desktop-app .mod-wide .xw-slide:focus-visible {
     outline: 2px solid var(--astral-line-focus);
     outline-offset: -2px;
@@ -174,6 +189,25 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* Живая петля эффекта (`features/live-loop/LoopCardFrame.jsx`): стоит поверх обложки и проявляется, когда нарисован первый кадр записи; мышь ловит кнопка кадра. */
+  .desktop-app .mod-wide .xw-slide-live {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--astral-duration-slow) var(--astral-ease);
+  }
+
+  .desktop-app .mod-wide .xw-slide-live[data-shown] {
+    opacity: 1;
+  }
+
+  .desktop-app .mod-wide .xw-slide-live .fx-frame {
+    width: 100%;
+    height: 100%;
   }
 
   /* Вырезанная одежда и стволы на ровном фоне — целиком, а не обрезкой по рамке. */
@@ -298,6 +332,137 @@
   .desktop-app .mod-wide .xw-arrow:focus-visible {
     outline: 2px solid var(--astral-line-focus);
     outline-offset: -2px;
+  }
+
+  /*
+   * Вид в кадре (06.12.2026, слово владельца: «сразу в этой картинке без доп окна»): слой ровно на месте текущего кадра — 76 % ширины ряда у левого края, у последнего из
+   * нескольких — у правого (`shiftOf`), у единственного — во всю ширину; высота — высота кадра (16 : 9). Стрелки и счётчик галереи стоят поверх слоя (идут позже в
+   * документе, свой `z-index` слою не нужен). Метка вида — вверху слева, «Остановить предпросмотр» — внизу справа, обе тем же языком, что метка и счётчик кадра.
+   */
+  .desktop-app .mod-wide .xw-live {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 76%;
+    overflow: hidden;
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-void);
+  }
+
+  .desktop-app .mod-wide .xw-live.is-end {
+    right: 0;
+    left: auto;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-single .xw-live {
+    width: 100%;
+  }
+
+  .desktop-app .mod-wide .xw-live-chip {
+    position: absolute;
+    inset: 14px auto auto 14px;
+    display: inline-flex;
+    align-items: center;
+    max-width: calc(50% - 28px);
+    height: var(--astral-control-h-xs);
+    padding: 0 12px;
+    overflow: hidden;
+    border-radius: var(--astral-radius-sm);
+    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .desktop-app .mod-wide .xw-live-stop {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: grid;
+    place-items: center;
+    width: var(--astral-control-h-xs);
+    height: var(--astral-control-h-xs);
+    padding: 0;
+    border: 0;
+    border-radius: var(--astral-radius-sm);
+    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
+    color: var(--astral-ink);
+    cursor: pointer;
+    transition: background var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  /* У последнего кадра счётчик галереи стоит в том же углу: кнопка встаёт левее него. */
+  .desktop-app .mod-wide .xw-live.is-end .xw-live-stop {
+    right: 96px;
+  }
+
+  .desktop-app .mod-wide .xw-live-stop svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .desktop-app .mod-wide .xw-live-stop:hover {
+    background: var(--astral-void);
+  }
+
+  .desktop-app .mod-wide .xw-live-stop:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 2px;
+  }
+
+  /* Плеер ролика, YouTube и суток — на весь кадр. */
+  .desktop-app .mod-wide .xw-live .xw-player {
+    position: absolute;
+    inset: 0;
+    aspect-ratio: auto;
+  }
+
+  /* Проигрыватель ролика высоты сам не задаёт: без этого видео вставало родной высотой постера и вылезало за низ кадра. */
+  .desktop-app .mod-wide .xw-live .xw-player .ui-clip-player {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 3D ствола и вещь на персонаже: просмотрщик, его рамка и холст — на весь кадр, подпись про цвет и сборку персонажа — внизу по центру. */
+  .desktop-app .mod-wide .xw-live .mod-model-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: radial-gradient(
+        ellipse 64% 66% at 50% 38%,
+        color-mix(in srgb, var(--astral-ink) 7.5%, transparent),
+        transparent 72%
+      ),
+      var(--astral-void);
+  }
+
+  .desktop-app
+    .mod-wide
+    .xw-live
+    .mod-model-stage
+    :is(.weapon-viewer-embedded, .weapon-viewer-stage, canvas) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: transparent;
+  }
+
+  .desktop-app .mod-wide .xw-live .mod-model-note {
+    position: absolute;
+    right: 0;
+    bottom: 16px;
+    left: 0;
+    margin: 0;
+    text-align: center;
+    pointer-events: none;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
   }
 
   /* ---------- название и теги ---------- */
@@ -522,6 +687,11 @@
     background: var(--astral-surface-strong);
   }
 
+  /* Полоска голоса звукового мода (`CardSound`) лежит во весь кадр. */
+  .desktop-app .mod-wide .xw-feed-art.is-voice {
+    position: relative;
+  }
+
   .desktop-app .mod-wide .xw-feed-art img {
     display: block;
     width: 100%;
@@ -556,32 +726,8 @@
     background: color-mix(in srgb, var(--astral-scrim) 92%, transparent);
   }
 
-  .desktop-app .xw-overlay.is-preview {
-    align-items: center;
-    justify-content: center;
-    padding: 40px;
-  }
-
-  .desktop-app .xw-preview-card {
-    position: relative;
-    width: 100%;
-    max-width: 1120px;
-    max-height: 100%;
-    overflow: hidden;
-    border: 1px solid var(--astral-line-strong);
-    border-radius: var(--astral-radius-lg);
-    background: var(--astral-surface-float);
-    box-shadow: var(--astral-shadow);
-  }
-
-  /* Окно с плеером — 16 : 9, по центру, во всю доступную ширину, но не выше окна: ширина считается от доступной высоты (окно минус полоса 36 и поля 40 сверху и снизу). */
-  .desktop-app .xw-preview-card.is-player {
-    width: min(100%, calc((100vh - 36px - 80px) * 16 / 9));
-  }
-
-  /* Крестик закрытия — один вид у всех окон предпросмотра страницы мода (картинка, плеер, 3D ствола и вещи, живая часть/мод): справа вверху, 8 px от краёв, без плиты, рамки и
-     тени вокруг; значок 22 px с тёмной обводкой самого значка (не теряется на светлом кадре); наведение и фокус — подсветка значка, а не плашка. Мишень 44 px шире значка. */
-  .desktop-app .xw-overlay-x,
+  /* Крестик окна «3D» (`ModelWindow`: его открывает окно «Компоненты» из панели «Состав»): справа вверху, 8 px от краёв, без плиты, рамки и тени вокруг; значок 22 px с тёмной
+     обводкой самого значка (не теряется на светлом кадре); наведение и фокус — подсветка значка, а не плашка. Мишень 44 px шире значка. Тот же вид у `pv-close` окна части. */
   .desktop-app .mod-model-dialog .mod-model-close {
     position: absolute;
     top: 8px;
@@ -601,7 +747,6 @@
     transition: color var(--astral-duration-fast) var(--astral-ease);
   }
 
-  .desktop-app .xw-overlay-x svg,
   .desktop-app .mod-model-dialog .mod-model-close svg {
     width: 22px;
     height: 22px;
@@ -613,17 +758,14 @@
       );
   }
 
-  .desktop-app .xw-overlay-x:hover,
   .desktop-app .mod-model-dialog .mod-model-close:hover {
     color: var(--astral-ink);
   }
 
-  .desktop-app .xw-overlay-x:focus,
   .desktop-app .mod-model-dialog .mod-model-close:focus {
     outline: none;
   }
 
-  .desktop-app .xw-overlay-x:focus-visible,
   .desktop-app .mod-model-dialog .mod-model-close:focus-visible {
     color: var(--astral-ink);
     outline: 2px solid var(--astral-line-focus);
@@ -679,20 +821,6 @@
 
   .desktop-app .xw-drawer-head .xw-overlay-close {
     flex: none;
-  }
-
-  .desktop-app .xw-preview-figure {
-    display: grid;
-    place-items: center;
-    margin: 0;
-  }
-
-  .desktop-app .xw-preview-image {
-    display: block;
-    width: 100%;
-    height: auto;
-    max-height: calc(100vh - 36px - 82px);
-    object-fit: contain;
   }
 
   .desktop-app .xw-player {
@@ -905,10 +1033,6 @@
     .desktop-app .mod-wide .xw-crumbs {
       flex-basis: 100%;
       order: 3;
-    }
-
-    .desktop-app .xw-overlay.is-preview {
-      padding: 16px;
     }
   }
 

@@ -10,6 +10,8 @@ import YoutubeStage from "./YoutubeStage.jsx";
 import ClipStage from "./ClipStage.jsx";
 import ModelWindow from "./ModelWindow.jsx";
 import { canPreviewMod } from "../../../../features/catalog/preview/preview-entry.js";
+import { useLoopAvailability } from "../../../../features/live-loop/useLoopAvailability.js";
+import { modsWantLoops } from "../../../../features/live-loop/loop-preview-source.js";
 
 // Полный предпросмотр мода «Миникарта», «Таймцикл» или «Прицел» (Каталог 2.0): окно грузится, когда его открыли.
 const ModPreviewWindow = lazy(() => import("../../../../features/catalog/preview/ModPreviewWindow.jsx"));
@@ -124,6 +126,8 @@ export default function ModStage({
   onOpen,
 }) {
   useTr();
+  /* Кнопка «Предпросмотр» у мода-эффекта (трассер, попадания, килл) появляется, когда прочитан манифест живых петель; у прочих модов манифест не читается. */
+  useLoopAvailability(modsWantLoops([view.mod]));
   const [active, setActive] = useState(0);
   /* Вторая сторона вещи (25.10.2026): у главного кадра цвета — `back`, показывается по кнопке «Сзади» / «Спереди», а не отдельным кадром ленты. */
   const [back, setBack] = useState(false);

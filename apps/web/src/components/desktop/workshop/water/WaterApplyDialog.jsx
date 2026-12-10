@@ -6,6 +6,7 @@ import {
   detectInstallations,
   planWaterCustomization,
 } from "../../../../api.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 import { useInstallRecord } from "../../../../features/workshop/useInstallRecord.js";
 import Button from "../../../ui/Button.jsx";
 import Dialog from "../../../ui/Dialog.jsx";
@@ -65,16 +66,13 @@ export default function WaterApplyDialog({ project, projectName, onClose }) {
   }, [busy, onClose]);
 
   const locateLegacy = async () => {
-    const installations = await detectInstallations();
-    const legacy = installations.find(
-      (item) =>
-        item.path &&
-        String(item.edition || "Legacy").toLowerCase() === "legacy",
-    );
+    /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+    const legacy = pickLegacy(await detectInstallations());
     if (legacy?.path) return legacy.path;
     const chosen = await chooseGameInstallation();
     if (!chosen?.path) return "";
-    if (String(chosen.edition || "Legacy").toLowerCase() !== "legacy")
+    /* Выбранная руками папка — тем же правилом: не Legacy — отказ. */
+    if (!pickLegacy([chosen], ""))
       throw new Error(
         tr("Выберите установку GTA V Legacy для Majestic или GTA5RP."),
       );

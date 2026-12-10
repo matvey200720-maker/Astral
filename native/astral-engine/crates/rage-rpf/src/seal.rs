@@ -50,11 +50,12 @@ use crate::{
     error::{Result, RpfError},
     keys::KeySet,
     toc::{
-        parse_entry, RawKind, BLOCK, ENCRYPTION_NG, ENCRYPTION_OPEN, ENTRY_SIZE, HEADER_SIZE, MAGIC,
+        names_field, parse_entry, Header, RawKind, BLOCK, ENCRYPTION_NG, ENCRYPTION_OPEN,
+        ENTRY_SIZE, HEADER_SIZE, MAGIC, NAME_SHIFT_MAX,
     },
 };
 
-/// Смещение имени файла в записи — 16 бит.
+/// Смещение имени файла в записи — 16 бит (в единицах `2^сдвиг` байт блока имён).
 const FILE_NAME_AT_MAX: usize = 0xffff;
 /// Последний блок, на который можно перенести тело: 23 бита смещения.
 const LAST_BLOCK: u64 = 0x7f_ffff;
@@ -118,17 +119,19 @@ impl Node {
     }
 }
 
-/// Имя по смещению: до нуля или до конца блока; чужие байты — как у чтения
-/// (с заменой), смещение за блоком — пустое имя.
-fn name_units(names: &[u8], offset: u32) -> Vec<u16> {
-    let tail = names.get(offset as usize..).unwrap_or_default();
+/// Имя по смещению из записи (в единицах `2^shift` байт блока): до нуля или до
+/// конца блока; чужие байты — как у чтения (с заменой), смещение за блоком —
+/// пустое имя.
+fn name_units(names: &[u8], offset: u32, shift: u32) -> Vec<u16> {
+    let at = usize::try_from(u64::from(offset) << shift).unwrap_or(usize::MAX);
+    let tail = names.get(at..).unwrap_or_default();
     let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
     String::from_utf8_lossy(&tail[..end])
         .encode_utf16()
         .collect()
 }
 
-pub(crate) fn read_nodes(records: &[u8], names: &[u8]) -> Vec<Node> {
+pub(crate) fn read_nodes(records: &[u8], names: &[u8], shift: u32) -> Vec<Node> {
     records
         .chunks_exact(ENTRY_SIZE)
         .map(|chunk| {
@@ -136,7 +139,7 @@ pub(crate) fn read_nodes(records: &[u8], names: &[u8]) -> Vec<Node> {
             raw.copy_from_slice(chunk);
             let entry = parse_entry(&raw);
             Node {
-                name: name_units(names, entry.name_offset),
+                name: name_units(names, entry.name_offset, shift),
                 kind: entry.kind,
                 raw,
             }
@@ -150,8 +153,13 @@ pub(crate) struct Layout {
     pub(crate) order: Vec<usize>,
     /// Для прежней записи: новое `first` (у каталога).
     pub(crate) first: Vec<u32>,
-    /// Для прежней записи: смещение имени в новом блоке.
+    /// Для прежней записи: смещение имени в новом блоке, как оно ляжет в запись
+    /// (в единицах `2^shift` байт блока).
     pub(crate) name_at: Vec<u32>,
+    /// Сдвиг имён: наименьший, при котором смещения всех файлов влезают в 16 бит.
+    /// Пока хватает нулевого, блок собран плотно, как всегда; больший сдвиг
+    /// выравнивает каждое имя по `2^shift` байтам.
+    pub(crate) shift: u32,
     /// Содержимое нового блока имён, без добивки.
     pub(crate) block: Vec<u8>,
 }
@@ -160,26 +168,54 @@ pub(crate) struct Layout {
 struct Interner {
     block: Vec<u8>,
     known: HashMap<Vec<u16>, u32>,
+    shift: u32,
 }
 
 impl Interner {
-    fn new() -> Interner {
+    fn new(shift: u32) -> Interner {
         Interner {
             block: vec![0],
             known: HashMap::from([(Vec::new(), 0)]),
+            shift,
         }
     }
 
+    /// Смещение имени в единицах `2^shift`; новое имя начинается с границы `2^shift`
+    /// (пропуск добивается нулями), при нулевом сдвиге — вплотную.
     fn put(&mut self, name: &[u16]) -> u32 {
         if let Some(&at) = self.known.get(name) {
             return at;
         }
-        let at = self.block.len() as u32;
+        let start = self.block.len().next_multiple_of(1 << self.shift);
+        self.block.resize(start, 0);
+        let at = (start >> self.shift) as u32;
         self.block.extend(name.iter().map(|&unit| unit as u8));
         self.block.push(0);
         self.known.insert(name.to_vec(), at);
         at
     }
+}
+
+/// Блок имён по порядку, в котором имена берутся, и смещения всех записей.
+/// Берётся наименьший сдвиг, при котором смещения файлов влезают в 16 бит; не
+/// влезли и при самом большом — возвращается он, отказ за вызывающим.
+fn intern_names(nodes: &[Node], order: &[usize]) -> (u32, Vec<u8>, Vec<u32>) {
+    let mut last = (0, vec![0], vec![0u32; nodes.len()]);
+    for shift in 0..=NAME_SHIFT_MAX {
+        let mut names = Interner::new(shift);
+        let mut name_at = vec![0u32; nodes.len()];
+        for &child in order {
+            name_at[child] = names.put(&nodes[child].name);
+        }
+        let fits = order
+            .iter()
+            .all(|&child| nodes[child].is_dir() || name_at[child] as usize <= FILE_NAME_AT_MAX);
+        last = (shift, names.block, name_at);
+        if fits {
+            break;
+        }
+    }
+    last
 }
 
 /// Обход вглубь: группа детей каждого каталога занимает следующие места по
@@ -196,8 +232,7 @@ pub(crate) fn relayout(nodes: &[Node]) -> Result<Layout> {
     claimed[0] = true;
     let mut order = vec![0usize];
     let mut first = vec![0u32; count];
-    let mut name_at = vec![0u32; count];
-    let mut names = Interner::new();
+    let mut put_order: Vec<usize> = Vec::with_capacity(count);
     let mut stack = vec![0usize];
     while let Some(dir) = stack.pop() {
         let RawKind::Directory {
@@ -222,9 +257,7 @@ pub(crate) fn relayout(nodes: &[Node]) -> Result<Layout> {
 
         // имена: сначала подкаталоги, потом файлы, в прежнем порядке
         for want_dir in [true, false] {
-            for &child in children.iter().filter(|&&c| nodes[c].is_dir() == want_dir) {
-                name_at[child] = names.put(&nodes[child].name);
-            }
+            put_order.extend(children.iter().filter(|&&c| nodes[c].is_dir() == want_dir));
         }
 
         // дети по имени; при равных именах каталоги раньше файлов, дальше прежний порядок
@@ -244,11 +277,13 @@ pub(crate) fn relayout(nodes: &[Node]) -> Result<Layout> {
             "The directory tree is malformed (an entry is not reachable from the root).",
         ));
     }
+    let (shift, block, name_at) = intern_names(nodes, &put_order);
     Ok(Layout {
         order,
         first,
         name_at,
-        block: names.block,
+        shift,
+        block,
     })
 }
 
@@ -296,6 +331,23 @@ pub(crate) fn encode_records(
 pub(crate) fn pad_names(mut block: Vec<u8>) -> Vec<u8> {
     block.resize((block.len() / 16 + 1) * 16, 0);
     block
+}
+
+/// Слова нового заголовка: метка, число записей, длина блока имён вместе со
+/// сдвигом, метка шифра NG. Длина блока не больше 28 бит.
+pub(crate) fn sealed_header(count: usize, names_len: usize, shift: u32) -> Result<[u8; HEADER_SIZE]> {
+    let count = u32::try_from(count).map_err(|_| refuse("Too many entries."))?;
+    let field = names_field(names_len, shift).ok_or_else(|| {
+        refuse("The archive has too many file names for the RPF7 table of contents.")
+    })?;
+    let mut out = [0u8; HEADER_SIZE];
+    for (slot, word) in out
+        .chunks_exact_mut(4)
+        .zip([MAGIC, count, field, ENCRYPTION_NG])
+    {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -363,14 +415,27 @@ pub(crate) fn threshold(nodes: &[Node]) -> u64 {
     HEADER_SIZE as u64 + ENTRY_SIZE as u64 * nodes.len() as u64 + names
 }
 
+/// Порог головы с учётом сдвига имён. Без сдвига — прежняя формула (она не меньше
+/// настоящей головы). Со сдвигом имена выровнены по `2^shift` и голова может выйти
+/// за неё: берётся настоящий размер новой головы (заголовок, записи, блок имён с
+/// добивкой).
+pub(crate) fn threshold_of(nodes: &[Node], layout: &Layout) -> u64 {
+    let spread = threshold(nodes);
+    if layout.shift == 0 {
+        return spread;
+    }
+    let names = (layout.block.len() / 16 + 1) * 16;
+    spread.max(HEADER_SIZE as u64 + ENTRY_SIZE as u64 * nodes.len() as u64 + names as u64)
+}
+
 /// Тела под порогом и их новые места. Дальше: длина файла после переносов и
 /// самое раннее смещение тела, которое осталось на месте (`u64::MAX`, если таких нет).
 fn plan_moves(
     nodes: &[Node],
+    below: u64,
     file_len: u64,
     hidden: &mut dyn FnMut(u64) -> Result<[u8; RESOURCE_HEADER_LEN]>,
 ) -> Result<(Vec<(usize, Move)>, u64, u64)> {
-    let below = threshold(nodes);
     let mut found = Vec::new();
     let mut kept = u64::MAX;
     // конец последнего тела, оставшегося на месте: с него начинается хвост
@@ -444,8 +509,10 @@ pub fn head_span(header: &[u8]) -> Result<Option<usize>> {
     if word(header, 12) != ENCRYPTION_OPEN {
         return Ok(None);
     }
-    let (count, names) = (word(header, 4) as usize, word(header, 8) as usize);
-    Ok(Some(HEADER_SIZE + count * ENTRY_SIZE + names))
+    let words = Header::of(header);
+    Ok(Some(
+        HEADER_SIZE + words.count as usize * ENTRY_SIZE + words.names_len() as usize,
+    ))
 }
 
 /// План доводки по началу файла. `head` — байты с позиции 0 (не меньше, чем
@@ -468,13 +535,15 @@ pub fn plan_seal(
             "The table of contents goes beyond the end of the file.",
         ));
     }
-    let count = word(head, 4) as usize;
+    let words = Header::of(head);
+    let count = words.count as usize;
     let records = &head[HEADER_SIZE..HEADER_SIZE + count * ENTRY_SIZE];
     let old_names = &head[HEADER_SIZE + count * ENTRY_SIZE..span];
-    let nodes = read_nodes(records, old_names);
+    let nodes = read_nodes(records, old_names, words.name_shift());
     let layout = relayout(&nodes)?;
 
-    let (moves, after_moves, kept) = plan_moves(&nodes, file_len, first_bytes)?;
+    let (moves, after_moves, kept) =
+        plan_moves(&nodes, threshold_of(&nodes, &layout), file_len, first_bytes)?;
     let mut new_blocks: HashMap<usize, u64> = HashMap::new();
     for (index, shift) in &moves {
         new_blocks.insert(*index, shift.to / BLOCK);
@@ -489,9 +558,7 @@ pub fn plan_seal(
     keys.encrypt_ng(key_index, &mut sealed)?;
 
     let mut out = Vec::with_capacity(HEADER_SIZE + sealed.len());
-    for value in [MAGIC, count as u32, names.len() as u32, ENCRYPTION_NG] {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
+    out.extend_from_slice(&sealed_header(count, names.len(), layout.shift)?);
     out.extend_from_slice(&sealed);
     // новое оглавление не должно налезть на тело, оставшееся на месте
     if out.len() as u64 > kept {

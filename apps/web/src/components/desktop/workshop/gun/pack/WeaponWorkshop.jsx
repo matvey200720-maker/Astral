@@ -13,6 +13,7 @@ import { remember } from "../../../../../section-memory.js";
 import GunStudio, { GUN_GROUPS, PAINTING, gunTools, packTool } from "../GunStudio.jsx";
 import { clearGunDraft, readGunDraft } from "../gun-drafts.js";
 import { installGunSkinHeadless } from "../gun-skin-host.js";
+import { joinSkipped } from "../seed-take.js";
 import { studioProfile } from "../studio-profiles.js";
 import { useGunpackLibrary } from "../useGunpackLibrary.js";
 import GunPackBoard from "./GunPackBoard.jsx";
@@ -25,6 +26,8 @@ import { count, fill, trKey, uiLanguage } from "../gun-copy.js";
 import { tr, useTr } from "../../../../../locales/ui.js";
 
 const known = (slot) => Boolean(slotInfo(slot));
+/* Скрытая установка ствола с донором ждёт ещё и скачивание его файлов в «Мои паки» (на медленной сети дольше обычных 90 с). */
+const TAKE_TIMEOUT_MS = 240000;
 
 export default function WeaponWorkshop({ initialSlot = "", initialModel = "", onSwitchSlot = null, onExit, onNotice, catalogOf = null, ...studioProps }) {
   useTr();
@@ -46,6 +49,8 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   libraryRef.current = library;
   const catalogRef = useRef(catalogOf);
   catalogRef.current = catalogOf;
+  /* Весь раздел «Ганпаки» — студии для «Выбрать из другого ганпака»: одна и та же функция, читает каталог в момент вызова (он мог догрузиться позже). */
+  const donorCatalog = useCallback((slot) => catalogRef.current?.(slot) || [], []);
   const models = useMemo(
     () =>
       createPackModels({
@@ -224,6 +229,8 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
           name,
           catalogItems: catalogRef.current?.(slot) || [],
           notify: () => {},
+          /* Донор и скин каталога сперва скачиваются в «Мои паки» — это дольше запекания. */
+          timeoutMs: TAKE_TIMEOUT_MS,
         });
       } catch (error) {
         outcome = { status: "failed", reason: String(error?.message || error) };
@@ -242,7 +249,7 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
     setProgress(null);
     setResets(resetsInGame(readPackResets(), profile));
     if (queued.length) onNotice?.(fill(tr("В очередь встали: {list}"), { list: count(queued.length, trKey("ствол|ствола|стволов")) }), skipped.length ? "warning" : "success");
-    if (skipped.length) onNotice?.(fill(tr("Не встали: {list}"), { list: skipped.join("; ") }), "error");
+    if (skipped.length) onNotice?.(fill(tr("Не встали: {list}"), { list: joinSkipped(skipped) }), "error");
   }, [touched, removals, resets, profile, onNotice]);
 
   /* Колонка экрана — та же, что у редактора: значок инструмента открывает ствол с этим инструментом. */
@@ -284,6 +291,7 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
         onOpenPack={backToPack}
         onLeaveGun={onLeaveGun}
         packSlots={packSlots}
+        donorCatalog={donorCatalog}
       />
     );
   return (

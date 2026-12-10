@@ -29,6 +29,7 @@ import fs from "node:fs/promises";
 import { keysFromDirectory, openRpfFile } from "@modovik/rpf7/node";
 import { governedReadWrapper } from "@modovik/install-engine/governed-read.js";
 import { ROADS_DLC_PACKS, roadsArchivesOf } from "@modovik/install-engine/roads-dlc.js";
+import { TREES_DLC_METADATA, TREES_DLC_NAME, TREES_DLC_ORDER, TREES_DLC_STREAM, TREES_DLC_TARGET } from "@modovik/install-engine/trees-dlc.js";
 import { VEGETATION_DLC_ALL_PACKS, vegetationArchivesOf } from "@modovik/install-engine/vegetation-dlc.js";
 import { setOwnDlcHealNotice } from "@modovik/install-engine/own-dlcs.js";
 import { appLog } from "./app-log.js";
@@ -47,6 +48,8 @@ setOwnDlcHealNotice((entry) => appLog.record({ source: "install", ...entry }));
 export const OWN_PACK_EXPECTATIONS = new Map([
   ...ROADS_DLC_PACKS.map((pack) => [pack.target.toLowerCase(), { name: pack.name, device: pack.device, order: pack.order, streams: roadsArchivesOf(pack) }]),
   ...VEGETATION_DLC_ALL_PACKS.map((pack) => [pack.target.toLowerCase(), { name: pack.name, device: pack.device, order: pack.order, streams: vegetationArchivesOf(pack) }]),
+  /* Деревья из паков игры (`trees-dlc-host.js`). */
+  [TREES_DLC_TARGET, { name: TREES_DLC_NAME, device: "ASTRAL_TREES", order: TREES_DLC_ORDER, streams: [TREES_DLC_STREAM, TREES_DLC_METADATA] }],
 ]);
 
 const PACK_PATH = /^update\/x64\/dlcpacks\/([a-z0-9_]+)\/dlc\.rpf$/i;

@@ -20,6 +20,8 @@ import {
 import { readSkyTextures } from "./sky-textures.js";
 import { readCloudHats, readCloudHatTexture } from "./cloud-hats.js";
 import { inspectSkyRainbow } from "./sky-rainbow.js";
+import { setSkyGroundSnow } from "./snow-ground-customizer.js";
+import { withResolvedAuthorFiles } from "./part-author-source.js";
 
 export function registerTimecycleIpc({
   IPC,
@@ -29,6 +31,8 @@ export function registerTimecycleIpc({
   nativeContext,
   installOptions,
   runtimeGuard,
+  /* `(side, partOrigin, tolerant) → { files, status }`: нетронутые файлы автора части («большой режим»), `part-author-source.js`. */
+  partAuthorFiles,
 }) {
   handleIpc(IPC.WORKSHOP_READ_TIMECYCLE, (event, input) =>
     trusted(event, async () => {
@@ -74,7 +78,7 @@ export function registerTimecycleIpc({
     trusted(event, async () => {
       const storage = await installOptions();
       return planTimecycleCustomization(
-        safeInput(input),
+        await withResolvedAuthorFiles(safeInput(input), "sky"),
         nativeContext(),
         storage.stateDir,
       );
@@ -94,6 +98,15 @@ export function registerTimecycleIpc({
         storage.stateDir,
         runtimeGuard,
       );
+    }),
+  );
+
+  /* Снег на земле отдельно от неба: «Снять из игры» возвращает и его. Пишет в игру — под тем же предохранителем. */
+  handleIpc(IPC.WORKSHOP_SKY_GROUND_SNOW, (event, input) =>
+    trusted(event, async () => {
+      const value = safeInput(input);
+      const storage = await installOptions();
+      return setSkyGroundSnow(value, nativeContext(), storage.stateDir, runtimeGuard);
     }),
   );
 
@@ -131,7 +144,8 @@ export function registerTimecycleIpc({
 
   handleIpc(IPC.WORKSHOP_APPLY_TIMECYCLE, (event, input) =>
     trusted(event, async () => {
-      const value = safeInput(input);
+      /* Файлы автора части читает сам главный процесс по ссылке на часть; присланные окном байты выбрасываются. */
+      const value = await withResolvedAuthorFiles(safeInput(input), "sky", partAuthorFiles);
       const storage = await installOptions();
       return applyTimecycleCustomization(
         value,

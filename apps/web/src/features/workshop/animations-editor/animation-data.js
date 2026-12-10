@@ -22,23 +22,18 @@ import {
   readAnimationPoses,
   readAnimationTrack,
 } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 import { readCharacters } from "./animation-character.js";
 import { entryRequest, isProject, numberEntries } from "./animation-library.js";
 import { createAnimationScene, tileSize } from "./animation-scene.js";
 import { lookDrafts } from "../wear-character/player-look.js";
 
-/* Папка игры: первая Legacy, как у остальных редакторов мастерской. */
+/* Папка игры — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
 export async function legacyGameRoot() {
   if (!hasDesktopBridge()) return "";
   const found = await detectInstallations().catch(() => null);
   const games = Array.isArray(found) ? found : found?.games || [];
-  return (
-    games.find(
-      (game) =>
-        game?.path &&
-        String(game.edition || "Legacy").toLowerCase() === "legacy",
-    )?.path || ""
-  );
+  return pickLegacy(games)?.path || "";
 }
 
 /**

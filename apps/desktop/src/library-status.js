@@ -50,7 +50,15 @@ export async function archiveFingerprint(file, tools = {}) {
   const cached = fingerprints.get(key);
   if (cached && cached.size === stamp.size && cached.mtimeMs === stamp.mtimeMs)
     return cached;
-  const record = { ...stamp, sha256: lower(await hash(file)) };
+  /* Файл ушёл между stat и чтением (режим Rockstar переставил архив с модами в игру ради записи, 04.12.2026) — как «нет файла», не ошибка экрана. */
+  let sha256;
+  try {
+    sha256 = lower(await hash(file));
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  const record = { ...stamp, sha256 };
   fingerprints.set(key, record);
   return record;
 }
@@ -225,7 +233,10 @@ export async function libraryInstallStatus(
     status,
     checkedAt: new Date().toISOString(),
     archive: { path: livePath, size: live.size, sha256: live.sha256 },
-    engine: engineExpected ? { expected: engineExpected } : null,
+    /* `mods` — id модов движка, чьи слои лежат в архивах: по ним окно восстанавливает записи работ, которых у него нет (`features/library/restore-records.js`). */
+    engine: engineExpected
+      ? { expected: engineExpected, mods: Object.keys(engineModEntries(target)) }
+      : null,
     /* Моды под другими (Т-107b): «Библиотека» говорит «под модом». */
     covered: coveredMods(target),
     native: workPoints.length

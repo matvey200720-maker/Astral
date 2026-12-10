@@ -15,11 +15,14 @@ import { formatSize } from "../../../catalog-utils.js";
 import { trIn } from "../../../locales/ui.js";
 import { failureWords } from "../../../utils/installFailure.js";
 import FailureDetails from "../FailureDetails.jsx";
+import { autoResumeCopyFor, autoResumeTitle } from "../auto-resume-copy.js";
+import { useAutoResumeSeconds } from "../useAutoResumeView.js";
 import { newestWinsLine } from "../newest-wins.js";
 import ForeignBuildChoice, {
   foreignFollowerNote,
   isForeignBuildFailure,
 } from "../ForeignBuildChoice.jsx";
+import { FOREIGN_QUESTION } from "../foreign-hold.js";
 import {
   readQueueProgress,
   readQueueStart,
@@ -338,18 +341,20 @@ function failureView(row, copy, language, onOpenLogs, hold = null) {
 /* Пак звука, который не помещается и один (`sound-pack-slot-alone`): повтор ничего не изменит, поэтому не главное действие карточки. */
 const NO_POINT_IN_RETRY = "sound-pack-slot-alone";
 
-function RetryButton({ copy, row, onRetry, tone = "solid" }) {
+/* `auto` — слова самостоятельной докачки (`auto-resume-copy.js`), пока строка ждёт сама: кнопка зовётся «Повторить сейчас». */
+function RetryButton({ copy, row, onRetry, tone = "solid", auto = null }) {
   const quiet = tone !== "solid" || row?.failed?.kind === NO_POINT_IN_RETRY;
+  const label = auto ? auto.retryNow : copy.retry;
   return (
     <Button
       variant={quiet ? "secondary" : "primary"}
       size="sm"
       icon={<ArrowClockwise aria-hidden="true" />}
-      title={copy.retry}
-      aria-label={copy.retryFor(row.name)}
+      title={label}
+      aria-label={auto ? auto.retryNowFor(row.name) : copy.retryFor(row.name)}
       onClick={() => onRetry(row.queueId)}
     >
-      {copy.retry}
+      {label}
     </Button>
   );
 }
@@ -367,6 +372,8 @@ export function CatalogFailedHero({
   hold = null,
 }) {
   const failed = row.failed;
+  const waitSeconds = useAutoResumeSeconds(row);
+  const auto = waitSeconds === null ? null : autoResumeCopyFor(language);
   const op = operationKey(row.operation);
   const view = failureView(row, copy, language, onOpenLogs, hold);
   const last = readQueueProgress(row.queueId);
@@ -375,12 +382,17 @@ export function CatalogFailedHero({
       ? Math.min(1, last.fraction)
       : 0;
   const index = failStageIndex(failed.kind, row.phase);
-  const stages = failedStages(index, pre);
+  /* Вопрос «оставить своё или заменить» — не поломка: шаг не «остановлен», а ждёт ответа (28.11.2026). */
+  const asking = failed.kind === FOREIGN_QUESTION;
+  const stages = failedStages(index, pre).map((stage) =>
+    asking && stage.state === "bad" ? { ...stage, state: "wait" } : stage,
+  );
   const metrics = catalogMetrics(row, 0);
   const total =
     metrics.totalBytes > 0 ? formatSize(metrics.totalBytes, language) : "";
   const subs = stages.map((stage, at) => {
     if (stage.state === "bad") return rc.stageStopped;
+    if (stage.state === "wait") return rc.stageWaiting;
     if (at === 0 && stage.state === "done") return total;
     if (at === 1 && stage.state === "done" && metrics.filesKnown)
       return rc.fileCount(metrics.totalFiles);
@@ -399,9 +411,14 @@ export function CatalogFailedHero({
     percent: lastPercent(row.queueId) || null,
     pills: [
       {
-        text:
-          failed.kind === "network" ? rc.connectionLost : copy.failedKicker[op],
-        tone: "bad",
+        text: asking
+          ? rc.needAnswer
+          : failed.kind === "network"
+            ? auto
+              ? auto.pill
+              : rc.connectionLost
+            : copy.failedKicker[op],
+        tone: asking ? "warn" : "bad",
         dot: true,
       },
       { text: rc.nothingWritten, tone: "plain" },
@@ -429,7 +446,7 @@ export function CatalogFailedHero({
               label:
                 stage.state === "done"
                   ? rc.stages[at]
-                  : stage.state === "bad"
+                  : stage.state === "bad" || stage.state === "wait"
                     ? rc.stagesActive[at]
                     : rc.stages[at],
               percent: null,
@@ -438,9 +455,10 @@ export function CatalogFailedHero({
           }
         : null,
     failure: {
+      asking,
       Icon,
-      title: view.words.reason,
-      text: view.words.advice,
+      title: autoResumeTitle(waitSeconds, auto, view.words.reason),
+      text: auto ? `${auto.advice} ${auto.next(waitSeconds)}` : view.words.advice,
       detail: failed.detail,
       extra: view.foreignBuild ? (
         <ForeignBuildChoice
@@ -452,7 +470,7 @@ export function CatalogFailedHero({
       ) : null,
       actions: (
         <>
-          <RetryButton copy={copy} row={row} onRetry={onRetry} />
+          <RetryButton copy={copy} row={row} onRetry={onRetry} auto={auto} />
           <FailureDetails {...view.detailsProps} />
         </>
       ),
@@ -573,21 +591,30 @@ export const FailedRow = memo(function FailedRow({
   hold = null,
 }) {
   const view = failureView(row, copy, language, onOpenLogs, hold);
+  const waitSeconds = useAutoResumeSeconds(row);
+  const auto = waitSeconds === null ? null : autoResumeCopyFor(language);
   const retry = () => onRetry(row.queueId);
+  const asking = row.failed.kind === FOREIGN_QUESTION;
+  const tone = asking ? "is-wait" : "is-bad";
   return (
-    <article className="dl-row is-failed" data-row data-queue-failed="true">
-      <span className="dl-no is-bad" aria-hidden="true">
+    <article
+      className="dl-row is-failed"
+      data-row
+      data-queue-failed="true"
+      data-asking={asking ? "true" : undefined}
+    >
+      <span className={`dl-no ${tone}`} aria-hidden="true">
         <Warning weight="fill" />
       </span>
       <Thumb row={row} />
       <div className="dl-row-name">
         <h3>{row.name}</h3>
-        <small className="is-bad" title={row.failed.detail}>
-          {view.words.reason}
+        <small className={tone} title={row.failed.detail}>
+          {auto ? auto.pill : view.words.reason}
         </small>
       </div>
       <div className="download-actions">
-        <RetryButton copy={copy} row={row} onRetry={onRetry} tone="ghost" />
+        <RetryButton copy={copy} row={row} onRetry={onRetry} tone="ghost" auto={auto} />
         <RoundButton
           title={copy.dismiss}
           label={view.dismissAria}
@@ -597,7 +624,7 @@ export const FailedRow = memo(function FailedRow({
         </RoundButton>
       </div>
       <div className="dl-row-more">
-        <p>{view.words.advice}</p>
+        <p>{auto ? `${auto.advice} ${auto.next(waitSeconds)}` : view.words.advice}</p>
         {view.foreignBuild ? (
           <ForeignBuildChoice
             language={language}

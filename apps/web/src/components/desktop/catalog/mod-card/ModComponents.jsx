@@ -1,6 +1,6 @@
 import "./mod-components.css";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "../../../../closed-part/part-17.js";
 import { PencilSimpleLine, SlidersHorizontal } from "../../../ui/icons.jsx";
 import Button from "../../../ui/Button.jsx";
 import Dialog from "../../../ui/Dialog.jsx";

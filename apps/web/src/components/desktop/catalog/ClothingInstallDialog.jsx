@@ -24,6 +24,7 @@ import {
   useClothingTargets,
   useTargetServer,
 } from "../../../features/clothing/useClothingTargets.js";
+import { useModelReach } from "../../../features/clothing/model-reach.js";
 import { gameBeardTarget, isGameBeardItem, wantsGameBeards, withGameBeards } from "../../../features/clothing/game-beard-items.js";
 import { useGameBeards } from "../../../features/clothing/useGameBeards.js";
 import GameBeardPreview from "../clothing/GameBeardPreview.jsx";
@@ -363,6 +364,15 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
   /* Выбор мастерской переживает закрытие окна: он живёт в мастерской, а окно только сообщает правку; чужой сервер — с чистого листа. */
   const keptSelection = workSelection?.server === server ? workSelection : BLANK_SELECTION;
   /* Перчатка: формы мода — какая модель на какой номер выбранной перчатки (по крою торса). Номер формы и размер блока — по игре игрока (`glove` у вещей игры), нет игры — по порядку номеров. */
+  /* Размах рукава вещи по её модели (верх): окно прячет вещи, под которыми игра ставит торс с закрытыми руками, если рукав короче — иначе в игре пропадают предплечья (09.12.2026). Свой пол — по мод-карточке, пара другого пола — по её модели. */
+  const ownReach = useModelReach(!isWork && wear?.component === "jbib" ? mod?.model : "");
+  const twinReach = useModelReach(!isWork && twinOn && wear?.component === "jbib" ? twin?.model : "");
+  const reaches = useMemo(() => {
+    const found = {};
+    if (modGender && Number.isFinite(ownReach)) found[modGender] = ownReach;
+    if (twinGender && Number.isFinite(twinReach)) found[twinGender] = twinReach;
+    return Object.keys(found).length ? found : null;
+  }, [modGender, ownReach, twinGender, twinReach]);
   const gameItems = useGameClothing(gloves ? sectionWear : null);
   const gloveOwn = useMemo(() => {
     if (!gloves) return null;
@@ -376,6 +386,7 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
     author: bothAuthor,
     extra: bothExtra,
     kind: own ? kind : null,
+    reaches: own ? reaches : null,
     occupied,
     majesticLocal,
     /* Одна заменёнка на несколько бронежилетов (владелец, 01.11.2026); у остальных вещей выбор один. */

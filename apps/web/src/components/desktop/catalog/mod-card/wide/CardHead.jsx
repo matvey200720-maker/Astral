@@ -14,13 +14,28 @@ import { AuthorAvatar, avatarOf } from "../../ModAuthor.jsx";
 import ModName from "../../ModName.jsx";
 import { dataLangOf } from "../../data-lang.js";
 import { ServerChips } from "./WideSide.jsx";
+import { SideGlyph } from "../../../../../features/weekly/weekly-glyphs.jsx";
+import { useWeeklyInfo } from "../../../../../features/weekly/weekly-store.js";
+import { trFill } from "../../../../../locales/tr-fill.js";
 
 /*
  * Название и теги под галереей (21.11.2026). Название — одно, крупное; под ним теги: сервер (Majestic, GTA 5 RP; у версий по серверам это переключатель), вид («Редукс», «Ганпак»,
  * «Одежда»), состав («5 частей», «14 стволов», «8 модов») и вес. Описания нет (слово владельца): всё нужное сказано тегами и самой галереей.
  *
  * Остаётся одна мелкая строка для доверия: кто автор (кнопка, открывает страницу автора), сколько раз ставили и когда обновлено. Автор не указан — так и сказано, а не пусто.
+ *
+ * Карта «Витрины недели» (`weeklyPick`, 05.12.2026) — та же страница каталога; от витрины у неё только тег «Витрина бустера · неделя N»
+ * и правило доступа в мелкой строке («ставится, пока активен буст»).
  */
+
+const WEEKLY_TAG = {
+  boost: "Витрина бустера · неделя {0}",
+  support: "Витрина поддержки · неделя {0}",
+};
+const WEEKLY_RULE = {
+  boost: "ставится, пока активен буст",
+  support: "ставится, пока активна поддержка",
+};
 
 export default function CardHead({
   view,
@@ -33,6 +48,7 @@ export default function CardHead({
 }) {
   const { mod, language } = view;
   const copy = cardWideCopy(language);
+  const weekly = useWeeklyInfo(mod.weeklyPick ? mod.id : null);
   const downloads = catalogDownloadCount(mod);
   const unknown = isAuthorUnknown(mod);
   const name = unknown ? "" : modAuthor(mod);
@@ -78,6 +94,12 @@ export default function CardHead({
             {tag}
           </span>
         ))}
+        {weekly && (
+          <span className="xw-tag is-weekly" data-side={weekly.side}>
+            <SideGlyph side={weekly.side} />
+            {trFill(WEEKLY_TAG[weekly.side], weekly.week)}
+          </span>
+        )}
       </div>
       {extra}
       <div className="xw-byline">
@@ -104,6 +126,11 @@ export default function CardHead({
           <span className="xw-fact">
             <CalendarBlank aria-hidden="true" />
             {copy.updated(view.meta.date)}
+          </span>
+        )}
+        {weekly && (
+          <span className="xw-fact is-weekly">
+            {tr(WEEKLY_RULE[weekly.side])}
           </span>
         )}
       </div>

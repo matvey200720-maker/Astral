@@ -1,5 +1,6 @@
 import { reduxDetailSlotIdsFor } from "../../workshop-redux-subcategories.js";
 import { SOUND_HIT_SLOTS } from "../workshop/sound-kit-record.js";
+import { LIBRARY_WORK_SLOTS } from "./library-work-slots.js";
 
 /*
  * Звук на полке библиотеки — не одной карточкой «Звуки», а тем, что стоит
@@ -69,11 +70,15 @@ export function libraryRootSlots(roots, slots) {
     ...slots.map((slot) => [slot.id, slot]),
     ...LIBRARY_SOUND_HIT_SLOTS.map((slot) => [slot.id, slot]),
   ]);
-  return roots.flatMap((slot) =>
-    slot.id === "sounds"
-      ? reduxDetailSlotIdsFor("sounds")
-          .map((id) => known.get(id))
-          .filter(Boolean)
-      : [slot],
-  );
+  return [
+    ...roots.flatMap((slot) =>
+      slot.id === "sounds"
+        ? reduxDetailSlotIdsFor("sounds")
+            .map((id) => known.get(id))
+            .filter(Boolean)
+        : [slot],
+    ),
+    /* Работы без плитки в мастерской (деревья, интерьеры серверов, иконки карты): на полку они попадают, только когда стоят в игре — полка фильтрует по записям. */
+    ...LIBRARY_WORK_SLOTS.filter((work) => !roots.some((slot) => slot.id === work.id)),
+  ];
 }

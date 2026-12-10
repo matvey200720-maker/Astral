@@ -1,4 +1,5 @@
 import { shelfOfCategory } from "@modovik/clothing/taxonomy";
+import { wearsAsAccessory } from "./features/catalog/clothing-sections.js";
 import { listedCatalogMods } from "./catalog-utils.js";
 import { isReduxBase } from "./features/catalog/bundles/component-groups.js";
 
@@ -65,11 +66,13 @@ export function createWorkshopModIndex(
     }
 
     if (mod.catalogSlot) {
-      /* Очки и часы — на полке «Аксессуары» (`shelfOfCategory`). */
+      /* Очки и часы — на полке «Аксессуары» (`shelfOfCategory`); так же — вещь нижнего слоя, которая на деле аксессуар: кобура, цепь, галстук (`wearsAsAccessory`, 09.12.2026). */
       const key = workshopSlotKey(
         mod.catalogSection,
         mod.catalogSection === "clothing"
-          ? shelfOfCategory(mod.catalogSlot)
+          ? mod.catalogSlot === "tshirts" && wearsAsAccessory(mod)
+            ? "accessories"
+            : shelfOfCategory(mod.catalogSlot)
           : mod.catalogSlot,
       );
       const slotMods = modsBySlot.get(key);

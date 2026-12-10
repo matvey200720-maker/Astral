@@ -359,12 +359,19 @@ function layeredLook(group, element, cover, value) {
 
 // «Корпус» вещи, если её модель есть в описи: массив из нуля или одной картинки.
 function bodyPictureOf(adapter, looks, key) {
-  if (!adapter.paintable({ key })) return [];
+  /* `pictureless` — редактор, где своя картинка здесь не ставится: ни рамки, ни студии, ни приёма файла. */
+  if (adapter.pictureless || !adapter.paintable({ key })) return [];
   const main = adapter.mainElement({ key });
   if (!main) return [];
   const owner = arenaItemGroupOf(looks, key);
   const found = itemElementOf(owner, main.texture);
   return [found?.picture || null];
+}
+
+// Цвет облика вещи. У редактора с листовым обликом (`colourBesideElements`) цвет стоит рядом с элементами, а не вместо них.
+function colourOfGroup(adapter, group) {
+  if (group?.kind === "colour") return group.colour;
+  return adapter.colourBesideElements ? (group?.colour ?? null) : null;
 }
 
 // Перепись набора: живые вещи, кто возьмёт картинку, что у всех общее, тронут ли облик.
@@ -381,7 +388,7 @@ function surveyThings(props) {
   for (const key of alive) {
     takers.push(...bodyPictureOf(adapter, looks, key));
     const group = arenaItemGroupOf(looks, key);
-    tints.push(group?.kind === "colour" ? group.colour : null);
+    tints.push(colourOfGroup(adapter, group));
   }
   const assets = takers.map((entry) => entry?.asset);
   return {
@@ -456,9 +463,11 @@ function studioButtonProps(onNotice, held, route) {
   };
 }
 
-// Всё, что заливке листа нужно от страницы: облик, охват, вывод и подписи.
+// Всё, что заливке листа нужно от страницы: облик, охват, вывод и подписи. `onFill` — у редактора, где картинку и цвет листа пишут отдельно
+// от облика всей вещи; нет — тот же `onLook`.
 function hostFor(props, group, keys, say) {
-  return { group, keys, say, onLook: props.onLook, onNotice: props.onNotice };
+  /* `defaultFit` — у редактора, чья установка без подгонки растягивает: новая картинка листа начинает «растянуто», а не «заполнить». */
+  return { group, keys, say, onLook: props.onFill || props.onLook, onNotice: props.onNotice, defaultFit: props.adapter?.defaultFit || ITEM_ELEMENT_FIT };
 }
 
 // Студия для листа вещи: рисунок ляжет заливкой этого листа.
@@ -513,7 +522,8 @@ function ElementPicture(props) {
     "div",
     { className: "arena-item-picture", "data-item-look": "fill" },
     h(SurfacePicture, tile),
-    picture ? fitter : null,
+    /* `fitless` — у редактора, чья установка подгонок не знает (лист целиком, растянуто). */
+    picture && !props.fitless ? fitter : null,
   );
 }
 
@@ -552,7 +562,7 @@ function useElementFill(element, cover, host) {
   function take(file) {
     const job = async () => {
       const outcome = await saveHangarEmblem(file);
-      const fit = current ? current.fit || ITEM_ELEMENT_FIT : ITEM_ELEMENT_FIT;
+      const fit = current?.fit || host.defaultFit || ITEM_ELEMENT_FIT;
       put({ picture: pictureOf(outcome), fit }, tr("своя картинка"));
       noteConverted(host.onNotice, outcome.converted);
     };
@@ -650,8 +660,10 @@ function MultiLook(props) {
     trailing: trailingMark(picture, picture?.asset),
     disabled: Boolean(busy),
   });
-  const rows = [takers.length > 0 ? pictureRow : null, colourRow("colour", tr("Цвет"), survey.colour, paint, resetAll)];
-  const notes = composeNotes(MULTI_NOTE_RULES, { adapter, skipped: alive.length - takers.length });
+  /* Где цвет и картинка вещи независимы, крестик цвета набора снимает только цвет. */
+  const unpaint = adapter.colourClearOnly ? () => commitAll({ kind: "colour", colour: null }, backToGame()) : resetAll;
+  const rows = [takers.length > 0 ? pictureRow : null, colourRow("colour", tr("Цвет"), survey.colour, paint, unpaint)];
+  const notes = composeNotes(adapter.noteRules?.multi ?? MULTI_NOTE_RULES, { adapter, skipped: alive.length - takers.length });
   return lookFrame(
     refs.root,
     { "data-arena-item-look": "many" },
@@ -672,19 +684,23 @@ function ElementLook(props) {
   const fill = useElementFill(element, null, hostFor(props, group, keys, labeller(who, keys.length)));
 
   useItemAction("element", offer(fill.current && keys.length, tr("Вернуть как в игре"), fill.clear));
-  useFileDrop(root, dropOffer(keys.length && !fill.busy, trFill("Отпустите — встанет на {0}", who), fill.take));
+  const pictured = !adapter.pictureless;
+  useFileDrop(root, dropOffer(pictured && keys.length && !fill.busy, trFill("Отпустите — встанет на {0}", who), fill.take));
   if (keys.length === 0) return null;
 
+  /* `elementColourless(лист)` — почему на этот лист цвет не ложится (ключ словаря) или пусто. */
+  const colourless = adapter.elementColourless?.(element) || "";
   const rows = [
-    colourRow("element-colour", `${who}: ${tr("цвет")}`, fill.current?.colour || null, fill.paint, fill.clear),
-    h(StudioPictureButton, sheetStudioProps(props, element, fill)),
+    colourless ? null : colourRow("element-colour", `${who}: ${tr("цвет")}`, fill.current?.colour || null, fill.paint, fill.clear),
+    pictured ? h(StudioPictureButton, sheetStudioProps(props, element, fill)) : null,
   ];
-  const notes = composeNotes(SHEET_NOTE_RULES, { adapter, count: keys.length });
+  const notes = composeNotes(adapter.noteRules?.sheet ?? SHEET_NOTE_RULES, { adapter, count: keys.length });
   return lookFrame(
     root,
     { "data-arena-item-look": item.key, "data-arena-element-look": element.texture },
-    h(ElementPicture, { fill, title: who }),
+    pictured ? h(ElementPicture, { fill, title: who, fitless: adapter.fitless }) : null,
     h(ListGroup, replaceGroupProps(notes), ...rows),
+    colourless ? h("p", { className: "fx-hint" }, tr(colourless)) : null,
   );
 }
 
@@ -744,7 +760,12 @@ function useItemLook(props) {
     );
   }
 
-  const main = mainSheetOf(elements, part, screen);
+  // Крестик цвета там, где цвет и картинка вещи независимы (`colourClearOnly`): снимается только цвет, а не весь облик.
+  function clearColour() {
+    commit({ kind: "colour", colour: null }, backToGame());
+  }
+
+  const main = adapter.pictureless ? null : mainSheetOf(elements, part, screen);
   const fills = Boolean(main || screen);
   const fill = useElementFill(main, wrapTexturesOf(elements, main), hostFor(props, group, keys, labelOf));
 
@@ -778,23 +799,24 @@ function useItemLook(props) {
 
   const ofKind = (kind) => (group?.kind === kind ? group : null);
   const picture = ofKind("picture");
-  const tint = ofKind("colour");
   const fromStudio = (saved) => apply(studioPictureLook(saved, picture, parts), tr("рисунок из студии"));
   const links = props.links;
   const notes = composeNotes(
-    ITEM_NOTE_RULES,
+    adapter.noteRules?.item ?? ITEM_NOTE_RULES,
     { adapter, count: keys.length, main, screen, canReplace, fills, paintable: adapter.paintable(item), help: props.help },
     links.map((link) => link.hint),
   );
-  const studioProps = main
-    ? sheetStudioProps(props, main, fill)
-    : studioButtonProps(onNotice, picture && picture.model, {
-        getSurface: function itemSurface() {
-          return adapter.studio(item, name, part);
-        },
-        onImage: fromStudio,
-        slug: `item-${item.key}`,
-      });
+  // Студия вещи целиком есть не у всякого редактора (`adapter.studio`): без неё и без главного листа строки студии нет.
+  let studioProps = null;
+  if (main) studioProps = sheetStudioProps(props, main, fill);
+  else if (adapter.studio)
+    studioProps = studioButtonProps(onNotice, picture && picture.model, {
+      getSurface: function itemSurface() {
+        return adapter.studio(item, name, part);
+      },
+      onImage: fromStudio,
+      slug: `item-${item.key}`,
+    });
 
   return {
     title: `${tr("Предмет")}: ${name}`,
@@ -803,9 +825,9 @@ function useItemLook(props) {
     layout: { part, screen, elements, links, canReplace, sheet: main, lit: fills, gone: partGone },
     busy,
     fill,
-    look: { group, picture, model: ofKind("model"), colour: tint ? tint.colour : null },
+    look: { group, picture, model: ofKind("model"), colour: colourOfGroup(adapter, group) },
     notes,
-    act: { take, reset, patch, paint },
+    act: { take, reset, patch, paint, clearColour: adapter.colourClearOnly ? clearColour : reset },
     studioProps,
   };
 }
@@ -897,14 +919,14 @@ function replaceTrio(L) {
 
 function itemColourRow(L) {
   const key = `${L.item.key}:${L.layout.part?.label || ""}`;
-  return colourRow("colour", tr("Цвет предмета"), L.look.colour, L.act.paint, L.act.reset, key);
+  return colourRow("colour", tr("Цвет предмета"), L.look.colour, L.act.paint, L.act.clearColour, key);
 }
 
 // Строки группы «Заменить»: условие показа и сборка.
 const ITEM_GROUP_ROWS = [
   [(L) => L.layout.canReplace, replaceTrio],
   [ALWAYS, itemColourRow],
-  [(L) => !L.layout.screen, (L) => h(StudioPictureButton, L.studioProps)],
+  [(L) => !L.layout.screen && L.studioProps, (L) => h(StudioPictureButton, L.studioProps)],
 ];
 
 function replaceGroup(L) {
@@ -958,7 +980,7 @@ function ItemLook(props) {
   const body = gone
     ? [h(PartRemovedRow)]
     : [
-        sheet ? h(ElementPicture, { fill: L.fill, title: L.title, caption: fillCaption(L.layout.elements, sheet) }) : null,
+        sheet ? h(ElementPicture, { fill: L.fill, title: L.title, caption: fillCaption(L.layout.elements, sheet), fitless: props.adapter.fitless }) : null,
         replaceGroup(L),
       ];
   return lookFrame(

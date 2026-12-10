@@ -1,5 +1,9 @@
-import { variantOf } from "@modovik/publishing";
-import { isCatalogBundle, variantSiblings } from "../../../catalog-utils.js";
+import { variantOf } from "../../../closed-part/part-17.js";
+import {
+  catalogModsById,
+  isCatalogBundle,
+  variantSiblings,
+} from "../../../catalog-utils.js";
 import { isCatalogWork } from "../../workshop/works/catalog-work.js";
 import { chosenMapWork } from "./map-works.js";
 
@@ -70,7 +74,7 @@ const emptyReport = () => ({ parts: [], works: [], catalogWorks: [], missingIds:
 // Раскладка состава сборки по четырём спискам.
 function sortOut(bundle, mods, choice) {
   const report = emptyReport();
-  const byId = new Map(mods.map((mod) => [mod.id, mod]));
+  const byId = catalogModsById(mods);
   const place = (id) => {
     const mod = byId.get(id);
     if (!mod) return ["missingIds", id];

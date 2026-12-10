@@ -61,6 +61,34 @@ const KINDS = [
     "Dźwięki broni",
     "Sons d’armes",
   ],
+  /* Род звукового банка по имени и «выключены» — банк молчит (07.12.2026, vendetta v1, `weather.awc`; anatomy-effects.js: soundTitle). */
+  [
+    "Звуки оружия выключены",
+    "Звуки зброї вимкнено",
+    "Weapon sounds off",
+    "Waffensounds aus",
+    "Dźwięki broni wyłączone",
+    "Sons d’armes désactivés",
+  ],
+  ["Звуки погоды", "Звуки погоди", "Weather sounds", "Wettersounds", "Dźwięki pogody", "Sons météo"],
+  [
+    "Звуки погоды выключены",
+    "Звуки погоди вимкнено",
+    "Weather sounds off",
+    "Wettersounds aus",
+    "Dźwięki pogody wyłączone",
+    "Sons météo désactivés",
+  ],
+  ["Звуки окружения", "Звуки оточення", "Ambient sounds", "Umgebungssounds", "Dźwięki otoczenia", "Sons d’ambiance"],
+  [
+    "Звуки окружения выключены",
+    "Звуки оточення вимкнено",
+    "Ambient sounds off",
+    "Umgebungssounds aus",
+    "Dźwięki otoczenia wyłączone",
+    "Sons d’ambiance désactivés",
+  ],
+  ["Звуки выключены", "Звуки вимкнено", "Sounds off", "Sounds aus", "Dźwięki wyłączone", "Sons désactivés"],
   [
     "Интерьеры",
     "Інтер'єри",
@@ -200,6 +228,8 @@ const KINDS = [
     "Herbe et buissons",
   ],
   ["Трейсеры", "Трасери", "Tracers", "Leuchtspuren", "Smugi", "Traceurs"],
+  /* Общая карточка «Без трейсеров» (05.12.2026): одна на все редуксы, где автор убрал след. */
+  ["Без трейсеров", "Без трасерів", "No tracers", "Ohne Leuchtspuren", "Bez smug", "Sans traceurs"],
   [
     "Фонари",
     "Ліхтарі",

@@ -10,6 +10,7 @@ import { weaponByShelf } from "@modovik/rpf-inspector/weapon-identity";
 import { locateLegacyGame } from "../../../../../features/workshop/install-queue/game-root.js";
 import { attachmentMode, attachmentSelection, attachmentWeapon } from "../gun-attachments.js";
 import { standardGunVariant } from "../gun-models.js";
+import { donorModelOf } from "../gun-donors.js";
 import { readGunDraft } from "../gun-drafts.js";
 import { ownModels, resolveOwnModelUrl } from "../gun-own-models.js";
 import { createPatternCache } from "../gun-patterns.js";
@@ -76,7 +77,9 @@ export function createPackModels({ library, catalogOf = () => [] }) {
     const model = variants.find((entry) => entry.id === project?.modelId) || standardGunVariant(variants, slot);
     if (!model) return { model: null, selection: {} };
     const mode = attachmentMode(model, profile.skin.target(model, slot, { catalogItems, serverTattoos: [] }));
-    const selection = attachmentSelection(attachmentWeapon(model, slot, mode), mode, project?.attachments);
+    /* Донор — модель другого ствола на этом (`gun-donors.js`): обвесы те же, что откроет студия. */
+    const donor = donorModelOf(model, slot);
+    const selection = attachmentSelection(attachmentWeapon(model, slot, mode, donor), mode, project?.attachments, donor);
     return { model, mode, selection };
   }
 

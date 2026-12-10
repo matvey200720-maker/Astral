@@ -39,6 +39,8 @@ export async function sheetStudioSurface({ project, unitId, unitLabel, sheet, sh
     baseColour: sheet.colour,
     ...(bitmap
       ? {
+          /* Лист игры может быть со стеклом (прозрачные места): холст без фона — студия показывает их шахматкой, и на лист они встают прозрачными, а не чёрными. */
+          transparent: true,
           base: async () => {
             if (used) return projectSheetBitmap(project, unitId, sheet.entry);
             used = true;

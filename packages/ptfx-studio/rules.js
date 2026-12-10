@@ -376,6 +376,43 @@ export function tuneImpactRule(digest, recipe, { lod = null } = {}) {
   return rule;
 }
 
+/**
+ * Чего заказу слоя некуда положить в выписку правила — то, на что помощник RPF
+ * отвечает «has no keyframe property» (`YptEffectClones.ApplyTune`) и роняет
+ * весь вызов. Проверка идёт по выписке ядра самого игрока (`ypt-rule-digest`):
+ * редукс мог перестроить донора, и свойства, что есть у штатного, у него нет.
+ * Помощник ищет свойство у ЛЮБОЙ из оставленных частиц с этим именем, а не у
+ * каждой, — так же и здесь. Возвращает список `{ particle, prop }`; у частицы,
+ * которой в правиле нет вовсе, `prop` — `null`. Пусто — заказ ляжет.
+ */
+export function missingTuneTargets(digest, recipe) {
+  const events = digest?.events || [];
+  const keep = recipe?.keepParticles?.length
+    ? new Set(recipe.keepParticles)
+    : null;
+  const missing = [];
+  for (const particle of keep || [])
+    if (!events.some((event) => event.particle === particle))
+      missing.push({ particle, prop: null });
+  const own = events.filter((event) => !keep || keep.has(event.particle));
+  for (const patch of recipe?.tune?.keyframes || []) {
+    const targets = own.filter(
+      (event) => !patch.particle || event.particle === patch.particle,
+    );
+    /* Частицы нет вовсе — это уже названо выше, второй раз не повторяем. */
+    if (!targets.length) continue;
+    const found = targets.some((event) => {
+      if (patch.scope === "emitter")
+        return Boolean(emitterFrames(event.emitterRule || {}, patch.prop));
+      const behaviour = behaviourOf(event.particleRule || {}, patch.prop);
+      return Boolean(behaviour?.behaviour.props?.[behaviour.name]);
+    });
+    if (!found)
+      missing.push({ particle: patch.particle ?? null, prop: patch.prop });
+  }
+  return missing;
+}
+
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],

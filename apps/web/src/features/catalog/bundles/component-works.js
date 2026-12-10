@@ -1,5 +1,6 @@
 import { WORK_KINDS } from "../../workshop/works/work-kinds.js";
 import { tr } from "../../../locales/ui.js";
+import { partOriginField } from "../../workshop/works/part-origin.js";
 import { componentSlotOf } from "./component-choices.js";
 import { editorOf, hasNoEditor } from "./component-editors.js";
 
@@ -55,7 +56,8 @@ async function entryOf(work) {
   const project = projects ? projects.readWorkshopProjects().find((item) => item.id === work.projectId) : null;
   if (work.kind === "project" && !project) throw new Error(`${tr("Работы больше нет")}: «${work.name}»`);
   const { code } = await savedWorkCode(work, project);
-  return { name: work.name, workKind: work.workKind, code };
+  /* Ссылка на часть каталога едет рядом с кодом (в код она не входит): по ней ставятся файлы автора. */
+  return { name: work.name, workKind: work.workKind, code, ...partOriginField(work.partOrigin) };
 }
 
 // Исход очереди мастерской: всё, что не встало или не поддержано, — отказ с причиной по-человечески.

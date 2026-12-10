@@ -87,7 +87,23 @@ import {
   muzzleRuleFor,
   smokeRuleFor,
 } from "@modovik/tracer-contract";
-import { DEFAULT_SMOKE_DONOR } from "@modovik/ptfx-studio/muzzle.js";
+import {
+  DEFAULT_SMOKE_DONOR,
+  quietWeapons,
+} from "@modovik/ptfx-studio/muzzle.js";
+import {
+  MUZZLE_BURST_ALIVE_CAP,
+  MUZZLE_RULE_EVENT_CAP,
+  burstAppearanceKey,
+  burstEmitterCount,
+  burstGlyphKey,
+  burstLayerProblems,
+  burstPictureKey,
+  findBurstSet,
+  flashEventCount,
+  muzzleBurstLayer,
+} from "@modovik/ptfx-studio/muzzle-burst.js";
+import { settleMuzzleLoad } from "@modovik/ptfx-studio/muzzle-load.js";
 import { provisionArchiveSupport } from "./loader-provisioner.js";
 import { callNativeEngine } from "./native-engine.js";
 import { appLog } from "./app-log.js";
@@ -271,6 +287,42 @@ async function glyphPictures(project, pictures) {
         ),
       );
       if (picture) pictures[key] = picture;
+    }
+  }
+  return pictures;
+}
+
+/**
+ * Картинки вылета при выстреле: значок набора собирается здесь из тех же
+ * контуров, что в окне (`impactPictureSvg`), а своя картинка человека приходит
+ * байтами по стволу (`input.burstImages`) и проходит ту же подготовку, что
+ * картинка попадания. Ствол в тишине вылета не ставит — картинка ему не нужна.
+ */
+async function burstPictures(input, project, pictures) {
+  const images =
+    input.burstImages && typeof input.burstImages === "object"
+      ? input.burstImages
+      : {};
+  const quiet = new Set(quietWeapons(project.muzzle));
+  for (const burst of project.muzzle?.bursts || []) {
+    if (quiet.has(burst.weapon)) continue;
+    const source = findBurstSet(burst.set)?.source;
+    if (source?.kind === "glyph") {
+      const key = burstGlyphKey(source.glyph);
+      if (pictures[key]) continue;
+      const picture = await preparePicture(
+        Buffer.from(
+          impactPictureSvg(source.glyph, CUSTOM_TEXTURE_LAYOUT.width),
+        ),
+      );
+      if (picture) pictures[key] = picture;
+    } else if (source?.kind === "upload") {
+      /* Картинка вылета одна на все стволы: окно присылает её один раз, под первым стволом. */
+      const encoded = images[burst.weapon] ?? Object.values(images)[0];
+      const picture = await preparePicture(
+        Buffer.from(typeof encoded === "string" ? encoded : "", "base64"),
+      );
+      if (picture) pictures[burstPictureKey(burst.weapon)] = picture;
     }
   }
   return pictures;
@@ -1595,6 +1647,164 @@ async function readWeaponFiles(
   return read;
 }
 
+/**
+ * Вспышка и вылет одного ствола, готовые к клону: оба ужаты под ОДИН потолок
+ * живых частиц (`settleMuzzleLoad`) по темпу ствола из его файла оружия
+ * (`<TimeBetweenShots>`) — сначала вылет (число за выстрел, жизнь), потом число
+ * частиц вспышки, не ниже предела ползунка. Слой вылета собран заново, ключ
+ * облика — по тому, что получилось (стволы с одинаковым ключом делят клон).
+ * Об ужатии — слова в отчёт установки. Пара «форма + ствол», что не помещается и
+ * в минимуме, — `skip`: ствол остаётся со штатной вспышкой, об этом сказано.
+ */
+function settleMuzzle(muzzle, weapon, rule, binding, { warn }) {
+  const rate = binding?.shotsPerSecond ?? undefined;
+  const plan = muzzle.burst || null;
+  const settled = settleMuzzleLoad({
+    rule,
+    count: muzzle.tune?.spawnScale ?? 1,
+    burst: plan,
+    rate,
+  });
+  const squeezed = settled.burst;
+  const cap = MUZZLE_BURST_ALIVE_CAP;
+  if (settled.floor) {
+    warn(
+      `${weapon}: ствол слишком скорострельный для вспышки ${rule}${plan ? ` с вылетом «${findBurstSet(plan.set).label}»` : ""} — даже ужатые они дают около ${settled.alive} частиц в воздухе (потолок ${cap}). Эта пара не ставится, у ствола остаётся штатная вспышка: выберите форму полегче или другой ствол.`,
+    );
+    return { skip: true };
+  }
+  if (squeezed?.clamped)
+    warn(
+      `${weapon}: вылет ужат под темп ствола (${rate} выстр./с) — ${squeezed.count} шт. за выстрел, живёт ${squeezed.life} с: иначе вместе со вспышкой в воздухе было бы больше ${cap} частиц.`,
+    );
+  if (settled.flashClamped)
+    warn(
+      `${weapon}: число частиц вспышки ${rule} ужато до ×${settled.flashCount} под темп ствола (${rate} выстр./с)${plan ? " вместе с вылетом" : ""}: иначе в воздухе было бы больше ${cap} частиц.`,
+    );
+  if (plan && settled.unknown)
+    warn(
+      `${weapon}: сколько частиц даёт вспышка ${rule}, посчитать нечем — вылет ужат без неё, и у скорострельного ствола в воздухе может быть больше ${cap} частиц.`,
+    );
+  /* Ужатое число частиц вспышки ложится в правку частиц слоя (у штатной вспышки без правок — только оно). */
+  const tune = settled.flashClamped
+    ? { ...(muzzle.tune || {}), spawnScale: settled.flashCount }
+    : (muzzle.tune ?? null);
+  if (!plan) return { skip: false, tune, burst: null };
+  const burst = { ...plan, count: squeezed.count, life: squeezed.life };
+  return {
+    skip: false,
+    tune,
+    burst: {
+      mode: plan.mode,
+      layer: muzzleBurstLayer(burst, { texture: plan.texture }),
+      key: burstAppearanceKey(burst, plan.texture || ""),
+      summary: {
+        set: plan.set,
+        mode: plan.mode,
+        count: squeezed.count,
+        life: squeezed.life,
+        alive: squeezed.alive,
+        clamped: squeezed.clamped,
+        flashCount: settled.flashCount,
+        flashClamped: settled.flashClamped,
+        flashAlive: settled.flash,
+        total: settled.alive,
+      },
+    },
+  };
+}
+
+/**
+ * Что про вспышки и доноров вылета знают сами ядра игрока: выписки правил
+ * `names` из КАЖДОГО варианта ядра (normal, hi, lo — число событий и свойства
+ * у них могут расходиться, а вылет ставится во все). Нет выписки (старый
+ * помощник, сбой чтения) — ответ пуст, и установка считает по таблице окна и по
+ * запечённым правилам: сверить не с чем, а не «всё помещается».
+ * `live` — выписка правила (из первого варианта, где она есть), `variants` —
+ * выписки по вариантам, `events` — наибольшее число событий среди вариантов.
+ */
+async function readMuzzleCoreFacts({ digest, cores, names, gameRoot }) {
+  const facts = { live: {}, variants: [], events: new Map(), read: false };
+  if (!names.length) return facts;
+  for (const core of cores) {
+    let rules = {};
+    try {
+      rules =
+        (await digest({ input: core.file, rules: names, gameRoot }))?.rules ||
+        {};
+      facts.read = true;
+    } catch (error) {
+      appLog.record({
+        level: "warn",
+        source: "ptfx",
+        message: `${core.label}: выписка правил вспышек и вылета не прочиталась — установка считает по таблице окна.`,
+        detail: String(error?.message || error),
+      });
+    }
+    facts.variants.push({ label: core.label, rules });
+    for (const [name, rule] of Object.entries(rules)) {
+      if (!rule) continue;
+      facts.live[name] ??= rule;
+      const count = rule.events?.length ?? 0;
+      if (count)
+        facts.events.set(name, Math.max(facts.events.get(name) ?? 0, count));
+    }
+  }
+  return facts;
+}
+
+/**
+ * Встанет ли вылет ствола — по ядрам игрока, а не по таблице окна. `null` —
+ * встанет. Иначе `{ message, both }`: слова для игрока и теряется ли заодно
+ * выбранная вспышка ствола (`both`): вспышки нет в ядре — ни её, ни вылета.
+ * Остальное вылет не ставит, а вспышка ставится без него, если сама выбрана.
+ * Проверяется то, на чём иначе упал бы весь вызов помощника (`Merge` — «would
+ * carry N emitters», `ApplyTune` — «has no keyframe property»): места в правиле,
+ * частицы и свойства донора вылета (область цели, ускорение, размер, цвет).
+ */
+function burstRefusal({ weapon, plan, flash, inCore, flashWanted, facts }) {
+  const tail = flashWanted
+    ? "ставится одна выбранная вспышка без вылета"
+    : "у ствола остаётся штатная вспышка";
+  if (plan.mode === "with") {
+    if (!inCore)
+      return {
+        both: true,
+        message: `Вспышки ${flash} (${weapon}) нет в ядре эффектов вашей игры — ни она, ни вылет вместе с ней у этого ствола не ставятся, остаётся штатная вспышка; выберите «Вместо вспышки».`,
+      };
+    const events = facts.events.get(flash) ?? flashEventCount(flash);
+    if (events === null || events === undefined)
+      return {
+        both: false,
+        message: `Сколько мест занимает вспышка ${flash} (${weapon}) в ядре вашей игры, узнать не вышло — вылет вместе с ней не встанет, ${tail}; выберите «Вместо вспышки».`,
+      };
+    const emitters = burstEmitterCount(plan, facts.live);
+    if (events + emitters > MUZZLE_RULE_EVENT_CAP)
+      return {
+        both: false,
+        message: `Вспышка ${flash} (${weapon}) занимает ${events} из ${MUZZLE_RULE_EVENT_CAP} мест правила игры, вылету нужно ещё ${emitters} — вылет вместе с ней не встанет, ${tail}; выберите «Вместо вспышки».`,
+      };
+  }
+  /* Донор вылета в КАЖДОМ варианте ядра: частицы и свойства, на которые лягут кадры. */
+  for (const variant of facts.variants) {
+    const lacks = burstLayerProblems(plan.layer, variant.rules);
+    if (!lacks.length) continue;
+    const named = lacks
+      .slice(0, 2)
+      .map((item) =>
+        item.prop
+          ? `свойства ${item.prop}${item.particle ? ` у частицы ${item.particle}` : ""}`
+          : `частицы ${item.particle}`,
+      )
+      .join(" и ");
+    return {
+      both: false,
+      message: `У донора вылета «${findBurstSet(plan.set).label}» (${plan.layer.donorEffect}) в ядре вашей игры (${variant.label}) нет ${named} — вылет у ствола ${weapon} не встанет, ${tail}; выберите другой набор вылета.`,
+    };
+  }
+  return null;
+}
+
 /* Есть ли файлу оружия что ставить (а не только что вернуть). */
 const planChanges = (plan) =>
   plan.bindings.length > 0 ||
@@ -1679,6 +1889,7 @@ async function materialize(input, context, stateDir, tools) {
     extractMany,
     patchWeaponFiles,
     coreTextures,
+    digest,
     archiveSupport,
     assertFeatures,
     locate,
@@ -1773,6 +1984,25 @@ async function materialize(input, context, stateDir, tools) {
     },
     context,
   );
+  /* Варианты ядра, уже извлечённые из архива: по одной копии на запись (вылет читает их до сборки, сборка — после). */
+  const coreFiles = new Map([[coreAt.entry, coreBase]]);
+  const coreFileFor = async (target) => {
+    if (!coreFiles.has(target.entry))
+      coreFiles.set(
+        target.entry,
+        await extract(
+          {
+            native,
+            gameRoot,
+            entry: target.entry,
+            output: path.join(staging, `${target.archive}.ypt`),
+            keys,
+          },
+          context,
+        ),
+      );
+    return coreFiles.get(target.entry);
+  };
   let available = null;
   const coreTextureMap = async () => {
     available ||= new Map(
@@ -1783,9 +2013,10 @@ async function materialize(input, context, stateDir, tools) {
     );
     return available;
   };
-  const pictures = await glyphPictures(
+  const pictures = await burstPictures(
+    input,
     project,
-    await zonePictures(input, project),
+    await glyphPictures(project, await zonePictures(input, project)),
   );
   const compiled = compileProject({ project, bloodDocument, pictures });
 
@@ -1864,6 +2095,57 @@ async function materialize(input, context, stateDir, tools) {
   const muzzleClones = [];
   const muzzleWarnings = [];
   const flashRules = new Map();
+  /* Правила ядра игрока: донор вылета «вместе со вспышкой» обязан быть в нём. */
+  const coreRuleNames = new Set(
+    (inspection.resource?.effectRules || []).map((name) =>
+      String(name || "").toLowerCase(),
+    ),
+  );
+  /* Стволы с одинаковыми вспышкой и вылетом делят клон (вылета у них может и не быть). */
+  const cloneGroups = new Map();
+  /* Клон → штатная вспышка ствола и вылет (для отчёта): в самом клоне
+     `layers[0]` у «вылета вместо вспышки» — уже не штатная вспышка. */
+  const muzzleInfo = new Map();
+  /* Стволы, у которых вылет не встал (слова — в замечаниях): их текстуры и листы в ядро не идут. */
+  let refusedBursts = 0;
+  /*
+   * Вылет ставится только туда, где он помещается: места правила и свойства
+   * донора берутся из ядер самого игрока — всех трёх вариантов, — до сборки
+   * заказа, а не из таблицы окна. Иначе вспышка или донор не из таблицы
+   * (`muz_laser`, вспышка ганпака, правило редукса) роняли весь вызов помощника
+   * по-английски, и вместе с вылетом не вставали трассеры и попадания.
+   */
+  const burstNames = new Set();
+  for (const item of weaponRead)
+    for (const [weapon, donor] of item.donors) {
+      const wanted = muzzleByWeapon.get(weapon);
+      if (!wanted?.burst || quiet.has(weapon) || !donor) continue;
+      burstNames.add(wanted.burst.layer.donorEffect);
+      if (wanted.burst.mode === "with")
+        burstNames.add(wanted.shapeRule || donor);
+    }
+  /* Варианты ядра, куда ляжет установка; файлы читаются по одному — архив без совместного доступа. */
+  const burstCores = [];
+  if (burstNames.size) {
+    let targets;
+    try {
+      targets = coreWriteEntries(where);
+    } catch {
+      /* Места ядра нет — это назовёт сборка ядер ниже; здесь хватает штатного. */
+      targets = [{ archive: CORE_ARCHIVES[0], entry: coreAt.entry }];
+    }
+    for (const target of targets)
+      burstCores.push({
+        label: target.archive,
+        file: await coreFileFor(target),
+      });
+  }
+  const burstFacts = await readMuzzleCoreFacts({
+    digest,
+    cores: burstCores,
+    names: [...burstNames],
+    gameRoot,
+  });
   for (const item of weaponRead)
     for (const [weapon, donor] of item.donors) {
       /* Без вспышки: пустой `<FlashFx>`, донор — в журнал как исходная. */
@@ -1880,14 +2162,72 @@ async function materialize(input, context, stateDir, tools) {
       }
       /* Форма — копия другой вспышки ядра; в имени — штатная ствола, к
          которой вернёт снятие. */
-      const muzzle = muzzleByWeapon.get(weapon);
+      const asked = muzzleByWeapon.get(weapon);
+      /*
+       * Вылет не встал (вспышки нет в ядре, места кончились, у донора нет
+       * нужного) — это беда вылета, а не ствола: выбранная вспышка встаёт без
+       * него, если сама помещается, а ствол, у которого выбран один вылет,
+       * остаётся со штатной вспышкой. И то и другое названо словами. Исключение —
+       * вспышки нет в ядре вовсе: тогда не встаёт ни она, ни вылет.
+       */
+      let muzzle = asked;
+      if (asked.burst) {
+        const refusal = burstRefusal({
+          weapon,
+          plan: asked.burst,
+          flash: asked.shapeRule || donor,
+          inCore: coreRuleNames.has((asked.shapeRule || donor).toLowerCase()),
+          flashWanted: Boolean(asked.tune),
+          facts: burstFacts,
+        });
+        if (refusal) {
+          muzzleWarnings.push({ kind: "muzzle", message: refusal.message });
+          refusedBursts += 1;
+          if (refusal.both || !asked.tune) continue;
+          muzzle = { ...asked, burst: null };
+        }
+      }
+      /* Вспышка и вылет — под один потолок живых частиц по темпу ствола. */
+      const settled = settleMuzzle(
+        muzzle,
+        weapon,
+        muzzle.shapeRule || donor,
+        item.current.get(weapon),
+        { warn: (message) => muzzleWarnings.push({ kind: "muzzle", message }) },
+      );
+      if (settled.skip) continue;
+      const burst = settled.burst;
+      const tune = settled.tune;
+      const layers = [
+        ...(burst?.mode === "instead"
+          ? []
+          : [
+              {
+                donorEffect: muzzle.shapeRule || donor,
+                /* Вылет без правок вспышки: слой штатной вспышки — как есть. */
+                ...(tune ? { tune } : {}),
+              },
+            ]),
+        ...(burst ? [burst.layer] : []),
+      ];
+      /* Стволы с одинаковыми донором, формой, частицами и вылетом делят клон:
+         «все стволы» с одной вспышкой не упираются в предел клонов. */
+      const key = [
+        donor,
+        muzzle.shape || "",
+        JSON.stringify(tune ?? null),
+        burst?.key || "",
+      ].join("|");
+      const shared = cloneGroups.get(key);
+      if (shared) {
+        flashRules.set(weapon, shared.effect);
+        continue;
+      }
       const effect = muzzleRuleFor(weapon, donor, muzzle.shape || "");
-      muzzleClones.push({
-        effect,
-        layers: [
-          { donorEffect: muzzle.shapeRule || donor, tune: muzzle.tune },
-        ],
-      });
+      const clone = { effect, layers };
+      cloneGroups.set(key, clone);
+      muzzleClones.push(clone);
+      muzzleInfo.set(effect, { donor, burst: burst?.summary ?? null });
       flashRules.set(weapon, effect);
     }
   /*
@@ -2009,7 +2349,10 @@ async function materialize(input, context, stateDir, tools) {
   const missingDonors = missingCloneDonors(inspection, [
     ...new Set([
       ...compiled.requiredDonors,
-      ...muzzleClones.map((item) => item.layers[0].donorEffect),
+      /* Все слои клонов вспышек: и вспышка ствола, и доноры вылета. */
+      ...muzzleClones.flatMap((item) =>
+        item.layers.map((layer) => layer.donorEffect),
+      ),
     ]),
   ]);
   if (missingDonors.length) throw new Error(cloneDonorMessage(missingDonors));
@@ -2037,10 +2380,32 @@ async function materialize(input, context, stateDir, tools) {
   );
   const warnings = [...compiled.warnings, ...muzzleWarnings];
 
+  /*
+   * Значок и своя картинка вылета — текстура в ядре. Нужна только тем, у кого
+   * вылет собрался: ствол, чей вылет пропущен, листа не просит, а помощник на
+   * текстуру, которой в клоне нет, отвечает «YPT texture does not exist» и
+   * отказывает во всей установке. Лист, что делят стволы, остаётся, пока он
+   * нужен хоть одному.
+   */
+  const usedBurstTextures = new Set(
+    muzzleClones.flatMap((clone) =>
+      clone.layers.flatMap((layer) =>
+        (layer.textures || []).map((item) => item.texture),
+      ),
+    ),
+  );
+  const unusedBurstTextures = new Set(
+    compiled.textures
+      .filter(
+        (item) => item.kind === "burst" && !usedBurstTextures.has(item.texture),
+      )
+      .map((item) => item.texture),
+  );
   const textureFiles = [];
   /* Плитки семейства, которых в ядре игрока не оказалось: уходят в отчёт. */
   let skippedEnvironment = [];
   for (const texture of compiled.textures) {
+    if (unusedBurstTextures.has(texture.texture)) continue;
     const { dds } = texture;
     const file = path.join(staging, `${texture.texture}.dds`);
     await fs.writeFile(file, dds, { flag: "wx" });
@@ -2124,12 +2489,18 @@ async function materialize(input, context, stateDir, tools) {
   const effectClones = [...impactClones, ...muzzleClones];
   if (effectClones.length > EFFECT_CLONE_LIMIT)
     throw new Error(
-      `Своих эффектов попадания и вспышек вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Уберите часть вспышек.`,
+      [...muzzleInfo.values()].some((item) => item.burst)
+        ? `Своих эффектов попадания, вспышек и вылетов вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Сделайте вылет у стволов одинаковым — стволы с одинаковыми настройками делят одно правило — или уберите часть вспышек.`
+        : `Своих эффектов попадания и вспышек вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Уберите часть вспышек.`,
     );
 
   const clipSheets = [
     ...slotSheets(slots),
-    ...compiled.sheets.filter((sheet) => !skippedCopies.has(sheet.texture)),
+    ...compiled.sheets.filter(
+      (sheet) =>
+        !skippedCopies.has(sheet.texture) &&
+        !unusedBurstTextures.has(sheet.texture),
+    ),
   ];
   /* Строки прежних клонов снимаются вместе с самими клонами. */
   const clipReset =
@@ -2267,19 +2638,7 @@ async function materialize(input, context, stateDir, tools) {
       target.how === "relocated"
         ? target.entry.replace(/^update:\//, "")
         : archive;
-    const base =
-      target.entry === coreAt.entry
-        ? coreBase
-        : await extract(
-            {
-              native,
-              gameRoot,
-              entry: target.entry,
-              output: path.join(staging, `${archive}.ypt`),
-              keys,
-            },
-            context,
-          );
+    const base = await coreFileFor(target);
     const file = `core-${archive.replace(/\./g, "-")}.ypt`;
     let report;
     try {
@@ -2447,6 +2806,11 @@ async function materialize(input, context, stateDir, tools) {
   }
 
   if (!files.length) {
+    /* Вылет пропущен, а ставить больше нечего: «уже стоит» было бы неправдой — назвать, что не встало. */
+    if (refusedBursts)
+      throw new Error(
+        `Ничего не поставлено: ${muzzleWarnings.map((item) => item.message).join(" ")}`,
+      );
     throw new Error(
       "В игре уже стоит ровно этот набор эффектов — менять нечего.",
     );
@@ -2517,8 +2881,11 @@ async function materialize(input, context, stateDir, tools) {
       .map(([weapon, rule]) => ({
         weapon,
         rule,
-        donor: muzzleClones.find((item) => item.effect === rule)?.layers[0]
-          .donorEffect,
+        donor: muzzleInfo.get(rule)?.donor,
+        /* Вылет при выстреле у этого клона: набор, режим, сколько и как долго. */
+        ...(muzzleInfo.get(rule)?.burst
+          ? { burst: muzzleInfo.get(rule).burst }
+          : {}),
       })),
     /* Стволы без вспышки и дыма: пустые поля в их файлах оружия. */
     quiet: [...flashRules].filter(([, rule]) => !rule).map(([weapon]) => weapon),

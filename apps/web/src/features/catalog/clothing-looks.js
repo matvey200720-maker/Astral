@@ -30,9 +30,12 @@ export function itemLooks(item) {
 
 // Семьи цвета по всем расцветкам вещи (и с кадром, и без) — для текста поиска.
 export function itemColours(item) {
-  if (!clothingOf(item)) return [];
+  // Образцы читаются прямо из блока одежды: `variantsOf` собирал бы для каждой расцветки ещё и кадры (поиск по галерее), а тексту поиска нужен один образец
+  // (09.12.2026: текст поиска 13 000 модов — ~45 мс из ~115 на этом).
+  const block = clothingOf(item);
+  if (!block) return [];
   const found = [];
-  for (const variant of variantsOf(item)) found.push(colourFamily(variant.swatch));
+  for (const set of block.sets) for (const variant of set.variants) found.push(colourFamily(variant.swatch));
   return [...new Set(found.filter(Boolean))];
 }
 

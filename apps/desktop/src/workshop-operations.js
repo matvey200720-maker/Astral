@@ -100,7 +100,10 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
   WORKSHOP_REMOVE_STREET_LIGHTS: "Фонари",
   WORKSHOP_DISABLE_STREET_LIGHTS: "Фонари",
   WORKSHOP_APPLY_TIMECYCLE: "Таймциклы",
+  /* Снег на земле: свой канал, пишет в update2.rpf — под тем же замком (не вторая запись разом, окно не закрыть молча). */
+  WORKSHOP_SKY_GROUND_SNOW: "Таймциклы",
   WORKSHOP_APPLY_LAMPS: "Фонари",
+  WORKSHOP_APPLY_TREES: "Деревья",
   WORKSHOP_APPLY_WALLBANG: "Прострелы",
   WORKSHOP_APPLY_ANIMALS: "Животные",
   WORKSHOP_APPLY_ZONES: "Зоны",
@@ -131,6 +134,7 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
   /* «Интерьеры проектов» (задача 10 ТЗ 17.10.2026, вечер). */
   WORKSHOP_APPLY_PROJECTINTERIORS: "Интерьеры проектов",
   WORKSHOP_APPLY_MAJESTICINTERIORS: "Интерьеры Majestic RP",
+  WORKSHOP_APPLY_SERVERINTERIORS: "Интерьеры серверов",
   WORKSHOP_APPLY_ROADS: "Дороги",
   WORKSHOP_APPLY_WEAPON_SKIN: "Скин оружия",
   WORKSHOP_REMOVE_WEAPON_SKIN: "Скин оружия",
@@ -207,6 +211,8 @@ export function guardGameWrites({ IPC, handleIpc, operations }) {
             operations.frame(framing.title, () => handler(event, input), {
               flow: framing.flow,
               installs: framing.installs,
+              /* Папка игры из запроса: «диск полон» на её томе (D:) называет его, а не папку кэша (независимое чтение 27.11.2026). */
+              roots: [input?.gameRoot],
             })
         : handler,
     );
@@ -258,6 +264,9 @@ export function createWorkshopOperations({
   beforeWrite = () => {},
   /* Началась установка (не снятие): главный процесс предлагает «Быструю установку», если ещё не предлагал. */
   onInstallStart = () => {},
+  /* Сбой работы — в слова человека (`disk-space.js`: «диск полон» с диском и гигабайтами). Не бросает: отказ без пояснения остаётся как был.
+     Второй аргумент — `{ roots }`: папки, чьи тома стоит спросить (папка игры из запроса канала; папку кэша добавляет хозяин пояснения). */
+  explainFailure = (error) => error,
   bytesIntervalMs = WORKSHOP_BYTES_INTERVAL_MS,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -460,7 +469,7 @@ export function createWorkshopOperations({
       /* Точки отката переезжают с кэшем (`restore-points-move.js`): запись в игру ждёт конца. */
       const blocked = restorePointsMoving() ? RESTORE_POINTS_MOVING_MESSAGE : otherWriter();
       if (blocked) throw new Error(blocked);
-      const { installs = false, ...shown } = options || {};
+      const { installs = false, roots = [], ...shown } = options || {};
       begin(title, { ...shown, waiting: preparing.size > 0 ? "prepare" : "" });
       if (installs) {
         for (const tell of [onInstallStart, ...installStartWatchers]) {
@@ -486,6 +495,10 @@ export function createWorkshopOperations({
           .then(() => beforeWrite(title))
           .catch(() => {});
         return await run();
+      } catch (error) {
+        throw await Promise.resolve()
+          .then(() => explainFailure(error, { roots }))
+          .catch(() => error);
       } finally {
         end();
         try {

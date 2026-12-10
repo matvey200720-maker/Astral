@@ -18,6 +18,7 @@ import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisio
 import { callNativeEngine } from "./native-engine.js";
 import { writeGameSettingsValues } from "./game-settings.js";
 import { appLog } from "./app-log.js";
+import { majesticSettingsFile, seedSettingsFile } from "./majestic-profile.js";
 
 const BASES_DIR = "optimizer-bases";
 const PATCHES_DIR = "optimizer-patches";
@@ -466,11 +467,51 @@ async function installPatch(kit, prepared, stateDir, context) {
   return native("install-rpf-patch", request, context);
 }
 
+/*
+ * Профиль Majestic (слово владельца 04.12.2026): клиент Majestic читает settings.xml из своей папки (`majestic-profile.js`),
+ * ключи оптимизатора ложатся и туда. Прежние значения ТОГО файла — на диск рядом с копией настроек: выключение вернёт
+ * каждому файлу его числа, а не числа «Документов». Сбой второго места запись в «Документы» не отменяет — он в ответе.
+ */
+const majesticPreviousOf = (stateDir) => path.join(path.dirname(backupPathOf(stateDir)), "majestic-settings-previous.json");
+const sameFile = (left, right) => path.resolve(String(left)).toLowerCase() === path.resolve(String(right)).toLowerCase();
+
+async function storeMajesticValues(settingsWriter, values, settingsPath, stateDir, seed) {
+  const file = await majesticSettingsFile(settingsPath).catch(() => null);
+  if (!file) return null;
+  return guardedSettings(async () => {
+    await seedSettingsFile(file, seed);
+    const written = await settingsWriter(values, file, "", { remember: false });
+    const record = majesticPreviousOf(stateDir);
+    await fs.mkdir(path.dirname(record), { recursive: true });
+    await fs.writeFile(record, JSON.stringify({ file, previous: written?.previous || {} }));
+    return { file, changed: written?.changed ?? 0 };
+  });
+}
+
+async function rollbackMajesticValues(settingsWriter, settingsPath, stateDir, keys) {
+  const file = await majesticSettingsFile(settingsPath).catch(() => null);
+  if (!file) return null;
+  const record = majesticPreviousOf(stateDir);
+  const saved = await fs.readFile(record, "utf8").then(JSON.parse).catch(() => null);
+  if (!saved?.previous || !sameFile(saved.file, file)) return null;
+  const values = Object.fromEntries(Object.entries(saved.previous).filter(([key]) => keys.includes(key)));
+  if (Object.keys(values).length === 0) return null;
+  const outcome = await guardedSettings(() => settingsWriter(values, file, "", { remember: false }));
+  if (!outcome?.failed) await fs.rm(record, { force: true });
+  return outcome;
+}
+
 async function storeGameValues(kit, prepared, settingsPath, stateDir) {
   const { values } = prepared.game;
   if (Object.keys(values).length === 0 || !settingsPath) return null;
   const { settingsWriter } = kit;
-  return guardedSettings(() => settingsWriter(values, settingsPath, backupPathOf(stateDir)));
+  /* Копия для профиля Majestic снимается до записи: туда идёт то, что стояло у человека. */
+  const seed = await fs.readFile(settingsPath).catch(() => null);
+  const settings = await guardedSettings(() => settingsWriter(values, settingsPath, backupPathOf(stateDir)));
+  if (settings?.failed) return settings;
+  const majestic = await storeMajesticValues(settingsWriter, values, settingsPath, stateDir, seed);
+  if (majestic?.failed) kit.log?.record?.({ level: "warn", source: "optimizer", message: `Профиль Majestic не принял ключи оптимизатора: ${majestic.failed}` });
+  return majestic ? { ...settings, majestic } : settings;
 }
 
 async function validatePatch(kit, prepared, context) {
@@ -524,6 +565,8 @@ export async function rollbackOptimizerProfile(input, context, stateDir, { setti
   const hasPrevious = Object.keys(previous).length > 0;
   if (hasPrevious && settingsPath) {
     outcome.settings = await guardedSettings(() => settingsWriter(previous, settingsPath, ""));
+    const majestic = await rollbackMajesticValues(settingsWriter, settingsPath, stateDir, Object.keys(previous));
+    if (majestic && outcome.settings) outcome.settings = { ...outcome.settings, majestic };
   }
   if (!outcome.restored && !outcome.settings) throw new Error(NOTHING_TO_ROLL_BACK);
   return { restored: outcome.restored, settings: outcome.settings, targets: Object.keys(OPTIMIZER_TARGETS) };

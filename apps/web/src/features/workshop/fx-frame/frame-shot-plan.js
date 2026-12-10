@@ -4,8 +4,8 @@
  *
  * Мир — мир GTA (Z вверх), как в сцене: частицы ставятся в мировые точки опор, а камера кадра сама проецирует их на экран.
  *
- *   tracer — очередь («зажим»): полный магазин (30) в темпе ствола, каждый выстрел в свою точку веера `impacts[]`, потом перезарядка (≈2,5 с) — и снова,
- *            по кругу без конца, вспышка на каждый;
+ *   tracer — очередь («зажим») без пауз: выстрелы в темпе ствола, каждый в свою точку веера `impacts[]`, вспышка на каждый; перезарядки нет, очередь идёт
+ *            по кругу, как ролик (владелец 09.12);
  *   hit    — та же очередь, но все пули — в тело или голову (`target.bone`): вспышка, след, эффект зоны автора в точке попадания;
  *   kill   — выстрел и экранный килл-эффект на «смерти»; кадры серии меняет шкала времени;
  *   screen-hit — полноэкранное наложение, 3D-частиц нет (очередь по краям экрана — `frame-screen-marks.js`, расписание то же).
@@ -26,6 +26,9 @@ export const GAME_FPS = 60;
    последнего выстрела) и снова полный магазин, по кругу. */
 export const MAGAZINE_SIZE = 30;
 export const RELOAD_SECONDS = 2.5;
+/* Предпросмотр трассера и попадания — непрерывная петля, как ролик по кругу (владелец 09.12): перезарядки нет, следующий магазин встаёт через обычный
+   шаг ствола. Перезарядку по-прежнему считает очередь следов урона на экране (`frame-screen-marks.js`). */
+export const NO_RELOAD = 0;
 /* Выход пули стартует за точкой попадания по полёту на столько метров; у вида от лица жертвы его выводят к поверхности спины (`frame-stage.js`). */
 export const EXIT_DEPTH = 0.2;
 /* Кость сцены `hit` → зона редактора попаданий: «в тело» — `body`, «в голову» — `head`. */
@@ -43,9 +46,12 @@ export function bulletPath(muzzle, to, speed = BULLET_SPEED) {
   return { direction: normalize(offset), reach, flight: reach / speed };
 }
 
-/** Сколько секунд длится один круг очереди: магазин в темпе ствола и перезарядка после последнего выстрела. */
+/**
+ * Сколько секунд длится один круг очереди: магазин в темпе ствола и перезарядка после последнего выстрела. Перезарядка короче шага ствола (`NO_RELOAD`) —
+ * это очередь без паузы: первый выстрел нового круга идёт через обычный шаг после последнего.
+ */
 export function burstCycle({ interval, magazine = MAGAZINE_SIZE, reload = RELOAD_SECONDS }) {
-  return (magazine - 1) * interval + reload;
+  return (magazine - 1) * interval + Math.max(reload, interval);
 }
 
 /** Когда начинается выстрел номер `index` очереди (секунды от первого): `magazine` выстрелов через `interval`, потом `reload`, и так по кругу. */
@@ -115,7 +121,7 @@ export function shotPlan(scene, { fps = GAME_FPS, speed = BULLET_SPEED, rpm = sc
   switch (scene.mode) {
     case "tracer": {
       const points = scene.impacts?.length ? scene.impacts : target ? [target] : [];
-      burst = { interval: shotInterval(rpm), magazine: MAGAZINE_SIZE, reload: RELOAD_SECONDS, muzzle, points, fps, speed };
+      burst = { interval: shotInterval(rpm), magazine: MAGAZINE_SIZE, reload: NO_RELOAD, muzzle, points, fps, speed };
       steps.push(...burstShot(burst, 0));
       end = Infinity;
       break;
@@ -123,7 +129,7 @@ export function shotPlan(scene, { fps = GAME_FPS, speed = BULLET_SPEED, rpm = sc
     case "hit":
       /* Магазин пуль в одну точку: каждая даёт вспышку, след и эффект зоны автора. */
       zone = ZONE_OF_BONE[target?.bone] || "body";
-      burst = { interval: shotInterval(rpm), magazine: MAGAZINE_SIZE, reload: RELOAD_SECONDS, muzzle, points: target ? [target] : [], fps, speed, zone, victimView: scene.view === "victim" };
+      burst = { interval: shotInterval(rpm), magazine: MAGAZINE_SIZE, reload: NO_RELOAD, muzzle, points: target ? [target] : [], fps, speed, zone, victimView: scene.view === "victim" };
       steps.push(...burstShot(burst, 0));
       end = Infinity;
       break;

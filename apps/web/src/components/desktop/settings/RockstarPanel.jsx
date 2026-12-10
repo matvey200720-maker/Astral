@@ -4,6 +4,7 @@ import ChoiceRadioGroup from "../../ui/ChoiceRadioGroup.jsx";
 import Switch from "../../ui/Switch.jsx";
 import {
   armRockstarMode,
+  deleteRockstarCopy,
   disarmRockstarMode,
   rebuildRockstarMode,
   setRockstarDelivery,
@@ -19,6 +20,7 @@ import {
 import { rockstarDeliveryCopyFor } from "./rockstar-delivery-copy.js";
 import { rockstarModeCopyFor } from "./rockstar-mode-copy.js";
 import { rockstarPanelCopyFor } from "./rockstar-panel-copy.js";
+import RockstarBothChoice from "./RockstarBothChoice.jsx";
 import RockstarDeliverySection from "./RockstarDeliverySection.jsx";
 import RockstarModeLog from "./RockstarModeLog.jsx";
 import useRockstarDelivery from "./useRockstarDelivery.js";
@@ -140,6 +142,14 @@ export default function RockstarPanel({
       accept(await setRockstarDelivery({ targetId, mode: "swap", method: id })),
     );
   };
+  /* «Оставить режим»: вторая папка уходит тем же вызовом, что кнопка «Удалить» в блоке вторых папок. */
+  const keepMode = () =>
+    run("delete", async () => {
+      for (const copy of status?.copies || [])
+        await deleteRockstarCopy({ path: copy.path });
+      await onRefreshGames?.(targetId);
+      await refresh();
+    });
   const act = (key, call) =>
     run(key, async () => accept(await call({ targetId })));
 
@@ -161,7 +171,16 @@ export default function RockstarPanel({
           : text.turning
         : line.key === "journalBusy"
           ? mode.journalBusy
-          : text[line.key];
+          : line.key === "stateExposed"
+            ? mode.stateExposed.replace(
+                "{reason}",
+                facts.exposed
+                  .map(
+                    (item) => mode.exposedReasons[item.reason] || item.reason,
+                  )
+                  .join("; "),
+              )
+            : text[line.key];
   const showState = loaded && desktop && !special;
   const waitingOnly = facts.waiting && facts.journal !== "armed";
   const options = facts.methods.map((id) => ({
@@ -228,6 +247,15 @@ export default function RockstarPanel({
             {copyNote.text}
           </Note>
         )}
+        {copyNote?.tone && facts.both && (
+          <RockstarBothChoice
+            text={text}
+            delivery={delivery}
+            disabled={!desktop || Boolean(busy) || facts.gameRunning}
+            onKeepMode={keepMode}
+            onKeepCopy={() => toggle(false)}
+          />
+        )}
         {specialText && <Note>{specialText}</Note>}
         {facts.gameRunning && (
           <Note tone="attention">{mode.errors.ROCKSTAR_MODE_GAME_RUNNING}</Note>
@@ -241,6 +269,28 @@ export default function RockstarPanel({
             {mode.staleHint}
           </Note>
         ))}
+        {facts.enabled && facts.archives.length > 0 && (
+          <Note>
+            {mode.phaseTitle}:{" "}
+            {facts.archives
+              .map((item) => {
+                const marked = facts.stale.some(
+                  (mark) => mark.rel === item.rel,
+                );
+                const word = marked
+                  ? mode.phaseStale
+                  : item.phase === "parked"
+                    ? mode.phaseParked
+                    : item.phase === "live"
+                      ? mode.phaseLive
+                      : item.phase === "broken"
+                        ? mode.phaseBroken
+                        : mode.phaseOff;
+                return `${String(item.rel).split("/").pop()} — ${word}`;
+              })
+              .join("; ")}
+          </Note>
+        )}
         {note && <Note>{note}</Note>}
         {error && (
           <Note tone="attention" role="alert">

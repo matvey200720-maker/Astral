@@ -1,5 +1,4 @@
-import { conflictingMods } from "../../utils/catalogConflicts.js";
-import { isKeptMod, keptModIds, replacedConflicts, standsByParts } from "../../utils/plan-keeps.js";
+import { replacedConflicts } from "../../utils/plan-keeps.js";
 import { looksLikeClothing, withSavedChoice } from "../clothing/saved-choice.js";
 import { choiceFor } from "./build-choices.js";
 
@@ -61,7 +60,6 @@ export async function prepareBuildInstallPlan({
   desiredMods: listed,
   missingIds,
   installed,
-  allMods,
   region,
   game,
   getDownloadGrant,
@@ -121,6 +119,7 @@ export async function prepareBuildInstallPlan({
           ...mod,
           manifest: grant.manifest,
           packageBaseUrl: grant.packageBaseUrl,
+          ...(grant.packageMirrorUrls?.length ? { packageMirrorUrls: grant.packageMirrorUrls } : {}),
           packageStatus: "ready",
           sizeBytes: grant.bytes,
           artifactSha256: grant.sha256,
@@ -150,16 +149,10 @@ export async function prepareBuildInstallPlan({
         edition: game.edition,
         allowGameRootWrites: installable.manifest.scope === "game-root",
       });
-      /* Работа, у которой остаются слоты, каких нет у этого пакета (ганпак из трёх стволов и часть на один), к замене не называется (`plan-keeps.js`). */
-      const kept = keptModIds(plan);
-      const replaceIds = [
-        ...new Set([
-          ...replacedConflicts(plan).map((item) => item.modId),
-          ...conflictingMods(installable, installed, allMods)
-            .filter((item) => !isKeptMod(kept, item) && !standsByParts(item, installed))
-            .map((item) => item.id),
-        ]),
-      ];
+      /* Работа, у которой остаются слоты, каких нет у этого пакета (ганпак из трёх стволов и часть на один), к замене не называется (`plan-keeps.js`).
+         К замене — только то, что назвал план движка (общие записи или слот): догадку по категории каталога движок отвергает
+         («Пакет не объявляет конфликт с модификацией …», журнал игрока 06.12.2026, `catalogConflicts.js: planConflicts`). */
+      const replaceIds = [...new Set(replacedConflicts(plan).map((item) => item.modId))];
       additions.push({ mod: installable, plan, replaceIds });
     } catch (error) {
       /* Отказ сервера или движка (сеть, запущенная игра) — своими словами

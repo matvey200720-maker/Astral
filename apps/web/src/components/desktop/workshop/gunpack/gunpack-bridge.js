@@ -1,5 +1,5 @@
 import { tr } from "../../../../locales/ui.js";
-import { qaDesktopBridge } from "../../../../qa-desktop-bridge.js";
+import { qaDesktopBridge } from "../../../../closed-part/part-16.js";
 
 // Мост студии ищется при каждом вызове: сначала окно, потом песочница стенда.
 function currentStudio() {

@@ -49,7 +49,9 @@ const degrees = (value) => `${Math.round(value)}°`;
  * `directionLabels` — подписи направлений (у воды — «С запада на восток»),
  * `colourLabels(effect)` — подписи двух цветов (`{ first, second }`),
  * `hints` — свои подсказки эффектов поверх общих; `directions: false` —
- * без выбора направления (у следа на экране оно одно: низ и верх экрана).
+ * без выбора направления (у следа на экране оно одно: низ и верх экрана);
+ * `widthControl: false` — без ползунка ширины полосы (где установка ширину не
+ * читает).
  * `subject` — чей это цвет («Фасад», «Крыша») для шагов истории и чтения с
  * экрана, когда на виду подпись короче (`label="Цвет"`): предмет уже назван
  * заголовком раздела, и повторять его строкой ниже не нужно (дизайн 12.10).
@@ -66,6 +68,7 @@ export default function ColourEffectField({
   hints = null,
   directions = true,
   subject = "",
+  widthControl = true,
   /* Прозрачность цвета 0…1 и её правка — полосой в палитре (`ColorField`); нет `onAlphaChange` — нет полосы. */
   alpha = 1,
   onAlphaChange = null,
@@ -111,7 +114,7 @@ export default function ColourEffectField({
           onChange={(direction) => set({ direction }, `${who}: направление`)}
         />
       )}
-      {effect.mode === "line" && (
+      {effect.mode === "line" && widthControl && (
         <Slider
           label={tr("Ширина полосы")}
           value={effect.width}

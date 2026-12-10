@@ -15,6 +15,8 @@ export const zoneHangarInside = {
   "Дом: стены: как в игре": ["Будинок: стіни: як у грі", "House: walls: as in the game", "Haus: Wände: wie im Spiel", "Dom: ściany: jak w grze"],
   "Дом: окна: цвет": ["Будинок: вікна: колір", "House: windows: colour", "Haus: Fenster: Farbe", "Dom: okna: kolor"],
   "Дом: окна: как в игре": ["Будинок: вікна: як у грі", "House: windows: as in the game", "Haus: Fenster: wie im Spiel", "Dom: okna: jak w grze"],
+  "Дом: крыша: цвет": ["Будинок: дах: колір", "House: roof: colour", "Haus: Dach: Farbe", "Dom: dach: kolor"],
+  "Дом: крыша: как в игре": ["Будинок: дах: як у грі", "House: roof: as in the game", "Haus: Dach: wie im Spiel", "Dom: dach: jak w grze"],
   "Гофра потолка под крышей: свой цвет, узор, картинка или градиент. Тени и швы листа остаются.": [
     "Гофра стелі під дахом: свій колір, візерунок, картинка або градієнт. Тіні та шви аркуша лишаються.",
     "The corrugated ceiling under the roof: your own colour, pattern, picture or gradient. The sheet's shading and seams stay.",

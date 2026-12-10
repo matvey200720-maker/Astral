@@ -1,5 +1,6 @@
 import { readStoredJson, storedStateName } from "./stored-json.js";
 import { tr } from "./locales/ui.js";
+import { announceInstallRecordsChanged } from "./features/library/install-records-event.js";
 /*
  * Что из собранного в мастерской стоит в игре — и как это оттуда убрать.
  *
@@ -126,7 +127,17 @@ const RECORD_KEYS = Object.freeze({
   vegetation: "astral.vegetation.install.v1",
   /* Шрифты — один мод слоя: библиотеки шрифтов на своих местах. */
   fonts: "astral.fonts.install.v1",
+  /* Деревья — гирлянды и листопад (09.12.2026): пакет `astral_trees` слоем и правила листопада нативной точкой. Плитки у них с 06.12 нет (они внутри «Растительности»), и без ключа
+     стоящие в игре деревья в «Библиотеке» не показывались совсем. Слот — `features/library/library-work-slots.js`. */
+  trees: "astral.trees.install.v1",
+  /* «Интерьеры серверов» — один мод слоя на все проекты разом; у плитки проекта своей записи нет. */
+  "server-interiors": "astral.serverinteriors.install.v1",
+  /* «Иконки» большой карты — отдельная нативная точка рядом с точкой карты. */
+  "blip-icons": "astral.blip-icons.install.v1",
 });
+
+/** Слот → ключ записи установки: сверка покрытия и восстановление записей по следам в игре (`features/library/restore-records.js`). */
+export const WORKSHOP_RECORD_KEYS = RECORD_KEYS;
 
 /*
  * Прежние записи на тех же плитках: overlay Мегамолла из старой студии
@@ -210,10 +221,11 @@ export function installedEffectsParts(project) {
   if (!project || typeof project !== "object")
     return ["tracer", "impact", "environment"];
   return [
-    /* Выстрел стволов (вспышки, дым, гильзы из студии ствола) живёт на
-       карточке трейсеров: и то и другое — пуля и ствол в одном файле. */
+    /* Выстрел стволов (дым и гильзы из студии ствола) живёт на карточке
+       трейсеров: и то и другое — пуля и ствол в одном файле. Вспышка выстрела
+       и вылет — в «Огне и взрывах». */
     ...(effectsTracerActive(project.tracer) ||
-    ["flashes", "smokes", "shells"].some(
+    ["smokes", "shells"].some(
       (list) => (project.muzzle?.[list] || []).length > 0,
     ) ||
     /* «Без вспышки и дыма» (задача 6 ТЗ 17.10.2026): «all» или список. */
@@ -226,7 +238,10 @@ export function installedEffectsParts(project) {
        все они живут в редакторе «Огонь и взрывы». */
     ...(Object.values(project.environment || {}).some(
       (family) => family?.enabled,
-    )
+    ) ||
+    /* Вылет и вспышку выстрела правят в «Огне и взрывах»: ставятся вместе с ним. */
+    (project.muzzle?.bursts || []).length > 0 ||
+    (project.muzzle?.flashes || []).length > 0
       ? ["environment"]
       : []),
   ];
@@ -635,7 +650,10 @@ export function applyLibraryRemovalResult(
     }
     return next === record ? undefined : next;
   });
-  return soundsChanged || clothingChanged || weaponChanged || recordsChanged;
+  const changed = soundsChanged || clothingChanged || weaponChanged || recordsChanged;
+  /* Открытый редактор читает свою запись заново: после «Убрать из игры» из «⋯» у него не должно оставаться ни «Снять из игры», ни живого «Применить». */
+  if (changed) announceInstallRecordsChanged();
+  return changed;
 }
 
 /**

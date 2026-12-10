@@ -27,6 +27,7 @@ import { openResourceWith } from "@modovik/ypt/resource-core";
 import { colourEffectAt } from "@modovik/climb-contract/recolor";
 import { patchIslands, placeImageInIslands, recolourGreen } from "@modovik/climb-contract/recolor/arena-slots";
 import { cleanSheetPixels } from "@modovik/climb-contract/recolor/shops-shine";
+import { keepMasked } from "@modovik/climb-contract/recolor/server-interiors/surface-mask";
 import { meanLuma } from "@modovik/climb-contract/recolor/colour";
 import { bakeSheetFinish } from "./finish-bake.js";
 import { tintTable } from "./recolor-pixels.js";
@@ -205,6 +206,8 @@ export function sheetPixels(ref, op, { images = {}, sources = null } = {}) {
     if (!image) throw new Error("Своя картинка не пришла — выберите её ещё раз.");
     rgba = placeImageInIslands(new Uint8ClampedArray(pixels), ref.width, ref.height, op.islands, image, op.transform);
   } else if (op.base || op.layers) rgba = op.base ? sheetPixels(ref, op.base, { images, sources }) : new Uint8ClampedArray(pixels);
+  /* Цвет или тон только в местах листа («только эта поверхность»): остальное — как было. */
+  if (rgba && op.islands && !op.image) rgba = keepMasked(pixels, rgba, ref.width, ref.height, op.islands);
   if (rgba && op.exclude?.length) restoreRects(rgba, pixels, ref.width, ref.height, op.exclude);
   if (rgba && op.gain > 1) limitGain(rgba, op.gain);
   if (op.layers?.length) {
@@ -221,13 +224,16 @@ export function sheetPixels(ref, op, { images = {}, sources = null } = {}) {
 
 /**
  * Файл с обликом по листам. `base` — байты основы, `opOf(name, ref)` — что
- * делать с листом. `{ bytes, textures, skipped }`.
+ * делать с листом. `{ bytes, textures, skipped }`. `keepTinyTail` — у листа, чьи мельчайшие мипы делят байты с соседним, они остаются как в игре
+ * (`onlyTinyTailShared`), а не отказывают всему листу.
  */
-export async function bakeFile(base, fileName, opOf, { images, sources } = {}) {
+export async function bakeFile(base, fileName, opOf, { images, sources, keepTinyTail = false } = {}) {
   const raw = base instanceof Uint8Array ? base : new Uint8Array(base);
   const { refs } = resourceRefs(raw, fileName);
   const replacements = {};
   let skipped = 0;
+  /* Имена листов, чьё запекание не удалось (формат, который правка не пишет; текстура делит байты с соседней): лист остаётся как был, а вызывающий может сказать об этом словами. */
+  const skippedNames = [];
   for (const ref of refs) {
     if (!ref.complete) continue;
     const op = opOf(ref.name.toLowerCase(), ref);
@@ -235,35 +241,39 @@ export async function bakeFile(base, fileName, opOf, { images, sources } = {}) {
     try {
       const rgba = sheetPixels(ref, op, { images, sources });
       if (!rgba) continue;
+      /* `keepAlpha` — правка не трогает прозрачность (тон наложения): альфа-блоки берутся из игры как есть. */
       replacements[ref.name] = texturePayload(
         { name: ref.name, format: ref.format, width: ref.width, height: ref.height, levels: ref.levels, bytes: ref.bytes },
         rgba,
+        op.keepAlpha && ref.resource?.data && ref.dataAt >= 0 ? { alphaData: ref.resource.data.subarray(ref.dataAt, ref.dataAt + ref.bytes) } : undefined,
       );
     } catch (error) {
       /* Формат, которого правка не пишет, — лист остаётся как был. */
       if (/картинка/i.test(String(error?.message || ""))) throw error;
       skipped += 1;
+      skippedNames.push(ref.name);
     }
   }
-  if (!Object.keys(replacements).length) return { bytes: Buffer.from(raw), textures: [], skipped };
+  if (!Object.keys(replacements).length) return { bytes: Buffer.from(raw), textures: [], skipped, skippedNames };
   try {
-    const patched = patchResourceTextures(raw, fileName, replacements);
-    return { bytes: Buffer.from(patched.bytes), textures: patched.patched, skipped };
+    const patched = patchResourceTextures(raw, fileName, replacements, { keepTinyTail });
+    return { bytes: Buffer.from(patched.bytes), textures: patched.patched, skipped, skippedNames };
   } catch (error) {
     /* Лист, чьи байты делит соседний (мипы налегают), на месте не переписать: остальные листы файла всё равно ложатся, этот остаётся как был. */
     const editor = openResourceTextures(raw, fileName);
     const patched = [];
     for (const [name, payload] of Object.entries(replacements)) {
       try {
-        patched.push(...editor.patch({ [name]: payload }));
+        patched.push(...editor.patch({ [name]: payload }, { keepTinyTail }));
       } catch {
         skipped += 1;
+        skippedNames.push(name);
       }
     }
     if (!patched.length) {
       if (!skipped) throw error;
-      return { bytes: Buffer.from(raw), textures: [], skipped };
+      return { bytes: Buffer.from(raw), textures: [], skipped, skippedNames };
     }
-    return { bytes: Buffer.from(editor.finish()), textures: patched, skipped };
+    return { bytes: Buffer.from(editor.finish()), textures: patched, skipped, skippedNames };
   }
 }

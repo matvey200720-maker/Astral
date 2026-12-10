@@ -84,7 +84,8 @@ const useShowHotkey = (active, show) => {
 };
 
 const useSelectionOffstage = (props) => {
-  const { name = "", onShow = null, target, asset, stageRef } = props;
+  /* `quiet` — без плашки (клавиша F остаётся): у оболочки помещения она говорила бы «за кадром», стоя внутри неё. */
+  const { name = "", onShow = null, target, asset, stageRef, quiet = false } = props;
   const key = keyOf(target);
   const part = partOf(target, key);
 
@@ -100,7 +101,7 @@ const useSelectionOffstage = (props) => {
   const active = key !== null && Boolean(onShow);
   useShowHotkey(active, show);
 
-  return { onCameraRest, plate: active && offstage ? plateOf(name, show) : null };
+  return { onCameraRest, plate: active && offstage && !quiet ? plateOf(name, show) : null };
 };
 
 export { useSelectionOffstage };

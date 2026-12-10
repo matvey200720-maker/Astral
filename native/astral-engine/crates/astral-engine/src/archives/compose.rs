@@ -1304,6 +1304,30 @@ fn is_hollow(body: &Body) -> bool {
     }
 }
 
+/// Папка слоя Astral (`x64/astral`) без единого файла (на любой глубине) уходит из корня архива, как опустевшие архивы в ней:
+/// её создаёт только Astral, и пустой каталог после снятия слоя — след «Astral был здесь» в игре без модов (стенд
+/// 04.12.2026: после «Вернуть GTA V без модов» в update.rpf оставался пустой `x64/astral`). Счёт записей сверяет
+/// файлы (`census.rs`): каталог в допуск не идёт.
+fn prune_hollow_layer_dir(root: &mut DirNode) {
+    let layer = ASTRAL_LAYER.trim_end_matches('/');
+    let Some((parent, name)) = layer.split_once('/') else {
+        return;
+    };
+    let Some(x64) = root
+        .dirs
+        .iter_mut()
+        .find(|dir| dir.name.eq_ignore_ascii_case(parent))
+    else {
+        return;
+    };
+    x64.dirs
+        .retain(|dir| !(dir.name.eq_ignore_ascii_case(name) && holds_no_files(dir)));
+}
+
+fn holds_no_files(dir: &DirNode) -> bool {
+    dir.files.is_empty() && dir.dirs.iter().all(holds_no_files)
+}
+
 fn not_binary_entry(shown: &str) -> EngineError {
     invalid(format!("Nested RPF is not a binary entry: {shown}"))
 }
@@ -1349,6 +1373,9 @@ impl Env<'_> {
 
         for group in containers.0.into_values() {
             self.edit_container(node, group, prefix)?;
+        }
+        if prefix.is_empty() {
+            prune_hollow_layer_dir(node);
         }
         Ok(())
     }
@@ -5678,6 +5705,70 @@ pub(crate) mod tests {
             hollow["entriesAfter"].as_u64().unwrap() + 4,
             base["entriesBefore"].as_u64().unwrap()
         );
+    }
+
+    /// Папка слоя без единого файла не остаётся в архиве: ни когда её опустошил сам запрос (последний архив слоя ушёл
+    /// пустым), ни когда пустой она уже лежала в основе (копия «до Astral», стенд 04.12.2026). Папка с файлом и чужие
+    /// каталоги остаются.
+    #[test]
+    fn an_astral_layer_folder_without_files_leaves_the_archive() {
+        use Compress::Always;
+        let lab = Lab::new();
+        let with_layer = |layer: Vec<FileNode>, empty_inside: bool| {
+            let inner = if empty_inside { vec![dir("parked", vec![], vec![])] } else { vec![] };
+            dir(
+                "",
+                vec![dir(
+                    "x64",
+                    vec![
+                        dir("a", vec![], vec![bin("a.ydd", text(2500, "a"), Always)]),
+                        dir("Astral", inner, layer),
+                        dir("other", vec![], vec![]),
+                    ],
+                    vec![],
+                )],
+                vec![bin("b.txt", text(700, "b"), Always)],
+            )
+        };
+        let last = || {
+            pack(
+                "c.rpf",
+                dir("", vec![], vec![bin("one.ydd", text(3000, "one"), Always)]),
+            )
+        };
+        let layer_lines = |path: &Path| {
+            tree_lines(path)
+                .into_iter()
+                .filter(|line| line.to_ascii_lowercase().starts_with("x64/astral"))
+                .collect::<Vec<_>>()
+        };
+        write_tree(&with_layer(vec![last()], true), &lab.base("layer-last"));
+        write_tree(&with_layer(vec![], true), &lab.base("layer-empty"));
+        write_tree(&with_layer(vec![last(), bin("keep.txt", text(90, "keep"), Always)], false), &lab.base("layer-kept"));
+        assert!(!layer_lines(&lab.base("layer-last")).is_empty());
+        assert!(!layer_lines(&lab.base("layer-empty")).is_empty(), "в основе пустая папка слоя есть");
+
+        let emptied = compose_plain(&lab, "layer-last", "layer-last", &[delete("x64/astral/c.rpf/one.ydd")]).unwrap();
+        assert_eq!(emptied["status"], "ready", "{emptied}");
+        assert_eq!(layer_lines(&lab.out("layer-last")), Vec::<String>::new(), "опустевшая папка слоя ушла");
+
+        let untouched = compose_plain(&lab, "layer-empty", "layer-empty", &[replace("x64/a/a.ydd", "new.ydd")]).unwrap();
+        assert_eq!(untouched["status"], "ready", "{untouched}");
+        assert_eq!(layer_lines(&lab.out("layer-empty")), Vec::<String>::new(), "пустая папка слоя основы ушла");
+
+        let kept = compose_plain(&lab, "layer-kept", "layer-kept", &[delete("x64/astral/c.rpf/one.ydd")]).unwrap();
+        assert_eq!(kept["status"], "ready", "{kept}");
+        assert!(
+            layer_lines(&lab.out("layer-kept")).iter().any(|line| line.to_ascii_lowercase().starts_with("x64/astral/keep.txt")),
+            "папка слоя с файлом осталась"
+        );
+
+        for label in ["layer-last", "layer-empty", "layer-kept"] {
+            let lines = tree_lines(&lab.out(label));
+            for kept in ["x64/a/a.ydd", "x64/other/", "b.txt"] {
+                assert!(lines.iter().any(|line| line.starts_with(kept)), "{label}: {kept} на месте: {lines:?}");
+            }
+        }
     }
 
     /// Цена счёта на настоящем архиве: три прохода по оглавлению (основа, дерево, результат), три прогона. Запуск:

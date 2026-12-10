@@ -201,7 +201,7 @@ function SkyClock({ hour, onChange }) {
 }
 
 /* Лента суток: часы, полоса суток с бегунком поверх и отметки опорных кадров (её берёт и кадр с кварталом). */
-export function SkyTimebar({ hour, onHourChange, band, selected, dayPlay = null }) {
+export function SkyTimebar({ hour, onHourChange, band, selected, dayPlay = null, onDayPlaying = null }) {
   useTr();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   /* Подписи часов — сколько умещается по ширине дорожки: в узкой ленте 05 06 07 и 16…22 слипались. */
@@ -226,7 +226,7 @@ export function SkyTimebar({ hour, onHourChange, band, selected, dayPlay = null 
       {/* Часы и «Сутки» (прогон 12:00 → 12:00, `sky/day-play.jsx`) — слева от ленты. */}
       <div className="sky-timebar-head">
         <SkyClock hour={hour} onChange={onHourChange} />
-        <DayPlayButton hour={hour} onHourChange={onHourChange} dayPlay={dayPlay} />
+        <DayPlayButton hour={hour} onHourChange={onHourChange} dayPlay={dayPlay} onPlaying={onDayPlaying} />
       </div>
       <div className="sky-timebar-track ui-slider">
         <div className="sky-timebar-band" aria-hidden="true">
@@ -296,6 +296,8 @@ export default function SkyStage({
   rainbow = null,
   /* Погода кадра: осадки, ветер, снег, мокрота, молния, туман (`previewConditions`); `null` — таймцикл без добавок. */
   conditions = null,
+  /* Взгляд на светило (`sky-aim.js`): `{ yaw, pitch, token }`. Новый `token` — камера поворачивается на место, один раз на каждый; пока он тот же, человек смотрит куда хочет. */
+  aim = null,
   /* Подпись кадра: короткая строка на виду и подробности по наведению. */
   /* Участок, который правит группа ползунков под курсором (`sky-focus.js`):
      кадр приглушает остальное и подписывает, что это в игре. */
@@ -308,6 +310,8 @@ export default function SkyStage({
   share = false,
   /* Прогон суток: `{ autoStart, loop }` — предпросмотр каталога гонит сутки сам и по кругу; у мастерской `null`. */
   dayPlay = null,
+  /* Прогон суток пошёл или встал: `(идёт) => void` — редактор не трогает ленту, пока человек гонит сутки. */
+  onDayPlaying = null,
   /* Шейдер собран и первый кадр неба нарисован: каталог проявляет сцену поверх фото. У мастерской `null`. */
   onReady = null,
 }) {
@@ -335,6 +339,12 @@ export default function SkyStage({
   const loopingRef = useRef(false);
   const dirtyRef = useRef(false);
   const [camera, setCamera] = useState(DEFAULT_CAMERA);
+  const aimedRef = useRef(0);
+  useEffect(() => {
+    if (!aim?.token || aimedRef.current === aim.token) return;
+    aimedRef.current = aim.token;
+    setCamera((current) => ({ ...current, yaw: aim.yaw, pitch: clamp(aim.pitch, -0.35, 1.3) }));
+  }, [aim]);
   /* Взгляд без города: рендерер неба прячет нарисованный квартал по `showCity === false` (`sky-renderer.js`). */
   const viewed = useMemo(() => (city ? camera : { ...camera, showCity: false }), [camera, city]);
   const cameraRef = useRef(viewed);
@@ -570,6 +580,7 @@ export default function SkyStage({
           band={band}
           selected={selected}
           dayPlay={dayPlay}
+          onDayPlaying={onDayPlaying}
         />
         {modeControl}
         {!failure && (

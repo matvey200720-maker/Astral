@@ -1,0 +1,63 @@
+/*
+ * Кнопка «Витрина недели» в левой рейке, прямо над корзиной (макет «Итог: витрина над корзиной», 05.12.2026). Стоит у всех и
+ * всегда, поэтому лист стартовый (в `styles/index.css`, слой `overrides`), а не ленивый, как лист страницы.
+ *
+ * Размер, наведение, плашка выбора и подсказка — общие правила рейки (`navigation-rail.css`). Здесь только своё: розовое
+ * свечение под значком, лёгкое дыхание значка, пока есть неперевёрнутые карты, и красное число в углу. Значок рисует свои
+ * краски (розовый кристалл и золотое сердце), цвет рейки на него не влияет.
+ */
+@keyframes weekly-rail-breathe {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 4px rgba(255, 150, 170, 0.4));
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(255, 150, 170, 0.7));
+  }
+}
+
+.sidebar-weekly-button .weekly-rail-glow {
+  position: absolute;
+  z-index: 0;
+  inset: 3px;
+  border-radius: var(--astral-radius);
+  background: radial-gradient(
+    circle at 50% 54%,
+    rgba(255, 95, 207, 0.3),
+    rgba(255, 95, 207, 0.08) 58%,
+    transparent 76%
+  );
+  pointer-events: none;
+}
+
+.sidebar-weekly-button .weekly-rail-glyph {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  filter: drop-shadow(0 0 5px rgba(255, 150, 170, 0.5));
+}
+
+.sidebar-weekly-button.has-unopened .weekly-rail-glyph {
+  animation: weekly-rail-breathe 2.4s ease-in-out infinite;
+}
+
+.desktop-app[data-motion="off"] .sidebar-weekly-button .weekly-rail-glyph {
+  animation: none;
+}
+
+.desktop-app .compact-sidebar .rail-badge.is-weekly {
+  background: #d23b46;
+  color: #fff;
+}
+
+/* Тег «Витрина бустера · неделя N» на странице мода (`CardHead.jsx`): знак стороны перед словами. Страница мода открывается и
+   без страницы витрины, поэтому правило здесь, в стартовом листе. */
+.desktop-app .mod-wide .xw-tag.is-weekly {
+  gap: 6px;
+  border-color: rgba(255, 95, 207, 0.55);
+  color: var(--astral-ink);
+}
+
+.desktop-app .mod-wide .xw-tag.is-weekly[data-side="support"] {
+  border-color: rgba(242, 196, 109, 0.55);
+}

@@ -278,9 +278,12 @@ pub struct Palette<'a> {
     pub rgba: &'a [u8],
 }
 
-/// Цвета вершин материала (`vertexColours` JS): палитра тинта (столбец — синий канал вершины, строка — `tintValue` сущности) и альфа вершины.
+/// Цвета вершин материала (`vertexColours` JS): палитра тинта (столбец — синий канал цвета вершины, строка — `tintValue` сущности) и альфа вершины.
+/// `source` — первый цвет вершин (альфа — из него), `columns` — цвет, чей синий канал выбирает столбец палитры: у вещей — первый, у деревьев с палитрой
+/// (`trees_*_tnt`) — второй. Нет нужного цвета у модели — палитра не красит: вершины белые.
 pub fn vertex_colours(
     source: Option<&Vec<f32>>,
+    columns: Option<&Vec<f32>>,
     palette: Option<&Palette>,
     vertex_alpha: bool,
     tint: u32,
@@ -291,8 +294,8 @@ pub fn vertex_colours(
         (f64::from(tint)).min(p.height as f64 - 1.0).max(0.0)
     }) as usize;
     for at in 0..count {
-        if let (Some(palette), Some(source)) = (palette, source) {
-            let column = round(f64::from(source[at * 4 + 2]) * 255.0)
+        if let (Some(palette), Some(columns)) = (palette, columns) {
+            let column = round(f64::from(columns[at * 4 + 2]) * 255.0)
                 .min(palette.width as f64 - 1.0)
                 .max(0.0) as usize;
             let pixel = (row * palette.width + column) * 4;

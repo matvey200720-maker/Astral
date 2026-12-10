@@ -15,14 +15,7 @@ import {
   engineUpdateBase,
   engineUpdateExpected,
 } from "./library-status.js";
-import {
-  LIBRARY_REMOVAL_JOURNAL,
-  planLibraryRemoval,
-  recoverLibraryRemoval,
-  removalOutcomeLog,
-  removeLibraryItems,
-  retireLibraryItems,
-} from "./library-removal.js";
+import { LIBRARY_REMOVAL_JOURNAL } from "./library-removal-journal-name.js";
 import {
   canonicalPlace,
   nativeRestorePointsRoot,
@@ -32,19 +25,24 @@ import { provisionArchiveSupport } from "./loader-provisioner.js";
 import { callNativeEngine, withGameArchives } from "./native-engine.js";
 import { recomposePatch } from "./patch-recompose.js";
 import { getSettingsInstallProfile } from "./settings-package.js";
-import { reinstallAfterRestore, reinstallRequest } from "./library-reinstall.js";
 import { groupTwoEngineRestore } from "./group-two-engine.js";
 import { forgetRemovedWorks, rebuildAfterRemoval, rebuildArenaOverMods } from "./layer-works.js";
 import { isRoadsModId } from "@modovik/install-engine/roads-manifest-trust.js";
 import { isTexturesModId } from "@modovik/install-engine/textures-manifest-trust.js";
 import { isVegetationModId } from "@modovik/install-engine/vegetation-ids.js";
-import { resolvePatchDirectory } from "./library-removal.js";
 import {
   composeRpfArchive,
   provideLegacyDlcList,
   provideUpdateContentXml,
 } from "./rpf-composer.js";
 import { ENTRY_MATERIALIZERS } from "./entry-materializers.js";
+
+/*
+ * Сама корзина (`library-removal.js`, ~77 КБ) и её журнал подробностей (`library-removal-detail.js`) нужны только при снятии — по нажатию в «Загрузках» или при доведении
+ * оборванного снятия, — поэтому грузятся `import()` в месте вызова, а не при старте (09.12.2026: старт стоял в 12 КБ над потолком `tests/main-startup-imports.test.js`).
+ */
+const loadRemoval = () => import("./library-removal.js");
+const loadRemovalDetail = () => import("./library-removal-detail.js");
 
 /*
  * Каналы корзины библиотеки.
@@ -254,6 +252,9 @@ const request = (value) => ({
   mods: Array.isArray(value?.mods) ? value.mods : [],
 });
 
+/* Отказы плана, уже записанные в журнал за этот запуск (`removalPlanLog`). */
+const loggedPlanRefusals = new Set();
+
 export function registerLibraryRemovalIpc({
   IPC,
   handleIpc,
@@ -306,10 +307,18 @@ export function registerLibraryRemovalIpc({
     trusted(event, async () => {
       const value = safeInput(input);
       const { game, tools } = await toolsFor(value);
-      return planLibraryRemoval(
+      const { planLibraryRemoval, removalPlanLog } = await loadRemoval();
+      const plan = await planLibraryRemoval(
         { gameRoot: game.path, ...request(value) },
         tools,
       );
+      /* Отказ — в журнал, но одна и та же причина один раз за запуск: окно спрашивает план при каждом открытии и выборе. */
+      for (const line of removalPlanLog(plan)) {
+        if (loggedPlanRefusals.has(line.message)) continue;
+        loggedPlanRefusals.add(line.message);
+        appLog.record(line);
+      }
+      return plan;
     }),
   );
 
@@ -365,12 +374,22 @@ export function registerLibraryRemovalIpc({
         );
       const value = safeInput(input);
       const { game, tools } = await toolsFor(value);
+      /* Какие архивы затрагивал каждый мод — до снятия: после него слоёв в состоянии движка уже нет. */
+      const { removeLibraryItems, removalOutcomeLog, removalSummaryLog } = await loadRemoval();
+      const { archivesByMod, removalDetailLog } = await loadRemovalDetail();
+      const archivesOfMod = archivesByMod(
+        await Promise.resolve(tools.readEngineState?.()).catch(() => null),
+      );
       const result = await removeLibraryItems(
         { gameRoot: game.path, targetId: game.id, ...request(value) },
         tools,
       );
+      /* Что снято — строкой журнала (09.12.2026): по общему «готово за N с» нельзя сказать, какая работа ушла и из каких архивов. */
+      for (const line of removalDetailLog(result, { archivesOfMod })) appLog.record(line);
       /* Не снятые моды и слои, что не встали обратно, — в журнал предупреждением: общая строка «готово» их не называет (разбор 23.11.2026). */
       for (const line of removalOutcomeLog(result)) appLog.record(line);
+      const summary = removalSummaryLog(result);
+      if (summary) appLog.record(summary);
       const rebuilt = await withRebuiltAfterRemoval(result, game, tools);
       await healAfter(game, tools, "удаления из библиотеки");
       /* Снята последняя работа, которой нужна пара загрузчиков, — пара уходит (только наша; 23.11.2026). */
@@ -394,6 +413,9 @@ export function registerLibraryRemovalIpc({
       const value = safeInput(input);
       const { game, tools } = await toolsFor(value);
       const { stateDir } = await installOptions();
+      const { reinstallAfterRestore, reinstallRequest } =
+        await import("./library-reinstall.js");
+      const { resolvePatchDirectory } = await loadRemoval();
       return reinstallAfterRestore(
         { gameRoot: game.path, ...reinstallRequest(value) },
         {
@@ -427,6 +449,7 @@ export function registerLibraryRemovalIpc({
         );
       const value = safeInput(input);
       const { game, tools } = await toolsFor(value);
+      const { retireLibraryItems } = await loadRemoval();
       const outcome = await retireLibraryItems(
         {
           gameRoot: game.path,
@@ -492,5 +515,6 @@ export async function recoverLibraryRemovalOnStartup({
     nativeContext,
     findGame,
   });
+  const { recoverLibraryRemoval } = await loadRemoval();
   return recoverLibraryRemoval(tools);
 }

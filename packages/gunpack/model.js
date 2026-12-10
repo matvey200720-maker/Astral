@@ -2,6 +2,7 @@
 // текстур по старшинству, пометка вывернутых контурных оболочек (неоновой
 // обводки) и раскодирование текстур 16 бит на канал.
 import { decodeTextureRef, findTexture, readDrawable, readTextureDictionary } from "@modovik/rage-drawable";
+import { waterShader, withFoamLayers } from "./shader-colour.js";
 
 const MAX_TEXTURE = 1024;
 const STUB_AREA = 16 * 16;
@@ -204,7 +205,11 @@ function readDictionaries(files, role, options) {
   return dictionaries;
 }
 
-export function weaponModel(files, { inflateRaw, maxTexture = MAX_TEXTURE } = {}) {
+/**
+ * `keepWater` — оставить части на шейдере воды: они нужны только воротам, чтобы отказать пак. Кадр, GLB и студия
+ * берут модель без них: у оружия игра такие части не рисует (ведро 6, стенд Flow Wave 05.12.2026), и кадр показывает то же, что игра.
+ */
+export function weaponModel(files, { inflateRaw, maxTexture = MAX_TEXTURE, keepWater = false } = {}) {
   if (!Array.isArray(files)) throw new TypeError("Файлы ствола: ожидался список.");
   const modelFile = pickModel(files);
   const options = { inflateRaw };
@@ -214,6 +219,10 @@ export function weaponModel(files, { inflateRaw, maxTexture = MAX_TEXTURE } = {}
   const drawable = readDrawable(modelFile.bytes, options).drawables[0];
   if (!drawable) throw new Error("В модели нет ни одной части.");
   for (const index of invertedHulls(drawable.meshes)) drawable.meshes[index].invertedHull = true;
+  /* Слой пены (`shader-colour.js`, 04.12.2026): лист `FoamSampler` — лист цвета части, его альфа — прозрачность слоя. Оболочки ищутся до этого, по материалам файла как есть. */
+  drawable.meshes = withFoamLayers(drawable.meshes);
+  /* Шейдер воды (`waterShader`, 05.12.2026): в игре у оружия части нет — в кадре её тоже нет. */
+  if (!keepWater) drawable.meshes = drawable.meshes.filter((mesh) => !waterShader(mesh.material));
 
   // Старшинство: настоящие встроенные, словари hi, обычные словари, пустышки.
   const queue = [

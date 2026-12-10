@@ -8,6 +8,7 @@ import {
   normalizeGraphicsValues,
 } from "@modovik/optimizer/graphics.js";
 import { readGameScreen } from "./game-screen.js";
+import { copyBackup, writeSettingsFile } from "./settings-file-guard.js";
 
 const astralSafeGraphicsValues = Object.freeze({
   Tessellation: 0,
@@ -284,7 +285,7 @@ function templateValues(input) {
   return template.values;
 }
 
-async function applyGraphicsTemplate(input, file, stateDir) {
+async function applyGraphicsTemplate(input, file, stateDir, options) {
   if (!file) throw new Error("Путь к settings.xml не задан.");
   if (!stateDir) throw new Error("Astral backup directory is required.");
   const values = presetValuesWithoutScreen(templateValues(input));
@@ -293,6 +294,7 @@ async function applyGraphicsTemplate(input, file, stateDir) {
     values,
     file,
     path.join(graphicsFolder(stateDir), SAFETY_BACKUP),
+    options,
   );
   return { applied: true, id: String(input?.id || ""), ...written };
 }
@@ -444,7 +446,8 @@ async function writeGameSettingsValues(
   }
   if (backup) {
     await fs.mkdir(path.dirname(backup), { recursive: true });
-    await fs.copyFile(file, backup);
+    /* Не `fs.copyFile`: он переносит «Только чтение» на копию, и следующая копия поверх неё падает EPERM (`settings-file-guard.js`). */
+    await copyBackup(file, backup);
   }
   let changed = 0;
   const previous = {};
@@ -472,7 +475,8 @@ async function writeGameSettingsValues(
     throw new Error(
       "Формат settings.xml не поддерживается этой версией Astral.",
     );
-  await fs.writeFile(file, xml, "utf8");
+  /* Файл «Только чтение» (игроки ставят его, чтобы игра не сбрасывала графику): атрибут снимается на запись и возвращается. */
+  await writeSettingsFile(file, xml, "utf8");
   return { file, backup: backup || "", changed, previous, missing };
 }
 
@@ -484,6 +488,7 @@ export {
   parseGtaSettings,
   readGraphicsSettings,
   restoreGraphicsSettings,
+  templateValues,
   writeGameSettingsValues,
 };
 
@@ -518,12 +523,6 @@ export function graphicsTargets(legacyFile, stateDir) {
   ];
 }
 
-const exists = (file) =>
-  fs.stat(file).then(
-    () => true,
-    () => false,
-  );
-
 /** Значения шаблона для издания: Enhanced — без ключей, что там значат другое. */
 export function graphicsValuesForEdition(values, edition) {
   if (edition !== "Enhanced") return values;
@@ -533,73 +532,15 @@ export function graphicsValuesForEdition(values, edition) {
   return kept;
 }
 
-/** Шаблон — во все найденные файлы изданий; ответ — по изданию. */
-export async function applyGraphicsEverywhere(input, legacyFile, stateDir) {
-  const results = [];
-  for (const target of graphicsTargets(legacyFile, stateDir)) {
-    if (!(await exists(target.file))) continue;
-    const values = graphicsValuesForEdition(
-      templateValues(input),
-      target.edition,
-    );
-    results.push({
-      edition: target.edition,
-      ...(await applyGraphicsTemplate(
-        { id: input?.id, values },
-        target.file,
-        target.stateDir,
-      )),
-    });
-  }
-  if (!results.length)
-    throw new Error(
-      "settings.xml не найден. Сначала запустите GTA V хотя бы один раз.",
-    );
-  return {
-    applied: true,
-    id: String(input?.id || ""),
-    editions: results.map((item) => item.edition),
-    results,
-  };
-}
-
-/** Чтение: Legacy, а если его нет — Enhanced; плюс какие издания найдены. */
-export async function readGraphicsEverywhere(legacyFile, stateDir) {
-  const found = [];
-  for (const target of graphicsTargets(legacyFile, stateDir))
-    if (await exists(target.file)) found.push(target);
-  const primary = found[0] || graphicsTargets(legacyFile, stateDir)[0];
-  const read = await readGraphicsSettings(
-    primary.file,
-    primary.stateDir,
-    primary.edition,
-  );
-  return {
-    ...read,
-    edition: primary.edition,
-    editions: found.map((item) => item.edition),
-  };
-}
-
-/** «Стандарт» — в каждом файле, где Astral что-то менял. */
-export async function restoreGraphicsEverywhere(legacyFile, stateDir) {
-  const results = [];
-  for (const target of graphicsTargets(legacyFile, stateDir)) {
-    if (!(await exists(target.file))) continue;
-    const state = await readGraphicsSettings(target.file, target.stateDir);
-    if (!state.canRestore) continue;
-    results.push({
-      edition: target.edition,
-      ...(await restoreGraphicsSettings(target.file, target.stateDir)),
-    });
-  }
-  if (!results.length)
-    throw new Error(
-      "Astral ещё не менял настройки графики — возвращать нечего.",
-    );
-  return {
-    restored: true,
-    editions: results.map((item) => item.edition),
-    results,
-  };
-}
+/*
+ * Шаблон во все издания и в профиль Majestic, чтение и «Стандарт» —
+ * `graphics-everywhere.js`. Модуль грузится по вызову: исходники старта
+ * главного процесса у потолка (`tests/main-startup-imports.test.js`).
+ */
+const everywhere = () => import("./graphics-everywhere.js");
+export const applyGraphicsEverywhere = async (...args) =>
+  (await everywhere()).applyGraphicsEverywhere(...args);
+export const readGraphicsEverywhere = async (...args) =>
+  (await everywhere()).readGraphicsEverywhere(...args);
+export const restoreGraphicsEverywhere = async (...args) =>
+  (await everywhere()).restoreGraphicsEverywhere(...args);

@@ -13,15 +13,18 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    convert::{weld, Library},
+    convert::{weld_terrain, weld_with, Library},
     drawable::{self, FileKind, Frame, Level, Light, Lod, Material, Mesh},
     error::{Error, Kind, Result},
+    fur_material::{self as fur, Slot as FurSlot},
     glb::{self, ImageData, MaterialData, MeshData, NodeData, Scene},
     math::{matrix_to_gltf, nearly_identity},
     parallel::parallel_map,
     png_io::{encode_jpeg, encode_with},
     resource::Resource,
+    shader_vectors::{self, ShaderVectors},
     shaders::{shader_name, AlphaMode, Role},
+    terrain_material::{self as terrain, Slot as TerrainSlot},
     texture::{self, TextureRef},
 };
 
@@ -128,11 +131,15 @@ struct Prepared {
     materials: Vec<Option<Material>>,
     levels: Vec<Level>,
     resource: Resource,
+    /// Числовые параметры шейдеров по слотам; читаются только у частей с шерстью травы и землёй.
+    vectors: Vec<ShaderVectors>,
 }
 
 struct Job<'a> {
     source: String,
     name: String,
+    /// Картинка шерсти или земли: всегда PNG без потерь и без урезания до размера карт нормалей.
+    lossless: bool,
     key: JobKey,
     texture: &'a TextureRef,
     resource: &'a Resource,
@@ -317,11 +324,20 @@ fn prepare(input: &PieceInput, options: &Options) -> Result<(Prepared, PieceRepo
             .collect(),
         ..blank_report(input)
     };
+    let has_vectors = materials
+        .iter()
+        .flatten()
+        .any(|m| fur::is_fur(m) || terrain::is_terrain(m));
+    let vectors = match has_vectors {
+        true => shader_vectors::shader_vectors(&resource, at).unwrap_or_default(),
+        false => Vec::new(),
+    };
     let part = Prepared {
         embedded,
         materials,
         levels,
         resource,
+        vectors,
     };
     Ok((part, report))
 }
@@ -374,17 +390,19 @@ fn same_material(a: &MaterialData, b: &MaterialData) -> bool {
     a.name == b.name
         && textures(a) == textures(b)
         && (a.alpha_mode, a.double_sided, a.emissive) == (b.alpha_mode, b.double_sided, b.emissive)
+        && a.extras == b.extras
 }
 
 /// Картинка задания в байтах GLB: JPEG для непрозрачных цветовых карт, иначе PNG.
 fn run_job(job: &Job, options: &Options) -> Option<Made> {
-    let limit = match job.is_normal() {
+    let limit = match job.is_normal() && !job.lossless {
         true => options.max_normal_texture_size,
         false => options.max_texture_size,
     };
     let image = texture::decode(job.resource, job.texture, None, Some(limit)).ok()?;
     let (width, height) = (image.width, image.height);
-    let as_jpeg = !(image.has_transparency() || job.is_normal() || options.png_only);
+    let as_jpeg =
+        !(job.lossless || image.has_transparency() || job.is_normal() || options.png_only);
     let (encoded, mime) = if as_jpeg {
         let jpeg = encode_jpeg(width, height, &image.rgba, options.jpeg_quality);
         (jpeg, "image/jpeg")
@@ -434,6 +452,10 @@ fn locate_texture<'a>(
 struct JobPlan<'a> {
     jobs: Vec<Job<'a>>,
     slots: Vec<HashMap<usize, SlotJobs>>,
+    /// Картинки шерсти по слотам материалов: роль в шейдере и номер задания.
+    fur: Vec<HashMap<usize, Vec<(FurSlot, usize)>>>,
+    /// Картинки смеси слоёв земли по слотам материалов.
+    terrain: Vec<HashMap<usize, Vec<(TerrainSlot, usize)>>>,
 }
 
 struct Planner<'a> {
@@ -484,11 +506,80 @@ impl<'a> Planner<'a> {
             let id = self.job_for(Job {
                 key: (texture.name.to_lowercase(), source, role == Role::Normal),
                 name: texture.name.clone(),
+                lossless: false,
                 source: label,
                 resource,
                 texture,
             });
             self.plan.slots[at].entry(slot).or_default()[role_at] = Some(id);
+        }
+        if fur::is_fur(material) && used.contains(&slot) {
+            self.plan_fur((at, part), slot, material, report);
+        }
+        if terrain::is_terrain(material) && used.contains(&slot) {
+            self.plan_terrain((at, part), slot, material, report);
+        }
+    }
+
+    /// Картинки земли: четыре слоя, их нормали, карта весов, карты высоты. Каждая — PNG без потерь;
+    /// ключ с приставкой `terrain:`, чтобы не слиться с той же текстурой в цвете (JPEG) или в нормалях.
+    fn plan_terrain(
+        &mut self,
+        part: (usize, &'a Prepared),
+        slot: usize,
+        material: &Material,
+        report: &mut PieceReport,
+    ) {
+        let (at, part) = part;
+        for (role, name) in terrain::slots_of(material) {
+            let Some((source, resource, texture, label)) =
+                locate_texture(self.library, part, at, &name)
+            else {
+                report.missing_textures.push(name);
+                continue;
+            };
+            let id = self.job_for(Job {
+                key: (
+                    format!("terrain:{}", texture.name.to_lowercase()),
+                    source,
+                    false,
+                ),
+                name: texture.name.clone(),
+                lossless: true,
+                source: label,
+                resource,
+                texture,
+            });
+            self.plan.terrain[at].entry(slot).or_default().push((role, id));
+        }
+    }
+
+    /// Картинки шерсти: маска, карта участка, карты высоты, шум. Каждая — PNG без потерь; ключ с
+    /// приставкой `fur:`, чтобы не слиться с той же текстурой, ушедшей в цвет (JPEG) или в нормали.
+    fn plan_fur(
+        &mut self,
+        part: (usize, &'a Prepared),
+        slot: usize,
+        material: &Material,
+        report: &mut PieceReport,
+    ) {
+        let (at, part) = part;
+        for (role, name) in fur::slots_of(material) {
+            let Some((source, resource, texture, label)) =
+                locate_texture(self.library, part, at, &name)
+            else {
+                report.missing_textures.push(name);
+                continue;
+            };
+            let id = self.job_for(Job {
+                key: (format!("fur:{}", texture.name.to_lowercase()), source, false),
+                name: texture.name.clone(),
+                lossless: true,
+                source: label,
+                resource,
+                texture,
+            });
+            self.plan.fur[at].entry(slot).or_default().push((role, id));
         }
     }
 
@@ -528,6 +619,8 @@ fn plan_jobs<'a>(
         plan: JobPlan {
             jobs: Vec::new(),
             slots: vec![HashMap::new(); parts.len()],
+            fur: vec![HashMap::new(); parts.len()],
+            terrain: vec![HashMap::new(); parts.len()],
         },
     };
     for (at, (part, report)) in parts.iter().zip(reports.iter_mut()).enumerate() {
@@ -597,6 +690,8 @@ struct MeshSite<'a> {
     level_node: usize,
     part: &'a Prepared,
     slots: &'a HashMap<usize, SlotJobs>,
+    fur: &'a HashMap<usize, Vec<(FurSlot, usize)>>,
+    terrain: &'a HashMap<usize, Vec<(TerrainSlot, usize)>>,
     atlas: &'a Atlas,
     made: &'a [Option<Made>],
     options: &'a Options,
@@ -626,7 +721,34 @@ impl MeshSite<'_> {
             .and_then(|m| real_texture(m, Role::Diffuse))
             .filter(|_| colour_image.is_some())
             .unwrap_or("flat");
+        let extras = material.filter(|m| fur::is_fur(m)).map(|_| {
+            let pictures: Vec<(FurSlot, usize)> = self
+                .fur
+                .get(&mesh.shader_index)
+                .into_iter()
+                .flatten()
+                .filter_map(|&(slot, job)| Some((slot, self.atlas.image_of[job]?)))
+                .collect();
+            fur::extras(
+                self.part.vectors.get(mesh.shader_index),
+                &pictures,
+                colour_image,
+            )
+        });
+        let extras = extras.or_else(|| {
+            material.filter(|m| terrain::is_terrain(m)).map(|_| {
+                let pictures: Vec<(TerrainSlot, usize)> = self
+                    .terrain
+                    .get(&mesh.shader_index)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|&(slot, job)| Some((slot, self.atlas.image_of[job]?)))
+                    .collect();
+                terrain::extras(self.part.vectors.get(mesh.shader_index), &pictures)
+            })
+        });
         MaterialData {
+            extras,
             emissive: material.is_some_and(|m| m.emissive),
             double_sided: alpha_mode != AlphaMode::Opaque,
             alpha_mode,
@@ -670,18 +792,41 @@ impl Assembly {
         let (id, tag) = (site.id, site.tag);
         self.triangles += mesh.indices.len() / 3;
         self.vertices += mesh.positions.len() / 3;
-        let glued = weld(mesh, site.options.vertex_colours);
+        // Шерсти нужны альфа цвета вершин (маска), вторая и третья развёртки и касательные.
+        let is_fur = site
+            .part
+            .materials
+            .get(mesh.shader_index)
+            .and_then(Option::as_ref)
+            .is_some_and(fur::is_fur);
+        // Земле — то же и второй набор цвета (веса слоёв).
+        let is_terrain = site
+            .part
+            .materials
+            .get(mesh.shader_index)
+            .and_then(Option::as_ref)
+            .is_some_and(terrain::is_terrain);
+        let glued = match is_terrain {
+            true => weld_terrain(mesh),
+            false => weld_with(mesh, site.options.vertex_colours || is_fur, is_fur),
+        };
         let material_at = self.material_index(site.wanted_material(mesh));
-        let colours = glued.colours.map(|values| {
+        let to_bytes = |values: Vec<f32>| -> Vec<u8> {
             values
                 .iter()
                 .map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)
                 .collect()
-        });
+        };
+        let colours = glued.colours.map(to_bytes);
+        let colours1 = glued.colours1.map(to_bytes);
         let mesh_at = self.meshes.len();
         self.meshes.push(MeshData {
             weights: None,
             joints: None,
+            uvs1: glued.uvs1,
+            uvs2: glued.uvs2,
+            tangents: glued.tangents,
+            colours1,
             material: Some(material_at),
             indices: glued.indices,
             colours,
@@ -716,9 +861,14 @@ impl Assembly {
         &mut self,
         id: &str,
         part: &Prepared,
-        slots: &HashMap<usize, SlotJobs>,
+        slots: (
+            &HashMap<usize, SlotJobs>,
+            &HashMap<usize, Vec<(FurSlot, usize)>>,
+            &HashMap<usize, Vec<(TerrainSlot, usize)>>,
+        ),
         shared: (&Atlas, &[Option<Made>], &Options),
     ) {
+        let (slots, fur_slots, terrain_slots) = slots;
         let (atlas, made, options) = shared;
         let root = self.push_node(NodeData {
             name: Some(id.to_owned()),
@@ -738,6 +888,8 @@ impl Assembly {
                 level_node,
                 part,
                 slots,
+                fur: fur_slots,
+                terrain: terrain_slots,
                 atlas,
                 made,
                 options,
@@ -786,7 +938,8 @@ pub fn convert(
     for (at, part) in parts.iter().enumerate() {
         if let Some(part) = part {
             let shared = (&atlas, made.as_slice(), options);
-            assembly.add_part(&inputs[at].id, part, &plan.slots[at], shared);
+            let slots = (&plan.slots[at], &plan.fur[at], &plan.terrain[at]);
+            assembly.add_part(&inputs[at].id, part, slots, shared);
         }
     }
 

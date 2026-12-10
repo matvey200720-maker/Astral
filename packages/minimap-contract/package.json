@@ -15,9 +15,11 @@
     "./distance": "./distance.js",
     "./big-map": "./big-map.js",
     "./game-screen": "./game-screen.js",
+    "./game-pixels": "./game-pixels.js",
     "./reconcile": "./reconcile.js",
     "./vital-plate": "./vital-plate.js",
     "./big-screen": "./big-screen.js",
+    "./contour": "./contour.js",
     "./vital-plate-layout": "./vital-plate-layout.js"
   }
 }

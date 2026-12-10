@@ -57,7 +57,7 @@ export function skyAngles(camera) {
  * @param {HTMLCanvasElement} canvas — холст, на котором небо уже создало контекст
  * @param {object} sky — `createSkyRendererAsync(canvas)`
  */
-export function createBlockCompositor(canvas, sky, { quality = "medium", onModel = null, onChange = null, lampSlots = 0, sectionId = "", extraPlacements = [], fixedDetail = false } = {}) {
+export function createBlockCompositor(canvas, sky, { quality = "medium", onModel = null, onChange = null, lampSlots = 0, sectionId = "", extraPlacements = [], fixedDetail = false, fineShadows = false, bare = false } = {}) {
   const gl = sky.gl;
   if (!supportsFloatTargets(gl)) throw new Error("Видеокарта не умеет рисовать в буфер с плавающей точкой.");
 
@@ -68,7 +68,7 @@ export function createBlockCompositor(canvas, sky, { quality = "medium", onModel
   renderer.shadowMap.enabled = quality !== "low";
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-  const view = createBlockView({ renderer, quality, onModel, onChange, lampSlots, sectionId, extraPlacements, fixedDetail });
+  const view = createBlockView({ renderer, quality, onModel, onChange, lampSlots, sectionId, extraPlacements, fixedDetail, fineShadows, bare });
 
   const passes = {
     compose: createPass(gl, COMPOSE_PASS),
@@ -215,6 +215,8 @@ export function createBlockCompositor(canvas, sky, { quality = "medium", onModel
       compose.use();
       compose.texture("uSky", targets.sky.textures[0], { linear: true });
       compose.texture("uPrecip", targets.sky.textures[1], { linear: true });
+      /* Цвет хлопьев из вкладки «Снег»; без настройки — белый. */
+      compose.set("uSnowTint", weather?.flakes?.tint || [1, 1, 1]);
       const blockTarget = view.target;
       const handle = (texture) => renderer.properties.get(texture).__webglTexture;
       compose.texture("uBlock", blockOn ? handle(blockTarget.texture) : targets.sky.textures[0]);
@@ -314,6 +316,9 @@ export function createBlockCompositor(canvas, sky, { quality = "medium", onModel
       passes.exposure.texture("uLumaRef", targets.lumaSky.texture, { mipmapped: true });
       passes.exposure.set("uTopLevel", targets.luma.topLevel);
       passes.exposure.set("uModel", post.luminance);
+      /* Поправка на содержимое сравнивает кадр с небом без квартала (в нём половина неба, половина земли шейдера) и нужна и кадру меток в мире (`bare`): глаз игры
+         меряет настоящий кадр, а у кадра меток вид на землю целиком, и экспозиция выше, чем по модели кадра. Сверка с игрой 02.12.2026 (сюжет, 14:00, CLEAR, тот же
+         глаз): без поправки кадр меток темнее игры на 10–35 % в средних тонах, с поправкой — в пределах 0–13 % на всех трёх местах. */
       passes.exposure.set("uContent", blockOn ? 1 : 0);
       passes.exposure.set("uContentRange", [...CONTENT_RANGE]);
       passes.exposure.set("uCurve", eye.curve);

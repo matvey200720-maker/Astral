@@ -10,13 +10,54 @@
 import { addProjectSource, readProjectState, removeProjectSource } from "./project-interiors/actions.js";
 import { cancelFetch, fetchPack, readCdnState, removeFetched } from "./project-interiors/cdn.js";
 import { createGameReader } from "./game-read-host.js";
+import { serverInteriorsAllowed } from "./server-interiors-flag.js";
 
-export function registerProjectInteriorsIpc({ IPC, handleIpc, trusted, safeInput, installOptions, dialog, catalogPackages = null }) {
+export function registerProjectInteriorsIpc({ IPC, handleIpc, trusted, safeInput, installOptions, dialog, catalogPackages = null, nativeContext = null }) {
   const stateDirOf = async () => (await installOptions()).stateDir;
 
   handleIpc(IPC.WORKSHOP_PROJECT_INTERIORS_STATE, (event, input) =>
-    trusted(event, async () => readProjectState(safeInput(input), await stateDirOf())),
+    trusted(event, async () => {
+      const value = safeInput(input);
+      const stateDir = await stateDirOf();
+      /* «Интерьеры серверов» (alpha и dev): паки зеркала на диске встают источниками сами, без выбора папки. */
+      if (serverInteriorsAllowed()) {
+        const { ensureServerInteriorSources } = await import("./project-interiors/server-interiors-sources.js");
+        const { sourceEnv } = await import("./server-interiors/pack-service.js");
+        await ensureServerInteriorSources({ env: await sourceEnv(), stateDir, project: String(value?.project || ""), gameRoot: String(value?.gameRoot || "") }).catch(() => 0);
+      }
+      return readProjectState(value, stateDir);
+    }),
   );
+
+  /*
+   * «Интерьеры серверов»: набор интерьера по аккаунту. `action`: `ensure` (по умолчанию) — добить до готового на диске и поставить источником проекта,
+   * `status` — ход загрузки, `cancel` — отмена. Источник «disk» (разработка, песочница) вместо сети берёт готовое зеркало.
+   */
+  handleIpc(IPC.WORKSHOP_SERVER_INTERIORS_PACK, (event, input) =>
+    trusted(event, async () => {
+      if (!serverInteriorsAllowed()) return { ok: false, error: { code: "CHANNEL_DENIED", retryAfterSec: 0 } };
+      const { serverInteriorsPack } = await import("./server-interiors/pack-service.js");
+      return serverInteriorsPack({ stateDir: await stateDirOf(), input: safeInput(input) });
+    }),
+  );
+
+  /*
+   * «Интерьеры серверов»: сухой план — что не установится для текущей работы, до кнопки «Установить». Сборка та же, что у установки, но пакета на
+   * диске и записи в игру нет (`server-interiors/dry-plan.js`). Считается в потоке читателя (`dry-plan-thread.js`): в главном процессе сжатие и
+   * разбор моделей держали окно (30.11: до 1,2 с без перерыва). Слой добавок собирает нативный хост главного потока — мостом потока.
+   */
+  if (IPC.WORKSHOP_SERVER_INTERIORS_PLAN) {
+    const readDryPlanOffThread = createGameReader(new URL("./server-interiors/dry-plan-thread.js", import.meta.url).href, "readServerInteriorsDryPlan", nativeContext, {
+      argsOf: (request, context, stateDir) => [request, stateDir],
+      toolsAt: 2,
+    });
+    handleIpc(IPC.WORKSHOP_SERVER_INTERIORS_PLAN, (event, input) =>
+      trusted(event, async () => {
+        if (!serverInteriorsAllowed()) return { ok: false, error: { code: "CHANNEL_DENIED", retryAfterSec: 0 } };
+        return readDryPlanOffThread(safeInput(input), await stateDirOf());
+      }),
+    );
+  }
 
   handleIpc(IPC.WORKSHOP_PROJECT_INTERIORS_ADD_SOURCE, (event, input) =>
     trusted(event, async () => {

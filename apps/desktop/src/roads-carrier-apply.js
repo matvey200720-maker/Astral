@@ -24,11 +24,11 @@ export async function applyRoadsViaCarrier({ standing = [], uninstall, install, 
     await uninstall(modId);
     removed.add(modId);
   }
-  if (removed.size) note(REMOVED(label));
+  if (removed.size) note(REMOVED(label), "info");
   try {
     return await install(removed);
   } catch (error) {
-    if (removed.size) note(LEFT_BARE(String(error?.message || error).slice(0, 160), label));
+    if (removed.size) note(LEFT_BARE(String(error?.message || error).slice(0, 160), label), "warn");
     throw error;
   }
 }

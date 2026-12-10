@@ -19,8 +19,11 @@ export const BuildsPage = feature("BuildsPage", () => import("../../features/bui
 export const ProfilePage = feature("ProfilePage", () =>
   import("../../features/profile/index.js"),
 );
+export const WeeklyPage = feature("WeeklyPage", () =>
+  import("../../features/weekly/index.js"),
+);
 
-export const PublicationWorkbench = lazy.lazyPage(() => import("./PublicationWorkbench.jsx"));
+export const PublicationWorkbench = lazy.lazyPage(() => import("../../closed-part/part-01.js"));
 export const ModDetailPage = lazy.lazyPage(() => import("./catalog/ModDetailPage.jsx"));
 
 export const SearchPage = feature("AdvancedCatalogSearch", () =>
@@ -33,7 +36,7 @@ export const WorkshopPage = feature("WorkshopPage", () =>
 );
 
 // Подтяжка в простое идёт в этом порядке: частые страницы, редкие, затем тяжёлые.
-// PublicationWorkbench (только администрация), InstalledPage (грузится с CatalogPage) и ProfilePage (открывают редко, кусок небольшой) не нужны.
+// PublicationWorkbench (только администрация), InstalledPage (грузится с CatalogPage), ProfilePage и WeeklyPage (открывают редко, кусок небольшой) не нужны.
 const FREQUENT = [WorkshopPage, CatalogPage, BuildsPage];
 const OCCASIONAL = [ModDetailPage, SearchPage];
 const HEAVY = [ReshadePage, GameSettingsPage, OptimizationPage];

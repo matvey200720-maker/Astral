@@ -61,7 +61,7 @@ function StageIcon({ state }) {
   }
   return (
     <span className="dl-stage-icon" aria-hidden="true">
-      {state === "active" ? <i /> : null}
+      {state === "active" || state === "wait" ? <i /> : null}
     </span>
   );
 }
@@ -121,7 +121,12 @@ export function StageRail({ rail }) {
 function FailureCard({ failure }) {
   const { Icon } = failure;
   return (
-    <div className="dl-fcard" role="group" aria-label={failure.title}>
+    <div
+      className="dl-fcard"
+      role="group"
+      aria-label={failure.title}
+      data-asking={failure.asking ? "true" : undefined}
+    >
       <div className="dl-fcard-title">
         <Icon aria-hidden="true" />
         <span>{failure.title}</span>

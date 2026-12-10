@@ -46,11 +46,13 @@ export default function SceneItemsSection({
   onHover = null,
   /* Откуда смотрит кадр (`viewHome`): плитки снимаются с той же стороны. */
   home = null,
-  /* Строка слота правки и кнопки к инструментам редактора: `[{ tool, label }]`. */
+  /* Строка слота правки и кнопки к инструментам редактора: `[{ tool, label }]` или функция вещи `(номер) => […]`. */
   note,
   links = [],
   /* Почему вещь не убрать (у «Удалить» эта строка). */
   removalReason,
+  /* Строка словами на месте «Удалить» у вещи, которую убрать нельзя (`removalNote(номер)`); без неё всё как было. */
+  removalNote = null,
   /* Вещи убираются по одной (завод: `project.removed`): номера убранных, что можно убрать (`removable(номер)`), как убрать и вернуть
      (`onRemove(номера, подпись)`, `onRestore`), слова подписей (`removeLabels.removed`, `.restored`). Без них «Удалить» стоит, но
      не нажимается и говорит, почему. */
@@ -59,12 +61,16 @@ export default function SceneItemsSection({
   onRemove = null,
   onRestore = null,
   removeLabels = null,
-  /* Облик вещей (ТЗ 27.10.2026): `renderLook({ item, model, scope, element, part })` — «Заменить» над строкой слота правки; нет — как прежде. */
+  /* Облик вещей (ТЗ 27.10.2026): `renderLook({ item, model, scope, element, part })` — «Заменить» над строкой слота правки; нет — как прежде.
+     `lookScope` — выключатель «Все такие» над обликом; `false` — у редактора, где облик ложится на общие листы и охват ничего не меняет. */
   renderLook = null,
+  lookScope = true,
   /* «Из чего» (с обликом вещей): части — `partsOf(номер)`, `onPiece(номер, часть | null)`; элементы — `elementsOf(номер)`, `onElement(номер, лист | null)`;
      что стоит на них — по группам облика `looks` (`elementNote` строки); Esc — `onUp()`. */
   partsOf = null,
   onPiece = null,
+  /* Часть — предмет модели-набора, и её детали — листы части (интерьеры серверов: табличка в модели коридора). */
+  pieceSheets = false,
   elementsOf = null,
   onElement = null,
   looks = null,
@@ -94,7 +100,7 @@ export default function SceneItemsSection({
   const removal = useCallback(
     ({ item }) => {
       if (!onRemove || !removable?.(item.key))
-        return { canRemove: false, canRestore: false, reason: removalReason };
+        return { canRemove: false, canRestore: false, reason: removalReason, note: removalNote?.(item.key) || "" };
       const gone = removedSet.has(item.key);
       return {
         gone,
@@ -109,7 +115,7 @@ export default function SceneItemsSection({
           ),
       };
     },
-    [onRemove, onRestore, removable, removalReason, removedSet, removeLabels],
+    [onRemove, onRestore, removable, removalReason, removalNote, removedSet, removeLabels],
   );
   const find = useCallback(
     (key) => {
@@ -122,26 +128,27 @@ export default function SceneItemsSection({
    * раздел D) «такие» — вещи того же рода разметки; щелчок в кадре — всегда одна. С обликом (ТЗ 27.10.2026) охват один — и для подсветки, и для
    * облика: облик ложится на копию модели, поэтому «такие» — вещи той же модели по всей сцене (`arena`), а не род разметки.
    */
-  const renderEditor = ({ item, model, scope, element = null, part = null }) => {
+  const renderEditor = ({ item, model, scope, element = null, part = null, selection = null }) => {
     const same = model.selectionKind
       ? objects.byKind.get(model.selectionKind)?.length || 0
       : 0;
     const alike = renderLook ? (model.keys || []).filter((key) => !removedSet.has(key)).length : 0;
     const wide = scope === "arena" ? "all" : "one";
+    const here = typeof links === "function" ? links(item.key) : links;
     return (
       <div className="items-editor" data-items-editor="scene">
-        {renderLook && alike > 1 && (
+        {renderLook && lookScope && alike > 1 && (
           <ScopeSwitch checked={wide === "all"} count={alike} where={say(adapter, "{0} шт. в зале")} onChange={(on) => onScope(on ? "arena" : "one")} />
         )}
         {!renderLook && same > 1 && (
           <ScopeSwitch checked={scope === "kind"} count={same} where="{0} шт." onChange={(on) => onScope(on ? "kind" : "one")} />
         )}
-        {renderLook ? renderLook({ item, model, scope: wide, element, part }) : null}
+        {renderLook ? renderLook({ item, model, scope: wide, element, part, selection }) : null}
         {/* Где правится то, что на вещи, — строкой-переходом; пояснение — подписью строки, а не абзацем. На странице элемента и части — нет: она про них. */}
-        {onTool && links.length > 0 && !element && !part && (
+        {onTool && here.length > 0 && !element && !part && (
           <ListGroup label={tr("Где ещё править")}>
-            {links.map((link) => (
-              <NavRow key={link.tool} title={tr(link.label)} caption={links.length === 1 && note ? tr(note) : null} aria-label={tr(link.label)} onOpen={() => onTool(link.tool)} />
+            {here.map((link) => (
+              <NavRow key={link.tool} title={tr(link.label)} caption={here.length === 1 && note ? tr(note) : null} aria-label={tr(link.label)} onOpen={() => onTool(link.tool)} />
             ))}
           </ListGroup>
         )}
@@ -196,6 +203,7 @@ export default function SceneItemsSection({
       entryExtras={extras}
       partsOf={renderLook ? partsOf : null}
       onPiece={renderLook ? onPiece : null}
+      pieceSheets={pieceSheets}
       elementsOf={renderLook ? elementsOfWithLooks : null}
       onElement={renderLook ? onElement : null}
       elementNote={(key, texture) => elementNote(itemElementOf(groupOf(key), texture))}

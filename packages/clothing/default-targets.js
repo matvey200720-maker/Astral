@@ -7,6 +7,7 @@
  *   (б) она ставится «на месте» в пак из белого списка Majestic: у вещи есть модель и листы в белом паке (`local`, `majesticLocalSet`) — заменёнка работает и на RAGE MP, и на Majestic;
  *   (в) она продаётся в обычном магазине: у вещи есть название магазина (`name`), а в списке данных — вещи без марок и номеров (правило отбора — `scripts/build-default-targets.mjs`);
  *   (г) расцветок у неё не меньше, чем у вещи (`colours`): иначе лишние цвета вещи останутся без пары; нет такой — берётся с наибольшим числом расцветок и это говорится (`shortfall`);
+ *   (е) верх: у вещи проекта известен размах рукава (`reach`), и под вещью игры нет торса, который прячет руку дальше, чем доходит рукав (09.12.2026: короткий рукав на месте длинного — в игре пропадают предплечья).
  *   (д) она не занята другой заменёнкой (`occupantOf`) и не взята другой вещью той же установки (`taken`: комплект из нескольких вещей не садится на одну цель).
  * Кандидаты — явный короткий список в данных (`default-targets-data.js`, три записи на пол, вид и крой: главная и две запасные), а не «первая попавшаяся». Занята или недоступна главная — берётся
  * следующая, и человеку говорится, какая (`skipped`). Нет ни одной — `item: null` и честная причина: окно открывает обычный выбор.
@@ -17,6 +18,7 @@
 import { DEFAULT_TARGETS } from "./default-targets-data.js";
 import { GARMENT_KINDS } from "./garment-kinds.js";
 import { majesticLocalKey } from "./game-assortment.js";
+import { torsoFit } from "./torso-fit.js";
 
 /** Группа кроя вида вещи (`GARMENT_KINDS`); у видов без кроя и у неузнанного кроя — `any`. */
 export function kindGroup(component, kind) {
@@ -59,6 +61,7 @@ export function pickDefaultTarget({
   colours = 0,
   occupantOf = () => null,
   taken = new Set(),
+  reach = null,
 }) {
   const candidates = defaultCandidates(gender, component, kind);
   if (!candidates.length)
@@ -93,6 +96,8 @@ export function pickDefaultTarget({
     else if (!local.has(key))
       skipped.push({ candidate, item, why: "not-local" });
     else if (!item.name) skipped.push({ candidate, item, why: "unnamed" });
+    else if (Number.isFinite(reach) && torsoFit({ reach }, item.shape) === "no")
+      skipped.push({ candidate, item, why: "torso" });
     else if (taken.has(item.key))
       skipped.push({ candidate, item, why: "taken" });
     else {

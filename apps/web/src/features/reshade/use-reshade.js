@@ -17,6 +17,7 @@ import {
   readReshade,
   sanitizeDesktopErrorMessage,
 } from "../../api.js";
+import { pickLegacy } from "../workshop/install-queue/game-root.js";
 
 const PROJECT_KEY = "astral.reshade.project.v1";
 
@@ -58,11 +59,8 @@ export function useReshade(onNotice) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) =>
-            item?.path &&
-            String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});

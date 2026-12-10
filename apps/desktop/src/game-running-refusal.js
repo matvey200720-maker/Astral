@@ -14,6 +14,36 @@ import { isLauncherStub } from "./rockstar-mode/process-watch.js";
  * Список `install-safety.js` — только `GTA5*.exe` и заглушки `*_BE.exe`, поэтому «заглушка» здесь — это BattlEye.
  */
 
+/*
+ * Отказ называет зависшую игру (журнал игрока 27.11.2026: GTA5.exe без окна четыре минуты, а ReShade отвечал тем же
+ * «Закройте GTA V» девять раз подряд). Условие «зависла» — то же, что у кнопки «Закрыть зависшую GTA V»
+ * (`game-process-facts.js: looksHung`): сама игра, путь читается, запущена не только что, окна нет или оно не отвечает.
+ * Окно узнаёт фразу и показывает свои слова (`utils/installFailure.js`, семейство `game-hung`) и кнопку закрытия.
+ */
+export const HUNG_SENTENCE =
+  "Похоже, GTA V зависла: окна нет или оно не отвечает.";
+
+/**
+ * ` Похоже, GTA V зависла…` или пусто. Не смогли спросить Windows — пусто: слова про зависание только по точным сведениям.
+ * `deps` — подставные `list`, `read`, `now` (`game-process-facts.js: listHungGames`).
+ */
+export async function hungNote(deps = {}) {
+  try {
+    const facts = await import("./game-process-facts.js");
+    return (await facts.listHungGames(deps)).length ? ` ${HUNG_SENTENCE}` : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Отказ «игра запущена» с кодом: журнал держит его предупреждением без стека (`app-log.js`), окно — по тексту. */
+export function gameRunningError(message) {
+  return Object.assign(new Error(message), {
+    name: "InstallBlockedError",
+    code: "ASTRAL_GAME_RUNNING",
+  });
+}
+
 /** Текст отказа по найденным процессам игры `[{ name, pid }]` (список не пуст). */
 export function runningRefusal(running) {
   const found = running.map(describeProcess).join(", ");

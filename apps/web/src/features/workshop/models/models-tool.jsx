@@ -73,9 +73,10 @@ export function modelsGuide(cameraMode, { selected = false } = {}) {
 
 /**
  * Плашка над кадром: какая модель в руке, род ручек и «Готово». Только
- * пока взят инструмент и выбрана модель.
+ * пока взят инструмент и выбрана модель. `fixedSize` — размер вещи не
+ * меняется: «Размера» среди ручек нет.
  */
-export function ModelsStageBar({ edit }) {
+export function ModelsStageBar({ edit, fixedSize = false }) {
   if (!edit.selected) return null;
   return (
     <StageCorner className="recolor-stage-placing place-models-stagebar" role="status">
@@ -85,8 +86,12 @@ export function ModelsStageBar({ edit }) {
       <SegmentedControl
         label="Ручки модели"
         size="sm"
-        options={GIZMO_OPTIONS}
-        value={edit.mode}
+        options={
+          fixedSize
+            ? GIZMO_OPTIONS.filter((option) => option.value !== "scale")
+            : GIZMO_OPTIONS
+        }
+        value={fixedSize && edit.mode === "scale" ? "place" : edit.mode}
         onChange={edit.setMode}
       />
       <Button size="sm" variant="secondary" onClick={edit.deselect}>

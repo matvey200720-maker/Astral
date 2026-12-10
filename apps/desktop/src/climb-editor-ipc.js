@@ -12,6 +12,7 @@ import {
   planClimbCustomization,
   removeClimbCustomization,
 } from "./climb-customizer.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 const PLAN_TTL_MS = 10 * 60 * 1000;
 
@@ -194,26 +195,21 @@ export function registerClimbEditorIpc({
   nativeContext,
   operations = null,
 }) {
-  let servicePromise;
-  const service = async () => {
-    if (!servicePromise)
-      servicePromise = installOptions().then(({ stateDir }) =>
-        createClimbEditorService({
+  const service = serviceForStateDir(installOptions, ({ stateDir }) =>
+    createClimbEditorService({
+      stateDir,
+      findGame,
+      compile: (command, input) =>
+        compileClimbMarkers(command, input, {
           stateDir,
-          findGame,
-          compile: (command, input) =>
-            compileClimbMarkers(command, input, {
-              stateDir,
-              context: nativeContext?.(),
-              call: callNativeEngine,
-              provision: provisionArchiveSupport,
-              log: (entry) => appLog.record(entry),
-            }),
-          onProgress: (status) => operations?.report(status),
+          context: nativeContext?.(),
+          call: callNativeEngine,
+          provision: provisionArchiveSupport,
+          log: (entry) => appLog.record(entry),
         }),
-      );
-    return servicePromise;
-  };
+      onProgress: (status) => operations?.report(status),
+    }),
+  );
   const run = (method) => (event, input) =>
     trusted(event, async () => (await service())[method](safeInput(input)));
   handleIpc(IPC.WORKSHOP_PLAN_CLIMBS, run("plan"));

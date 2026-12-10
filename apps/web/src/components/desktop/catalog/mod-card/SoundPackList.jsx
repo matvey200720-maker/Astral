@@ -25,7 +25,7 @@ import PartActions from "./PartActions.jsx";
  */
 
 /** Запись окна по строке пака: кадр ствола из нашего набора мастерской, имя оружия на языке окна, вес и длина выстрела, действия. */
-function soundEntry(item, { view, copy, partCopy, trackCopy, playing, found, onToggle, onView3D }) {
+function soundEntry(item, { view, copy, partCopy, trackCopy, playing, found, scope, onFail, onView3D }) {
   const { part, weapon, first } = item;
   const { name, shared, url, on, picture, model, size, length, takeName, burst } = soundRowFacts(item, view, trackCopy, playing);
   return {
@@ -41,7 +41,7 @@ function soundEntry(item, { view, copy, partCopy, trackCopy, playing, found, onT
     weight: [size, length].filter(Boolean).join(" · ") || null,
     installed: view.parts.installed.includes(part.id),
     /* У звука без файла «послушать» нет: нечего играть. Есть — очередь выстрелов этого оружия в его темпе (`burst`), у оружия без плана — один выстрел. */
-    listen: url ? { on, label: on ? copy.stop(name) : copy.listen(name), length, toggle: () => onToggle(url, burst) } : null,
+    listen: url ? { on, url, name, length, burst, scope, onError: onFail } : null,
     actions: (
       <PartActions
         part={part}
@@ -72,7 +72,9 @@ export default function SoundPackList({ view, items, onView3D }) {
   const modId = view.mod.id;
   const [hit] = useState(() => readPackFocus(modId)?.sound || "");
   const listRef = useRef(null);
-  const { playing, play } = useSoundPlayer(`pack-sounds:${modId}`);
+  /* Полоска на кадре играет в той же области: запись списка горит, пока звучит её звук. */
+  const scope = `pack-sounds:${modId}`;
+  const { playing } = useSoundPlayer(scope);
   const [failed, setFailed] = useState(false);
   const rows = soundWeaponRows(items);
   /* Найденный звук — посередине списка, когда окно открылось. */
@@ -83,12 +85,8 @@ export default function SoundPackList({ view, items, onView3D }) {
     row?.scrollIntoView?.({ block: "center" });
   }, [hit, modId]);
   const weapons = soundWeaponCount(rows);
-  const toggle = (url, burst) => {
-    setFailed(false);
-    play(url, url, { burst }).catch(() => setFailed(true));
-  };
   const entries = rows.map((item) =>
-    soundEntry(item, { view, copy, partCopy, trackCopy, playing, found: item.part.id === hit, onToggle: toggle, onView3D }),
+    soundEntry(item, { view, copy, partCopy, trackCopy, playing, found: item.part.id === hit, scope, onFail: () => setFailed(true), onView3D }),
   );
   return (
     <section

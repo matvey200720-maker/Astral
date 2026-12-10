@@ -20,6 +20,7 @@ import {
   withEngineStep,
 } from "./native-restore-chain.js";
 import { besideCopiesOfPoint, removeBesideCopies } from "./restore-point-beside.js";
+import { gbDown, gbUp } from "./disk-space.js";
 
 /*
  * Удаление из библиотеки: работы мастерской и моды каталога одной операцией.
@@ -70,7 +71,8 @@ const MAX_NATIVE_ITEMS = 64;
 const MAX_MOD_ITEMS = 256;
 const JOURNAL_VERSION = 1;
 
-export const LIBRARY_REMOVAL_JOURNAL = "library-removal-journal.json";
+/* Имя журнала живёт отдельно (`library-removal-journal-name.js`): старт читает его, не грузя корзину; здесь оно остаётся для её тестов и вызовов. */
+export { LIBRARY_REMOVAL_JOURNAL } from "./library-removal-journal-name.js";
 
 const text = (value, limit = 512) =>
   typeof value === "string" ? value.trim().slice(0, limit) : "";
@@ -146,6 +148,67 @@ export function removalOutcomeLog(result) {
     warn(`слои каталога не встали обратно после снятия: ${logText(result.engineRecomposeFailed)}; их вернёт подготовка игры при следующем запуске`);
   for (const item of result?.lost || []) warn(`работа ${String(item?.restorePointId ?? "?").slice(0, 120)} не встала обратно: ${logText(item?.message)}`);
   return lines;
+}
+
+const SUMMARY_ACTIONS = Object.freeze([
+  ["remove", "снято"],
+  ["squashed", "заменено более новой версией"],
+  ["forget", "забыто (в игре уже нет)"],
+  ["missing", "не найдено в игре"],
+  ["kept", "оставлено"],
+  ["blocked", "не снято (нужны другие моды)"],
+]);
+const SUMMARY_NAMES = 8;
+
+/**
+ * Что именно убрано из игры: строка `info` с номерами работ и пакетов по действиям (журнал 09.12.2026: «library-remove: готово за 197 с» и больше ничего — по нему нельзя было сказать, что
+ * снято и что вернулось). Пустой итог (нечего снимать) — `null`. Номера — те же, что в библиотеке; тексты работ и пути в строку не идут.
+ * @returns {{ level: "info", source: "install", message: string } | null}
+ */
+export function removalSummaryLog(result) {
+  const parts = [];
+  const describe = (items, pick, prefix) => {
+    const groups = new Map();
+    for (const item of items || []) {
+      const action = String(item?.action ?? "");
+      groups.set(action, [...(groups.get(action) || []), String(pick(item) ?? "?").slice(0, 80)]);
+    }
+    for (const [action, label] of SUMMARY_ACTIONS) {
+      const names = groups.get(action);
+      if (names?.length) parts.push(`${prefix}${label} ${names.length}: ${names.slice(0, SUMMARY_NAMES).join(", ")}${names.length > SUMMARY_NAMES ? ", …" : ""}`);
+    }
+  };
+  describe(result?.mods, (item) => item?.modId, "");
+  describe(result?.natives, (item) => item?.restorePointId || item?.point?.id, "работы мастерской, ");
+  return parts.length ? { level: "info", source: "install", message: `удаление из библиотеки: ${parts.join("; ")}` } : null;
+}
+
+/* Редактор работы — по папке её патча (`<кэш>/timecycle-patches/<id>` → `timecycle`), без остального пути. */
+const patchKind = (patch) => {
+  const parent = path.basename(path.dirname(String(patch || "").replaceAll("\\", "/")));
+  return /^[a-z0-9-]+-patches$/i.test(parent) ? parent.replace(/-patches$/i, "") : "";
+};
+
+/**
+ * Отказ плана удаления — строкой `warn` в журнал приложения.
+ *
+ * Окно говорит общими словами (`features/library/removal-words.js`): «работа и мод правят одну и ту же запись». Журнал называет,
+ * что именно столкнулось: работу (точка и редактор), мод и записи. Тикет 09.12.2026: ганпак не снимался с этим отказом, а по
+ * выгрузке журнала было не понять, какая работа и какой мод его дали, — в журнале не было ни строки. Пустой список — план не отказан.
+ * @returns {Array<{ level: "warn", source: "install", message: string }>}
+ */
+export function removalPlanLog(plan) {
+  if (plan?.status !== "blocked") return [];
+  return (plan.problems || []).map((problem) => {
+    const code = String(problem?.code ?? "?").slice(0, 40);
+    let detail = logText(problem?.message);
+    if (code === "overlap") {
+      const kind = patchKind(problem.patch);
+      const entries = (problem.entries || []).map((entry) => String(entry).slice(0, 160)).join(", ");
+      detail = `работа ${String(problem.restorePointId ?? "?").slice(0, 120)}${kind ? ` (${kind})` : ""} и мод ${String(problem.modId ?? "?").slice(0, 120)} правят одни записи: ${entries}`;
+    }
+    return { level: "warn", source: "install", message: `удаление из библиотеки: отказ ${code} — ${detail}` };
+  });
 }
 
 /*
@@ -297,6 +360,8 @@ async function overlapProblem({
       if (shared.length)
         return {
           restorePointId: point.id,
+          /* Папка патча называет редактор работы (`timecycle-patches/<id>`) — журналу (`removalPlanLog`). */
+          patch: point.patch || "",
           modId: mod.modId,
           entries: shared.slice(0, 5),
         };
@@ -585,7 +650,7 @@ async function preparePlan(input, tools) {
         root: volume.root,
         requiredBytes: volume.requiredBytes,
         freeBytes: volume.freeBytes,
-        message: `Не хватает места на диске ${volume.root}: для удаления нужно ${Math.ceil(volume.requiredBytes / 1024 ** 3)} ГБ свободного места.`,
+        message: `Не хватает места на диске ${volume.root}: для удаления нужно ${gbUp(volume.requiredBytes)} ГБ${Number.isFinite(volume.freeBytes) ? `, свободно ${gbDown(volume.freeBytes)} ГБ` : ""}.`,
       });
 
   const removing = new Set(chainPlan.remove);

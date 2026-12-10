@@ -216,8 +216,8 @@ mod tests {
         assert_info(&answer(&["engine-info", "--a", ""]));
         assert_eq!(
             commands::all().count(),
-            128,
-            "в реестре этой сборки 128 команд"
+            130,
+            "в реестре этой сборки 130 команд"
         );
     }
 

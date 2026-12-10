@@ -1,6 +1,7 @@
 import { createElement as h, Fragment, useMemo, useRef } from "react";
 import { tr } from "../../locales/ui.js";
 import { useColorPopover } from "./ColorPicker.jsx";
+import { Palette } from "./icons.jsx";
 
 // Свойства, которые поле берёт себе; всё остальное ложится на <input> до собственных атрибутов.
 const OWN_PROPS = ["value", "onClick", "defaultValue", "aria-label", "title", "disabled", "swatches", "swatchLabel", "alpha", "onAlphaChange", "ref"];
@@ -70,5 +71,9 @@ export default function ColorInput(props) {
     setOpen((was) => !was);
   };
   const own = { type: "color", value: props.value, title: props.title, "aria-label": props["aria-label"], "aria-haspopup": "dialog", "aria-expanded": open, disabled, onClick: press, ref: joinedRef };
-  return h(Fragment, null, h("input", Object.assign(passThrough(props), own)), popover);
+  const control = h("input", Object.assign(passThrough(props), own));
+  /* Голый образец-чип (`ui-color-chip`) носит значок палитры, как у поля цвета с кодом (`ColorField`): щелчок идёт сквозь значок в поле. */
+  const chip = /(^|\s)ui-color-chip(\s|$)/.test(props.className || "");
+  const shown = chip ? h("span", { className: "ui-color-chip-cell" }, control, h("span", { className: "ui-color-mark", "aria-hidden": "true" }, h(Palette, { weight: "bold", "aria-hidden": "true" }))) : control;
+  return h(Fragment, null, shown, popover);
 }

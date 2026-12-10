@@ -16,7 +16,7 @@ import { hasPlaceModels, joinLostInCode, normalizePlaceModels, placeModelsLostIn
 import { normalizeColourEffect } from "./colour-effects.js";
 import { normalizeRecolourHex } from "./colour.js";
 import { sideColourPixels } from "./building-images.js";
-import { mergeMeshes, placeMesh, ringsToPolygons, sheetMesh, simplifyRing, traceMask } from "./vinewood-geometry.js";
+import { mergeMeshes, meshBounds, placeMesh, ringsToPolygons, sheetMesh, simplifyRing, traceMask } from "./vinewood-geometry.js";
 
 export { VINEWOOD_INVENTORY };
 const SIGN = VINEWOOD_INVENTORY.vinewood;
@@ -40,7 +40,13 @@ export const VINEWOOD_ALLOWED = /[A-Z0-9А-ЯЁ .,!?&'+-]/;
 export const VINEWOOD_HEIGHT = Object.freeze([40, 100]);
 export const VINEWOOD_WIDTH = Object.freeze([60, 160]);
 export const VINEWOOD_SPACING = Object.freeze([0, 12]);
-export const VINEWOOD_LOGO_HEIGHT = Object.freeze([6, 30]);
+/*
+ * Свой логотип, м. Высота — 6…100 (было до 30: «максимум делаешь, а оно не особо большое», владелец 03.12.2026), шире 160 м
+ * он не встаёт. 160 — предел стороны дальней плашки (`compile-emblem-plates`), и по рельефу кадра лист такой ширины ещё стоит
+ * над склоном целиком (дальше ±108 м склон поднимается выше низа логотипа).
+ */
+export const VINEWOOD_LOGO_HEIGHT = Object.freeze([6, 100]);
+export const VINEWOOD_LOGO_WIDTH = 160;
 
 /*
  * Шрифты букв — системные шрифты Windows (Astral их не возит): маску глифа
@@ -261,12 +267,15 @@ export function vinewoodWorkSignature(input) {
   return models.models ? JSON.stringify({ sign: JSON.parse(sign), ...models }) : sign;
 }
 
-/** Строка того, что уедет в игру, — под кадром. */
-export function vinewoodPlanText(input) {
+/** Строка плана своего логотипа; `{0}` — высота в метрах, как на ползунке. Окно переводит её по словарю и пишет число по языку. */
+export const VINEWOOD_LOGO_PLAN = "Свой логотип высотой {0} м вместо букв, леса за ним и дальние планы того же вида.";
+
+/** Строка того, что уедет в игру, — под кадром. `picture` — пиксели логотипа без прозрачных полей (`trimVinewoodLogo`): широкая картинка встаёт ниже заданного. */
+export function vinewoodPlanText(input, picture = null) {
   const project = normalizeVinewoodProject(input);
   if (vinewoodProjectIsStock(project)) return "Надпись как в игре — файлы Astral снимаются, ставить нечего.";
   if (project.mode === "hidden") return "Надписи на холме не будет: буквы, леса, лестницы, свет и дальние планы убираются.";
-  if (project.mode === "logo") return `Свой логотип высотой ${project.logoHeight} м вместо букв, леса за ним и дальние планы того же вида.`;
+  if (project.mode === "logo") return VINEWOOD_LOGO_PLAN.replace("{0}", String(vinewoodLogoSliderHeight(project, picture)).replace(".", ","));
   return `«${project.text}» вместо VINEWOOD: буквы, леса и дальние планы${project.lights ? ", ночная подсветка" : ""}.`;
 }
 
@@ -508,18 +517,84 @@ export function vinewoodScaffold(layout, { origin = SIGN.position, full = true, 
   return meshes.length ? mergeMeshes(meshes) : null;
 }
 
+/* Альфа, ниже которой пиксель логотипа считается пустым: пыль сжатия и сглаживания. */
+const LOGO_BLANK_ALPHA = 16;
+
+/**
+ * Логотип без прозрачных полей: высота на холме считается по видимому, а не по холсту картинки (у холста «Студии» во всю
+ * ширину надписи или у PNG с запасом вокруг рисунка поля съедали размер). Сверху и снизу поля убираются, слева и справа —
+ * поровну (меньшее из двух), чтобы нарисованное не по центру осталось на своём месте вдоль надписи. Запас — `pad` пикселей.
+ * Полей нет или вся картинка прозрачна — тот же объект. Одна функция у кадра окна и у установщика.
+ */
+export function trimVinewoodLogo(picture, { pad = 2 } = {}) {
+  if (!picture?.rgba) return picture;
+  const { rgba, width, height } = picture;
+  let left = width;
+  let right = -1;
+  let top = height;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1)
+    for (let x = 0; x < width; x += 1) {
+      if (rgba[(y * width + x) * 4 + 3] < LOGO_BLANK_ALPHA) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      bottom = y;
+    }
+  if (right < 0) return picture;
+  const side = Math.max(0, Math.min(left, width - 1 - right) - pad);
+  const from = Math.max(0, top - pad);
+  const to = Math.min(height, bottom + 1 + pad);
+  const wide = width - side * 2;
+  const high = to - from;
+  if (wide === width && high === height) return picture;
+  const out = new Uint8ClampedArray(wide * high * 4);
+  for (let y = 0; y < high; y += 1) {
+    const start = ((from + y) * width + side) * 4;
+    out.set(rgba.subarray(start, start + wide * 4), y * wide * 4);
+  }
+  return { rgba: out, width: wide, height: high };
+}
+
+/* Ширина к высоте: из пикселей картинки, а без них — из записи работы. */
+function logoAspect(size) {
+  return size?.width / Math.max(1, size?.height) || 1;
+}
+
+/** Шаг ползунка высоты логотипа, м. */
+export const VINEWOOD_LOGO_STEP = 0.5;
+
+/** Выше этого картинка такой формы не встанет, м: широкая упирается в предел ширины. Для ползунка высоты. */
+export function vinewoodLogoMaxHeight(size) {
+  const [low, high] = VINEWOOD_LOGO_HEIGHT;
+  const byWidth = Math.ceil((VINEWOOD_LOGO_WIDTH / logoAspect(size)) / VINEWOOD_LOGO_STEP) * VINEWOOD_LOGO_STEP;
+  return Math.max(low + VINEWOOD_LOGO_STEP, Math.min(high, byWidth));
+}
+
+/**
+ * Высота, которую показывают ползунок и строка плана, м: заданная, не выше той, что примет картинка, по шагу ползунка. Сама работа
+ * не меняется: высота по умолчанию — штатных букв (19,1 м), а у широкой картинки предел по ширине на шаг не попадает.
+ */
+export function vinewoodLogoSliderHeight(input, picture = null) {
+  const project = normalizeVinewoodProject(input);
+  const top = vinewoodLogoMaxHeight(picture?.width && picture?.height ? picture : project.logo);
+  const [low] = VINEWOOD_LOGO_HEIGHT;
+  const steps = Math.round((Math.min(project.logoHeight, top) - low) / VINEWOOD_LOGO_STEP);
+  return Math.min(top, low + steps * VINEWOOD_LOGO_STEP);
+}
+
 /**
  * Логотип вместо букв: «буква» шириной по картинке посередине надписи —
- * раскладка для лесов и место плашки.
+ * раскладка для лесов и место плашки. `picture` — пиксели без полей
+ * (`trimVinewoodLogo`): пропорции берутся по ним.
  */
-export function vinewoodLogoLayout(input) {
+export function vinewoodLogoLayout(input, picture = null) {
   const project = normalizeVinewoodProject(input);
-  const aspect = project.logo.width / Math.max(1, project.logo.height) || 1;
+  const aspect = logoAspect(picture?.width && picture?.height ? picture : project.logo);
   let height = project.logoHeight;
   let width = height * aspect;
-  const span = vinewoodSpan();
-  if (width > span) {
-    width = span;
+  if (width > VINEWOOD_LOGO_WIDTH) {
+    width = VINEWOOD_LOGO_WIDTH;
     height = width / aspect;
   }
   const along = (SIGN.span[0] + SIGN.span[1]) / 2;
@@ -560,6 +635,24 @@ export function vinewoodLogoMesh(layout, { origin = SIGN.position, front = false
     { positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), indices: new Uint32Array(indices) },
     { yaw: YAW, offset: [world[0] - origin[0], world[1] - origin[1], world[2] - origin[2]] },
   );
+}
+
+/** Рамка штатного архетипа букв (`ch2_03_sign`) вокруг его точки, м: так она записана в `.ytyp` игры. */
+export const VINEWOOD_STOCK_LETTERS_BOUNDS = Object.freeze({ min: Object.freeze([-59.9, -19.8, -11.2]), max: Object.freeze([59.9, 19.8, 11.2]) });
+
+/**
+ * Выходит ли свой логотип за рамку штатной надписи (только режим «Свой логотип»). По этой рамке игра решает, рисовать ли вещь;
+ * где типы игры перекрыть нечем (GTA 5 RP), такой логотип может пропадать у края кадра — об этом говорит строка в редакторе.
+ * Выход меньше метра не в счёт.
+ */
+export function vinewoodLogoOutgrowsStock(input, picture = null) {
+  const project = normalizeVinewoodProject(input);
+  if (project.mode !== "logo") return false;
+  const size = picture?.width && picture?.height ? picture : project.logo;
+  if (!(size.width > 0 && size.height > 0)) return false;
+  const { min, max } = meshBounds(vinewoodLogoMesh(vinewoodLogoLayout(project, picture), { origin: SIGN.models.letters.position }));
+  const stock = VINEWOOD_STOCK_LETTERS_BOUNDS;
+  return [0, 1, 2].some((axis) => min[axis] < stock.min[axis] - 1 || max[axis] > stock.max[axis] + 1);
 }
 
 /**

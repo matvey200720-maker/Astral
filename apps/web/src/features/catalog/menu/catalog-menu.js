@@ -40,11 +40,13 @@ export const MENU_PLACES = Object.freeze(["selective", "other"]);
 /* Группы редакторов для подпунктов, у которых больше одной полки. Идентификаторы — со своей приставкой:
    у групп мастерской (`EDITOR_GROUPS`) другие имена, и они остаются на своих местах. */
 export const MENU_EDITOR_GROUPS = Object.freeze([
+  /* «Эффекты» — и эффекты попадания (пакеты «… Effects» редуксов: ядро, кровь, частицы — полка `hit-effects`), и огонь, и дым колёс.
+     Отдельного пункта «Хит-эффекты» нет (владелец, 05.12.2026: «эффекты попадания… должны быть просто в эффектах»). */
   Object.freeze({
     id: "menu-effects",
     label: "Эффекты",
-    face: "fire-explosions",
-    editors: Object.freeze(["fire-explosions", "wheel-smoke"]),
+    face: "hit-effects",
+    editors: Object.freeze(["hit-effects", "fire-explosions", "wheel-smoke"]),
   }),
   Object.freeze({
     id: "menu-places",
@@ -134,7 +136,6 @@ export const MENU_GROUPS = Object.freeze([
     editorLeaf("tracers", "Трейсеры"),
     groupLeaf("effects", "Эффекты", "menu-effects", Sparkle),
     editorLeaf("kill-effects", "Килл-эффекты"),
-    editorLeaf("hit-effects", "Хит-эффекты"),
     editorLeaf("fonts", "Шрифты и HUD"),
     parent("mapping", "Маппинг", Buildings, [
       ...MENU_PLACE_EDITORS.map((id) => placeLeaf(id)),

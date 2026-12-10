@@ -14,10 +14,12 @@ const color = (r, alpha) => (alpha ? r.rgba() : r.rgb());
 // ---------- заливки: тип → чтение ----------
 
 function bitmapStyle(r, type, morph) {
+  /* Место номера картинки в байтах файла: перенос символов в другой файл переписывает номер на месте. */
+  const bitmapAt = r.offset;
   const bitmapId = r.u16();
   const matrix = r.matrix();
   if (morph) r.matrix(); // конечная матрица морфа
-  return { type: "bitmap", bitmapId, matrix, repeat: (type & 1) === 0, smooth: (type & 2) === 0 };
+  return { type: "bitmap", bitmapId, bitmapAt, matrix, repeat: (type & 1) === 0, smooth: (type & 2) === 0 };
 }
 
 const BITMAP_TYPES = [0x40, 0x41, 0x42, 0x43];

@@ -223,7 +223,8 @@ export async function buildBillboardFiles(input, { game = null, images = new Map
 
   const files = new Map();
   const patches = [];
-  const report = { boards: changed.length, sheets: 0, files: 0, glow: 0, copies: 0, missing: [], oversize: [] };
+  /* `keptTail` — листы, у которых общий с соседней хвост mip остался как в игре (`paintBillboardFile`): щит на них — в уровнях до хвоста, на самых мелких — как в игре. */
+  const report = { boards: changed.length, sheets: 0, files: 0, glow: 0, copies: 0, missing: [], oversize: [], keptTail: [] };
   const plan = billboardPlan(project);
   /* Листы файла — в пуле потоков: файл игры, облик работы и только его свои картинки. */
   const paintViaJs = async (item) => {
@@ -281,6 +282,7 @@ export async function buildBillboardFiles(input, { game = null, images = new Map
   plan.files.forEach((item, index) => {
     const done = painted[index];
     report.missing.push(...(done.missing || []));
+    report.keptTail.push(...(done.keptTail || []));
     report.sheets += done.sheets || 0;
     if (!done.bytes) return;
     /* Пережатый файл вырос за предел записи пакета — он не едет, щит в нём остаётся как в игре. */

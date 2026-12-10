@@ -20,12 +20,14 @@ import { createStageCamera } from "../model-stage/stage-camera.js";
 import { createBlockCompositor } from "./block-compositor.js";
 import { createGroundFloor } from "./block-ground.js";
 import { flightCollide } from "./block-void.js";
+import { SKY_FIRST_POSE } from "./block-quarter.js";
 import { buildFarWorld } from "./block-far.js";
 import { loadSceneAsset } from "../model-stage/scene-asset.js";
 
-/* Глаз — над крышами за три сотни метров от молла, взгляд на север, на него. Точки — в осях сцены (Y вверх),
-   рыскание и тангаж — в осях игры: 0 — на север. */
-export const DEFAULT_POSE = Object.freeze({ eye: [-70, 6, 150], yaw: 0.2, pitch: 0.02, fov: 62 });
+/* Вид по умолчанию — кадр «только небо» (`block-quarter.js: SKY_FIRST_POSE`, 05.12.2026): тот же, что у обложки части, чтобы плиты за кругом квартала не было
+   ни на обложке, ни в живой плитке. Точки — в осях сцены (Y вверх), рыскание и тангаж — в осях игры: 0 — на север. Прежний вид: глаз над крышами, взгляд на молл
+   ({ eye: [-70, 6, 150], yaw: 0.2, pitch: 0.02, fov: 62 }). */
+export const DEFAULT_POSE = SKY_FIRST_POSE;
 /* Квартал в сцене — шестьсот-восемьсот метров: полёт по нему со скоростью, в которой он успевает читаться. */
 const FRAME = Object.freeze({ target: [0, 6, 0], radius: 220, floor: 0.8 });
 
@@ -62,8 +64,10 @@ const SLOW_FRAMES = 40;
  * @param {object|null} [options.flight] — докуда летит камера (`makeVolume`); без него полёт ограничен только землёй
  * @param {{ url: string, hole?: { centre: number[], radius: number } }|null} [options.farWorld] — дальний мир серой сеткой за краем квартала (`block-far.js`, пробный)
  * @param {boolean} [options.fixedDetail] — детали секции всегда в полной детализации, без подмен издалека (кадры «Фонарей»)
+ * @param {boolean} [options.fineShadows] — тень как в игре (ближние каскады, тень соседей и пропов): только неподвижный
+ *   кадр (`block-capture.js`), живой плитке она не по карману (`block-view.js`)
  */
-export function createBlockScene({ canvas, sky, quality = "medium", onStatus = null, onCamera = null, lampSlots = 0, sectionId = "", extraPlacements = [], pose = DEFAULT_POSE, frame: frameOptions = FRAME, volume = null, flight = null, farWorld = null, fixedDetail = false }) {
+export function createBlockScene({ canvas, sky, quality = "medium", onStatus = null, onCamera = null, lampSlots = 0, sectionId = "", extraPlacements = [], pose = DEFAULT_POSE, frame: frameOptions = FRAME, volume = null, flight = null, farWorld = null, fixedDetail = false, fineShadows = false, bare = false }) {
   let dirty = true;
   let running = false;
   let frame = 0;
@@ -77,7 +81,8 @@ export function createBlockScene({ canvas, sky, quality = "medium", onStatus = n
   /* Квартал целиком: здание приехало и догрузились остальные бандлы, либо терпение кончилось (`WHOLE_PATIENCE_MS`). */
   let impatient = false;
   let patience = null;
-  const whole = () => quarterWhole(model, impatient);
+  /* Без квартала (`bare`) приезжать нечего: кадр готов, когда видеочип собрал программы сцены хозяина. */
+  const whole = () => bare || quarterWhole(model, impatient);
   let size = { width: 0, height: 0, ratio: 1 };
   let step = 0;
   let slow = 0;
@@ -91,6 +96,8 @@ export function createBlockScene({ canvas, sky, quality = "medium", onStatus = n
     sectionId,
     extraPlacements,
     fixedDetail,
+    fineShadows,
+    bare,
     onModel: (next) => {
       model = next || model;
       if (model.status === "real" && !whole() && !patience && !disposed) {

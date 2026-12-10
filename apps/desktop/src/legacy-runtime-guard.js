@@ -13,7 +13,8 @@ import {
   MODS_SHADOW_ARCHIVE,
 } from "@modovik/install-engine";
 import { discoverGames } from "@modovik/game-discovery";
-import { describeProcess, runningProcesses } from "./game-processes.js";
+import { describeProcess } from "./game-processes.js";
+import { blockingGameProcesses } from "./game-edition-processes.js";
 import { clearModsShadow } from "./game-loaders.js";
 
 export async function findGame(targetId) {
@@ -27,16 +28,19 @@ export async function findGame(targetId) {
 }
 
 /** Какие процессы игры запущены: `[{ name, pid }]`; не смогли спросить — пусто. */
-export async function runningGameProcesses(game) {
+export async function runningGameProcesses(game, options = {}) {
   try {
-    return await runningProcesses([game.executable, "GTA5.exe", "GTA5_Enhanced.exe"]);
+    /* Без игры спрашивать не о чем (как прежде: обращение к `game.executable` падало, ответ был пуст). */
+    if (!game) return [];
+    /* Только издание цели (`game-edition-processes.js`): открытая Enhanced запись в Legacy не останавливает. */
+    return await blockingGameProcesses(game, options);
   } catch {
     return [];
   }
 }
 
-export async function gameProcessRunning(game) {
-  return (await runningGameProcesses(game)).length > 0;
+export async function gameProcessRunning(game, options = {}) {
+  return (await runningGameProcesses(game, options)).length > 0;
 }
 
 /*
@@ -82,9 +86,10 @@ const assertNoModsShadow = async (gameRoot, genitive) => {
   );
 };
 
-export const legacyRuntimeGuard = (genitive, subject) => ({
+/* `deps` — для проверок: `discover` (список игр), `run` (подставной список процессов) и `hung` (подставные сведения о зависшей игре). */
+export const legacyRuntimeGuard = (genitive, subject, { discover = discoverGames, run, hung } = {}) => ({
   assertRuntimeSafety: async (gameRoot) => {
-    const games = await discoverGames();
+    const games = await discover();
     const game = games.find(
       (item) =>
         path.resolve(item.path).toLowerCase() === gameRoot.toLowerCase(),
@@ -94,13 +99,15 @@ export const legacyRuntimeGuard = (genitive, subject) => ({
       throw new Error(
         `${subject} Majestic / GTA5RP поддерживает только GTA V Legacy.`,
       );
-    const running = await runningGameProcesses(game);
+    const running = await runningGameProcesses(game, run === undefined ? {} : { run });
     if (running.length) {
       /* Путь найденного процесса — в журнал, один раз на процесс; отказ его не ждёт. */
-      void import("./game-process-facts.js").then((facts) => facts.noteBlockingProcesses(running)).catch(() => {});
-      throw new Error(
+      if (run === undefined) void import("./game-process-facts.js").then((facts) => facts.noteBlockingProcesses(running)).catch(() => {});
+      const words = await import("./game-running-refusal.js");
+      throw words.gameRunningError(
         `Закройте GTA V и лаунчер проекта перед применением ${genitive}. ` +
-          `Найден процесс: ${running.map(describeProcess).join(", ")}.`,
+          `Найден процесс: ${running.map(describeProcess).join(", ")}.` +
+          (run === undefined || hung ? await words.hungNote(hung) : ""),
       );
     }
     await assertNoModsShadow(gameRoot, genitive);

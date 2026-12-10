@@ -1,6 +1,6 @@
 /*
  * Прямые DLC Astral — пакеты, которые движок сам записывает в dlclist.xml
- * update.rpf: оружие, одежда, звук, растительность, текстуры, места и дороги. Каждый включён, пока в нём стоит хоть
+ * update.rpf: оружие, одежда, звук, растительность, текстуры, места, дороги и деревья. Каждый включён, пока в нём стоит хоть
  * одна вещь: снятие последней выключает его, и update.rpf возвращается к
  * прежнему виду. `state` — запись состояния пакета в цели (у звукового
  * пакета своей записи нет: его основу держит ресурс архива).
@@ -26,6 +26,7 @@ import {
 } from "./vegetation-dlc.js";
 import { PLACES_DLC_NAME, PLACES_DLC_TARGET } from "./places-dlc.js";
 import { ROADS_DLC_B_NAME, ROADS_DLC_B_TARGET, ROADS_DLC_NAME, ROADS_DLC_TARGET } from "./roads-dlc.js";
+import { TREES_DLC_NAME, TREES_DLC_TARGET } from "./trees-dlc.js";
 
 export const DIRECT_DLCS = Object.freeze([
   Object.freeze({
@@ -48,6 +49,7 @@ export const DIRECT_DLCS = Object.freeze([
   Object.freeze({ target: PLACES_DLC_TARGET, name: PLACES_DLC_NAME, state: null }),
   Object.freeze({ target: ROADS_DLC_TARGET, name: ROADS_DLC_NAME, state: null }),
   Object.freeze({ target: ROADS_DLC_B_TARGET, name: ROADS_DLC_B_NAME, state: null }),
+  Object.freeze({ target: TREES_DLC_TARGET, name: TREES_DLC_NAME, state: null }),
 ]);
 
 /*

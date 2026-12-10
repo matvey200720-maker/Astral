@@ -84,6 +84,19 @@ export function movesAudioSlotLayer(target, installed, env = undefined) {
   );
 }
 
+/**
+ * Слои звуковых банков цели: `архив|запись` → «мод:отпечаток» через запятую. Снимок до установки и он же после показывают, какие банки установка изменила (`settleAudioSlots`, `standingBanks`).
+ */
+export function awcBankSignatures(target) {
+  const banks = new Map();
+  for (const [archive, record] of Object.entries(target?.archives || {}))
+    for (const [entry, value] of Object.entries(record?.entries || {})) {
+      const layers = (value?.layers || []).filter((layer) => layer?.merge?.strategy === AWC_LAYER);
+      if (layers.length) banks.set(`${archive}|${entry}`, layers.map((layer) => `${layer.modId}:${layer.sha256}`).join(","));
+    }
+  return banks;
+}
+
 /** Слой, снятый `stripAudioSlotsLayer` и ещё не пересчитанный (забирается один раз). */
 export function takeStrippedAudioSlotsLayers(target) {
   const own = stripped.get(target) || [];
@@ -102,6 +115,7 @@ export async function settleAudioSlotLayer({
   paths,
   signal = null,
   onProgress = null,
+  standingBanks = null,
 }) {
   const settle = resolveEntryMaterializers({
     audioSlotSettler,
@@ -115,6 +129,7 @@ export async function settleAudioSlotLayer({
     gameRoot: target.gameRoot,
     signal,
     onProgress,
+    ...(standingBanks ? { standingBanks } : {}),
   });
   return Boolean(settled?.changed);
 }

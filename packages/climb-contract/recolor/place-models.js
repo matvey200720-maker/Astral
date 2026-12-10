@@ -224,6 +224,20 @@ export function normalizePlaceModelAnimation(input) {
   return { columns, rows, frames: delays.length, delays, ...(sheet ? { sheet } : {}), ...(source.economy === true ? { economy: true } : {}) };
 }
 
+/*
+ * Окно картинки у плашки (`crop`): доли картинки `[u0, v0, u1, v1]` от левого верхнего угла, `u0 < u1`, `v0 < v1`, всё в 0…1, четыре знака. Плашка
+ * поверх вещи интерьера с подгонкой «Заполнить» берёт середину картинки по пропорциям грани (`server-interiors/picture-over.js` окна). Вся картинка
+ * и негодное окно — без поля. Живой картинке окна нет: её развёртка уже смотрит в клетку атласа.
+ */
+function plateCrop(input) {
+  if (!Array.isArray(input) || input.length !== 4) return null;
+  const crop = input.map((value) => Math.round(Number(value) * 10000) / 10000);
+  if (!crop.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) return null;
+  const [u0, v0, u1, v1] = crop;
+  if (u1 - u0 < 0.001 || v1 - v0 < 0.001) return null;
+  return u0 === 0 && v0 === 0 && u1 === 1 && v1 === 1 ? null : crop;
+}
+
 /**
  * Одна модель: `null` — без картинки или сетки (такая в работе не держится).
  * Своя модель (`shape: "mesh"`) — ключ сетки (`asset`) и, если есть, лист
@@ -268,6 +282,8 @@ export function normalizePlaceModel(input) {
     item.width = clamp(source.width, [1, 8192], 1);
     item.height = clamp(source.height, [1, 8192], 1);
     if (animation) item.animation = animation;
+    const crop = shape === "plate" && !animation ? plateCrop(source.crop) : null;
+    if (crop) item.crop = crop;
   } else {
     item.vertices = clamp(source.vertices, [0, PLACE_MODEL_MAX_VERTICES], 0);
     item.texture = EMBLEM_ASSET.test(String(source.texture || "")) ? String(source.texture) : "";
@@ -410,9 +426,17 @@ function aspectBox(width, height) {
   return [w / long, h / long];
 }
 
-function plateMesh(width, height) {
+/* Окно картинки на плашке (`crop` модели: доли картинки `[u0, v0, u1, v1]` от левого верхнего угла); без него — картинка целиком. */
+function cropUv(crop) {
+  if (!crop) return (uv) => uv;
+  const [u0, v0, u1, v1] = crop;
+  return ([u, v]) => [u0 + u * (u1 - u0), v0 + v * (v1 - v0)];
+}
+
+function plateMesh(width, height, crop = null) {
   const [w, h] = aspectBox(width, height);
   const write = meshWriter();
+  const at = cropUv(crop);
   const x0 = -w / 2;
   const x1 = w / 2;
   const z0 = -h / 2;
@@ -431,7 +455,7 @@ function plateMesh(width, height) {
       [1, 1],
       [1, 0],
       [0, 0],
-    ],
+    ].map(at),
   );
   write.quad(
     [
@@ -446,7 +470,7 @@ function plateMesh(width, height) {
       [0, 1],
       [0, 0],
       [1, 0],
-    ],
+    ].map(at),
   );
   return write.done();
 }
@@ -572,7 +596,7 @@ export function placeModelUnitMesh(item, source = {}) {
   if (item.shape === "box") unit = boxMesh();
   else if (item.shape === "sphere") unit = sphereMesh();
   else if (item.shape === "cylinder") unit = cylinderMesh();
-  else unit = plateMesh(item.width, item.height);
+  else unit = plateMesh(item.width, item.height, item.shape === "plate" ? item.crop : null);
   return item.animation ? intoFirstCell(unit, item.animation, source.cell || placeModelCellPixels(item.animation)) : unit;
 }
 
@@ -844,6 +868,18 @@ export function placeModelInHall(hall, item) {
  * `hall` — модель зала, в которую модели вшиваются (`null` — обычная сцена).
  */
 export function placeModelSceneRules(scene) {
+  /* Интерьер сервера (`mlo-<хеш>`, «Интерьеры серверов», 28.11.2026): модель встаёт дописанной сущностью MLO. Клипов в контейнере интерьера нет — движения и
+     живой картинки нет, гифка стоит первым кадром. */
+  if (/^mlo-[0-9a-f]{8}$/.test(String(scene || "")))
+    return {
+      hall: null,
+      motion: false,
+      animation: false,
+      distance: true,
+      animationNote: "В интерьере сервера гифка стоит картинкой: движения и смены кадров в игру не ставятся",
+      motionNote: "В интерьере сервера объект стоит на месте: движения и смены кадров в игру не ставятся.",
+      note: "В интерьере сервера объект стоит на месте: движения и смены кадров в игру не ставятся.",
+    };
   const hall = PLACE_MODEL_HALLS[scene] || null;
   if (!hall)
     return { hall: null, motion: true, animation: true, distance: true, note: "" };

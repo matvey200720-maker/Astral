@@ -269,6 +269,81 @@ pub fn read_map_types(res: &Resource) -> Result<MapTypes> {
     })
 }
 
+/// Пачка травы карты (`fwGrassInstanceListDef`, 96 байт) — то, что отдаёт `readGrassBatches` (`apps/desktop/src/vegetation-build.js`): рамка, разброс размера,
+/// хеш модели травинки, дальность, наклон к земле и место экземпляров в данных ресурса.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GrassBatch {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub scale: [f64; 3],
+    pub archetype: u32,
+    pub lod_dist: u32,
+    pub orient: f64,
+    /// Экземпляры по 16 байт: смещение в данных ресурса и их число.
+    pub items_at: usize,
+    pub count: usize,
+}
+
+/// Экземпляр пачки (`grassInstanceAt` JS): место в рамке пачки, нормаль земли, цвет и размер (0…1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GrassInstance {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub normal: [f64; 3],
+    pub colour: [u8; 3],
+    pub size: f64,
+}
+
+/// Пачки травы карты (`CMapData.instancedData.GrassInstanceList`, корень +208): пусто — травы в карте нет. Пачка без экземпляров пропускается, как у JS.
+pub fn read_grass_batches(res: &Resource) -> Result<Vec<GrassBatch>> {
+    let meta = open(res)?;
+    let list = meta.resolve(res.u64(meta.root + 208)?);
+    let count = usize::from(res.u16(meta.root + 216)?);
+    let mut batches = Vec::new();
+    let Some(list) = list else {
+        return Ok(batches);
+    };
+    for batch in 0..count {
+        let at = list + batch * 96;
+        let items_at = meta.resolve(res.u64(at + 72)?);
+        let items = usize::from(res.u16(at + 80)?);
+        let Some(items_at) = items_at.filter(|_| items != 0) else {
+            continue;
+        };
+        batches.push(GrassBatch {
+            min: [meta.f(at)?, meta.f(at + 4)?, meta.f(at + 8)?],
+            max: [meta.f(at + 16)?, meta.f(at + 20)?, meta.f(at + 24)?],
+            scale: [meta.f(at + 32)?, meta.f(at + 36)?, meta.f(at + 40)?],
+            archetype: res.u32(at + 48)?,
+            lod_dist: res.u32(at + 52)?,
+            orient: meta.f(at + 64)?,
+            items_at,
+            count: items,
+        });
+    }
+    Ok(batches)
+}
+
+/// Экземпляр пачки по номеру: позиция — три `u16` в рамке пачки, нормаль — два байта от −1 до 1 (третья из них), цвет — три байта с +8, размер — байт +11.
+pub fn grass_instance_at(res: &Resource, batch: &GrassBatch, item: usize) -> Result<GrassInstance> {
+    let bytes = res.bytes(batch.items_at + item * 16, 16)?;
+    let unit = |index: usize| {
+        f64::from(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]])) / 65535.0
+    };
+    let along = |axis: usize| batch.min[axis] + unit(axis) * (batch.max[axis] - batch.min[axis]);
+    let nx = (f64::from(bytes[6]) / 255.0) * 2.0 - 1.0;
+    let ny = (f64::from(bytes[7]) / 255.0) * 2.0 - 1.0;
+    Ok(GrassInstance {
+        x: along(0),
+        y: along(1),
+        z: along(2),
+        normal: [nx, ny, (1.0 - nx * nx - ny * ny).max(0.0).sqrt()],
+        colour: [bytes[8], bytes[9], bytes[10]],
+        size: f64::from(bytes[11]) / 255.0,
+    })
+}
+
 fn near(a: &MapEntity, b: &MapEntity) -> bool {
     let d = |axis: usize| a.position[axis] - b.position[axis];
     crate::js_math::hypot(&[d(0), d(1), d(2)]) <= VARIANT_REACH

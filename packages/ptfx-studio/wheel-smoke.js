@@ -27,15 +27,18 @@
  * желанию — искры обода игры; «Искры» — искры обода; «Огонь» — пламя
  * горящего колеса. «Без дыма» — в столбцах «-», как у оптимизации.
  *
- * ОГОНЬ ВЫХЛОПА (ТЗ 17.10.2026, второй заход, задача 8: «менять цвет огня из
- * выхлопа»). Задний огонь и хлопки — тоже правила ядра, а какое играть,
+ * ВЫХЛОП (огонь — ТЗ 17.10.2026, второй заход, задача 8: «менять цвет огня из
+ * выхлопа»; 26.11.2026 — настройки пламени, свет на кузов и дорогу, искры,
+ * дым после вспышки и из трубы, шаблоны). Вся эта часть — в
+ * `wheel-smoke-exhaust.js`, здесь она только подключается.
+ * Задний огонь и хлопки — тоже правила ядра, а какое играть,
  * говорит не код, а данные: `x64/data/effects/vfxvehicleinfo.ymt` в
  * update.rpf, по записи на класс машины, в ней хешем имени — `backfirePtFxName`
  * (задний огонь: `veh_backfire`, `veh_backfire_narrow`,
  * `veh_sm_car_small_backfire`) и `misfirePtFxName` (хлопки:
  * `veh_exhaust_misfire`). Тот же приём, что у дыма: клоны `astral_wheel_*`
- * (пламя и свечение — своим цветом, дымка и марево — как в игре) и замена
- * хеша в этих полях (`vehicleVfx` в `compileWheelSmoke`; запись файла —
+ * и замена хеша в этих полях и в `exhaustPtFxName` — у обычного дыма из
+ * трубы (`vehicleVfx` в `compileWheelSmoke`; запись файла —
  * `apps/desktop/src/vehicle-vfx.js`). «Как в игре» — хеши снова штатные.
  *
  * ВОЗДУШНЫЙ ПАКЕТ (там же: «когда едешь за какой-то машиной: сделать его более
@@ -47,21 +50,68 @@
  * и возвращается снятием семейства (`YptEffectClones.SwapIn` помощника) —
  * «как в игре» это обратное переименование, байты оригинала целы.
  *
- * Работа — плоский объект: её поля и есть данные кода работы. Схема 2
- * добавила огонь выхлопа, схема 3 — воздушный пакет; работы прежних схем
- * открываются как были (новых полей в них нет, и берутся значения «как в
- * игре»).
+ * ПРОБЛЕСКОВЫЕ МАЯЧКИ (26.11.2026) — свой договор `vehicle-sirens.js`:
+ * значения записей `SirenSettings` в carcols update.rpf (`apps/desktop/src/
+ * vehicle-sirens-install.js`). В работе они — вложенный объект `sirens`.
+ *
+ * Работа — плоский объект (кроме `sirens`): её поля и есть данные кода работы.
+ * Схема 2 добавила огонь выхлопа, схема 3 — воздушный пакет, схема 4 —
+ * настройки пламени, свет, искры, дым после вспышки и из трубы, схема 5 —
+ * маячки; работы прежних схем открываются как были (новых полей в них нет, и
+ * берутся значения «как в игре»).
  */
 
-export const WHEEL_SMOKE_PROJECT_SCHEMA = 3;
+import { VEHICLE_SIREN_DEFAULTS, describeVehicleSirens, normalizeVehicleSirens, vehicleSirensAreStock } from "./vehicle-sirens.js";
+import {
+  WHEEL_SMOKE_COLOUR_MODES,
+  alphaTune,
+  bounded,
+  colourTune,
+  flag,
+  hexColour as colour,
+  pick,
+  round,
+  shapeTune,
+} from "./wheel-smoke-tune.js";
+import {
+  WHEEL_SMOKE_EXHAUST_DONORS,
+  WHEEL_SMOKE_EXHAUST_FIELDS,
+  WHEEL_SMOKE_EXHAUST_LIMITS,
+  WHEEL_SMOKE_TAIL_FIELDS,
+  compileWheelSmokeExhaust,
+  describeWheelSmokeExhaust,
+  normalizeWheelSmokeExhaust,
+  wheelSmokeExhaustLayerList,
+  wheelSmokeFlameFieldsAreDefault,
+  wheelSmokeFlameFieldsAreStock,
+  wheelSmokeFlameIsIdle,
+  wheelSmokeFlameLive,
+  wheelSmokeTailFieldsAreStock,
+} from "./wheel-smoke-exhaust.js";
+
+export {
+  WHEEL_SMOKE_EXHAUST,
+  WHEEL_SMOKE_EXHAUST_FIELDS,
+  WHEEL_SMOKE_EXHAUST_GROUPS,
+  WHEEL_SMOKE_EXHAUST_PRESETS,
+  WHEEL_SMOKE_EXHAUST_SPARKS,
+  WHEEL_SMOKE_FLAME_MODES,
+  WHEEL_SMOKE_FLAME_SMOKE_MODES,
+  WHEEL_SMOKE_LIGHT_DONORS,
+  WHEEL_SMOKE_TAIL,
+  WHEEL_SMOKE_TAIL_COLOUR_MODES,
+} from "./wheel-smoke-exhaust.js";
+export { WHEEL_SMOKE_COLOUR_MODES } from "./wheel-smoke-tune.js";
+
+export const WHEEL_SMOKE_PROJECT_SCHEMA = 5;
 /** Приставка всего, что редактор кладёт в ядро: клоны и листы значков. */
 export const WHEEL_SMOKE_PREFIX = "astral_wheel_";
 /** Таблица колёс в update.rpf. */
 export const WHEEL_FX_ENTRY = "common/data/effects/wheelfx.dat";
 /** Эффекты машин по классам в update.rpf: имена выхлопа и хлопков. */
 export const VEHICLE_VFX_ENTRY = "x64/data/effects/vfxvehicleinfo.ymt";
-/** Поля класса машины, в которых стоят имена огня выхлопа (хеш имени). */
-export const VEHICLE_VFX_FIELDS = Object.freeze(["backfirePtFxName", "misfirePtFxName"]);
+/** Поля класса машины, в которых стоят имена огня и дыма выхлопа (хеш имени). */
+export const VEHICLE_VFX_FIELDS = Object.freeze(["backfirePtFxName", "misfirePtFxName", "exhaustPtFxName"]);
 /** Лист дыма, который рисует частица дыма игры: его подменяет лист значка. */
 export const WHEEL_SMOKE_SHEET = "ptfx_smoke_wispy_anim";
 
@@ -120,53 +170,6 @@ export const WHEEL_SMOKE_TARGETS = Object.freeze([
 export const WHEEL_SMOKE_SPARKS = Object.freeze({ donor: "rim_fric_hard", particles: Object.freeze(["rim_fric_sparks", "rim_fric_sparkoff"]) });
 export const WHEEL_SMOKE_FIRE = Object.freeze({ donor: "fire_wheel" });
 
-/*
- * Огонь выхлопа: что в игре играет у выхлопной трубы. `group` — «Задний
- * огонь» или «Хлопки» (их включают порознь), `stock` — штатное правило,
- * `clone` — своё. `flame` — частицы донора, которые красятся (пламя и
- * свечение, у хлопков — искры); `veil` — остальные (дым и марево): они идут
- * вторым слоем клона без правки, как в игре. Донор — один и тот же, поэтому
- * время и эволюции (`damage`, `banger`) у слоёв общие.
- */
-export const WHEEL_SMOKE_EXHAUST_GROUPS = Object.freeze([
-  Object.freeze({ id: "backfire", field: "exhaustBackfire", label: "Задний огонь", note: "вспышка из трубы при сбросе газа и переключении передач" }),
-  Object.freeze({ id: "misfire", field: "exhaustMisfire", label: "Хлопки", note: "искры и дымок из глушителя" }),
-]);
-export const WHEEL_SMOKE_EXHAUST = Object.freeze([
-  Object.freeze({
-    id: "backfire",
-    group: "backfire",
-    stock: "veh_backfire",
-    clone: "astral_wheel_backfire",
-    flame: Object.freeze(["veh_exhaust_backfire", "veh_backfire_glow"]),
-    veil: Object.freeze(["veh_exhaust_backfire_smoke2", "veh_exhaust_haze"]),
-  }),
-  Object.freeze({
-    id: "backfire-narrow",
-    group: "backfire",
-    stock: "veh_backfire_narrow",
-    clone: "astral_wheel_backfire_narrow",
-    flame: Object.freeze(["veh_backfire_narrow", "veh_backfire_glow"]),
-    veil: Object.freeze(["veh_backfire_narrow_smoke2", "veh_exhaust_haze"]),
-  }),
-  Object.freeze({
-    id: "backfire-small",
-    group: "backfire",
-    stock: "veh_sm_car_small_backfire",
-    clone: "astral_wheel_backfire_small",
-    flame: Object.freeze(["veh_sm_car_small_backfire", "veh_sm_car_small_backfire_glow"]),
-    veil: Object.freeze(["veh_sm_car_small_backfire_smoke2", "veh_sm_car_small_backfire_haze"]),
-  }),
-  Object.freeze({
-    id: "misfire",
-    group: "misfire",
-    stock: "veh_exhaust_misfire",
-    clone: "astral_wheel_misfire",
-    flame: Object.freeze(["veh_exhaust_sparks_cars"]),
-    veil: Object.freeze(["veh_exhaust_misfire"]),
-  }),
-]);
-
 /**
  * Воздушный пакет: штатное правило, клон (под этим именем оно играет в кадре
  * окна) и скрытое имя, под которым штатное лежит в ядре игрока, пока клон
@@ -186,7 +189,7 @@ export const WHEEL_SMOKE_DONORS = Object.freeze([
     ...WHEEL_SMOKE_TARGETS.map((target) => target.stock),
     WHEEL_SMOKE_SPARKS.donor,
     WHEEL_SMOKE_FIRE.donor,
-    ...WHEEL_SMOKE_EXHAUST.map((effect) => effect.stock),
+    ...WHEEL_SMOKE_EXHAUST_DONORS,
     WHEEL_SMOKE_SLIPSTREAM.stock,
   ]),
 ]);
@@ -210,13 +213,6 @@ export const WHEEL_SMOKE_LOOKS = Object.freeze([
   Object.freeze({ id: "none", label: "Без дыма", note: "колёса не дымят вовсе" }),
 ]);
 
-export const WHEEL_SMOKE_COLOUR_MODES = Object.freeze([
-  Object.freeze({ id: "game", label: "Как в игре", note: "цвет игры: серый дым, оранжевые искры" }),
-  Object.freeze({ id: "one", label: "Свой цвет", note: "один цвет" }),
-  Object.freeze({ id: "two", label: "Два цвета", note: "каждой частице — случайный оттенок между двумя" }),
-  Object.freeze({ id: "rainbow", label: "Радуга", note: "цвет бежит по кругу за жизнь частицы" }),
-]);
-
 /** Пределы ползунков: у каждого — поле числом с теми же пределами. */
 export const WHEEL_SMOKE_LIMITS = Object.freeze({
   /* «Заметность», как у воздушного пакета: «Плотность» рядом с «Густотой» читалась одним и тем же (критик 30.10.2026). */
@@ -224,10 +220,8 @@ export const WHEEL_SMOKE_LIMITS = Object.freeze({
   size: Object.freeze({ min: 25, max: 300, step: 5, unit: "%", label: "Размер" }),
   density: Object.freeze({ min: 10, max: 300, step: 5, unit: "%", label: "Густота" }),
   length: Object.freeze({ min: 25, max: 300, step: 5, unit: "%", label: "Сколько висит" }),
-  /* Огонь выхлопа. */
-  exhaustOpacity: Object.freeze({ min: 10, max: 300, step: 5, unit: "%", label: "Яркость" }),
-  exhaustSize: Object.freeze({ min: 25, max: 300, step: 5, unit: "%", label: "Размер" }),
-  exhaustLength: Object.freeze({ min: 25, max: 300, step: 5, unit: "%", label: "Сколько горит" }),
+  /* Выхлоп: огонь и дым из трубы. */
+  ...WHEEL_SMOKE_EXHAUST_LIMITS,
   /* Воздушный пакет. «Заметность» 200 % — полная непрозрачность полос. */
   slipOpacity: Object.freeze({ min: 10, max: 200, step: 5, unit: "%", label: "Заметность" }),
   slipGlow: Object.freeze({ min: 25, max: 400, step: 5, unit: "%", label: "Свечение" }),
@@ -255,18 +249,9 @@ export const WHEEL_SMOKE_DEFAULTS = Object.freeze({
   burnout: true,
   drift: true,
   bike: true,
-  /*
-   * Огонь выхлопа: по умолчанию — как в игре (оранжевый, 100 %). Цвет
-   * «Свой» по умолчанию синий — самая частая просьба, второй — фиолетовый.
-   */
-  exhaustColourMode: "game",
-  exhaustColour: "#2f7bff",
-  exhaustColour2: "#9b5cff",
-  exhaustOpacity: 100,
-  exhaustSize: 100,
-  exhaustLength: 100,
-  exhaustBackfire: true,
-  exhaustMisfire: true,
+  /* Выхлоп: по умолчанию огонь и дым из трубы — как в игре. */
+  ...WHEEL_SMOKE_EXHAUST_FIELDS,
+  ...WHEEL_SMOKE_TAIL_FIELDS,
   /*
    * Воздушный пакет: по умолчанию — как в игре (белые полосы). Цвет «Свой» по
    * умолчанию голубой, второй — розовый.
@@ -282,21 +267,7 @@ export const WHEEL_SMOKE_DEFAULTS = Object.freeze({
 
 const LOOK_IDS = new Set(WHEEL_SMOKE_LOOKS.map((item) => item.id));
 const MODE_IDS = new Set(WHEEL_SMOKE_COLOUR_MODES.map((item) => item.id));
-const HEX = /^#[0-9a-f]{6}$/i;
 const NAME_LIMIT = 80;
-
-const pick = (value, allowed, fallback) => (allowed.has(value) ? value : fallback);
-const colour = (value, fallback) => (HEX.test(String(value || "")) ? String(value).toLowerCase() : fallback);
-const bounded = (value, { min, max, step }, fallback) => {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(number / step) * step));
-};
-const flag = (value, fallback) => (typeof value === "boolean" ? value : fallback);
-const round = (value, digits = 3) => {
-  const scale = 10 ** digits;
-  return Math.round(value * scale) / scale;
-};
 
 export const wheelSmokeLook = (id) => WHEEL_SMOKE_LOOKS.find((item) => item.id === id) || WHEEL_SMOKE_LOOKS[0];
 
@@ -325,14 +296,7 @@ export function normalizeWheelSmokeProject(input) {
     burnout: flag(source.burnout, base.burnout),
     drift: flag(source.drift, base.drift),
     bike: flag(source.bike, base.bike),
-    exhaustColourMode: pick(source.exhaustColourMode, MODE_IDS, base.exhaustColourMode),
-    exhaustColour: colour(source.exhaustColour, base.exhaustColour),
-    exhaustColour2: colour(source.exhaustColour2, base.exhaustColour2),
-    exhaustOpacity: bounded(source.exhaustOpacity, WHEEL_SMOKE_LIMITS.exhaustOpacity, base.exhaustOpacity),
-    exhaustSize: bounded(source.exhaustSize, WHEEL_SMOKE_LIMITS.exhaustSize, base.exhaustSize),
-    exhaustLength: bounded(source.exhaustLength, WHEEL_SMOKE_LIMITS.exhaustLength, base.exhaustLength),
-    exhaustBackfire: flag(source.exhaustBackfire, base.exhaustBackfire),
-    exhaustMisfire: flag(source.exhaustMisfire, base.exhaustMisfire),
+    ...normalizeWheelSmokeExhaust(source),
     slipColourMode: pick(source.slipColourMode, MODE_IDS, base.slipColourMode),
     slipColour: colour(source.slipColour, base.slipColour),
     slipColour2: colour(source.slipColour2, base.slipColour2),
@@ -340,6 +304,7 @@ export function normalizeWheelSmokeProject(input) {
     slipGlow: bounded(source.slipGlow, WHEEL_SMOKE_LIMITS.slipGlow, base.slipGlow),
     slipSize: bounded(source.slipSize, WHEEL_SMOKE_LIMITS.slipSize, base.slipSize),
     slipLength: bounded(source.slipLength, WHEEL_SMOKE_LIMITS.slipLength, base.slipLength),
+    sirens: normalizeVehicleSirens(source.sirens),
   };
 }
 
@@ -376,16 +341,20 @@ export function wheelSmokeSmokeIsStock(input) {
   );
 }
 
-/** Огонь выхлопа как в игре: цвет игры, все ползунки — 100 %. */
-export function wheelSmokeExhaustIsStock(input) {
-  const project = normalizeWheelSmokeProject(input);
-  return (
-    project.exhaustColourMode === "game" &&
-    project.exhaustOpacity === 100 &&
-    project.exhaustSize === 100 &&
-    project.exhaustLength === 100
-  );
-}
+/** Огонь выхлопа как в игре: цвет игры, все ползунки — 100 %, своих искр и дыма нет. */
+export const wheelSmokeExhaustIsStock = (input) => wheelSmokeFlameFieldsAreStock(normalizeWheelSmokeProject(input));
+
+/** Поля огня выхлопа на умолчаниях (выключатели «Задний огонь» и «Хлопки» не в счёт). */
+export const wheelSmokeExhaustIsDefault = (input) => wheelSmokeFlameFieldsAreDefault(normalizeWheelSmokeProject(input));
+
+/** «Задний огонь» и «Хлопки» выключены оба: у труб горит огонь игры, ручки огня ничего не меняют. */
+export const wheelSmokeExhaustIsIdle = (input) => wheelSmokeFlameIsIdle(normalizeWheelSmokeProject(input));
+
+/** Какие ручки огня что-то меняют при нынешних выключателях: `{ fire, flame, sparks }`. */
+export const wheelSmokeExhaustLive = (input) => wheelSmokeFlameLive(normalizeWheelSmokeProject(input));
+
+/** Обычный дым из трубы как в игре. */
+export const wheelSmokeTailIsStock = (input) => wheelSmokeTailFieldsAreStock(normalizeWheelSmokeProject(input));
 
 /** Воздушный пакет как в игре: белые полосы игры, все ползунки — 100 %. */
 export function wheelSmokeSlipstreamIsStock(input) {
@@ -399,10 +368,19 @@ export function wheelSmokeSlipstreamIsStock(input) {
   );
 }
 
+/** Маячки как в игре. */
+export const wheelSmokeSirensIsStock = (input) => vehicleSirensAreStock(normalizeWheelSmokeProject(input).sirens);
+
 /** Вся работа как в игре: ставить нечего, «Применить» только вернёт игре её файлы. */
 export function wheelSmokeIsStock(input) {
   const project = normalizeWheelSmokeProject(input);
-  return wheelSmokeSmokeIsStock(project) && wheelSmokeExhaustIsStock(project) && wheelSmokeSlipstreamIsStock(project);
+  return (
+    wheelSmokeSmokeIsStock(project) &&
+    wheelSmokeExhaustIsStock(project) &&
+    wheelSmokeTailIsStock(project) &&
+    wheelSmokeSlipstreamIsStock(project) &&
+    wheelSmokeSirensIsStock(project)
+  );
 }
 
 /** Отпечаток для «Применить»: только то, что уходит в игру (без имени). */
@@ -430,13 +408,7 @@ export function describeWheelSmoke(input) {
     if (!where.length) parts.push("нигде");
     else if (where.length < WHEEL_SMOKE_TARGETS.length) parts.push(where.map((item) => item.label.toLowerCase()).join(", "));
   }
-  if (!wheelSmokeExhaustIsStock(project)) {
-    parts.push("огонь выхлопа");
-    if (project.exhaustColourMode === "two") parts.push("два цвета");
-    else if (project.exhaustColourMode === "rainbow") parts.push("радуга");
-    else if (project.exhaustColourMode === "one") parts.push(project.exhaustColour);
-    if (project.exhaustSize !== 100) parts.push(`размер ${project.exhaustSize} %`);
-  }
+  parts.push(...describeWheelSmokeExhaust(project));
   if (!wheelSmokeSlipstreamIsStock(project)) {
     parts.push("воздушный пакет");
     if (project.slipColourMode === "two") parts.push("два цвета");
@@ -444,44 +416,12 @@ export function describeWheelSmoke(input) {
     else if (project.slipColourMode === "one") parts.push(project.slipColour);
     if (project.slipSize !== 100) parts.push(`размер ${project.slipSize} %`);
   }
+  const sirens = describeVehicleSirens(project.sirens);
+  if (sirens) parts.push(sirens);
   return parts.join(" · ");
 }
 
 /* --------------------------------- клоны --------------------------------- */
-
-const rgbFloat = (hex) => [1, 3, 5].map((at) => round(parseInt(hex.slice(at, at + 2), 16) / 255, 4));
-/* Цвет кадров клона: помощник красит «цвет × яркость кадра донора» и режет
-   по единице, поэтому у тусклых доноров цвет поднимается множителем. */
-const lifted = (hex, lift) => rgbFloat(hex).map((value) => round(Math.min(4, value * lift), 4));
-
-/* Цвет слоя по режиму работы. `lift` — во сколько поднять цвет у тусклого
-   донора; «как в игре» — без цвета. */
-function colourTune(project, lift = 1) {
-  if (project.colourMode === "game") return {};
-  if (project.colourMode === "two")
-    return { colourMode: "duo", colour: lifted(project.colour, lift), colour2: lifted(project.colour2, lift) };
-  if (project.colourMode === "rainbow") return { colourMode: "rainbow", colour: lifted(project.colour, lift) };
-  return { colour: lifted(project.colour, lift) };
-}
-
-/* Общие ползунки слоя: густота, размер, срок жизни. `spawn` — своя густота
-   слоя при 100 %. */
-function shapeTune(project, { spawn = 1, size = 1 } = {}) {
-  const tune = {};
-  const density = round(Math.min(8, Math.max(0.1, spawn * (project.density / 100))));
-  if (density !== 1) tune.spawnScale = density;
-  const scales = [];
-  const sizeFactor = round(Math.min(8, size * (project.size / 100)));
-  if (sizeFactor !== 1) scales.push({ prop: "ptxEmitterRule:m_sizeScalarKFP", factor: sizeFactor });
-  if (project.length !== 100) scales.push({ prop: "ptxEmitterRule:m_particleLifeKFP", factor: round(project.length / 100) });
-  if (scales.length) tune.scales = scales;
-  return tune;
-}
-
-const alphaTune = (scale) => {
-  const value = round(Math.min(4, Math.max(0.05, scale)));
-  return value === 1 ? {} : { alphaScale: value };
-};
 
 /* Дым игры этой цели со своим цветом и ползунками. */
 function smokeLayer(project, target, { veil = false } = {}) {
@@ -579,37 +519,9 @@ export function wheelSmokeLayers(input, target) {
   return layers;
 }
 
-/* Поля огня выхлопа в виде, который читают `colourTune`, `alphaTune` и `shapeTune`. */
-const exhaustPaint = (project) => ({
-  colourMode: project.exhaustColourMode,
-  colour: project.exhaustColour,
-  colour2: project.exhaustColour2,
-  opacity: project.exhaustOpacity,
-  size: project.exhaustSize,
-  length: project.exhaustLength,
-  density: 100,
-});
-
-/* Свет пламени тусклее листа донора: цвет поднимается множителем. */
-const FLAME_LIFT = 1.15;
-
-/**
- * Слои клона одного правила огня выхлопа: дымка и марево — как в игре
- * (первым слоем: у правила не больше пяти эволюций, а у слоёв донора они
- * одни и те же — `damage`, `banger`), пламя и свечение — со своим цветом,
- * яркостью, размером и сроком горения.
- */
-export function wheelSmokeExhaustLayers(input, effect) {
-  const paint = exhaustPaint(normalizeWheelSmokeProject(input));
-  return [
-    { donorEffect: effect.stock, keepParticles: [...effect.veil] },
-    {
-      donorEffect: effect.stock,
-      keepParticles: [...effect.flame],
-      tune: { ...colourTune(paint, FLAME_LIFT), ...alphaTune(paint.opacity / 100), ...shapeTune(paint) },
-    },
-  ];
-}
+/** Слои клона одного правила огня выхлопа (`wheel-smoke-exhaust.js`). */
+export const wheelSmokeExhaustLayers = (input, effect, donors = null) =>
+  wheelSmokeExhaustLayerList(normalizeWheelSmokeProject(input), effect, donors);
 
 /* Поля воздушного пакета в виде, который читает `colourTune`. */
 const slipstreamPaint = (project) => ({
@@ -647,21 +559,27 @@ export function wheelSmokeSlipstreamLayers(input) {
  *   • `columns` — правка wheelfx.dat: `{ столбец: { stock, value } }` по
  *     целям (`patchWheelFx`);
  *   • `vehicleVfx` — правка vfxvehicleinfo.ymt: `effects` — по правилу огня
- *     выхлопа его штатное имя, имя клона и `value` — какое из них должно
- *     стоять в полях `fields` (клон — если правило включено, иначе штатное);
+ *     и дыма выхлопа его штатное имя, имя клона и `value` — какое из них
+ *     должно стоять в полях `fields` (клон — если правило включено, иначе
+ *     штатное);
+ *   • `needsDonors` — клонам нужны кадры доноров (свет и переход цвета
+ *     огня): тогда работу собирают снова с `{ donors }` — выпиской правил
+ *     ядра, в которое клоны встанут;
  *   • воздушный пакет — тоже клон в `clones`, но с `replaces`: он встаёт под
  *     штатным именем (`WHEEL_SMOKE_SLIPSTREAM`), а штатное прячется; нужные
  *     для этого возможности helper-а — `helperFeatures`.
  *
- * «Как в игре» — клонов и листов нет, столбцы и имена — штатные. `smokeStock`
- * и `exhaustStock` — какая часть работы как в игре.
+ * «Как в игре» — клонов и листов нет, столбцы и имена — штатные. `smokeStock`,
+ * `exhaustStock` и `tailStock` — какая часть работы как в игре.
  */
-export function compileWheelSmoke(input) {
+export function compileWheelSmoke(input, { donors = null } = {}) {
   const project = normalizeWheelSmokeProject(input);
   const smokeStock = wheelSmokeSmokeIsStock(project);
   const exhaustStock = wheelSmokeExhaustIsStock(project);
+  const tailStock = wheelSmokeTailIsStock(project);
   const slipstreamStock = wheelSmokeSlipstreamIsStock(project);
-  const stock = smokeStock && exhaustStock && slipstreamStock;
+  const sirensStock = wheelSmokeSirensIsStock(project);
+  const stock = smokeStock && exhaustStock && tailStock && slipstreamStock && sirensStock;
   const look = wheelSmokeLook(project.look);
   const clones = [];
   const textures = new Map();
@@ -683,14 +601,9 @@ export function compileWheelSmoke(input) {
       textures.set(glyph.texture, { texture: glyph.texture, glyph: look.glyph });
     }
   }
-  /* Огонь выхлопа: правила, которые красятся, и замена имён в классах машин. */
-  const vehicleEffects = [];
-  for (const effect of WHEEL_SMOKE_EXHAUST) {
-    const group = WHEEL_SMOKE_EXHAUST_GROUPS.find((item) => item.id === effect.group);
-    const on = !exhaustStock && project[group.field];
-    vehicleEffects.push({ stock: effect.stock, clone: effect.clone, value: on ? effect.clone : effect.stock });
-    if (on) clones.push({ effect: effect.clone, layers: wheelSmokeExhaustLayers(project, effect) });
-  }
+  /* Выхлоп: клоны огня и дыма из трубы и замена имён в классах машин. */
+  const exhaust = compileWheelSmokeExhaust(project, { donors });
+  clones.push(...exhaust.clones);
   /* Воздушный пакет: клон под штатным именем. */
   const helperFeatures = [];
   if (!slipstreamStock) {
@@ -707,14 +620,17 @@ export function compileWheelSmoke(input) {
     stock,
     smokeStock,
     exhaustStock,
+    tailStock,
     slipstreamStock,
-    helperFeatures,
+    sirensStock,
+    needsDonors: exhaust.needsDonors,
+    helperFeatures: [...new Set([...helperFeatures, ...exhaust.helperFeatures])],
     clones,
     cloneReset: [WHEEL_SMOKE_PREFIX],
     textures: [...textures.values()],
     clipSheets: [...textures.values()].map((item) => ({ texture: item.texture, columns: 1, rows: 1 })),
     columns,
-    vehicleVfx: { entry: VEHICLE_VFX_ENTRY, fields: [...VEHICLE_VFX_FIELDS], effects: vehicleEffects },
+    vehicleVfx: { entry: VEHICLE_VFX_ENTRY, fields: [...VEHICLE_VFX_FIELDS], effects: exhaust.effects },
   };
 }
 
@@ -891,21 +807,6 @@ export const WHEEL_SMOKE_PRESETS = Object.freeze([
 ]);
 
 /*
- * Готовые огни выхлопа на полке инструмента «Огонь выхлопа»: правят только
- * поля огня (`exhaust*`), дым работы не трогают.
- */
-export const WHEEL_SMOKE_EXHAUST_PRESETS = Object.freeze([
-  Object.freeze({ id: "game", name: "Как в игре", project: Object.freeze({}) }),
-  Object.freeze({ id: "blue", name: "Синее пламя", project: Object.freeze({ exhaustColourMode: "one", exhaustColour: "#2f7bff", exhaustOpacity: 120 }) }),
-  Object.freeze({ id: "toxic", name: "Ядовитый зелёный", project: Object.freeze({ exhaustColourMode: "one", exhaustColour: "#3dff5a", exhaustOpacity: 125 }) }),
-  Object.freeze({ id: "pink", name: "Розовый неон", project: Object.freeze({ exhaustColourMode: "one", exhaustColour: "#ff4fd8", exhaustOpacity: 125 }) }),
-  Object.freeze({ id: "violet", name: "Фиолетовый", project: Object.freeze({ exhaustColourMode: "one", exhaustColour: "#9b5cff", exhaustOpacity: 120 }) }),
-  Object.freeze({ id: "duo", name: "Синий в фиолетовый", project: Object.freeze({ exhaustColourMode: "two", exhaustColour: "#2f7bff", exhaustColour2: "#9b5cff", exhaustOpacity: 120 }) }),
-  Object.freeze({ id: "rainbow", name: "Радужный огонь", project: Object.freeze({ exhaustColourMode: "rainbow", exhaustColour: "#ff3b3b", exhaustSize: 120 }) }),
-  Object.freeze({ id: "big", name: "Большое пламя", project: Object.freeze({ exhaustSize: 170, exhaustLength: 150, exhaustOpacity: 130 }) }),
-]);
-
-/*
  * Готовые воздушные пакеты на полке инструмента «Воздушный пакет»: правят
  * только поля пакета (`slip*`), дым и огонь работы не трогают.
  */
@@ -920,12 +821,17 @@ export const WHEEL_SMOKE_SLIPSTREAM_PRESETS = Object.freeze([
 ]);
 
 /*
- * Поля работы по частям: дым работы, огонь выхлопа и воздушный пакет правятся
- * порознь, и «Вернуть как в игре» или шаблон одной части не трогает другие.
+ * Поля работы по частям: дым работы, огонь выхлопа, дым из трубы и воздушный
+ * пакет правятся порознь, и «Вернуть как в игре» или шаблон одной части не
+ * трогает другие.
  */
 const isExhaustField = (key) => key.startsWith("exhaust");
+const isTailField = (key) => key.startsWith("tail");
 const isSlipstreamField = (key) => key.startsWith("slip");
-export const wheelSmokeSmokeDefaults = () =>
-  Object.fromEntries(Object.entries(WHEEL_SMOKE_DEFAULTS).filter(([key]) => !isExhaustField(key) && !isSlipstreamField(key)));
-export const wheelSmokeExhaustDefaults = () => Object.fromEntries(Object.entries(WHEEL_SMOKE_DEFAULTS).filter(([key]) => isExhaustField(key)));
-export const wheelSmokeSlipstreamDefaults = () => Object.fromEntries(Object.entries(WHEEL_SMOKE_DEFAULTS).filter(([key]) => isSlipstreamField(key)));
+const defaultsOf = (test) => Object.fromEntries(Object.entries(WHEEL_SMOKE_DEFAULTS).filter(([key]) => test(key)));
+export const wheelSmokeSmokeDefaults = () => defaultsOf((key) => !isExhaustField(key) && !isTailField(key) && !isSlipstreamField(key));
+/** Маячки как в игре: всё вложенное — из договора маячков. */
+export const wheelSmokeSirensDefaults = () => ({ sirens: { ...VEHICLE_SIREN_DEFAULTS } });
+export const wheelSmokeExhaustDefaults = () => defaultsOf(isExhaustField);
+export const wheelSmokeTailDefaults = () => defaultsOf(isTailField);
+export const wheelSmokeSlipstreamDefaults = () => defaultsOf(isSlipstreamField);

@@ -45,6 +45,29 @@ const inside = (parent, child) => {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 
+/**
+ * Совпадают ли две папки или лежит ли одна внутри другой: без учёта регистра
+ * и хвостовых разделителей (Windows их не различает). Метка второй папки,
+ * у которой `source` — она сама, недействительна: ничего не пишем и не стираем.
+ */
+export function foldersOverlap(a, b) {
+  const key = (value) => path.resolve(String(value || "")).toLowerCase();
+  const left = key(a);
+  const right = key(b);
+  if (!left || !right) return false;
+  return inside(left, right) || inside(right, left);
+}
+
+/** Метка недействительна: оригинал — сама папка или вложен в неё и наоборот. */
+export const isSelfLinkedCopy = (destination, marker) => Boolean(marker?.source) && foldersOverlap(destination, marker.source);
+
+function selfCopyError(destination, marker) {
+  const error = new Error(`ASTRAL_LINKED_COPY_SELF: в папке «${path.resolve(destination)}» лежит метка второй папки, указывающая на саму себя: она не учитывается, файлы не тронуты.`);
+  error.code = "ASTRAL_LINKED_COPY_SELF";
+  error.source = marker?.source || "";
+  return error;
+}
+
 /* Все файлы папки игры: `[{ relative, size, ino, mtimeMs }]`, без следов Astral. */
 async function listGameFiles(root) {
   const out = [];
@@ -103,7 +126,7 @@ export async function planLinkedCopy({ source, destination, mode = "link", small
   const problems = [];
   const exe = await fs.stat(path.join(from, "GTA5.exe")).catch(() => null);
   if (!exe?.isFile()) problems.push("no-game");
-  if (inside(from, to) || inside(to, from)) problems.push("same-folder");
+  if (foldersOverlap(from, to)) problems.push("same-folder");
   const existing = await fs.readdir(to).catch(() => null);
   if (existing?.length && !existing.includes(LINKED_COPY_MARKER)) problems.push("not-empty");
   const parent = await existingParent(path.dirname(to));
@@ -196,6 +219,7 @@ export async function readLinkedCopy(destination) {
 export async function inspectLinkedCopy(destination) {
   const marker = await readLinkedCopy(destination);
   if (!marker) return null;
+  if (isSelfLinkedCopy(destination, marker)) throw selfCopyError(destination, marker);
   const files = await listGameFiles(marker.source).catch(() => null);
   if (!files) return { marker, sourceMissing: true, changed: [], added: [], removed: [], updateChanged: false };
   const known = new Map(marker.files.map((file) => [file.relative.toLowerCase(), file]));
@@ -218,6 +242,25 @@ export async function inspectLinkedCopy(destination) {
 }
 
 /**
+ * Кладёт файл на место прежнего, не стирая прежний, пока новый не готов:
+ * ссылка или копия — под временным именем рядом, потом rename поверх. При
+ * сбое временный файл убирается, прежний остаётся. `from === to` — ничего.
+ */
+async function placeFile(from, to, kind) {
+  if (path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase()) return;
+  await fs.mkdir(path.dirname(to), { recursive: true });
+  const temp = `${to}.astral-stage-${process.pid}-${Date.now().toString(36)}`;
+  try {
+    if (kind === "link") await fs.link(from, temp);
+    else await fs.copyFile(from, temp);
+    await fs.rename(temp, to);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
  * Догнать оригинал после обновления GTA: заменённые и новые файлы —
  * заново ссылками или копиями, пропавшие — прочь. Свой update.rpf второй
  * папки (с модами) не трогается: обновлённый оригинал update.rpf
@@ -234,10 +277,7 @@ export async function resyncLinkedCopy(destination) {
     const file = files.get(relative.toLowerCase());
     const from = path.join(marker.source, ...file.relative.split("/"));
     const to = path.join(root, ...file.relative.split("/"));
-    await fs.mkdir(path.dirname(to), { recursive: true });
-    await fs.rm(to, { force: true });
-    if (linkedCopyKind(file, marker.mode, marker.smallBytes) === "link") await fs.link(from, to);
-    else await fs.copyFile(from, to);
+    await placeFile(from, to, linkedCopyKind(file, marker.mode, marker.smallBytes));
   };
   for (const relative of [...report.changed, ...report.added]) await place(relative);
   for (const relative of report.removed) {
@@ -262,7 +302,7 @@ export async function removeLinkedCopy(destination) {
   const root = path.resolve(String(destination || ""));
   const marker = await readLinkedCopy(root);
   if (!marker) throw new Error("Это не вторая папка Astral — удалять её Astral не будет.");
-  if (inside(root, path.resolve(marker.source)) || inside(path.resolve(marker.source), root)) throw new Error("Вторая папка пересекается с оригиналом игры.");
+  if (foldersOverlap(root, marker.source)) throw new Error("Вторая папка пересекается с оригиналом игры.");
   await fs.rm(root, { recursive: true, force: true });
   return { removed: true };
 }

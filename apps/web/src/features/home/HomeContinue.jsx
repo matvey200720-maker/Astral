@@ -272,7 +272,9 @@ export default function HomeContinue({
       aria-labelledby="astral-home-continue-title"
     >
       <header className="astral-home-section-head">
-        <h2 id="astral-home-continue-title">{tr("Мастерская")}</h2>
+        <h2 id="astral-home-continue-title">
+          <span>{tr("Мастерская")}</span>
+        </h2>
         {failed ? (
           <span className="astral-home-note" role="alert">
             {tr("Редактор не открылся. Попробуйте ещё раз")}

@@ -74,6 +74,8 @@ function refusalText(code) {
       return tr(
         "Эта часть — как в игре: её файл не отличается от штатного, менять в редакторе нечего.",
       );
+    case "PART_SAME_SCOPE":
+      return tr("Оптика этого мода — как в игре: снайперский прицел мод не меняет.");
     case "PART_SOUNDS":
       return tr(
         "Звуки этого мода — у стволов, которых нет в мастерской звуков (тяжёлая винтовка из пакета дополнения): они остаются файлами мода.",
@@ -139,13 +141,19 @@ const CLOSED_KINDS = new Map([
   ["weapon-sounds", (mod) => mod.includedModIds?.length > 0 || !hasVoicedWeapon(mod)],
 ]);
 
+/* Пакет, чей список файлов известен (локальный манифест), должен нести хоть один файл, который редактор этого вида читает: иначе кнопка
+   вела бы в отказ «нечего открыть» (часть «Облака» слота таймцикла — один `v_clouds.rpf`). Облачной записи список файлов не приходит: за неё
+   решает пометка разбора `domain.workshop.refused`. */
+const carriesKindFiles = (mod, kind) =>
+  !Array.isArray(mod.manifest?.files) || packagedRecords(mod, PART_FILES[kind]).next().done === false;
+
 export function partWorkshopKind(mod) {
   if (!mod?.id || isCatalogBundle(mod) || !hasPartPackage(mod)) return "";
   const early = EARLY_KINDS.find(([matches]) => matches(mod));
   if (early) return early[1];
   const kind = partFilesKind(mod);
   if (!kind || CLOSED_KINDS.get(kind)?.(mod) || mod.domain?.workshop?.refused) return "";
-  return EDITABLE_PART_KINDS.has(kind) ? kind : "";
+  return EDITABLE_PART_KINDS.has(kind) && carriesKindFiles(mod, kind) ? kind : "";
 }
 
 /* ---------- файлы части ---------- */
@@ -168,18 +176,35 @@ function* packagedRecords(mod, pattern) {
   }
 }
 
-const pullFile = async (download, address, record) => {
+/* Ход чтения для окон с честной полосой («МБ из МБ»): заявленный размер нужных записей манифеста и сколько уже пришло. Размер из манифеста, не с потолка: нет числа — полоса неопределённая (`total: 0`). */
+const declaredBytes = (records) => records.reduce((sum, record) => sum + (Number.isFinite(record.size) && record.size > 0 ? record.size : 0), 0);
+const wantedRecords = (files, pattern) => (files || []).filter((record) => record.source && record.action !== "delete" && pattern.test(fileNameOf(record)));
+
+const pullFile = async (download, address, record, onBytes = null) => {
   const response = await download(address);
   if (!response.ok) throw refusal("PART_PACKAGE");
-  return { name: fileNameOf(record), bytes: new Uint8Array(await response.arrayBuffer()) };
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  onBytes?.(bytes.byteLength);
+  return { name: fileNameOf(record), bytes };
 };
 
 const readLocalFiles = (mod, pattern, deps) => {
   const records = [...packagedRecords(mod, pattern)];
   if (records.length === 0) throw refusal("PART_EMPTY");
+  /* Файлы локального пакета окно читает без проверки подписи: ссылка на часть помечается, и в большой режим они не идут. */
+  if (deps.seen) Object.assign(deps.seen, { version: String(mod.manifest?.version || ""), local: true });
   const addresses = records.map((record) => addressOf(record.source, mod.packageBaseUrl));
   const download = deps.fetch || globalThis.fetch;
-  return Promise.all(records.map((record, at) => pullFile(download, addresses[at], record)));
+  const total = declaredBytes(records);
+  let done = 0;
+  deps.onProgress?.({ done, total });
+  const note = deps.onProgress
+    ? (size) => {
+        done += size;
+        deps.onProgress({ done, total: Math.max(total, done) });
+      }
+    : null;
+  return Promise.all(records.map((record, at) => pullFile(download, addresses[at], record, note)));
 };
 
 const grantFor = async (mod, deps) => {
@@ -189,8 +214,14 @@ const grantFor = async (mod, deps) => {
 
 const readCloudFiles = async (mod, kind, deps) => {
   const { manifest, packageBaseUrl: baseUrl } = await grantFor(mod, deps);
+  /* Версия пакета, из которого прочитано, — в ссылку работы на часть (`part-origin.js`). */
+  if (deps.seen) deps.seen.version = String(manifest?.version || "");
   const read = deps.readFiles || (await LOAD.api()).readCatalogPartFiles;
+  /* Скачивание идёт в Desktop одним вызовом и хода окну не шлёт: известен заявленный размер нужных файлов, «пришло» — когда ответ получен. */
+  const total = deps.onProgress ? declaredBytes(wantedRecords(manifest?.files, PART_FILES[kind])) : 0;
+  deps.onProgress?.({ done: 0, total });
   const answer = await read({ manifest, baseUrl, kind });
+  deps.onProgress?.({ done: total, total });
   return (answer?.files || []).map(({ name, bytes }) => ({ name, bytes: new Uint8Array(bytes) }));
 };
 
@@ -233,10 +264,30 @@ const isMissingFrom = (installed, id) => Array.isArray(installed) && !installed.
 
 /* ---------- сборка работы ---------- */
 
-const registerWork = async (mod, work) => {
+const registerWork = async (mod, work, partOrigin = null) => {
   const { openCatalogWork } = await LOAD.catalogWork();
-  return openCatalogWork({ id: mod.id, name: mod.name, publicationMode: "work", work });
+  return openCatalogWork({
+    id: mod.id,
+    name: mod.name,
+    publicationMode: "work",
+    work,
+    ...(partOrigin ? { partOrigin } : {}),
+  });
 };
+
+/* Части, чьи нетронутые файлы автора ставятся вместе с работой (большой режим): мини-карта и таймцикл. */
+const AUTHOR_FILE_KINDS = new Set(["minimap", "timecycle"]);
+
+// Ссылка работы на часть: модуль-владелец, часть, версия пакета, из которого прочитаны файлы.
+const partLinkOf = ({ mod, owner, kind }, seen) =>
+  AUTHOR_FILE_KINDS.has(kind) && seen.version
+    ? {
+        modId: owner?.id || mod.id,
+        partId: mod.id,
+        version: seen.version,
+        ...(seen.local ? { local: true } : {}),
+      }
+    : null;
 
 async function mapWork({ mod, owner, deps }) {
   const maps = deps.mapWorks || (await LOAD.mapWork());
@@ -349,6 +400,7 @@ const REFUSAL_BY_KIND = new Map([
 const REFUSAL_BY_REASON = new Map([
   ["sounds", "PART_SOUNDS"],
   ["same", "PART_SAME"],
+  ["same-scope", "PART_SAME_SCOPE"],
 ]);
 
 // Вид части сильнее заявленной причины; любая иная непустая причина считается своими частицами.
@@ -368,10 +420,34 @@ const importForPart = async (kind, files, mod) => {
   }
 };
 
+/*
+ * Оптика автора (часть «Прицел на снайперку»): разбор знает только sha256 файла, а часть и версию пакета — чтение (`seen`). Ссылка
+ * ложится в модуль снайперки (`authorFile`), по ней установку собирает главный процесс (`apps/desktop/src/reticle-sniper-author.js`).
+ * Версии пакета нет — ссылку не собрать, и работы нет.
+ */
+function withSniperLink(work, { mod, owner }, seen) {
+  if (!work.sniperAuthor) return work;
+  if (!seen.version) throw refusal("PART_PACKAGE");
+  const { sniperAuthor: _mark, project } = work;
+  const scope = project.modules["sniper-scope"];
+  const authorFile = {
+    modId: owner?.id || mod.id,
+    partId: mod.id,
+    version: seen.version,
+    sha256: scope.authorFile.sha256,
+    ...(seen.local ? { local: true } : {}),
+    /* Снайперка ставится отдельно (решение лида 07.12): своего обычного прицела у работы нет, оптика ложится на прицел, что стоит в
+       игре у игрока, и его не меняет. */
+    scopeOnly: true,
+  };
+  return { ...work, project: { ...project, modules: { ...project.modules, "sniper-scope": { ...scope, authorFile } } } };
+}
+
 async function partWork(ctx) {
   const { mod, kind, deps } = ctx;
-  const imported = await importForPart(kind, await readPartFiles(mod, kind, deps), mod);
-  const work = imported?.work;
+  const seen = {};
+  const imported = await importForPart(kind, await readPartFiles(mod, kind, { ...deps, seen }), mod);
+  const work = imported?.work ? withSniperLink(imported.work, ctx, seen) : null;
   if (!work) throw refusalFor(kind, imported);
   const makeTemplate = TEMPLATE_WORKS.get(work.kind);
   if (makeTemplate) {
@@ -381,7 +457,7 @@ async function partWork(ctx) {
   const makeCode = CODE_WORKS.get(work.kind);
   if (!makeCode) throw refusal("PART_EMPTY");
   const built = await makeCode(await LOAD.transfer(), work, mod.name);
-  return registerWork(mod, { code: built.code });
+  return registerWork(mod, { code: built.code }, partLinkOf(ctx, seen));
 }
 
 const WORK_PATHS = new Map([

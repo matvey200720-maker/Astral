@@ -9,9 +9,12 @@ import {
   provideLegacyDlcList,
   provideUpdateContentXml,
 } from "./rpf-composer.js";
-import { materializePtfxTextureEntry } from "./ptfx-texture-composer.js";
-import { materializeTracerEntry } from "./tracer-composer.js";
-import { materializeBloodRoutingEntry } from "./bloodfx-composer.js";
+/*
+ * Сборщики слоёв — переходники из общего набора (`entry-materializers.js`): настоящий модуль грузится на первом вызове. Подготовка
+ * игры зовёт этот модуль на каждом запуске, а пакета в обычной сборке нет (`not-bundled`) либо он уже стоит: статический импорт трёх
+ * сборщиков грузил на главном потоке 37 файлов и 0,8 МБ исходников сверх старта (счёт 03.12.2026) ради ответа из двух строк.
+ */
+import { ENTRY_MATERIALIZERS } from "./entry-materializers.js";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ID = "astral-ptfx-core-base";
@@ -146,9 +149,9 @@ export async function provisionPtfxCoreInfrastructure({
       contentXmlProvider: provideUpdateContentXml,
       /* Ядро ложится в тот же update.rpf, что трассеры и кровь: архив
          пересобирается целиком, и каждому слою нужен свой сборщик. */
-      ptfxTextureMaterializer: materializePtfxTextureEntry,
-      tracerMaterializer: materializeTracerEntry,
-      bloodRoutingMaterializer: materializeBloodRoutingEntry,
+      ptfxTextureMaterializer: ENTRY_MATERIALIZERS.ptfxTextureMaterializer,
+      tracerMaterializer: ENTRY_MATERIALIZERS.tracerMaterializer,
+      bloodRoutingMaterializer: ENTRY_MATERIALIZERS.bloodRoutingMaterializer,
     });
   } catch (error) {
     /* Запущенная игра или небезопасная цель — не «ядро недоступно»:

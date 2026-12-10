@@ -21,6 +21,7 @@ import { spriteBatches } from "@modovik/ptfx-runtime";
 import { SpriteBatch, createSharedUniforms, writeParticleLighting } from "../../../components/desktop/workshop/ptfx/ptfx-renderer.js";
 import { sceneLighting } from "../../../components/desktop/workshop/ptfx/ptfx-lighting.js";
 import { writeLocalLights } from "../../../components/desktop/workshop/ptfx/ptfx-lights.js";
+import { SCENE_LIGHT } from "@modovik/timecycle";
 import { blockLighting, fromSceneAxes } from "../timecycle-block/block-light.js";
 import { lampLight } from "./lamp-street.js";
 import { LIVE_POLE, STREET_VIEWS } from "./lamp-street-views.js";
@@ -73,12 +74,13 @@ export function gameCamera(camera) {
 }
 
 /**
- * Свет частиц из света кадра улицы: `state` — небо на час (`resolveSkyState`). Те же числа, что освещают дома:
- * солнце (ночью луна) цветом и силой кадра, небо и земля — окружением. `emissive` — свечение частиц таймцикла
+ * Свет частиц из света кадра улицы: `state` — небо на час (`resolveSkyState`). Солнце (ночью луна) цветом и
+ * силой кадра, небо и земля — окружением, на прежней шкале `SCENE_LIGHT`: у частиц в игре свой шейдер, не
+ * `directional.fxc`, которым теперь освещены дома (см. `blockLighting`). `emissive` — свечение частиц таймцикла
  * на этот час (`particle_emissive_intensity_mult`). Оси — игры: шейдер частиц считает нормали в них.
  */
 export function swarmLighting(state, emissive = 1) {
-  const light = blockLighting(state);
+  const light = blockLighting(state, { scale: SCENE_LIGHT });
   const toLight = fromSceneAxes(light.sun.direction);
   const { sky, ground } = light.hemisphere;
   return {

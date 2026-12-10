@@ -28,7 +28,10 @@ use crate::{
     error::{Result, RpfError},
     keys::KeySet,
     tally::{self, Phase},
-    toc::{encode_entry, Encryption, RawEntry, RawKind, BLOCK, ENTRY_SIZE, HEADER_SIZE, MAGIC},
+    toc::{
+        encode_entry, names_field, Encryption, RawEntry, RawKind, BLOCK, ENTRY_SIZE, HEADER_SIZE,
+        MAGIC, NAME_SHIFT_MAX,
+    },
     tree::{Body, Compress, Data, DirNode, FileNode},
 };
 
@@ -496,40 +499,60 @@ fn tabulate(root: &DirNode) -> Vec<Row<'_>> {
 
 struct NameBlock {
     block: Vec<u8>,
-    /// Смещение имени каждой записи таблицы.
+    /// Смещение имени каждой записи таблицы, как оно ляжет в запись: в единицах
+    /// `2^shift` байт блока.
     offsets: Vec<usize>,
+    /// Сдвиг имён для заголовка: наименьший, при котором смещения файлов влезают
+    /// в 16 бит. Пока хватает нулевого, блок плотный, как всегда.
+    shift: u32,
 }
 
 impl NameBlock {
     /// Сначала имена файлов, потом каталогов (с корнем); повторы убираются в пределах
-    /// своей группы.
+    /// своей группы. Не влезли смещения файлов без сдвига — имена выравниваются по
+    /// `2^сдвиг` байт, сдвиг берётся наименьший; не влезли и при самом большом —
+    /// отказ.
     fn collect(rows: &[Row<'_>]) -> Result<NameBlock> {
-        let mut block = vec![0u8];
-        let mut offsets = vec![0usize; rows.len()];
-        let mut seen: [HashMap<&str, usize>; 2] = Default::default();
-
         let numbered = || rows.iter().enumerate();
-        let order = numbered()
+        let order: Vec<(usize, &Row<'_>)> = numbered()
             .filter(|(_, r)| !r.node.is_dir())
-            .chain(numbered().filter(|(_, r)| r.node.is_dir()));
-        for (ix, row) in order {
+            .chain(numbered().filter(|(_, r)| r.node.is_dir()))
+            .collect();
+        if let Some((_, row)) = order
+            .iter()
+            .find(|(_, row)| row.node.name().contains('\0'))
+        {
+            return Err(RpfError::argument(format!(
+                "The name {:?} contains a null character.",
+                row.node.name()
+            )));
+        }
+        (0..=NAME_SHIFT_MAX)
+            .find_map(|shift| Self::lay(rows.len(), &order, shift))
+            .ok_or_else(|| RpfError::format(TOO_MANY_NAMES))
+    }
+
+    /// Раскладка при заданном сдвиге; `None`, если имя файла начинается дальше, чем
+    /// достаёт 16-битное смещение.
+    fn lay(count: usize, order: &[(usize, &Row<'_>)], shift: u32) -> Option<NameBlock> {
+        let mut block = vec![0u8];
+        let mut offsets = vec![0usize; count];
+        let mut seen: [HashMap<&str, usize>; 2] = Default::default();
+        for &(ix, row) in order {
             let name = row.node.name();
             if name.is_empty() {
                 continue;
-            }
-            if name.contains('\0') {
-                return Err(RpfError::argument(format!(
-                    "The name {name:?} contains a null character."
-                )));
             }
             let is_dir = row.node.is_dir();
             offsets[ix] = match seen[usize::from(is_dir)].entry(name) {
                 Entry::Occupied(known) => *known.get(),
                 Entry::Vacant(slot) => {
-                    let at = block.len();
+                    let start = block.len().next_multiple_of(1 << shift);
+                    let at = start >> shift;
                     if !is_dir && at > limit::FILE_NAME_AT {
-                        return Err(RpfError::format(TOO_MANY_NAMES));
+                        return None;
                     }
+                    block.resize(start, 0);
                     block.extend_from_slice(name.as_bytes());
                     block.push(0);
                     *slot.insert(at)
@@ -538,7 +561,11 @@ impl NameBlock {
         }
         // добор нулями до кратного 16; у кратного — ещё целый блок
         block.resize((block.len() / 16 + 1) * 16, 0);
-        Ok(NameBlock { block, offsets })
+        Some(NameBlock {
+            block,
+            offsets,
+            shift,
+        })
     }
 }
 
@@ -1425,7 +1452,8 @@ fn encode_table(
     let header = [
         MAGIC,
         u32::try_from(rows.len()).map_err(too_big)?,
-        u32::try_from(names.block.len()).map_err(too_big)?,
+        names_field(names.block.len(), names.shift)
+            .ok_or_else(|| RpfError::format(TOO_BIG_TOC))?,
         Encryption::None.marker(),
     ];
     let mut table: Vec<u8> = header.iter().flat_map(|w| w.to_le_bytes()).collect();

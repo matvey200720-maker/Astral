@@ -268,6 +268,7 @@ internal static class Program
         "lamp-studio-patch",
         "lamp-studio-lod",
         "lamp-studio-ytyp",
+        "lamp-studio-ytyp-list",
         // Стекло лампы: текстуры светящегося шейдера моделей — в DDS.
         "lamp-studio-glass",
     ];
@@ -330,6 +331,12 @@ internal static class Program
         // `emissiveScale` в tune. Нужны воздушному пакету машины.
         "effect-clone-in-place",
         "effect-clone-emissive",
+        // `scales` умножает и свет частицы (`ptxu_Light:m_intensityKFP`, `m_rangeKFP`),
+        // в том числе кадры эволюций события: «Сила света 0» гасит и свет «рыдвана».
+        "effect-clone-light-scale",
+        // lamp-studio-ytyp меняет метку штатного расширения частиц архетипа
+        // (`replaceFx`): деревья игры со своей ступенью листопада.
+        "lamp-studio-ytyp-retag",
         // Кадры штатных правил ядра (`stockKeyframes` в ypt-texture-patch):
         // числа автора редукса поверх правил игрока — «наш Core», Х20.
         "stock-keyframes",
@@ -430,6 +437,7 @@ internal static class Program
                     "lamp-studio-patch" or
                     "lamp-studio-lod" or
                     "lamp-studio-ytyp" or
+                    "lamp-studio-ytyp-list" or
                     "lamp-studio-glass";
                 var awcMode = mode is "awc-inspect" or
                     "awc-to-xml" or
@@ -498,6 +506,9 @@ internal static class Program
                     request.OutputFile,
                     request.LampStudioExtensions,
                     request.LampStudioExtensionPrefix),
+                "lamp-studio-ytyp-list" => await LampStudioCommands.ListYtypParticlesAsync(
+                    request.InputFile,
+                    request.LampStudioExtensions),
                 "lamp-plan" => request.LodInputFile is not null
                     ? await LampLightCommands.PlanLodPairAsync(
                         request.LodInputFile,
@@ -1175,6 +1186,7 @@ internal static class Program
             var yptForeignNameHashes = YptSlotReservations.SelfTestForeignNameHashes();
             var yptCloneInPlace = YptEffectClones.SelfTestSwap();
             var yptDanglingRefs = YptSlotReservations.SelfTestDanglingRefs();
+            var lampYtypRetag = LampStudioCommands.SelfTestRetag();
             return new
             {
                 status = "ready",
@@ -1195,6 +1207,7 @@ internal static class Program
                 yptForeignNameHashes,
                 yptCloneInPlace,
                 yptDanglingRefs,
+                lampYtypRetag,
             };
         }
         finally

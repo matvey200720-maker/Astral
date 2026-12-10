@@ -4,6 +4,8 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getAstralLayerStatus } from "@modovik/install-engine";
 import { readStateShared } from "@modovik/install-engine/engine-state.js";
+import { trimmedGamePart, trimmedGameRefusal } from "./game-trimmed.js";
+import { withHostCallScope } from "./host-call-scope.js";
 import { extractRpfEntries } from "./rpf-composer.js";
 import { readRpfEntriesWithRpf7 } from "./rpf7-entries.js";
 
@@ -211,7 +213,10 @@ async function extractCandidate(candidate, gameRoot, stateDir, surface, tools) {
       gameRoot,
       edition: "Legacy",
     };
-    const result = await tools.extract(request).catch(async (error) => {
+    /* Кто просил — в журнал хоста и отчёт (`host-call-scope.js`). Записи нет в партии — не срыв: ниже её нет и в ответе
+       запасного читателя, и отказ уходит словами поверхности (`surface.missing`), а отчёт об ошибке был шумом. */
+    const scope = { origin: surface.memory, absentEntryHandled: true };
+    const result = await withHostCallScope(scope, () => tools.extract(request)).catch(async (error) => {
       if (!tools.readArchive) throw error;
       return tools
         .readArchive({
@@ -274,6 +279,8 @@ export async function resolveGameScaleformBase(
   const root = requireGameRoot({ gameRoot });
   const memory = await readMemory(stateDir, surface);
   const failures = [];
+  /* Папка, которой нет в архиве (урезанная сборка игры, журнал тестера 27.11.2026): отказ тогда — кодом и меткой `game-trimmed.js`. */
+  let trimmed = null;
 
   for (const candidate of await baseCandidates(
     root,
@@ -308,6 +315,7 @@ export async function resolveGameScaleformBase(
         surface,
       );
     } catch (error) {
+      trimmed ||= trimmedGamePart(error);
       failures.push(`${labelOf(surface, candidate.source)}: ${error.message}`);
     }
   }
@@ -324,9 +332,16 @@ export async function resolveGameScaleformBase(
     }
   }
 
-  throw new Error(
+  const text =
     `${surface.notFound} Верни оригинальный update.rpf (Steam → Свойства → ` +
-      "Установленные файлы → Проверить целостность) и попробуй снова. " +
-      `Что проверено: ${failures.join("; ") || "источников нет"}.`,
-  );
+    "Установленные файлы → Проверить целостность) и попробуй снова. " +
+    `Что проверено: ${failures.join("; ") || "источников нет"}.`;
+  /* Все источники — копии update.rpf, поэтому и архив в отказе — он. */
+  if (trimmed)
+    throw trimmedGameRefusal({
+      archive: UPDATE_ARCHIVE,
+      part: trimmed,
+      lead: text,
+    });
+  throw new Error(text);
 }

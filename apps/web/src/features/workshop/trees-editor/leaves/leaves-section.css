@@ -1,0 +1,58 @@
+/* Раздел «Листопад»: две группы форм плитками в два столбца и подписи под ними. */
+.tree-leaves {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tree-leaves-group {
+  display: grid;
+  gap: 6px;
+}
+
+.tree-leaves-group > h4 {
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-micro);
+  font-weight: 600;
+}
+
+.tree-leaves-forms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tree-leaves-forms > .ui-choice {
+  min-width: 0;
+}
+
+.tree-leaves-forms .ui-choice-copy > b {
+  overflow-wrap: anywhere;
+}
+
+.tree-leaves-forms .ui-choice-media {
+  display: grid;
+  place-items: center;
+  height: 52px;
+}
+
+.tree-leaf-picture {
+  width: 44px;
+  height: 44px;
+}
+
+/* Подсказки выключателей раздела читаются целиком, а не обрезаются в строку. */
+.tree-leaves .fx-switch small {
+  overflow: visible;
+  white-space: normal;
+}
+
+.tree-leaves-modes {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.tree-leaves-note {
+  padding: 0 4px;
+}

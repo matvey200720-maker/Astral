@@ -392,10 +392,10 @@ impl Job {
 }
 
 /// Лист краски: имя, DDS и ожидаемая сумма.
-struct Sheet {
-    name: String,
-    dds: PathBuf,
-    sha: String,
+pub(super) struct Sheet {
+    pub(super) name: String,
+    pub(super) dds: PathBuf,
+    pub(super) sha: String,
 }
 
 fn name_fits(name: &str) -> bool {
@@ -425,7 +425,7 @@ impl Sheet {
     }
 
     /// Файл DDS, проверенный по порядку: размер и сигнатура, сумма, формат, стороны, разбор.
-    fn texture(&self) -> Result<NewTexture> {
+    pub(super) fn texture(&self) -> Result<NewTexture> {
         let named = || self.name.clone();
         let bytes = fs::read(&self.dds)?;
         let sized = (limits::DDS_HEADER..=limits::DDS).contains(&bytes.len());
@@ -482,7 +482,7 @@ impl ShaderEdit {
 
 /// Уровень детализации: где лежит список его моделей и слово флагов.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Level {
+pub(super) enum Level {
     High,
     Medium,
     Low,
@@ -491,11 +491,11 @@ enum Level {
 impl Level {
     const ALL: [Level; 3] = [Level::High, Level::Medium, Level::Low];
 
-    fn parse(text: &str) -> Option<Level> {
+    pub(super) fn parse(text: &str) -> Option<Level> {
         Level::ALL.into_iter().find(|level| level.key() == text)
     }
 
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         ["high", "medium", "low"][self as usize]
     }
 
@@ -509,13 +509,13 @@ impl Level {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Role {
+pub(super) enum Role {
     Body,
     Glow,
 }
 
 impl Role {
-    fn parse(text: &str) -> Option<Role> {
+    pub(super) fn parse(text: &str) -> Option<Role> {
         match text {
             "body" => Some(Role::Body),
             "glow" => Some(Role::Glow),
@@ -525,13 +525,13 @@ impl Role {
 }
 
 /// Часть украшения: одна геометрия на уровне.
-struct Part {
-    level: Level,
-    role: Role,
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    uvs: Vec<f32>,
-    indices: Vec<u16>,
+pub(super) struct Part {
+    pub(super) level: Level,
+    pub(super) role: Role,
+    pub(super) positions: Vec<f32>,
+    pub(super) normals: Vec<f32>,
+    pub(super) uvs: Vec<f32>,
+    pub(super) indices: Vec<u16>,
 }
 
 /// Массивы вершин части: ключ и сколько чисел приходится на вершину.
@@ -621,11 +621,11 @@ impl Part {
     }
 }
 
-struct Decoration {
-    sheet: Sheet,
-    glow: f32,
-    bone: u8,
-    parts: Vec<Part>,
+pub(super) struct Decoration {
+    pub(super) sheet: Sheet,
+    pub(super) glow: f32,
+    pub(super) bone: u8,
+    pub(super) parts: Vec<Part>,
 }
 
 impl Decoration {
@@ -666,18 +666,18 @@ impl Decoration {
 // ===================================================== модель в графе
 
 /// Граф модели и опорные блоки: корень фрагмента, модель (drawable) и группа шейдеров.
-struct Bench {
-    graph: Graph,
-    root: usize,
-    drawable: usize,
-    group: usize,
+pub(super) struct Bench {
+    pub(super) graph: Graph,
+    pub(super) root: usize,
+    pub(super) drawable: usize,
+    pub(super) group: usize,
 }
 
 /// Что украшение положило в модель: ответ по уровням и рамка сырых позиций.
 #[derive(Default)]
-struct Placed {
-    report: Map<String, Value>,
-    reach: Option<([f32; 3], [f32; 3])>,
+pub(super) struct Placed {
+    pub(super) report: Map<String, Value>,
+    pub(super) reach: Option<([f32; 3], [f32; 3])>,
 }
 
 impl Placed {
@@ -701,7 +701,7 @@ impl Placed {
 }
 
 impl Bench {
-    fn from_graph(graph: Graph) -> Result<Bench> {
+    pub(super) fn from_graph(graph: Graph) -> Result<Bench> {
         let root = graph.root().ok_or(Fail::NoRoot)?;
         let drawable = graph.follow(root, 0x30).ok_or(Fail::NoDrawable)?;
         let group = graph.follow(drawable, 0x10).ok_or(Fail::NoGroup)?;
@@ -713,7 +713,7 @@ impl Bench {
         })
     }
 
-    fn bone_count(&self) -> Result<u16> {
+    pub(super) fn bone_count(&self) -> Result<u16> {
         match self.graph.follow(self.drawable, 0x18) {
             Some(skeleton) => self.graph.half(skeleton, 0x5e),
             None => Ok(0),
@@ -721,7 +721,7 @@ impl Bench {
     }
 
     /// Объекты текстур словаря модели с именами (без словаря — пусто).
-    fn sheet_objects(&self) -> Result<Vec<(String, Address)>> {
+    pub(super) fn sheet_objects(&self) -> Result<Vec<(String, Address)>> {
         objects_of(&self.graph, self.group)
     }
 
@@ -730,7 +730,7 @@ impl Bench {
     }
 
     /// Вписывает лист: первый лист модели без словаря создаёт словарь, остальные идут через образец.
-    fn insert_sheet(&mut self, position: usize, texture: NewTexture) -> Result<()> {
+    pub(super) fn insert_sheet(&mut self, position: usize, texture: NewTexture) -> Result<()> {
         let group = self.group;
         let graph = &mut self.graph;
         match (dictionary_of(graph, group), position) {
@@ -779,7 +779,19 @@ impl Bench {
         Ok(presets)
     }
 
-    fn decorate(&mut self, deco: &Decoration) -> Result<Placed> {
+    pub(super) fn decorate(&mut self, deco: &Decoration) -> Result<Placed> {
+        self.plant(deco, false)
+    }
+
+    /// Украшение только в моделях основного прохода (деревья). У дерева бывает вторая модель уровня — теневые копии
+    /// ствола и кроны (`cpv_only`, `trees_shadow_proxy`) без бита 0 в маске: украшение в неё не встаёт и маски
+    /// моделей не переписываются, иначе белая копия ствола становится видимой. Слово уровня получает бит корзины
+    /// новых (непрозрачных) шейдеров; `stamp_masks` после этого не нужен.
+    pub(super) fn decorate_drawn(&mut self, deco: &Decoration) -> Result<Placed> {
+        self.plant(deco, true)
+    }
+
+    fn plant(&mut self, deco: &Decoration, drawn_only: bool) -> Result<Placed> {
         let (group, drawable) = (self.group, self.drawable);
         let object = self.sheet_object(&deco.sheet.name)?;
         let (body_at, glow_at) = plant_shaders(&mut self.graph, group, deco, object)?;
@@ -800,10 +812,15 @@ impl Bench {
                 &mut self.graph,
                 drawable,
                 part,
-                (search, shader as u16),
+                (search, shader as u16, drawn_only),
                 &pose,
             )? {
                 placed.note(part);
+                if drawn_only {
+                    let at = part.level.flags_at();
+                    let flags = self.graph.word(drawable, at)? | u32::from(MAIN_PASS);
+                    self.graph.patch(drawable, at, &flags.to_le_bytes())?;
+                }
             }
             Ok(())
         })?;
@@ -811,7 +828,7 @@ impl Bench {
     }
 
     /// Маски корзин: у каждой модели уровня и в слове уровня.
-    fn stamp_masks(&mut self) -> Result<()> {
+    pub(super) fn stamp_masks(&mut self) -> Result<()> {
         let (group, drawable) = (self.group, self.drawable);
         let graph = &mut self.graph;
         let buckets: Vec<u8> = graft::shader_blocks(graph, group)?
@@ -839,7 +856,7 @@ impl Bench {
     }
 
     /// Рамка модели растёт на сырые позиции украшения, шары модели и фрагмента — до дальнего угла рамки.
-    fn grow_frame(&mut self, low: [f32; 3], high: [f32; 3]) -> Result<()> {
+    pub(super) fn grow_frame(&mut self, low: [f32; 3], high: [f32; 3]) -> Result<()> {
         let (drawable, root) = (self.drawable, self.root);
         let graph = &mut self.graph;
         let min = merge(graph.triple(drawable, 0x30)?, low, f32::min);
@@ -877,7 +894,7 @@ impl Bench {
     }
 
     /// Служебные слова, размеры, перенаправление листов и сборка файла.
-    fn finish(self, first_sheet: Option<&str>) -> Result<Vec<u8>> {
+    pub(super) fn finish(self, first_sheet: Option<&str>) -> Result<Vec<u8>> {
         let Bench {
             mut graph,
             root,
@@ -1085,16 +1102,35 @@ fn plant_shader(
     })
 }
 
+/// Бит основного прохода в маске модели (`+0x2c`) и в слове уровня.
+const MAIN_PASS: u16 = 1;
+
+/// Модели основного прохода: у теневых копий бита 0 в маске нет.
+fn drawn_models(graph: &Graph, models: Vec<usize>) -> Result<Vec<usize>> {
+    let masks = models
+        .iter()
+        .map(|&model| graph.half(model, 0x2c))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(models
+        .into_iter()
+        .zip(masks)
+        .filter_map(|(model, mask)| (mask & MAIN_PASS != 0).then_some(model))
+        .collect())
+}
+
 /// Кладёт часть в подходящую модель уровня; `false` — у модели нет списка этого уровня, часть пропущена.
-/// `(search, shader_index)`: кость поиска и номер шейдера новой геометрии.
+/// `(search, shader_index, drawn_only)`: кость поиска, номер шейдера новой геометрии и отбор моделей основного прохода.
 fn plant_part(
     graph: &mut Graph,
     drawable: usize,
     part: &Part,
-    (search, shader_index): (u8, u16),
+    (search, shader_index, drawn_only): (u8, u16, bool),
     pose: &[Mat],
 ) -> Result<bool> {
-    let models = lod_models(graph, drawable, part.level.list_at())?;
+    let mut models = lod_models(graph, drawable, part.level.list_at())?;
+    if drawn_only {
+        models = drawn_models(graph, models)?;
+    }
     if models.is_empty() {
         return Ok(false);
     }
@@ -4314,6 +4350,39 @@ mod tests {
             rg::pointer_from(&after.graph, geometry, 0x18).map(|at| at.offset),
             Some(after.graph.blocks[vertex_buffer].start)
         );
+    }
+
+    /// Дерево: первой моделью уровня стоит теневая копия (маска без бита 0, как у дуба и пальмы).
+    #[test]
+    fn a_tree_decoration_leaves_the_shadow_only_model_and_all_masks_alone() {
+        let mut spec = standard();
+        let mut shadow = rigid_model(0, &[0]);
+        shadow.mask = 0x00e2;
+        let mut drawn = rigid_model(0, &[3]);
+        drawn.mask = 0x00fd;
+        spec.levels = [vec![shadow, drawn], Vec::new(), Vec::new()];
+        spec.level_flags = [0xff08, 0, 0];
+        let rig = Rig::new();
+        let value = decoration(
+            &rig,
+            vec![
+                part("high", "body", triangle(0.0, 0.1)),
+                part("high", "glow", triangle(0.02, 0.1)),
+            ],
+            1.5,
+            0,
+        );
+        let deco = Decoration::from_doc(Doc(&value)).unwrap();
+        let mut bench = Bench::from_graph(build(&spec)).unwrap();
+        bench.insert_sheet(0, deco.sheet.texture().unwrap()).unwrap();
+        let placed = bench.decorate_drawn(&deco).unwrap();
+        assert!(placed.report.contains_key("high"));
+        let high = lod_models(&bench.graph, bench.drawable, 0x50).unwrap();
+        assert_eq!(geometry_blocks(&bench.graph, high[0]).unwrap().len(), 1);
+        assert_eq!(geometry_blocks(&bench.graph, high[1]).unwrap().len(), 3);
+        assert_eq!(half(&bench.graph, high[0], 0x2c), 0x00e2);
+        assert_eq!(half(&bench.graph, high[1], 0x2c), 0x00fd);
+        assert_eq!(word(&bench.graph, bench.drawable, 0x80), 0xff09);
     }
 
     #[test]

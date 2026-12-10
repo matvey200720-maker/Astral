@@ -25,7 +25,7 @@ registry! {
         engine, process_memory, running_processes, billboards_build, roads_build, rpf_listing, vegetation_build, water_build, dds, emblem, climb, sign, archive, models,
         readers, ycd_xml,
         textures, ytd, ypt, ypt_patch, ypt_clones, shop, split, graft, decorate, restyle, restyle_model, skin_from_body, gen9,
-        lamp_pole, levels, pack, style_texture, star, star_model, sky, sky_flyer,
+        lamp_pole, tree_garland, levels, pack, style_texture, star, star_model, sky, sky_flyer,
         lamp_archive_scan, lamp_studio_ytyp, lamp_lod_nearest, lamp_lod_pair, lamp_lod_patch,
         lamp_studio_lod, lamp_studio_patch, lamp_inspect, lamp_patch, lamp_plan, lamp_verify,
         lamp_studio_inspect, lamp_studio_glass, rainbow, meta, place_types, manifest,

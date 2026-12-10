@@ -184,6 +184,23 @@ const TEXT = {
     "Nie znaleziono pliku settings.xml. Uruchom GTA V choć raz, a gra utworzy go sama.",
     "Le fichier settings.xml est introuvable. Lancez GTA V au moins une fois\u00a0: le jeu le créera lui-même.",
   ],
+  // Профиль Majestic (04.12.2026): клиент Majestic читает settings.xml из своей папки, шаблон ложится и туда.
+  "gameLine.majestic": [
+    "Шаблон ляжет и в профиль Majestic",
+    "Шаблон ляже і в профіль Majestic",
+    "The template also goes to the Majestic profile",
+    "Die Vorlage wird auch ins Majestic-Profil geschrieben",
+    "Szablon trafi też do profilu Majestic",
+    "Le modèle va aussi dans le profil Majestic",
+  ],
+  majesticFailed: [
+    "В профиль Majestic записать не удалось — там настройки прежние. Закройте Majestic и повторите.",
+    "У профіль Majestic записати не вдалося — там налаштування попередні. Закрийте Majestic і повторіть.",
+    "Could not write to the Majestic profile — its settings are unchanged. Close Majestic and try again.",
+    "Ins Majestic-Profil konnte nicht geschrieben werden — dort gelten die alten Einstellungen. Schließen Sie Majestic und versuchen Sie es erneut.",
+    "Nie udało się zapisać do profilu Majestic — tam ustawienia są bez zmian. Zamknij Majestic i spróbuj ponownie.",
+    "Écriture impossible dans le profil Majestic : ses réglages restent inchangés. Fermez Majestic et réessayez.",
+  ],
   "gameLine.loading": [
     "Читаем settings.xml…",
     "Читаємо settings.xml…",

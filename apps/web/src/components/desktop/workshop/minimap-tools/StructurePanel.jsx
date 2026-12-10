@@ -20,6 +20,16 @@ import {
   minimapWidgetKind,
 } from "../MinimapPreview.jsx";
 import { Section, Toggle } from "./parts.jsx";
+import { Fine } from "./FineSettings.jsx";
+import {
+  MINIMAP_CONTOUR_COVERAGE,
+  MINIMAP_CONTOUR_LIMITS,
+  minimapBarAnimated,
+  minimapContourBandShape,
+  minimapContourPlan,
+  minimapMapShape,
+  normalizeMinimapContour,
+} from "@modovik/minimap-contract";
 import { tr, useTr } from "../../../../locales/ui.js";
 import { useMinimapCopy } from "../minimap-lang.js";
 
@@ -44,6 +54,77 @@ const edgeOptions = () => [
   { value: "armor", label: tr("Броня") },
 ];
 
+/* Виды полос по контуру карты (07.12.2026, договор `contour.js`). */
+const contourModeOptions = () => [
+  { value: "rings", label: tr("Кольца") },
+  { value: "halves", label: tr("Половинки") },
+  { value: "single", label: tr("Одна полоса") },
+];
+
+const contourPath = (contours) =>
+  contours
+    .filter((contour) => contour.length >= 3)
+    .map((contour) => `M${contour.map(([x, y]) => `${x} ${y}`).join("L")}Z`)
+    .join("");
+
+/*
+ * Рисунок плитки «По контуру карты»: форма карты проекта и ленты по её краю — те же многоугольники, что уходят в игру
+ * (`minimapContourPlan`), полные. Своё скругление и вид полос проекта видны прямо на плитке.
+ */
+function ContourArt({ config }) {
+  const contoured = {
+    ...config,
+    layout: {
+      ...config.layout,
+      vitalsLayout: "contour",
+      vitalsDetached: false,
+    },
+  };
+  const plan = minimapContourPlan(contoured);
+  const shape = minimapMapShape(contoured);
+  const colour = {
+    health: config.effects.healthColor,
+    armour: config.effects.armorColor,
+  };
+  return (
+    <svg
+      className="mmc-structure-art"
+      viewBox={`0 0 ${MINIMAP_SCENE.width} ${MINIMAP_SCENE.height}`}
+      aria-hidden="true"
+    >
+      <rect
+        className="mmc-structure-map"
+        x={shape.x}
+        y={shape.y}
+        width={shape.width}
+        height={shape.height}
+        rx={shape.radius}
+        ry={shape.radius}
+      />
+      {plan?.bands.map((band) => (
+        <g key={band.side}>
+          <path
+            className="mmc-structure-track"
+            d={contourPath(minimapContourBandShape(band, plan.thickness, 1))}
+            fillRule="evenodd"
+          />
+          <path
+            d={contourPath(
+              minimapContourBandShape(
+                band,
+                plan.thickness,
+                band.side === "health" ? 1 : 0.6,
+              ),
+            )}
+            fill={colour[band.side]}
+            fillRule="evenodd"
+          />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 /* Полоса раскладки прямоугольником в точках сцены 191×136. */
 function barRect(bar, thickness) {
   const along = bar.width * MINIMAP_RADAR.width;
@@ -64,6 +145,7 @@ function barRect(bar, thickness) {
  * подписывать её не нужно: на ней нет ничего, кроме прямоугольников.
  */
 function StructureArt({ id, config }) {
+  if (id === "contour") return <ContourArt config={config} />;
   const { effects, layout } = config;
   const thickness = effects.barThickness;
   const bars =
@@ -203,6 +285,17 @@ export function StructureSection({ config, commit }) {
   useTr();
   const { layout, effects } = config;
   const current = MINIMAP_VITALS_LAYOUTS.find((item) => item.id === layout.vitalsLayout);
+  /* Полосы по контуру карты: вид, охват и зазоры (`layout.contour`). */
+  const contour = normalizeMinimapContour(layout.contour);
+  const patchContour = (patch, label) =>
+    commit(
+      { ...config, layout: { ...layout, contour: { ...contour, ...patch } } },
+      label,
+      "layout",
+    );
+  const animatedFill =
+    minimapBarAnimated(effects, "health") ||
+    minimapBarAnimated(effects, "armor");
   /* Структура ставит полосы к краю карты — HP снова при карте (задача 1 ТЗ
      17.10.2026: выключатель «HP отдельно от карты» выключается). */
   const place = (id, label, options = {}) =>
@@ -267,6 +360,35 @@ export function StructureSection({ config, commit }) {
             />
           </div>
         )}
+        {current?.contour && (
+          <>
+            <div className="mmc-choice-row">
+              <span>{tr("Вид полос")}</span>
+              <SegmentedControl
+                label={tr("Вид полос")}
+                size="sm"
+                value={contour.mode}
+                onChange={(mode) =>
+                  patchContour(
+                    { mode, coverage: MINIMAP_CONTOUR_COVERAGE[mode] },
+                    `${tr("Вид полос")}: ${contourModeOptions().find((item) => item.value === mode)?.label || mode}`,
+                  )
+                }
+                options={contourModeOptions()}
+              />
+            </div>
+            <Slider
+              label={tr("Охват")}
+              value={contour.coverage}
+              min={MINIMAP_CONTOUR_LIMITS.coverage[0]}
+              max={MINIMAP_CONTOUR_LIMITS.coverage[1]}
+              unit="%"
+              onChange={(coverage) =>
+                patchContour({ coverage }, tr("Изменён охват полос по контуру"))
+              }
+            />
+          </>
+        )}
         <Slider
           label={tr("Толщина полосок")}
           value={effects.barThickness}
@@ -276,10 +398,79 @@ export function StructureSection({ config, commit }) {
           onChange={setThickness}
         />
         <p className="mmc-section-hint">
-          {tr("Полосы встают вплотную к краю самой карты, во всю её сторону. Тяните любой элемент по карте — структура станет «Свободно».")}
+          {current?.contour
+            ? contourHint(contour.mode)
+            : tr(
+                "Полосы встают вплотную к краю самой карты, во всю её сторону. Тяните любой элемент по карте — структура станет «Свободно».",
+              )}
         </p>
+        {current?.contour && animatedFill && (
+          <p className="mmc-section-hint">
+            {tr(
+              "Анимированная заливка идёт вдоль прямой полосы: на ленте по контуру она ровного цвета — так же и в игре.",
+            )}
+          </p>
+        )}
       </Section>
+      {current?.contour && (
+        <Fine>
+          <Section title={tr("Полосы по контуру")}>
+            <Slider
+              label={tr("Зазор от карты")}
+              value={contour.gap}
+              min={MINIMAP_CONTOUR_LIMITS.gap[0]}
+              max={MINIMAP_CONTOUR_LIMITS.gap[1]}
+              step={0.5}
+              unit=" px"
+              onChange={(gap) =>
+                patchContour({ gap }, tr("Изменён зазор полос от карты"))
+              }
+            />
+            {contour.mode !== "single" && (
+              <Slider
+                label={tr("Зазор между полосами")}
+                value={contour.spacing}
+                min={MINIMAP_CONTOUR_LIMITS.spacing[0]}
+                max={MINIMAP_CONTOUR_LIMITS.spacing[1]}
+                step={0.5}
+                unit=" px"
+                onChange={(spacing) =>
+                  patchContour({ spacing }, tr("Изменён зазор между полосами"))
+                }
+              />
+            )}
+            <Toggle
+              label={tr("Мигать при малом HP")}
+              checked={effects.vitalBlinkLow === true}
+              onChange={(vitalBlinkLow) =>
+                commit(
+                  { ...config, effects: { ...effects, vitalBlinkLow } },
+                  vitalBlinkLow
+                    ? tr("Включено мигание шкалы при малом запасе")
+                    : tr("Выключено мигание шкалы при малом запасе"),
+                  "effects",
+                )
+              }
+            />
+          </Section>
+        </Fine>
+      )}
     </>
+  );
+}
+
+/* Подсказка к виду полос по контуру. */
+function contourHint(mode) {
+  if (mode === "rings")
+    return tr(
+      "HP — у карты, броня — снаружи. Обе ленты идут по всему охвату, заливка — слева направо через низ.",
+    );
+  if (mode === "halves")
+    return tr(
+      "HP — левая половина, броня — правая. Ленты растут от середины низа вверх; охват — от одного низа до почти полного круга.",
+    );
+  return tr(
+    "Одна сплошная лента: сначала HP, за ним броня. Если выключить полосу брони, вся лента — HP.",
   );
 }
 

@@ -310,10 +310,103 @@ export function withoutCoveredSkin(drawable, covers) {
       kept[length + 2] = c;
       length += 3;
     }
+    if (length) length = withoutEnclosedIslands(mesh, kept, length);
     if (length === indices.length) meshes.push(mesh);
     else if (length) meshes.push({ ...mesh, indices: kept.slice(0, length) });
   }
   return meshes.length === drawable.meshes.length && meshes.every((mesh, index) => mesh === drawable.meshes[index]) ? drawable : { ...drawable, meshes };
+}
+
+/*
+ * Островки кожи внутри ткани (09.12.2026, владелец: «как будто дырка, проходит сквозь текстурку»). У вершины, у которой луч по нормали мимо ткани (складка у рукава, подмышка, шов), оставались все
+ * её треугольники — клочок кожи среди снятых, и на нём кожа пробивала рукав. Клочок, который не дотягивается до края сетки (вырез, подол, кисть) и со всех сторон окружён снятой кожей, — это
+ * дырка в ткани, а не открытое тело: он уходит. Открытое тело (вырез, рука, живот под коротким верхом) тянется к краю сетки, поэтому остаётся.
+ */
+const ENCLOSED_AREA = 0.004;
+const WELD = 5000;
+
+/* Сварка вершин по положению (швы развёртки режут вершины, а кожа одна) и рёбра, на которых сетка кончается: ключ `ребро → число треугольников`. Считается один раз на часть тела. */
+const weldings = new WeakMap();
+function weldOf(mesh) {
+  const known = weldings.get(mesh.positions);
+  if (known) return known;
+  const { positions, indices } = mesh;
+  const count = positions.length / 3;
+  const ids = new Int32Array(count);
+  const seen = new Map();
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    const key = `${Math.round(positions[vertex * 3] * WELD)},${Math.round(positions[vertex * 3 + 1] * WELD)},${Math.round(positions[vertex * 3 + 2] * WELD)}`;
+    let id = seen.get(key);
+    if (id === undefined) seen.set(key, (id = seen.size));
+    ids[vertex] = id;
+  }
+  const uses = new Map();
+  const edgeOf = (a, b) => (ids[a] < ids[b] ? ids[a] * 4194304 + ids[b] : ids[b] * 4194304 + ids[a]);
+  for (let at = 0; at + 2 < indices.length; at += 3)
+    for (let corner = 0; corner < 3; corner += 1) {
+      const key = edgeOf(indices[at + corner], indices[at + ((corner + 1) % 3)]);
+      uses.set(key, (uses.get(key) || 0) + 1);
+    }
+  const data = { ids, uses, edgeOf };
+  weldings.set(mesh.positions, data);
+  return data;
+}
+
+/** Убирает из `kept[0..length)` островки меньше `ENCLOSED_AREA`, у которых ни одно ребро не лежит на краю сетки; новая длина. */
+function withoutEnclosedIslands(mesh, kept, length) {
+  const { positions } = mesh;
+  const { uses, edgeOf } = weldOf(mesh);
+  const tris = length / 3;
+  if (tris < 1) return length;
+  const parent = new Int32Array(tris).map((_, id) => id);
+  const find = (id) => {
+    let root = id;
+    while (parent[root] !== root) root = parent[root];
+    for (let walk = id; walk !== root; ) {
+      const next = parent[walk];
+      parent[walk] = root;
+      walk = next;
+    }
+    return root;
+  };
+  const owner = new Map();
+  const open = new Uint8Array(tris);
+  for (let id = 0; id < tris; id += 1)
+    for (let corner = 0; corner < 3; corner += 1) {
+      const key = edgeOf(kept[id * 3 + corner], kept[id * 3 + ((corner + 1) % 3)]);
+      if (uses.get(key) === 1) open[id] = 1;
+      const other = owner.get(key);
+      if (other === undefined) owner.set(key, id);
+      else {
+        const a = find(id);
+        const b = find(other);
+        if (a !== b) parent[a] = b;
+      }
+    }
+  const area = new Float64Array(tris);
+  const border = new Uint8Array(tris);
+  for (let id = 0; id < tris; id += 1) {
+    const a = kept[id * 3] * 3;
+    const b = kept[id * 3 + 1] * 3;
+    const c = kept[id * 3 + 2] * 3;
+    const ex = positions[b] - positions[a];
+    const ey = positions[b + 1] - positions[a + 1];
+    const ez = positions[b + 2] - positions[a + 2];
+    const fx = positions[c] - positions[a];
+    const fy = positions[c + 1] - positions[a + 1];
+    const fz = positions[c + 2] - positions[a + 2];
+    const root = find(id);
+    area[root] += Math.hypot(ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx) / 2;
+    if (open[id]) border[root] = 1;
+  }
+  let out = 0;
+  for (let id = 0; id < tris; id += 1) {
+    const root = find(id);
+    if (!border[root] && area[root] <= ENCLOSED_AREA) continue;
+    if (out !== id) kept.copyWithin(out * 3, id * 3, id * 3 + 3);
+    out += 1;
+  }
+  return out * 3;
 }
 
 /* Сетка поиска ближайшей вершины: клетка 8 см, поиск идёт кольцами, пока не найдётся вершина. */

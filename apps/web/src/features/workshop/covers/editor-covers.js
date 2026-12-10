@@ -87,6 +87,26 @@ const COVER_KIND_BY_SLOT = Object.freeze({
   "ambient-noise": "sound",
 });
 
+/*
+ * Работы без плитки на полке мастерской, что всё равно стоят в «Библиотеке» (`features/library/library-work-slots.js`, 09.12.2026): картинки у них своей нет, а без неё
+ * карточка брала случайный кадр по номеру строки (у «Деревьев» — ночная улица, у «Значков карты» — лес). Обложка — штатная картинка слота, чей редактор их правит:
+ * деревья — «Растительность», значки карты — большая карта, метки и GPS — мини-карта (метка и маршрут — её инструменты). У остальных честной картинки нет
+ * (`libraryCoverIsBare`): плитка остаётся тёмной, а не ставит чужой кадр; «Интерьеры серверов» рисуют коллаж готовых обложек (`ServerInteriorsLibraryCover`).
+ */
+const LIBRARY_COVER_SLOT = Object.freeze({
+  trees: "vegetation",
+  "blip-icons": "large-map",
+  blips: "minimap",
+});
+
+/** Слот со штатной обложкой, которая стоит у работы без своей плитки, или `null`. */
+export const libraryCoverSlot = (slotId) =>
+  LIBRARY_COVER_SLOT[String(slotId || "")] || null;
+
+/** Работа в «Библиотеке» без картинки: показываем пустую плиту, не чужой кадр. */
+export const libraryCoverIsBare = (slotId) =>
+  slotId === "projectinteriors" || slotId === "shops";
+
 /** Вид обложки слота или `null`, если обложку рисовать нечем. */
 export const editorCoverKind = (slotId) =>
   COVER_KIND_BY_SLOT[String(slotId || "")] || null;

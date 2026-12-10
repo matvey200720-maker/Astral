@@ -16,6 +16,12 @@ export const SPACE_TEMPLATES_AVAILABLE = false;
 /** Тело, которое реально ляжет в слот Луны и в кадр окна: планету при выключенном флаге не кладём, штатная Луна игры остаётся. */
 export function appliedMoonBody(body) {
   if (!body || typeof body !== "object") return null;
-  if (!SPACE_TEMPLATES_AVAILABLE && body.kind !== "moon") return null;
+  /* Своя картинка (`kind: "image"`, 27.11.2026) — не планета: флаг её не трогает, как и тело-Луну. */
+  if (
+    !SPACE_TEMPLATES_AVAILABLE &&
+    body.kind !== "moon" &&
+    body.kind !== "image"
+  )
+    return null;
   return body;
 }

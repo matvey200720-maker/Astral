@@ -30,6 +30,7 @@
     "@modovik/mega-mall-contract": "*",
     "@modovik/mega-mall-renderer": "*",
     "@modovik/minimap-contract": "*",
+    "@modovik/mod-targets": "*",
     "@modovik/native-rs": "*",
     "@modovik/optimizer": "*",
     "@modovik/pack-intake": "*",
@@ -45,6 +46,7 @@
     "@modovik/street-light-renderer": "*",
     "@modovik/timecycle": "*",
     "@modovik/tracer-contract": "*",
+    "@modovik/tree-fx": "*",
     "@modovik/vector-map": "*",
     "@modovik/vegetation": "*",
     "@modovik/water": "*",
@@ -78,6 +80,9 @@
     },
     "files": [
       "src/**/*",
+      "!src/app-icons/sha256.json",
+      "src/app-icons/*.ico",
+      "src/app-icons/*.png",
       "dist/preload.cjs",
       "dist/beta-build.json",
       "package.json"

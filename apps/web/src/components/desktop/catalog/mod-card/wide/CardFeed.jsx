@@ -9,6 +9,8 @@ import { pageThumbUrl } from "../../../../../utils/cover-thumb.js";
 import ModName from "../../ModName.jsx";
 import { dataLangOf } from "../../data-lang.js";
 import { reduxOfPart } from "../ModReduxPlate.jsx";
+import CardSound from "../../CardSound.jsx";
+import { cardSoundOf } from "../../../../../features/catalog/card-sound.js";
 
 /*
  * Разделитель и лента «Подборка модов» под названием (21.11.2026). Разделитель — сплошная линия посередине, по краям и у надписи она затухает острыми хвостами и надписи не касается.
@@ -51,8 +53,34 @@ export function FeedDivider({ label }) {
   );
 }
 
-function FeedCard({ mod, view, onSelect }) {
+/* Звуковой мод в ленте — та же полоска голоса, что на его обложке (05.12.2026): нажатие на волну играет звук, мимо волны — открывает мод. */
+function FeedArt({ mod, sound }) {
+  if (sound) {
+    return (
+      <span className="xw-feed-art is-voice" onPointerDown={(event) => event.stopPropagation()}>
+        <CardSound sound={sound} />
+      </span>
+    );
+  }
   const cover = hasOwnCover(mod) ? coverFor(mod) : "";
+  return (
+    <span className="xw-feed-art" aria-hidden="true">
+      {cover && (
+        <img
+          src={pageThumbUrl(cover, FEED_ART_PX)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          data-photo=""
+          draggable="false"
+        />
+      )}
+    </span>
+  );
+}
+
+function FeedCard({ mod, view, onSelect }) {
+  const sound = cardSoundOf(mod, view.rails?.allMods ?? []);
   const projects = cardProjectsOf(mod)
     .map((project) => project.label)
     .join(" · ");
@@ -66,18 +94,7 @@ function FeedCard({ mod, view, onSelect }) {
       onClick={onSelect ? () => onSelect(mod) : undefined}
       disabled={!onSelect}
     >
-      <span className="xw-feed-art" aria-hidden="true">
-        {cover && (
-          <img
-            src={pageThumbUrl(cover, FEED_ART_PX)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            data-photo=""
-            draggable="false"
-          />
-        )}
-      </span>
+      <FeedArt mod={mod} sound={sound} />
       <b lang={dataLangOf(mod.name)}>
         <ModName name={mod.name} />
       </b>

@@ -6,6 +6,8 @@
  * Итог из главного процесса: `{ outcome: "restored" | "failed" | "held", code, cause, why, packs }`.
  *  - `restored` + `cause` `host-missing` — не нашёлся сам файл DLC одежды; `packs-returned` — пак игры с заменёнкой «на месте» вернули снаружи (`clothing-pack-heal.js`); иначе заменили update.rpf;
  *  - `failed` + `code` — `running` | `launcher-busy` | `space` | `locked` | `other`; сырой текст ошибки остаётся в журнале приложения, не в окне.
+ *  - `failed` + `cause` `tree-leaves` — копии архивов паков под деревьями (`tree-dlcpatch-heal.js`, 04.12.2026): после изменения файлов игры свои листья на GTA 5 RP не вернулись
+ *    на деревья `models`.
  */
 
 const NBSP = "\u00a0";
@@ -17,6 +19,8 @@ const COPY = {
     host: "Файл с одеждой пропал из игры — Astral вернул одежду на место",
     failed: (reason) =>
       `Не удалось вернуть одежду: ${reason}. Подробности — в «Настройки → Логи».`,
+    trees: (models) =>
+      `Файлы игры изменились, и на GTA 5 RP свои листья не вернулись на эти деревья: ${models}`,
     reasons: {
       running: "игра запущена, закройте её",
       "launcher-busy": "лаунчер обновляет или проверяет игру",
@@ -31,6 +35,8 @@ const COPY = {
     host: "Файл з одягом зник із гри — Astral повернув одяг на місце",
     failed: (reason) =>
       `Не вдалося повернути одяг: ${reason}. Подробиці — в «Налаштування → Журнал».`,
+    trees: (models) =>
+      `Файли гри змінилися, і на GTA 5 RP власне листя не повернулося на ці дерева: ${models}`,
     reasons: {
       running: "гру запущено, закрийте її",
       "launcher-busy": "лаунчер оновлює або перевіряє гру",
@@ -45,6 +51,8 @@ const COPY = {
     host: "The clothing file disappeared from the game — Astral put your clothing back",
     failed: (reason) =>
       `Could not put your clothing back: ${reason}. Details are in Settings → Logs.`,
+    trees: (models) =>
+      `Game files changed, and on GTA 5 RP your leaves did not come back on these trees: ${models}`,
     reasons: {
       running: "the game is running, close it",
       "launcher-busy": "a launcher is updating or verifying the game",
@@ -60,6 +68,8 @@ const COPY = {
     host: "Die Kleidungsdatei ist aus dem Spiel verschwunden — Astral hat deine Kleidung zurückgebracht",
     failed: (reason) =>
       `Die Kleidung konnte nicht zurückgebracht werden: ${reason}. Details unter Einstellungen → Protokoll.`,
+    trees: (models) =>
+      `Spieldateien haben sich geändert, und auf GTA 5 RP sind deine eigenen Blätter bei diesen Bäumen nicht zurück: ${models}`,
     reasons: {
       running: "das Spiel läuft, schließe es",
       "launcher-busy": "ein Launcher aktualisiert oder prüft das Spiel",
@@ -75,6 +85,8 @@ const COPY = {
     host: "Plik z ubraniami zniknął z gry — Astral przywrócił ubrania na miejsce",
     failed: (reason) =>
       `Nie udało się przywrócić ubrań: ${reason}. Szczegóły w Ustawienia → Dziennik.`,
+    trees: (models) =>
+      `Pliki gry się zmieniły i na GTA 5 RP twoje liście nie wróciły na te drzewa: ${models}`,
     reasons: {
       running: "gra jest uruchomiona, zamknij ją",
       "launcher-busy": "launcher aktualizuje lub sprawdza grę",
@@ -89,6 +101,8 @@ const COPY = {
     host: "Le fichier des vêtements a disparu du jeu — Astral a remis vos vêtements en place",
     failed: (reason) =>
       `Impossible de remettre vos vêtements en place${NBSP}: ${reason}. Détails dans Paramètres → Journaux.`,
+    trees: (models) =>
+      `Les fichiers du jeu ont changé et, sur GTA 5 RP, vos feuilles ne sont pas revenues sur ces arbres${NBSP}: ${models}`,
     reasons: {
       running: "le jeu est lancé, fermez-le",
       "launcher-busy": "un launcher met à jour ou vérifie le jeu",
@@ -316,6 +330,17 @@ function packNotice(result, language) {
 /** Уведомление окну по итогу стража: `{ text, tone }` или `null`, если сказать нечего. Язык неизвестен — английский. */
 export function clothingNotice(result, language = "ru") {
   const words = COPY[language] ?? COPY.en;
+  if (result?.cause === "tree-leaves") {
+    const models = (Array.isArray(result.models) ? result.models : []).filter(
+      Boolean,
+    );
+    if (!models.length) return null;
+    const more = models.length > 8 ? ` +${models.length - 8}` : "";
+    return {
+      text: words.trees(`${models.slice(0, 8).join(", ")}${more}`),
+      tone: "error",
+    };
+  }
   if (
     result?.outcome === "held" ||
     result?.outcome === "waiting" ||

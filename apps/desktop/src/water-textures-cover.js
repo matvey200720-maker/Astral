@@ -24,7 +24,8 @@ import {
 } from "@modovik/rage-drawable";
 import { workshopMatteRgba } from "@modovik/gfx/workshop-matte";
 
-export const WATER_COVER = Object.freeze({ width: 1200, height: 675 });
+/* 1200×800, как у всех обложек частей (06.12.2026, лист пробного поста №2: 1200×675 лист отмечал красным «нужен 1200x800»). */
+export const WATER_COVER = Object.freeze({ width: 1200, height: 800 });
 
 /** Где в игре лежит штатный словарь воды: обновление главнее (оно и читается игрой), затем базовый архив. */
 export const STOCK_WATER_PLACES = Object.freeze([
@@ -282,7 +283,7 @@ export async function waterTexturesPng(rows) {
   const layers = [];
 
   if (!paired && shown.length === 1) {
-    /* Сравнивать не с чем: единственный лист автора — на весь кадр, как лежит (16 : 9 у листа обложки — 16 : 9 у самой текстуры воды). */
+    /* Сравнивать не с чем: единственный лист автора — на весь кадр, как лежит (с 06.12.2026 кадр 3 : 2, лист обрезается по краям `fit: cover`, без растяжения). */
     const only = await sharp(shown[0].author.pixels.data, {
       raw: {
         width: shown[0].author.width,

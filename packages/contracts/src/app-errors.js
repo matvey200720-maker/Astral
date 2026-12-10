@@ -168,18 +168,28 @@ function cleanOs(os) {
   return String(os || "").replace(/[^A-Za-z0-9 ._()-]/g, "").trim().slice(0, 64) || "unknown";
 }
 
+// Хеш сборки в имени куска окна (`WorldMapCustomizer-BkI8LDLR.js`): дефис, 8 знаков, затем .js или .mjs — то же
+// правило, что у отчётов сайта. В отпечаток отчёта окна он не входит (03.12.2026): иначе каждая сборка заводит тем
+// же ошибкам новые группы. В самом стеке хеш остаётся — по нему находят сборку.
+const CHUNK_HASH = /-[\w-]{8}(?=\.m?js)/g;
+
 export function buildReport({ kind, message, stack, source, page, appVersion, os }) {
   const cleanMessage = scrubText(message, APP_ERROR_LIMITS.message).trim();
   if (!cleanMessage) return null;
   const cleanStack = scrubText(stack, APP_ERROR_LIMITS.stack);
   const safeKind = cleanKind(kind);
+  const from = APP_ERROR_SOURCES.includes(source) ? source : "renderer";
   const report = {
     kind: safeKind,
-    fingerprint: errorFingerprint({ kind: safeKind, message: cleanMessage, stack: cleanStack }),
+    fingerprint: errorFingerprint({
+      kind: safeKind,
+      message: cleanMessage,
+      stack: from === "renderer" ? cleanStack.replace(CHUNK_HASH, "") : cleanStack,
+    }),
     message: cleanMessage,
     app_version: cleanVersion(appVersion),
     os: cleanOs(os),
-    source: APP_ERROR_SOURCES.includes(source) ? source : "renderer",
+    source: from,
   };
   if (cleanStack) report.stack = cleanStack;
   if (APP_ERROR_PAGES.includes(page)) report.page = page;

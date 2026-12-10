@@ -37,3 +37,26 @@ export async function stockModels(variant, { read, hashEntry, stock } = {}) {
   }
   return models;
 }
+
+/*
+ * Побайтный повтор внутри варианта (04.12.2026, REFLEX GUN PACK: `w_ar_specialcarbinemk2` — те же байты, что `w_ar_specialcarbine`): автор положил одну модель
+ * в два места. Ствол, чьи файлы модели и текстур по хэшу содержимого те же, что у ствола выше по списку, — тот же скин второй раз. Ответ — модель повтора → модель,
+ * которую он повторяет; без `hashEntry` сверять нечем — пусто.
+ */
+export async function repeatedModels(variant, { read, hashEntry } = {}) {
+  const repeats = new Map();
+  if (typeof hashEntry !== "function") return repeats;
+  const firstOf = new Map();
+  for (const weapon of variant?.weapons || []) {
+    if (weapon.kind === "parts") continue;
+    const files = comparedFiles(weapon);
+    if (files.length === 0) continue;
+    const prints = [];
+    for (const entry of files) prints.push(`${entry.role}:${hashEntry(await read(entry.path), resourceOptions())}`);
+    const key = prints.sort().join("|");
+    const first = firstOf.get(key);
+    if (first && first !== weapon.model) repeats.set(weapon.model, first);
+    else firstOf.set(key, weapon.model);
+  }
+  return repeats;
+}

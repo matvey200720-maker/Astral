@@ -18,7 +18,7 @@ export default function BuildingCover({ kind = "megamall", state = null }) {
   }, [kind, state]);
   return (
     <span className="workshop-cover-canvas">
-      <BuildingArt place={kind} project={project} />
+      <BuildingArt place={kind} project={project} cover />
     </span>
   );
 }

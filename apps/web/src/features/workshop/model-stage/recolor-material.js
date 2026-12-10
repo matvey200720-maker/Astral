@@ -31,6 +31,7 @@
 import { terrainGameBlend } from "@modovik/rage-drawable/terrain-weights";
 import * as THREE from "three";
 import { tintTarget } from "@modovik/climb-contract/recolor/colour";
+import { sheetHasPicture } from "./sheet-release.js";
 
 /* Наклейки на материал: эмблемы и надписи мест (`emblems.js`: по восемь картинок и надписей). */
 export const DECAL_SLOTS = 16;
@@ -74,6 +75,8 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform vec3 uRcPaint;
   uniform sampler2D uRcMap;
   uniform float uRcHasMap;
+  /* Заливка с альфой листа (\`flat\`): цвет \`uRcColour\` вместо цвета листа, прозрачность — листа. */
+  uniform float uRcFlat;
   uniform vec4 uRcTint;          /* тон/360, насыщенность, светлота, вкл */
   uniform vec3 uRcTintOptions;   /* ref, яркость, сила */
   uniform float uRcTintLift;     /* подъём тёмного (colour.js → tintPixel, lift) */
@@ -219,6 +222,7 @@ const FRAGMENT_PARS = /* glsl */ `
 const MAP_FRAGMENT = /* glsl */ `
   vec2 rcUv = fract(vRcUv);
   vec4 rcTexel = uRcHasMap > 0.5 ? texture2D(uRcMap, vRcUv) : vec4(uRcColour, 1.0);
+  if (uRcFlat > 0.5) rcTexel.rgb = uRcColour;
   rcTexel.rgb *= uRcPaint;
   #ifdef RC_TERRAIN
   rcTexel = rcTerrainTexel(rcTexel);
@@ -525,6 +529,7 @@ function recolourUniforms() {
     uRcPaint: { value: new THREE.Color(1, 1, 1) },
     uRcMap: { value: empty() },
     uRcHasMap: { value: 0 },
+    uRcFlat: { value: 0 },
     uRcTint: { value: new THREE.Vector4(0, 0, 0.5, 0) },
     uRcTintOptions: { value: new THREE.Vector3(0.5, 1, 1) },
     uRcTintLift: { value: 0 },
@@ -588,6 +593,72 @@ function recolourUniforms() {
 /** Смешивание «через прозрачность»: стекло (`blend`) и свечение (`additive` — цвет прибавляется к фону, чёрное в листе — ничего, как `emissive_additive_uv_alpha` игры). */
 export const isBlendLike = (alpha) => alpha === "blend" || alpha === "additive";
 
+/*
+ * Тень листа с вырезом (дефект 76, шаг А, 04.12.2026). Проход тени three берёт вырез глубины только из `material.map` + `material.alphaTest`
+ * (`WebGLShadowMap.getDepthMaterial`), а наш лист идёт юниформой `uRcMap`, `alphaTest` у материала 0: тень выходила сплошной карточкой. Материалу выреза
+ * дарятся глубинный и дистанционный материалы three (те же `RGBADepthPacking`-программы), в шейдер которых вставлены ТА ЖЕ выборка листа и ТОТ ЖЕ `discard`
+ * по `uRcCutout`, что в цвете (`MAP_FRAGMENT`). Юниформы — те же объекты, что у цветового материала (`uRcMap`, `uRcHasMap`, `uRcCutout`, строки развёртки
+ * `uRcUvA/B`), поэтому `applyRecolourLook` и смена порога меняют и цвет, и тень разом. Three берёт эти материалы с ОБЪЕКТА (`object.customDepthMaterial`,
+ * `object.customDistanceMaterial`), поэтому объект, получивший материал выреза, ставит их через `adoptLeafShadow`. Сторону прохода three выбирает сам:
+ * `material.shadowSide ?? shadowSide[material.side]` (у листа выреза `side` = FrontSide, значит в тень рисуются задние грани) и пишет её в наш материал на каждой отрисовке.
+ */
+const LEAF_SHADOW_VERTEX_PARS = /* glsl */ `
+  uniform vec3 uRcUvA;
+  uniform vec3 uRcUvB;
+  varying vec2 vRcUv;
+`;
+/* Та же строка, что `VERTEX_MAIN` цвета: канал `uv`, строки матрицы развёртки. */
+const LEAF_SHADOW_VERTEX_MAIN = /* glsl */ `
+  vRcUv = vec2(dot(uRcUvA, vec3(uv, 1.0)), dot(uRcUvB, vec3(uv, 1.0)));
+`;
+const LEAF_SHADOW_FRAGMENT_PARS = /* glsl */ `
+  uniform sampler2D uRcMap;
+  uniform float uRcHasMap;
+  uniform float uRcCutout;
+  varying vec2 vRcUv;
+`;
+/* Тот же порог и та же альфа, что `MAP_FRAGMENT`; без листа альфа цвета — 1, вырезать нечего. */
+const LEAF_SHADOW_FRAGMENT_MAIN = /* glsl */ `
+  if (uRcHasMap > 0.5 && uRcCutout > 0.0 && texture2D(uRcMap, vRcUv).a < uRcCutout) discard;
+`;
+
+function leafShadowCompile(uniforms) {
+  return (shader) => {
+    shader.uniforms.uRcUvA = uniforms.uRcUvA;
+    shader.uniforms.uRcUvB = uniforms.uRcUvB;
+    shader.uniforms.uRcMap = uniforms.uRcMap;
+    shader.uniforms.uRcHasMap = uniforms.uRcHasMap;
+    shader.uniforms.uRcCutout = uniforms.uRcCutout;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${LEAF_SHADOW_VERTEX_PARS}`)
+      .replace("#include <project_vertex>", `#include <project_vertex>\n${LEAF_SHADOW_VERTEX_MAIN}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${LEAF_SHADOW_FRAGMENT_PARS}`)
+      .replace("#include <map_fragment>", `#include <map_fragment>\n${LEAF_SHADOW_FRAGMENT_MAIN}`);
+  };
+}
+
+/** Глубинный и дистанционный материалы выреза, делящие юниформы листа с цветовым материалом (`uniforms` — его `userData.recolour`). */
+export function createLeafShadowMaterials(uniforms) {
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  const distance = new THREE.MeshDistanceMaterial();
+  depth.onBeforeCompile = leafShadowCompile(uniforms);
+  distance.onBeforeCompile = leafShadowCompile(uniforms);
+  depth.customProgramCacheKey = () => "astral-leaf-depth-v1";
+  distance.customProgramCacheKey = () => "astral-leaf-distance-v1";
+  return { depth, distance };
+}
+
+/**
+ * Объект проходит тень тем материалом выреза, что принадлежит его материалу (`material.userData.leafShadow`); у остальных — ничего (`undefined` — штатные
+ * материалы three, программы и тень прежние). Звать там, где объекту назначают материал.
+ */
+export function adoptLeafShadow(object, material) {
+  const shadow = material?.userData?.leafShadow;
+  object.customDepthMaterial = shadow ? shadow.depth : undefined;
+  object.customDistanceMaterial = shadow ? shadow.distance : undefined;
+}
+
 export function createRecolourMaterial({ alpha = "opaque", doubleSided = false, decal = false, terrain = false, vertex = false, lambert = false, probeLit = false, ambient = null } = {}) {
   const vertexColour = vertex && !terrain;
   const uniforms = recolourUniforms();
@@ -635,6 +706,15 @@ export function createRecolourMaterial({ alpha = "opaque", doubleSided = false, 
     uniforms.uRcAmbientScale = { value: 1 / Math.max(ambient.mean, 0.05) };
   }
   material.userData.vertex = vertexColour;
+  /* Лист выреза бросает тень с вырезом: глубинные материалы — по одному на цветовой, освобождаются вместе с ним. Земле (слои, веса) они не нужны. */
+  if (alpha === "cutout" && !terrain) {
+    const leafShadow = createLeafShadowMaterials(uniforms);
+    material.userData.leafShadow = leafShadow;
+    material.addEventListener("dispose", () => {
+      leafShadow.depth.dispose();
+      leafShadow.distance.dispose();
+    });
+  }
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -667,7 +747,7 @@ export const glassAlphaCap = (info) => (info?.alpha === "blend" && GLASS_NAME.te
 
 /**
  * Облик материала по правке редактора:
- *   { colour: "#rrggbb", map, opacity, emission, multiply: "#rrggbb",
+ *   { colour: "#rrggbb", map, flat (цвет по альфе листа), opacity, emission, multiply: "#rrggbb",
  *     tint: { colour, ref, brightness, strength } | null,
  *     rainbow: { scale, phase } | null,
  *     emblem: { texture, rect, box, turn, mirror, opacity } | null,
@@ -731,8 +811,10 @@ export function applyRecolourLook(material, look = {}) {
   uniforms.uRcPaint.value.set(look.paint || '#ffffff');
   uniforms.uRcMap.value = look.map || empty();
   uniforms.uRcHasMap.value = look.map ? 1 : 0;
-  /* Карта нормалей игры — обычный путь three.js (`USE_NORMALMAP`): шейдер перекраски её не трогает. Появилась или пропала — программа пересобирается. */
-  const normalMap = look.normal?.image ? look.normal : null;
+  uniforms.uRcFlat.value = look.flat && look.map ? 1 : 0;
+  /* Карта нормалей игры — обычный путь three.js (`USE_NORMALMAP`): шейдер перекраски её не трогает. Появилась или пропала — программа пересобирается.
+     Лист, чья картинка отпущена после загрузки на видеокарту (`sheet-release.js`), — по-прежнему карта: на видеокарте он есть. */
+  const normalMap = sheetHasPicture(look.normal) ? look.normal : null;
   if (material.normalMap !== normalMap) {
     material.normalMap = normalMap;
     material.needsUpdate = true;
@@ -809,7 +891,7 @@ export function applyRecolourLook(material, look = {}) {
     uniforms.uRcLayerOn.value.set(layers[1] ? 1 : 0, layers[2] ? 1 : 0, layers[3] ? 1 : 0, look.terrain?.mask ? 1 : 0);
   }
   /* Блеск игры — карта шероховатости (зелёный канал × `roughness`): при карте множитель 1, иначе — как было. */
-  const roughnessMap = look.roughnessMap?.image ? look.roughnessMap : null;
+  const roughnessMap = sheetHasPicture(look.roughnessMap) ? look.roughnessMap : null;
   if (material.roughnessMap !== roughnessMap) {
     material.roughnessMap = roughnessMap;
     material.needsUpdate = true;

@@ -313,6 +313,22 @@ export const PANEL_TEXT = {
     "Tryb jest włączony, ale dla tej gry istnieje drugi folder Astral — mody trafiają do niego, więc tryb na razie nic nie robi. Usuń drugi folder (blok „Inny sposób” poniżej) albo wyłącz tryb.",
     "Le mode est activé, mais un second dossier Astral existe pour ce jeu — les mods y vont, et le mode ne fait donc rien pour l'instant. Supprimez le second dossier (bloc «\u00a0Autre méthode\u00a0» ci-dessous) ou désactivez le mode.",
   ],
+  bothKeepMode: [
+    "Оставить режим",
+    "Залишити режим",
+    "Keep the mode",
+    "Modus behalten",
+    "Zostaw tryb",
+    "Garder le mode",
+  ],
+  bothKeepCopy: [
+    "Оставить вторую папку",
+    "Залишити другу теку",
+    "Keep the second folder",
+    "Zweiten Ordner behalten",
+    "Zostaw drugi folder",
+    "Garder le second dossier",
+  ],
   toMain: [
     "Перейти к основной копии",
     "Перейти до основної копії",

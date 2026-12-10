@@ -6,19 +6,27 @@ import { burstClock, startBurst, stopBurst } from "./sound-burst-engine.js";
 // без scope у компонента своя область: файлы разных заявок называются одинаково.
 // Состояние дорожки: владелец и ключ; tick растёт при каждой смене. По нему React узнаёт,
 // что пора перерисоваться, а прерванный play — что его опередили.
+// Пауза (полоска голоса, владелец 05.12.2026): повторное нажатие на играющий звук ставит его на паузу, а не снимает — дорожка
+// остаётся за владельцем, место на полоске видно, третье нажатие играет дальше с того же места. Любой другой звук снимает и паузу.
 let el = null;
 let tick = 0;
 let who = null;
 let what = null;
+let paused = false;
 const subs = new Set();
 
 const watch = (fn) => (subs.add(fn), () => subs.delete(fn));
 
+const announce = () => {
+  tick += 1;
+  subs.forEach((fn) => fn());
+};
+
 const reset = (owner, key) => {
   who = owner;
   what = key;
-  tick += 1;
-  subs.forEach((fn) => fn());
+  paused = false;
+  announce();
 };
 
 const makeAudio = () => {
@@ -34,11 +42,30 @@ const halt = (owner) => {
   reset(null, null);
 };
 
+// Тот же звук ещё раз: играл — пауза, стоял на паузе — дальше с того же места. Очередь выстрелов на паузу не встаёт: её расписание
+// уже на часах контекста, поэтому второе нажатие её снимает, как раньше.
+const flip = async (owner) => {
+  if (burstClock()) return halt(owner);
+  paused = !paused;
+  announce();
+  const mine = tick;
+  if (paused) return el.pause();
+  try {
+    await el.play();
+  } catch (error) {
+    if (tick === mine) {
+      reset(null, null);
+      throw error;
+    }
+  }
+  return undefined;
+};
+
 // Очередь выстрелов (16.11.2026, список «Звуки мода» в каталоге): `options.burst` — `{ interval, shots }` из `burstPlan`. Очередь — того же
 // звука по расписанию на Web Audio (`sound-burst-engine.js`), её состояние — то же «играет» этого проигрывателя: любой другой звук, стоп и
 // уход с экрана снимают её так же, как <audio>. Очередь недоступна (нет Web Audio, файла, разбора) — звук играет одним выстрелом, как раньше.
 const begin = async (owner, key, source, options) => {
-  if (who === owner && what === key) return halt(owner);
+  if (who === owner && what === key) return flip(owner);
   el ??= makeAudio();
   el.pause();
   stopBurst();
@@ -69,6 +96,11 @@ const begin = async (owner, key, source, options) => {
   }
 };
 
+/** Снять любой звук проигрывателя окна: полоска мастерской играет буфер сама (`WaveformPlayer.jsx`), а звук в окне один. */
+export const silenceSounds = () => {
+  if (who) halt(who);
+};
+
 export const useSoundPlayer = (scope) => {
   const [own] = useState(Object);
   const owner = scope || own;
@@ -79,5 +111,51 @@ export const useSoundPlayer = (scope) => {
   const stop = useCallback(() => halt(owner), [owner]);
   const play = useCallback((...args) => begin(owner, ...args), [owner]);
   useEffect(() => () => halt(owner), [owner]);
-  return { playing: who === owner ? what : null, play, stop, audio };
+  const mine = who === owner;
+  return { playing: mine && !paused ? what : null, paused: mine && paused ? what : null, play, stop, audio };
+};
+
+/*
+ * Одна дорожка для полоски голоса (`components/ui/voice-strip/`): только её состояние — «idle», «playing» или «paused». Снимок —
+ * строка, поэтому полоска перерисовывается, лишь когда меняется её собственная дорожка, а не любой звук окна: на десятках карточек
+ * сетки нажатие одной не трогает остальные. `scope` общий у кадра и списка одного мода (нажатый в кадре горит в списке);
+ * без него у полоски своя область.
+ */
+// Сколько полосок каждой дорожки стоит на экране: «владелец → ключ → число».
+const shown = new Map();
+
+const countOf = (owner, key) => shown.get(owner)?.get(key) || 0;
+
+const mark = (owner, key, step) => {
+  const keys = shown.get(owner) || new Map();
+  const next = (keys.get(key) || 0) + step;
+  if (next > 0) keys.set(key, next);
+  else keys.delete(key);
+  if (keys.size) shown.set(owner, keys);
+  else shown.delete(owner);
+};
+
+/*
+ * Ушла полоска звучащей дорожки — звук снимается, но только когда на экране не осталось другой полоски той же дорожки. Проверка —
+ * после того, как React поставил новые полоски того же кадра: окно «Просмотр» при смене строки ставит полоску заново, и звук общего
+ * банка соседа не должен обрываться.
+ */
+const leave = (owner, key) => {
+  mark(owner, key, -1);
+  queueMicrotask(() => {
+    if (who === owner && what === key && countOf(owner, key) === 0) halt(owner);
+  });
+};
+
+export const useSoundTrack = (scope, key) => {
+  const [own] = useState(Object);
+  const owner = scope || own;
+  const state = useSyncExternalStore(watch, () => (who === owner && what === key ? (paused ? "paused" : "playing") : "idle"));
+  const audio = useCallback(() => (who === owner && what === key && (burstClock() || el)) || null, [owner, key]);
+  const toggle = useCallback((source, options) => begin(owner, key, source, options), [owner, key]);
+  useEffect(() => {
+    mark(owner, key, 1);
+    return () => leave(owner, key);
+  }, [owner, key]);
+  return { state, toggle, audio };
 };

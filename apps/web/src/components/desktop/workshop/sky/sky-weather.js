@@ -23,7 +23,9 @@
 
 import {
   PREVIEW_WEATHER,
+  SNOW_VIEW_WEATHERS,
   WEATHER_TOGGLE_IDS,
+  hexToLinear,
   resolveWeatherPlan,
   weatherConditions,
 } from "@modovik/timecycle";
@@ -81,6 +83,33 @@ export function previewConditions(weather) {
     mist: Math.max(base.mist, weatherConditions("HALLOWEEN").mist),
   });
 }
+
+/*
+ * Настройки вкладки «Снег» в кадре (`snow.js`): цвет, прозрачность, скорость и густота хлопьев; «видимость» — дымка кадра в снегопад
+ * и метель (туман самих файлов погоды кадр и так берёт из сборки). Не снег в кадре или настроек нет — условия как были.
+ * `ground` — «Снег на земле» (`look.snowGround`): белая земля кадра следует за ползунком, `null` — как в игре.
+ */
+export function snowConditions(found, snowfall, ground = null) {
+  const conditions = ground === null || ground === undefined ? found : Object.freeze({ ...found, snow: found.snow * ground });
+  if (!snowfall || conditions.precipitation.kind !== "snow") return conditions;
+  const hazy = SNOW_VIEW_WEATHERS.includes(conditions.weather);
+  return Object.freeze({
+    ...conditions,
+    mist: hazy ? Math.min(conditions.mist / snowfall.visibility, 100) : conditions.mist,
+    flakes: Object.freeze({
+      tint: hexToLinear(snowfall.colour) || [1, 1, 1],
+      opacity: snowfall.opacity,
+      speed: snowfall.speed,
+      density: snowfall.density,
+    }),
+  });
+}
+
+/* Какую погоду показать, пока открыта вкладка «Снег», а выключатель снега или метели не нажимали: снегопад, а если оставлена одна метель — её. */
+export const snowToolFocus = (look, focus) => {
+  if (focus === "snow" || focus === "blizzard") return focus;
+  return look?.weather?.snow === false && look?.weather?.blizzard !== false ? "blizzard" : "snow";
+};
 
 /*
  * Нечего рисовать сверх таймцикла: ни осадков, ни снега, ни мокрой земли, ни

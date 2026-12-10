@@ -12,6 +12,8 @@ import {
   VINEWOOD_FULL_SIZE_LETTERS,
   VINEWOOD_HEIGHT,
   VINEWOOD_LOGO_HEIGHT,
+  VINEWOOD_LOGO_STEP,
+  VINEWOOD_LOGO_WIDTH,
   VINEWOOD_MODE_LABELS,
   VINEWOOD_MODES,
   VINEWOOD_SPACING,
@@ -20,9 +22,11 @@ import {
   rejectedVinewoodChars,
   setVinewoodLetterColour,
   vinewoodLayout,
+  vinewoodLogoMaxHeight,
+  vinewoodLogoOutgrowsStock,
   vinewoodLogoPixels,
+  vinewoodLogoSliderHeight,
   vinewoodProjectIsStock,
-  vinewoodSpan,
 } from "@modovik/climb-contract/recolor/vinewood";
 import ActionRows from "../../../components/ui/ActionRows.jsx";
 import ChoiceRows from "../choice-rows.jsx";
@@ -42,6 +46,8 @@ import { useStudioLive } from "../texture-studio/StudioLive.jsx";
 import { vinewoodStudioSurface } from "./vinewood-studio.js";
 import VinewoodPresets from "./VinewoodPresets.jsx";
 import { vinewoodGlyphMasks } from "./vinewood-glyphs.js";
+import { vinewoodNumber } from "./vinewood-number.js";
+import { useRpTarget } from "./use-rp-target.js";
 import FontSources from "../emblem/FontSources.jsx";
 import { useOwnFontReady } from "../emblem/own-font.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -53,8 +59,7 @@ const SWATCHES = Object.freeze(["#f1efe8", "#ffffff", "#e8c25a", "#d9d2c3", "#9a
    логотип» её дублировала), «Убрать надпись» — строкой внизу (п. 4, критик 31.10.2026). */
 const WORD_MODES = Object.freeze(VINEWOOD_MODES.filter((mode) => mode === "standard" || mode === "text"));
 const FONT_OPTIONS = Object.freeze(VINEWOOD_FONTS.map((font) => [font.id, font.label]));
-const decimal = (value, digits = 1) => String(Math.round(value * 10 ** digits) / 10 ** digits).replace(".", ",");
-const metres = (value) => `${decimal(value)} ${tr("м")}`;
+const metres = (value) => `${vinewoodNumber(value)} ${tr("м")}`;
 const percent = (value) => `${Math.round(value)} %`;
 
 /*
@@ -347,6 +352,10 @@ function LogoTool({ project, logo, onChange, onNotice }) {
   const live = useStudioLive();
   /* Файл — щелчком по рамке или броском на колонку (`SurfacePicture`): встаёт на холм вместо букв сразу. */
   const has = Boolean(project.logo.asset);
+  /* Ползунок — до высоты, на которую эта картинка и правда встанет: широкая упирается в предел ширины. */
+  const top = vinewoodLogoMaxHeight(logo?.pixels || project.logo);
+  /* На GTA 5 RP типы игры не перекрыть: крупный логотип там может пропадать у края кадра — честная строка у размера. */
+  const rpHides = useRpTarget() && vinewoodLogoOutgrowsStock(project, logo?.pixels || null);
   return (
     <>
       <LogoPicture project={project} logo={logo} onChange={onChange} onNotice={onNotice} />
@@ -367,17 +376,22 @@ function LogoTool({ project, logo, onChange, onNotice }) {
         <Section
           id="logo-size"
           title={tr("Размер логотипа")}
-          help={trFill("Шире надписи ({0}) логотип не встанет: широкая картинка уменьшится.", metres(vinewoodSpan()))}
+          help={trFill("Выше {0} и шире {1} логотип не встанет: широкая картинка уменьшится. Прозрачные поля в размер не входят.", metres(VINEWOOD_LOGO_HEIGHT[1]), metres(VINEWOOD_LOGO_WIDTH))}
         >
           <Slider
             label={tr("Высота")}
-            value={project.logoHeight}
+            value={vinewoodLogoSliderHeight(project, logo?.pixels || null)}
             min={VINEWOOD_LOGO_HEIGHT[0]}
-            max={VINEWOOD_LOGO_HEIGHT[1]}
-            step={0.5}
+            max={top}
+            step={VINEWOOD_LOGO_STEP}
             format={metres}
             onChange={(logoHeight) => onChange({ logoHeight }, "Логотип: высота")}
           />
+          {rpHides && (
+            <p className="fx-hint is-warning" role="note">
+              {tr("На GTA 5 RP логотип крупнее штатной надписи может пропадать, если стоять рядом и смотреть вверх.")}
+            </p>
+          )}
         </Section>
       )}
       {/* «Убрать» — строкой внизу, только когда логотип есть (правило 4). */}

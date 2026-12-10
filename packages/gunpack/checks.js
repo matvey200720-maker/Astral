@@ -2,6 +2,7 @@
 
 import { readResourceHeader } from "@modovik/ypt/resource-core";
 import { readDrawable, readTextureDictionary } from "@modovik/rage-drawable";
+import { foamLayer } from "./shader-colour.js";
 
 export const HIGH_POLY_VERTICES = 150000;
 export const HEAVY_MEMORY_BYTES = 67108864;
@@ -88,6 +89,8 @@ class WeaponInspection {
   memory = 0;
   /* Свечение — просто факт о модели (`stats.emissive`), не замечание: за светящееся оружие не банят (владелец, 13.11.2026, слова администрации). */
   emissive = false;
+  /* Слой пены (`shader-colour.js`): у главной модели есть часть, чей цвет — лист пены; в игре он бежит по стволу, на кадре стоит. Для строки описания пака. */
+  foam = false;
   main = null;
   textures = new Map();
   /* Листы, которые ствол видит в игре и на кадре: свои словари `.ytd` ствола (роли texture, texture-hi) и встроенные в главную модель. Словари магазинов и деталей сюда не входят. */
@@ -159,7 +162,8 @@ class WeaponInspection {
     }
     for (const texture of drawable?.embeddedTextures || []) this.remember(texture, true);
     for (const mesh of meshes) {
-      const { material } = mesh;
+      const material = foamLayer(mesh.material);
+      if (material?.foamSheet) this.foam = true;
       if (material?.emissive) this.emissive = true;
       for (const name of Object.values(material?.textures || {})) {
         if (name) this.mentioned.add(String(name));
@@ -225,6 +229,7 @@ class WeaponInspection {
       },
       checks: this.finalChecks(files),
       parts: this.parts,
+      ...(this.foam ? { foam: true } : {}),
     };
   }
 }

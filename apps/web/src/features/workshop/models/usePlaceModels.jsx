@@ -43,6 +43,8 @@ export function usePlaceModels({
   /* Почему сюда модели не поставить (место ставит сервер) или `""`. */
   blocked = "",
   onNotice = null,
+  /* Чем назвать вещь в списке, если не её формой (`ModelsPanel`, `describe`). */
+  describe = null,
 }) {
   const stageRef = useRef(null);
   const [bounds, setBounds] = useState(null);
@@ -64,6 +66,9 @@ export function usePlaceModels({
     onNotice,
   });
   const looks = usePlaceModelLooks(edit.items, scene);
+  const fixedSize = Boolean(
+    edit.selected && describe?.(edit.selected)?.fixedSize,
+  );
   const onSceneBounds = useCallback((next) => setBounds(next || null), []);
   const onAim = edit.aim;
 
@@ -78,15 +83,18 @@ export function usePlaceModels({
         bounds={bounds}
         where={where}
         sceneLabel={sceneLabel}
+        describe={describe}
       />
     ),
-    bar: active ? <ModelsStageBar edit={edit} /> : null,
+    bar: active ? <ModelsStageBar edit={edit} fixedSize={fixedSize} /> : null,
     guide: modelsGuide(editor.cameraMode, { selected: Boolean(edit.selected) }),
     /* Кадру места: облик моделей, выбранная, мышь, выбор колесом и ссылка на кадр. */
     stageProps: {
       stageRef,
       models: looks,
-      modelSelection: edit.selection,
+      modelSelection: fixedSize
+        ? { ...edit.selection, fixedSize }
+        : edit.selection,
       modelHandlers: edit.stageHandlers,
       onSceneBounds,
       onAim,

@@ -211,10 +211,133 @@ export function outfitRows(items, { describe, previews = {}, title = (slot) => s
       names: info.names || [],
       cover: previews[item.slot] || info.cover || "",
       game: info.game || null,
+      /* Под каким ключом студия пишет запись установки этой вещи (в её расцветке) и какая расцветка вещи каталога выбрана: по ним окно находит, что уже стоит в игре (`installedChoice`). */
+      installKey: info.key || "",
+      colour: info.colour || "",
       installable: !reason && Boolean(info.installable ?? true),
       reason,
     };
   });
+}
+
+/* Пол по папке персонажа в месте установки: `mp_m_…` — мужской, `mp_f_…` — женский; чужая папка — пусто. */
+export const folderGender = (folder) => {
+  const found = /^mp_([mf])_/i.exec(String(folder || ""));
+  return found ? (found[1].toLowerCase() === "f" ? "female" : "male") : "";
+};
+
+/* Пакеты записи установки: у записи одна заменёнка или несколько (`modIds`). */
+const recordModIds = (record) => (Array.isArray(record?.modIds) && record.modIds.length ? record.modIds : [record?.modId]).filter((modId) => typeof modId === "string" && modId);
+
+/* Места записи, если они годятся для установки: у каждого есть папка персонажа, вид и номер, а пол мест — пол вещи (вещь одного пола на вещь другого не встаёт). Негодная запись — `null`. */
+function recordTargets(record, gender) {
+  const list = Array.isArray(record?.targets) ? record.targets : [];
+  if (!list.length) return null;
+  if (!list.every((target) => target && typeof target.folder === "string" && typeof target.component === "string" && target.component && Number.isInteger(target.drawable))) return null;
+  if (gender && list.some((target) => folderGender(target.folder) && folderGender(target.folder) !== gender)) return null;
+  return list;
+}
+
+/**
+ * Что уже стоит в игре на этой вещи комплекта (ревью 09.12.2026: окно «Установить комплект» спрашивало «на какую вещь» про каждую вещь, хотя заменёнки стояли с прошлого «Установить»).
+ * Запись установки лежит в памяти покраски под ключом вещи (`row.installKey`: вещь игры — с номером расцветки, вещь каталога — по её id); `exact` — запись под этим ключом, `others` — записи
+ * той же категории `[{ key, record }]`. Годится запись: с местами установки (`targets`) того же пола, что вещь.
+ *  - Та же вещь в той же расцветке — `{ targets, server, replace: [], own, recolour: false }`: её же прежний пакет установка сменяет сама (`own` — он, окно выбора не считает его чужим).
+ *  - Вещь игры стоит в другой расцветке (запись под другим номером текстуры): те же места, но `recolour` — расцветка меняется, а прежний пакет нужно заменить (`replace`), иначе место занято.
+ *  - Вещь каталога: ключ от расцветки не зависит, её помнит сама запись (`source.colour`, пишется с 09.12.2026); записи старше — расцветка неизвестна, и `recolour` не ставится.
+ * Ничего не стоит (или вещь окно само не ставит) — `null`.
+ */
+export function installedChoice(row, { exact = null, others = [] } = {}) {
+  if (!row?.installable) return null;
+  const gender = typeof row.wear?.gender === "string" ? row.wear.gender : "";
+  const targets = recordTargets(exact, gender);
+  if (targets) {
+    const source = exact.source || {};
+    const recolour = source.kind === "catalog" && typeof source.colour === "string" && source.colour !== String(row.colour || "");
+    return { targets, server: typeof exact.server === "string" ? exact.server : "", replace: [], own: recordModIds(exact), recolour, at: String(exact.installedAt || "") };
+  }
+  if (row.source !== "game" || !Number.isInteger(row.variant)) return null;
+  const same = others
+    .filter(({ key, record }) => key !== row.installKey && record?.source?.kind === "game" && record.source.slot === row.slot && record.source.variant === row.variant && recordTargets(record, gender))
+    .sort((a, b) => String(b.record.installedAt || "").localeCompare(String(a.record.installedAt || "")));
+  if (!same.length) return null;
+  const { record } = same[0];
+  return { targets: recordTargets(record, gender), server: typeof record.server === "string" ? record.server : "", replace: recordModIds(record), own: [], recolour: true, at: String(record.installedAt || "") };
+}
+
+/** Строки окна с тем, что уже стоит в игре: `installOf(ключ)` — запись установки вещи, `paintsOf(категория)` — записи установки категории. Нечего подставить — строка как была. */
+export function withInstalled(rows, { installOf = () => null, paintsOf = () => [] } = {}) {
+  return rows.map((row) => {
+    let found = null;
+    try {
+      found = installedChoice(row, { exact: row.installKey ? installOf(row.installKey) : null, others: row.installKey ? paintsOf(row.slot) : [] });
+    } catch {
+      found = null;
+    }
+    return found ? { ...row, installed: found } : row;
+  });
+}
+
+/*
+ * Черновик комплекта (09.12.2026, допы ведущей): что человек выбрал в окне у вещи, которая ещё не стоит в игре, окно помнит. Закрыл окно, перезапустил Astral — выбор на месте, меняется одна вещь,
+ * остальные остаются. Ключ — пол и ключ записи установки вещи (`row.installKey`: слот, номер и расцветка вещи игры, у вещи каталога — слот и её id), поэтому другая вещь или другая расцветка в слоте
+ * чужого выбора не получает. Запись годится, если у неё есть места того же пола, что вещь (`recordTargets`), как у записи установки.
+ */
+const OUTFIT_CHOICES_KEY = "astral.wear.outfit-choices.v1";
+const OUTFIT_CHOICES_MAX = 120;
+
+/** Ключ черновика вещи (пол + ключ записи установки); у вещи без ключа (окно её не ставит) — пусто. */
+export const outfitDraftKey = (row, gender = "male") => {
+  if (!row?.installKey) return "";
+  const sex = (typeof row.wear?.gender === "string" && row.wear.gender) || gender;
+  return `${sex === "female" ? "female" : "male"}:${row.installKey}`;
+};
+
+const readOutfitChoices = (storage) => readJson(storage, OUTFIT_CHOICES_KEY);
+
+/** Запомнить выбор окна: `choice` — `{ targets, server, replace }`; `at` — когда выбрано (по нему черновик сверяется с записью установки). Пустой выбор — забыть. Возвращает, записалось ли. */
+export function writeOutfitChoice(storage, key, choice, at = new Date().toISOString()) {
+  if (!key) return false;
+  const all = readOutfitChoices(storage);
+  if (choice?.targets?.length) {
+    all[key] = { targets: choice.targets, server: typeof choice.server === "string" ? choice.server : "", replace: Array.isArray(choice.replace) ? choice.replace : [], at };
+    const extra = Object.entries(all).sort((a, b) => String(b[1]?.at || "").localeCompare(String(a[1]?.at || ""))).slice(OUTFIT_CHOICES_MAX);
+    for (const [old] of extra) delete all[old];
+  } else delete all[key];
+  return writeJson(storage, OUTFIT_CHOICES_KEY, all);
+}
+
+/** Строки окна с черновиком: `draftKey` — под чем писать выбор вещи, `draft` — прежний выбор, если он есть и годится. Битая память строку не трогает. */
+export function withDrafts(rows, { storage = globalThis.localStorage, gender = "male" } = {}) {
+  let all = {};
+  try {
+    all = readOutfitChoices(storage);
+  } catch {
+    all = {};
+  }
+  return rows.map((row) => {
+    const draftKey = row.installable ? outfitDraftKey(row, gender) : "";
+    if (!draftKey) return row;
+    const saved = all[draftKey];
+    const targets = recordTargets(saved, (typeof row.wear?.gender === "string" && row.wear.gender) || gender);
+    return { ...row, draftKey, ...(targets ? { draft: { targets, server: typeof saved.server === "string" ? saved.server : "", replace: (Array.isArray(saved.replace) ? saved.replace : []).filter((id) => typeof id === "string" && id), at: String(saved.at || "") } } : {}) };
+  });
+}
+
+/*
+ * Выбор окна при открытии, по убыванию: черновик (что человек выбрал и не поставил) → то, что уже стоит в игре (`installed`) → пусто. Запись установки новее черновика (вещь поставили после выбора,
+ * в том числе одиночным «Применить») — верх за ней: черновик устарел. Вещь, что стоит в другой расцветке, прежний пакет сменяет и с чужим выбором (`replace` записи ложится к выбору).
+ */
+export function initialChoices(rows) {
+  const choices = {};
+  for (const row of rows) {
+    if (!row.installable) continue;
+    const { draft, installed } = row;
+    const fresh = draft?.targets?.length && !(installed?.targets?.length && installed.at && installed.at > draft.at);
+    if (fresh) choices[row.slot] = { targets: draft.targets, server: draft.server || "", replace: [...new Set([...(draft.replace || []), ...(installed?.recolour ? installed.replace || [] : [])])] };
+    else if (installed?.targets?.length) choices[row.slot] = { targets: installed.targets, server: installed.server || "", replace: installed.replace || [] };
+  }
+  return choices;
 }
 
 /** Сколько вещей ждёт выбора, что она заменит: ставимые, не пропущенные и без выбора. */

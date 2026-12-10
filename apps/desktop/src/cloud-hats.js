@@ -100,7 +100,75 @@ export async function readCloudHats(input, context, stateDir, tools = {}) {
   }
   if (!usable(manifest))
     throw new Error("В архивах игры не нашлось облачных шапок.");
-  return { source, manifest };
+  const skyDome = await readSkyDome(input, { gameRoot, directory, native, context, stateDir, tools });
+  return { source, manifest, skyDome };
+}
+
+/*
+ * Купол неба игры (05.12.2026). Облака купола — не шапки: их рисует шейдер купола `sky_system` (`common.rpf`,
+ * `shaders/win32_40_final/sky_system.fxc`) из двух текстур словаря `skydome.ytd` — шума `baseperlinnoise3channel`
+ * (проход шума, по каналу на октаву) и деталей `noise16_p` (края, наложение, мелкие облака) — по развёртке модели
+ * купола `skydome.ydd`. Обе лежат в `x64a.rpf`. Здесь они выкладываются рядом с шапками и отдаются окну сырыми
+ * байтами (base64): разбор словаря и модели — у окна (`sky-dome-data.js`), он лёгкий (~90 КБ).
+ */
+export const SKY_DOME_ARCHIVE = "x64a.rpf";
+export const SKY_DOME_ENTRIES = Object.freeze({
+  dictionary: "textures/skydome.ytd",
+  mesh: "models/skydome.ydd",
+});
+/* Словарь неба игры — 77 КБ, модель купола — 11 КБ; мегабайты — уже не они. */
+const MAX_DOME_BYTES = 4 * 1024 * 1024;
+
+const isFile = (file) => fs.stat(file).then((stat) => stat.isFile(), () => false);
+
+async function readDomeFile(file) {
+  const stat = await fs.stat(file);
+  if (stat.size > MAX_DOME_BYTES)
+    throw new RangeError("Файл купола неба неправдоподобно велик.");
+  return (await fs.readFile(file)).toString("base64");
+}
+
+/**
+ * Словарь и модель купола из игры: `{ dictionary, mesh }` (base64) или `null`, когда архива нет или он не отдал записи.
+ * Печь (`strictSources`) без купола кадр не снимает: отказ с именем архива, а не небо без облаков купола.
+ */
+async function readSkyDome(input, { gameRoot, directory, native, context, stateDir, tools }) {
+  const strict = input?.strictSources === true;
+  const place = path.join(directory, "skydome");
+  const files = {
+    dictionary: path.join(place, "skydome.ytd"),
+    mesh: path.join(place, "skydome.ydd"),
+  };
+  try {
+    if (!(await isFile(files.dictionary)) || !(await isFile(files.mesh))) {
+      const archive = path.join(gameRoot, SKY_DOME_ARCHIVE);
+      if (!(await isFile(archive))) throw new Error(`в папке игры нет ${SKY_DOME_ARCHIVE}`);
+      await fs.rm(place, { recursive: true, force: true });
+      await fs.mkdir(place, { recursive: true });
+      const keys = await archiveKeys(input, stateDir, tools);
+      const entries = Object.values(SKY_DOME_ENTRIES);
+      const result = await native(
+        "extract-archive-entries",
+        { input: archive, outputDirectory: place, entries, gameRoot, keys },
+        context,
+      );
+      for (const [slot, entry] of Object.entries(SKY_DOME_ENTRIES)) {
+        const found = (result?.files || []).find(
+          (file) => String(file?.entry || "").replace(/\\/g, "/").toLowerCase() === entry,
+        );
+        if (!found?.file) throw new Error(`в ${SKY_DOME_ARCHIVE} нет ${entry}`);
+        const from = path.join(place, String(found.file));
+        if (path.resolve(from) !== path.resolve(files[slot])) await fs.rename(from, files[slot]);
+      }
+    }
+    return {
+      dictionary: await readDomeFile(files.dictionary),
+      mesh: await readDomeFile(files.mesh),
+    };
+  } catch (error) {
+    if (strict) throw new Error(`купол неба игры не прочитан: ${error?.message || error}`);
+    return null;
+  }
 }
 
 /** Один лист шапки по имени — байты PNG. */

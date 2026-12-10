@@ -58,17 +58,22 @@ function pageAddress(BrowserWindow) {
   return new URL("/app?service=clothing-shooter", address).href;
 }
 
-// Последнее окно интерфейса закрылось: скрытое окно не должно держать приложение.
+// Последнее окно интерфейса закрылось: скрытое окно не должно держать приложение. Хозяин поднимается по первой
+// заявке (`service-shooters.js`), когда окна интерфейса уже созданы и событие `browser-window-created` о них
+// прошло, — поэтому следим и за теми, что уже открыты.
 function closeWithInterface(app, BrowserWindow, host) {
   const noneLeft = () => !interfaceWindow(BrowserWindow);
-  function onCreated(_event, window) {
+  function watch(window) {
     window.once("closed", () => {
       if (noneLeft()) {
         host.close();
       }
     });
   }
-  app.on("browser-window-created", onCreated);
+  BrowserWindow.getAllWindows().forEach(watch);
+  app.on("browser-window-created", function onCreated(_event, window) {
+    watch(window);
+  });
 }
 
 export function desktopClothingShooter(deps) {

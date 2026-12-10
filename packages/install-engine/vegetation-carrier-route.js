@@ -2,7 +2,7 @@ import { CARRIERS, CARRIER_TARGETS, carrierEntryRoot, carriersEnabled, enabledCa
 import { roadsCarrierBudgetBytes } from "./roads-carrier-route.js";
 import { seniorityAllows } from "./carrier-seniority.js";
 import { takeReserve } from "./forbidden-reserve.js";
-import { PLAN_HEADROOM } from "./carrier-budget.js";
+import { PLAN_HEADROOM, updateLastInQueue } from "./carrier-budget.js";
 import { ROADS_CONTAINER_MAX_BYTES, roadsCostBytes } from "./roads-update-route.js";
 import { VEGETATION_UPDATE_CONTAINERS, VEGETATION_UPDATE_TARGET, VEGETATION_VIA_UPDATE_ENV, vegetationBudgetBytes, vegetationContainerOf, vegetationUpdateEntry } from "./vegetation-update-route.js";
 
@@ -85,16 +85,30 @@ export const vegetationCarrierBudgetBytes = (options) => roadsCarrierBudgetBytes
  * (бюджет — `vegetationBudgetBytes`: резерв под оружие и моды каталога внутри; из него вычтена цена деревьев вида, они уже решены в `update.rpf`). `spill` — `{ updateLength, updateReclaimBytes }`
  * (живая длина `update.rpf` и свои стоящие в нём контейнеры растительности, что уйдут при повторе) или `null` — второго носителя нет (только `update2.rpf`).
  */
+/**
+ * Прежняя очередь для деревьев и цветов (06.12.2026, условие ведущей к «update.rpf последним»): update2 → update.rpf → паки. Деревья по решению лида 1 (21.11.2026) старше в update.rpf, цветы
+ * (`ASTRAL_VEGETATION_FLOWERS`, по умолчанию выкл) в релизе не стояли — их ветки очередь не меняет. Для `orderFor` общего раскладчика (`carrier-spill.js`).
+ */
+export const VEGETATION_KEEP_ORDER = Object.freeze(["update2", VEGETATION_SPILL_LANE]);
+
+/** Единица растительности, чьи файлы держат прежнюю очередь: порода дерева (`tree-<порода>`) и цветы. */
+export const keepsVegetationOrder = (unitId) => String(unitId).startsWith("tree-") || unitId === "flowers";
+
 export function vegetationSpillCarriers({ carrierLength, reclaimBytes = 0, spill = null, treesCost = 0, carrierPlan = null, headroom = PLAN_HEADROOM } = {}) {
   /* Старшинство паков (`carrier-seniority.js`): файл с одноимённым в штатном паке в паки-носители не кладётся (список — `carrierPlan.overlap`). */
   const allowed = seniorityAllows(carrierPlan?.overlap);
   const packAllows = (id) => (name) => allowed(id, name);
   const list = [{ id: "update2", budget: vegetationCarrierBudgetBytes({ carrierLength, reclaimBytes }), containerOf: vegetationCarrierContainerOf }];
+  /* С полосами-подпакетами update.rpf — последним (06.12.2026, как у дорог, `updateLastInQueue`): update2 → полосы → update.rpf. Без полос — второй, как было. Деревья и цветы держат прежнюю очередь
+     своим порядком файлов (`VEGETATION_KEEP_ORDER`, `placeUnits` в `vegetation-update-install.js`). */
+  const updateLast = updateLastInQueue(carrierPlan?.enabled || []);
+  let spillLane = null;
   if (spill) {
     const budget = Math.max(0, vegetationBudgetBytes({ updateLength: spill.updateLength, reclaimBytes: spill.updateReclaimBytes ?? 0 }) - Math.max(0, treesCost));
-    list.push({ id: VEGETATION_SPILL_LANE, budget, containerOf: vegetationContainerOf });
+    spillLane = { id: VEGETATION_SPILL_LANE, budget, containerOf: vegetationContainerOf };
+    if (!updateLast) list.push(spillLane);
   }
-  /* Штатные пакеты (`ASTRAL_CARRIERS` называет их; по умолчанию выкл) — после update.rpf, по порядку таблицы; бюджет — предел минус живая длина файла пакета (свои стоящие контейнеры возвращаются). */
+  /* Штатные пакеты (`ASTRAL_CARRIERS` называет их; по умолчанию выкл) — по порядку таблицы (без полос-подпакетов — после update.rpf, с ними — до него); бюджет — предел минус живая длина файла пакета (свои стоящие контейнеры возвращаются). */
   for (const id of carrierPlan?.enabled || []) {
     if (id === "update2") continue;
     const carrier = CARRIERS.find((item) => item.id === id);
@@ -103,6 +117,7 @@ export function vegetationSpillCarriers({ carrierLength, reclaimBytes = 0, spill
     const own = Math.max(0, Number(carrierPlan.reclaim?.[id]) || 0);
     list.push({ id, budget: Math.max(0, carrier.limitBytes - Math.max(0, length - own)), containerOf: vegetationLaneContainerOf(id), allows: packAllows(id) });
   }
+  if (spillLane && updateLast) list.push(spillLane);
   /* Запас под запретные файлы ДРУГОЙ работы (дороги; `forbidden-reserve.js`): запрещённые старшинством во всех полосах-паках файлы обязаны лечь в update2.rpf/update.rpf — растительность, что ставится первой,
      оставляет им место (с update2.rpf, потом с update.rpf); дороги уже стоят — запас 0. */
   const reserveOther = Math.max(0, Number(carrierPlan?.reserveOther) || 0);

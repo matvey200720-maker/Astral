@@ -28,10 +28,13 @@ import {
 } from "../../../../api.js";
 import { tr } from "../../../../locales/ui.js";
 import { MINIMAP_BUILTIN_ICONS } from "../../../../components/desktop/workshop/minimap-layout.js";
+import { withoutUnpickedImages } from "../../../../components/desktop/workshop/minimap-unpicked.js";
 import {
   getWorkshopAsset,
   workshopBlobBytes,
 } from "../../../../components/desktop/workshop/workshop-assets.js";
+import { authorFilesNote, authorFilesRequest, withAuthorFailure } from "../../work-install/part-author-files.js";
+import { partOriginOf } from "../../works/part-origin.js";
 import { locateLegacyGame } from "../game-root.js";
 import { recordNativeInstall } from "../native-record.js";
 import { journalReconcile } from "../reconcile-journal.js";
@@ -327,17 +330,25 @@ export async function currentMinimapScreenMark() {
  */
 export async function installMinimap({
   project,
-  configuration,
+  configuration: chosen,
   report,
   trigger = "apply",
 }) {
+  /* «Своя» без картинки ставится так, как её рисует предпросмотр: штатной. */
+  const configuration = withoutUnpickedImages(chosen);
   const gameRoot = await locateLegacyGame(project.gamePath);
   const imageAssets = await collectMinimapImageAssets(project, configuration);
-  const applied = await applyMinimapCustomization({
-    gameRoot,
-    configuration,
-    imageAssets,
-  });
+  /* Большой режим: работа, открытая из части каталога, ставится вместе с нетронутыми файлами автора. Окно присылает только
+     ссылку на часть, файлы читает главный процесс (`part-author-files.js`). Пересборка при запуске и починка фильма сбоя
+     чтения не боятся: файлы автора с первой установки в архиве уже лежат. */
+  const applied = await withAuthorFailure(
+    applyMinimapCustomization({
+      gameRoot,
+      configuration,
+      imageAssets,
+      ...authorFilesRequest(partOriginOf(project), { tolerant: trigger !== "apply" }),
+    }),
+  );
   /* Запись сверки с игрой: работа, версия Astral, что запустило установку — в запись установки и в журнал приложения. */
   const installed = await journalReconcile({
     installed: applied,
@@ -353,5 +364,5 @@ export async function installMinimap({
   });
   const mark = await currentMinimapScreenMark().catch(() => "");
   if (mark) writeMinimapScreenMark(mark);
-  return { record, installed };
+  return { record, installed, authorNote: authorFilesNote(applied?.authorFiles) };
 }

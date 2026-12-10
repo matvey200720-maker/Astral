@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowCounterClockwise, Fire, Gauge, MapPin, Palette, SlidersHorizontal, Sparkle, Swatches, Trash } from "../../../components/ui/icons.jsx";
+import { ArrowCounterClockwise, Broadcast, Fire, Gauge, MapPin, Palette, SlidersHorizontal, Sparkle, Swatches, Trash, Wind } from "../../../components/ui/icons.jsx";
 import {
   WHEEL_SMOKE_EXHAUST_GROUPS,
   createWheelSmokeProject,
@@ -28,12 +28,14 @@ import {
   parseWheelSmokeProject,
   serializeWheelSmokeProject,
   wheelSmokeExhaustDefaults,
-  wheelSmokeExhaustIsStock,
+  wheelSmokeExhaustIsDefault,
   wheelSmokeIsStock,
   wheelSmokeSignature,
+  wheelSmokeSirensDefaults,
   wheelSmokeSlipstreamDefaults,
   wheelSmokeSmokeDefaults,
   wheelSmokeSmokeIsStock,
+  wheelSmokeTailDefaults,
 } from "@modovik/ptfx-studio/wheel-smoke.js";
 import { chooseGameInstallation, hasDesktopBridge, sanitizeDesktopErrorMessage, wheelSmokeSupported } from "../../../api.js";
 import Button from "../../../components/ui/Button.jsx";
@@ -46,6 +48,7 @@ import { useRememberedState } from "../../../section-memory.js";
 import { failureReason, humanFailure } from "../../../utils/installFailure.js";
 import { currentUiLanguage, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
+import { doneText } from "./done-text.js";
 import { useInstallRecord } from "../useInstallRecord.js";
 import { REPLACING_INSTALL_STEPS, applyWorkshopWork, useWorkshopApplyButton, workSignature } from "../install-queue/index.js";
 import { WHEEL_SMOKE_INSTALL_KEY, installWheelSmoke } from "../install-queue/tasks/wheel-smoke.js";
@@ -57,6 +60,8 @@ import WheelSmokeInspector from "./WheelSmokeInspector.jsx";
 import WheelSmokeStage from "./WheelSmokeStage.jsx";
 import { findLegacyRoot, loadWheelSmokeBase, loadWheelSmokeCar } from "./wheel-smoke-base.js";
 import { restoreWheelSmokeProject, saveWheelSmokeProject } from "./wheel-smoke-project.js";
+import VehicleSirensStage from "./sirens/VehicleSirensStage.jsx";
+import { useVehicleSirensCar, vehicleSirensStageLines } from "./sirens/use-vehicle-sirens.js";
 
 const EDITOR = "wheel-smoke";
 /* База не прочиталась, потому что главный процесс старше окна: лечится перезапуском. */
@@ -103,30 +108,41 @@ const TOOLS = Object.freeze([
     icon: <Fire />,
     shortcut: "5",
     group: "exhaust",
-    hint: "Красит огонь у машин, у которых он в игре есть; кадр вспыхивает из трубы сам",
+    hint: "Пламя из трубы: цвет, форма, свет на кузов и дорогу, искры; кадр вспыхивает сам",
+  },
+  {
+    id: "tail",
+    label: "Дым из трубы",
+    icon: <Wind />,
+    shortcut: "6",
+    group: "exhaust",
+    hint: "Обычный дым двигателя: цвет, густота, размер или совсем без дыма",
   },
   {
     id: "slipstream",
     label: "Воздушный пакет",
     icon: <Gauge />,
-    shortcut: "6",
+    shortcut: "7",
     group: "slipstream",
     hint: "Красит полосы воздуха, когда едешь в струе чужой машины; в кадре машина идёт на скорости",
+  },
+  {
+    id: "sirens",
+    label: "Проблесковые маячки",
+    icon: <Broadcast />,
+    shortcut: "8",
+    group: "sirens",
+    hint: "Цвет и свет маячков всех машин с сиренами; в кадре полицейская машина из вашей игры",
   },
   {
     id: "templates",
     label: "Шаблоны",
     icon: <Swatches />,
-    shortcut: "7",
+    shortcut: "9",
     group: "ready",
-    hint: "Готовый дым, огонь выхлопа и воздушный пакет; кадр показывает то, что взято",
+    hint: "Готовые дым, огонь выхлопа, воздушный пакет и маячки; кадр показывает то, что взято",
   },
 ]);
-
-function doneText(result) {
-  const summary = result?.summary || describeWheelSmoke(result?.project);
-  return trFill("Настройка автомобиля установлена: {0}. Перезапустите игру.", summary);
-}
 
 /* Фраза с вставкой {0}, {1}…: перевод шаблона, потом подстановка. */
 const fillText = (tr, text, ...values) => values.reduce((out, value, index) => out.replace(`{${index}}`, () => value), tr(text));
@@ -144,7 +160,9 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
   const project = history.state;
   const installRecord = useInstallRecord(WHEEL_SMOKE_INSTALL_KEY);
 
-  const commit = useCallback((update, label = null) => history.commit((current) => normalizeWheelSmokeProject(update(current)), label), [history]);
+  /* Действие истории не меняет ссылки: обработчики панели одни и те же на каждом шаге протяжки, и ползунки не перерисовываются зря. */
+  const commitHistory = history.commit;
+  const commit = useCallback((update, label = null) => commitHistory((current) => normalizeWheelSmokeProject(update(current)), label), [commitHistory]);
   const onChange = useCallback((values, label) => commit((current) => ({ ...current, ...values }), label), [commit]);
   /* Дым и огонь выхлопа правятся порознь: сброс и шаблон одного не трогают другое. */
   const onStock = useCallback(() => {
@@ -163,7 +181,7 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
   );
   const onExhaustStock = useCallback(() => {
     commit((current) => ({ ...current, ...wheelSmokeExhaustDefaults() }), "Огонь выхлопа: как в игре");
-    onNotice?.(tr("Огонь выхлопа как в игре: оранжевый, во всех ползунках 100 %"));
+    onNotice?.(tr("Огонь выхлопа как в игре: свой цвет, во всех ползунках 100 %"));
   }, [commit, onNotice, tr]);
   const onExhaustPreset = useCallback(
     (preset) => {
@@ -173,6 +191,10 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
     },
     [commit, onNotice, tr],
   );
+  const onTailStock = useCallback(() => {
+    commit((current) => ({ ...current, ...wheelSmokeTailDefaults() }), "Дым из трубы: как в игре");
+    onNotice?.(tr("Дым из трубы как в игре: сизый, во всех ползунках 100 %"));
+  }, [commit, onNotice, tr]);
   const onSlipstreamStock = useCallback(() => {
     commit((current) => ({ ...current, ...wheelSmokeSlipstreamDefaults() }), "Воздушный пакет: как в игре");
     onNotice?.(tr("Воздушный пакет как в игре: белые полосы, во всех ползунках 100 %"));
@@ -181,6 +203,23 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
     (preset) => {
       setReadyKind("slip");
       commit((current) => ({ ...current, ...wheelSmokeSlipstreamDefaults(), ...preset.project }), `Воздушный пакет: ${preset.name}`);
+      onNotice?.(trFill("Шаблон «{0}»", tr(preset.name)));
+    },
+    [commit, onNotice, tr],
+  );
+  /* Проблесковые маячки — вложенный объект работы: правка складывается с тем, что в нём уже есть. */
+  const onSirens = useCallback((values, label) => commit((current) => ({ ...current, sirens: { ...current.sirens, ...values } }), label), [commit]);
+  const onSirensStock = useCallback(() => {
+    commit((current) => ({ ...current, ...wheelSmokeSirensDefaults() }), "Маячки: как в игре");
+    onNotice?.(tr("Маячки как в игре: свои цвета выключены, во всех ползунках 100 %"));
+  }, [commit, onNotice, tr]);
+  const onSirensPreset = useCallback(
+    (preset) => {
+      setReadyKind("sirens");
+      commit(
+        (current) => ({ ...current, sirens: { ...(preset.id === "game" ? wheelSmokeSirensDefaults().sirens : current.sirens), ...preset.project } }),
+        `Маячки: ${preset.name}`,
+      );
       onNotice?.(trFill("Шаблон «{0}»", tr(preset.name)));
     },
     [commit, onNotice, tr],
@@ -353,17 +392,24 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
 
   /* Выключенная в «Где дым» цель остаётся с дымом игры — кадр так и играет. */
   const ready = tool === "templates";
+  /* Раздел маячков и их шаблон — свой кадр: полицейская машина вместо дрифт-машины. */
+  const sirenView = tool === "sirens" || (ready && readyKind === "sirens");
+  const sirenState = useVehicleSirensCar(gameRoot, sirenView);
+  const sirenLines = sirenView ? vehicleSirensStageLines({ tr, gameRoot, state: sirenState }) : null;
   const exhaustTool = tool === "exhaust" || (ready && readyKind === "exhaust");
   const slipTool = tool === "slipstream" || (ready && readyKind === "slip");
+  const tailTool = tool === "tail";
   const stageMode = slipTool
     ? "slipstream"
-    : exhaustTool
-      ? fire === "misfire"
-        ? "misfire"
-        : "backfire"
-      : mode === "drift"
-        ? "drift"
-        : "burnout";
+    : tailTool
+      ? "tail"
+      : exhaustTool
+        ? fire === "misfire"
+          ? "misfire"
+          : "backfire"
+        : mode === "drift"
+          ? "drift"
+          : "burnout";
 
   /*
    * Строка под кадром — одна и короткая (design-qa.md, п. 14): откуда кадр — в `title`, жёлтая — только то, что человек
@@ -378,38 +424,55 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
         : tr("Подключите GTA V — машина, дым и огонь берутся из вашей игры.");
   const carWarn = !gameRoot && !gameCar?.car?.name;
   const smokeStock = wheelSmokeSmokeIsStock(project);
-  const exhaustStock = wheelSmokeExhaustIsStock(project);
+  /* Огонь настроен — даже если оба вида выключены и игре нечего менять: эта часть в кадре — огонь игры, и строка это говорит. */
+  const exhaustStock = wheelSmokeExhaustIsDefault(project);
+  const wheelsTool = !exhaustTool && !slipTool && !tailTool;
   const gameHere =
-    !exhaustTool && !slipTool && !smokeStock && !project[stageMode]
+    wheelsTool && !smokeStock && !project[stageMode]
       ? fill("{0} — дым игры: эта цель выключена в «Где дым».", tr(stageMode === "drift" ? "В дрифте" : "На пробуксовке"))
       : "";
-  const noSmoke = !exhaustTool && !slipTool && !smokeStock && project.look === "none" && project[stageMode];
+  const noSmoke = wheelsTool && !smokeStock && project.look === "none" && project[stageMode];
   const exhaustGroup = WHEEL_SMOKE_EXHAUST_GROUPS.find((item) => item.id === stageMode);
   const flameHere =
     exhaustTool && !exhaustStock && exhaustGroup && !project[exhaustGroup.field]
-      ? fill("{0} — огонь игры: эта часть выключена в «Что красить».", tr(exhaustGroup.label))
+      ? fill("{0} — огонь игры: эта часть выключена в «Где горит».", tr(exhaustGroup.label))
       : "";
   /* Что в кадре: правила ядра игры, их чтение и отказ. Прочиталось — строки нет, только «эта цель выключена». */
-  const effect = slipTool ? "slip" : exhaustTool ? "fire" : "smoke";
+  const effect = slipTool ? "slip" : tailTool ? "tail" : exhaustTool ? "fire" : "smoke";
   const effectSource = gameCar?.car?.name
     ? fill("{0}: модель, колёса и текстуры из вашей GTA V. Правила частиц и листы — из ядра вашей игры, собранные так же, как уедут в игру.", gameCar.car.name)
     : tr("Правила частиц и листы — из ядра вашей игры, собранные так же, как уедут в игру.");
   let effectLine = "";
   let effectWarn = false;
   let effectTitle = base ? effectSource : "";
-  if (!slipTool && !exhaustTool && noSmoke) {
+  if (noSmoke) {
     effectLine = tr("Колёса не дымят — так будет и в игре: вид «Без дыма».");
   } else if (base) {
-    effectLine = slipTool ? "" : exhaustTool ? flameHere : gameHere;
+    effectLine = exhaustTool ? flameHere : gameHere;
   } else if (!gameRoot) {
     effectLine = "";
   } else if (baseLoading) {
-    effectLine = { slip: tr("Читаем воздушный пакет вашей GTA V…"), fire: tr("Читаем огонь выхлопа вашей GTA V…"), smoke: tr("Читаем дым из-под колёс вашей GTA V…") }[effect];
+    effectLine = {
+      slip: tr("Читаем воздушный пакет вашей GTA V…"),
+      fire: tr("Читаем огонь выхлопа вашей GTA V…"),
+      tail: tr("Читаем дым из трубы вашей GTA V…"),
+      smoke: tr("Читаем дым из-под колёс вашей GTA V…"),
+    }[effect];
   } else if (baseFailure === BASE_NEEDS_RESTART) {
     effectWarn = true;
-    effectLine = { slip: tr("Перезапустите Astral — тогда воздушный пакет появится в кадре."), fire: tr("Перезапустите Astral — тогда огонь игры появится в кадре."), smoke: tr("Перезапустите Astral — тогда дым игры появится в кадре.") }[effect];
+    effectLine = {
+      slip: tr("Перезапустите Astral — тогда воздушный пакет появится в кадре."),
+      fire: tr("Перезапустите Astral — тогда огонь игры появится в кадре."),
+      tail: tr("Перезапустите Astral — тогда дым из трубы появится в кадре."),
+      smoke: tr("Перезапустите Astral — тогда дым игры появится в кадре."),
+    }[effect];
   } else {
-    effectLine = { slip: tr("Воздушный пакет игры не прочитался — в кадре его нет."), fire: tr("Огонь игры не прочитался — в кадре его нет."), smoke: tr("Дым игры не прочитался — в кадре его нет.") }[effect];
+    effectLine = {
+      slip: tr("Воздушный пакет игры не прочитался — в кадре его нет."),
+      fire: tr("Огонь игры не прочитался — в кадре его нет."),
+      tail: tr("Дым из трубы не прочитался — в кадре его нет."),
+      smoke: tr("Дым игры не прочитался — в кадре его нет."),
+    }[effect];
     effectTitle = baseFailure ? tr(baseFailure) : "";
   }
 
@@ -420,8 +483,8 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
       ? tr("GTA V Legacy пока не подключена")
       : stock
         ? restoresStock
-          ? tr("Вернуть игре её дым и огонь: клоны Astral уйдут из ядра")
-          : tr("Это дым и огонь игры — ставить нечего")
+          ? tr("Вернуть игре её дым, огонь и маячки: всё, что поставил Astral, уйдёт")
+          : tr("Это настройки игры — ставить нечего")
         : applyButton.hint || tr("Поставить настройку автомобиля в GTA V Legacy");
 
   return (
@@ -447,7 +510,7 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
             ...works.items,
             { value: "reset", label: tr("Сбросить всё"), icon: <ArrowCounterClockwise /> },
             ...(installRecord.record
-              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Снимаем…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
+              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Снимаем из игры…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
               : []),
           ]}
           onMore={(action) => {
@@ -485,24 +548,44 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onExhaustStock={onExhaustStock}
           onExhaustPreset={onExhaustPreset}
+          onTailStock={onTailStock}
           onSlipstreamStock={onSlipstreamStock}
           onSlipstreamPreset={onSlipstreamPreset}
+          onSirens={onSirens}
+          onSirensStock={onSirensStock}
+          onSirensPreset={onSirensPreset}
         />
       }
     >
-      <WheelSmokeStage
-        project={project}
-        base={base}
-        car={gameCar || null}
-        carPending={hasDesktopBridge() && (!rootSearched || (Boolean(gameRoot) && gameCar === null))}
-        mode={stageMode}
-        onMode={slipTool ? null : exhaustTool ? setFire : setMode}
-        paint={paint}
-        onPaint={setPaint}
-        onCamera={onCamera}
-      />
-      <StageNote tone={carWarn ? "warning" : undefined}>{carLine}</StageNote>
-      <StageNote tone={effectWarn ? "warning" : undefined} title={effectTitle}>{effectLine}</StageNote>
+      {sirenView ? (
+        <>
+          <VehicleSirensStage
+            settings={project.sirens}
+            data={sirenState.car?.status === "ready" ? sirenState.car : null}
+            pending={Boolean(gameRoot) && sirenState.car === null}
+            onCamera={onCamera}
+          />
+          <StageNote tone={sirenLines.warn ? "warning" : undefined} title={sirenLines.title}>
+            {sirenLines.line}
+          </StageNote>
+        </>
+      ) : (
+        <>
+          <WheelSmokeStage
+            project={project}
+            base={base}
+            car={gameCar || null}
+            carPending={hasDesktopBridge() && (!rootSearched || (Boolean(gameRoot) && gameCar === null))}
+            mode={stageMode}
+            onMode={slipTool || tailTool ? null : exhaustTool ? setFire : setMode}
+            paint={paint}
+            onPaint={setPaint}
+            onCamera={onCamera}
+          />
+          <StageNote tone={carWarn ? "warning" : undefined}>{carLine}</StageNote>
+          <StageNote tone={effectWarn ? "warning" : undefined} title={effectTitle}>{effectLine}</StageNote>
+        </>
+      )}
       {works.dialogs}
     </EditorShell>
   );

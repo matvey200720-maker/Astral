@@ -38,6 +38,11 @@ const DARK_MAP_KINDS = Object.freeze(new Set(["large-map", "big-map"]));
 const DARK_MAP_DELTA = 16;
 /** Содержимое меньше этой доли кадра — кадр пустой. */
 const EMPTY_SHARE = 0.01;
+/*
+ * Схема положения мини-карты (`minimap-position`, вид из программы, 06.12.2026 — решение лида 1 по листу пробного поста №2): тёмный экран 1920×1080
+ * рамкой и маленькая мини-карта автора в своём месте — пустота вокруг нарочно, на «пусто» такой кадр не проверяется. Заливка, чёрный и белый кадр — как у всех.
+ */
+export const EMPTY_EXEMPT_KINDS = Object.freeze(new Set(["minimap-position"]));
 /**
  * Яркость (0–255): средняя ниже этой, 99-й процентиль ниже второй и разброс меньше третьей — чёрный кадр. Тёмная сцена
  * со структурой (зоны на тёмной карте: средняя 5, разброс 8) не чёрная; окно без WebGL рисует нули.
@@ -186,7 +191,7 @@ export function analyzePixels({ width, height, data }, { kind = "", side = null,
       rows[y] += 1;
     }
   const share = covered / total;
-  if (share < EMPTY_SHARE && !failures.some((item) => ["flat", "black", "white"].includes(item.code)))
+  if (share < EMPTY_SHARE && !EMPTY_EXEMPT_KINDS.has(kind) && !failures.some((item) => ["flat", "black", "white"].includes(item.code)))
     fail("empty", "в кадре почти ничего нет — сцена пуста");
 
   /* Рамка содержимого: колонки и строки, где его не меньше доли стороны (одиночные точки не в счёт). */

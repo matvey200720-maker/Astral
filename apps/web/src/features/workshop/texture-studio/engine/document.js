@@ -247,6 +247,15 @@ export function createDocument({ width, height, background = "#000000", withBase
   return doc;
 }
 
+/**
+ * Документ на фоне поверхности: `background` — фон, что держит сама поверхность («transparent» у листа со стеклом), он главнее записанного
+ * в черновике (черновик листа, сохранённый ещё на чёрном, открывается без фона — прозрачные места не чернеют). Пусто — документ как был.
+ */
+export function withBackground(doc, background) {
+  if (!background || doc.background === background) return doc;
+  return { ...doc, background: background === "transparent" ? "transparent" : colour(background, doc.background) };
+}
+
 /* ------------------------------------------------------------------ *
  * Правки структуры: каждая возвращает новый документ
  * ------------------------------------------------------------------ */

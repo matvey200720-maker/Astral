@@ -19,9 +19,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
-import { createHash } from "node:crypto";
+import { createHash, sign as signBytes, verify as verifyBytes } from "node:crypto";
 import { nameSegmentProblem } from "@modovik/pack-intake/entry-path";
 import { posixRelative } from "./stock-rules.js";
+import { RELEASE_KEYS } from "../updates/release-keys.js";
+import { loadKeyring, parseSignature } from "../updates/manifest.js";
 
 export const MANIFEST_SCHEMA = "astral-stock-manifest/1";
 export const INDEX_SCHEMA = "astral-stock-index/1";
@@ -31,6 +33,12 @@ export const STORES = Object.freeze(["Steam", "Epic", "Rockstar"]);
 export const EDITIONS = Object.freeze(["Legacy", "Enhanced"]);
 /* Где сервер держит опись: статикой рядом с сайтом (`docs/STOCK-RESET.md`). */
 export const REMOTE_PATH = "/stock-manifests/";
+/* Подпись оглавления: отдельный файл рядом с `index.json` (`docs/STOCK-RESET.md`, «Подпись оглавления»). */
+export const INDEX_SIG_NAME = "index.json.sig";
+export const INDEX_SIG_SCHEMA = "astral-stock-index-sig/1";
+const INDEX_SIG_PREFIX = "astral-stock-index\n";
+/* Текст отказа — уже существующий: сервер с негодным оглавлением для окна то же, что недоступный. */
+const INDEX_REFUSED = "Оглавление описей не того формата.";
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9][a-z0-9._-]{0,80}$/;
@@ -137,6 +145,38 @@ export function pickIndexEntry(entries, { exeSha256, store } = {}) {
   return same.find((item) => item.store === store) || same[0] || null;
 }
 
+/* Что подписывается: приставка и sha256 байт оглавления (hex, нижний регистр). */
+function indexSignedText(indexBytes) {
+  return Buffer.from(`${INDEX_SIG_PREFIX}${createHash("sha256").update(indexBytes).digest("hex")}`, "ascii");
+}
+
+/** Файл подписи оглавления (JSON) для готовых байт `index.json`; `privateKey` — KeyObject Ed25519. */
+export function signIndexBytes(indexBytes, kid, privateKey) {
+  const signature = signBytes(null, indexSignedText(indexBytes), privateKey).toString("base64");
+  return `${JSON.stringify({ schema: INDEX_SIG_SCHEMA, kid, alg: "ed25519", signature }, null, 2)}\n`;
+}
+
+/**
+ * Верна ли подпись над этими байтами оглавления; иначе ошибка. Ключи — выпусков
+ * (`RELEASE_KEYS`), способ кодирования тот же, что у манифеста обновления.
+ */
+export function verifyIndexSignature(indexBytes, sigBytes, keys = RELEASE_KEYS) {
+  let sig;
+  try {
+    sig = JSON.parse(Buffer.from(sigBytes).toString("utf8"));
+  } catch {
+    throw new Error(INDEX_REFUSED);
+  }
+  if (!sig || sig.schema !== INDEX_SIG_SCHEMA || sig.alg !== "ed25519" || typeof sig.kid !== "string")
+    throw new Error(INDEX_REFUSED);
+  let ok = false;
+  try {
+    const key = loadKeyring(keys).get(sig.kid);
+    ok = Boolean(key) && verifyBytes(null, indexSignedText(indexBytes), key, parseSignature(sig.signature));
+  } catch {}
+  if (!ok) throw new Error(INDEX_REFUSED);
+}
+
 async function readLocal(directory, name) {
   return fs.readFile(path.join(directory, name));
 }
@@ -167,18 +207,34 @@ export async function findManifest({
   origin = null,
   fetchImpl = globalThis.fetch,
   timeoutMs = 15_000,
+  /* Сборка требует подпись оглавления (`ASTRAL_STOCK_INDEX_SIGNED`); ключи — выпусков, подставляются в тестах. */
+  requireIndexSignature = false,
+  releaseKeys = RELEASE_KEYS,
 }) {
+  /* Оглавление с сервера: подпись есть — обязана быть верной; нет — решает выключатель сборки. */
+  const checkRemoteIndex = async (bytes) => {
+    let sigBytes = null;
+    try {
+      sigBytes = await readRemote(origin, INDEX_SIG_NAME, fetchImpl, timeoutMs);
+    } catch {}
+    if (sigBytes) verifyIndexSignature(bytes, sigBytes, releaseKeys);
+    else if (requireIndexSignature) throw new Error(INDEX_REFUSED);
+  };
   const places = [
     ...localDirs.filter(Boolean).map((dir) => ({ kind: "local", read: (name) => readLocal(dir, name) })),
     ...(cacheDir ? [{ kind: "cache", read: (name) => readLocal(cacheDir, name) }] : []),
-    ...(origin && fetchImpl ? [{ kind: "remote", read: (name) => readRemote(origin, name, fetchImpl, timeoutMs) }] : []),
+    ...(origin && fetchImpl
+      ? [{ kind: "remote", read: (name) => readRemote(origin, name, fetchImpl, timeoutMs), checkIndex: checkRemoteIndex }]
+      : []),
   ];
   let lastError = null;
   let reached = false;
   for (const place of places) {
     let entries;
     try {
-      entries = validateIndex(parseJsonBytes(await place.read("index.json")));
+      const indexBytes = await place.read("index.json");
+      if (place.checkIndex) await place.checkIndex(indexBytes);
+      entries = validateIndex(parseJsonBytes(indexBytes));
       reached = true;
     } catch (error) {
       if (error?.code !== "ENOENT") lastError = error;

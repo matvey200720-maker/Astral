@@ -25,6 +25,13 @@
  *     полосы воздуха (ленты `veh_slipstream`). Правило в игре стоит на
  *     едущей за чужой машиной; где именно на ней — не сверено.
  *
+ *   • «Дым из трубы» (`tail`) — машина стоит на холостых, у каждой трубы
+ *     обычный дым двигателя (`veh_exhaust_car` или клон).
+ *
+ * Огонь и дым выхлопа играют у ВСЕХ труб машины (кости `exhaust`,
+ * `exhaust_2`…). Свет вспышки на кузове и полу — свет `ptxu_Light` из правила
+ * пламени (`exhaust/exhaust-light.js`).
+ *
  * Эволюции — числа, которые игра даёт правилу у колеса. Подобраны по
  * правилам игрока (прогон в Node): у прожига дым густеет с трением, а
  * виден, только пока шина горячая (`temp`: оттенок правила прозрачен, пока
@@ -59,6 +66,7 @@ import {
   WHEEL_SMOKE_EXHAUST,
   WHEEL_SMOKE_EXHAUST_GROUPS,
   WHEEL_SMOKE_SLIPSTREAM,
+  WHEEL_SMOKE_TAIL,
   WHEEL_SMOKE_TARGETS,
   compileWheelSmoke,
   normalizeWheelSmokeProject,
@@ -69,19 +77,23 @@ import { sceneLighting } from "../../../components/desktop/workshop/ptfx/ptfx-li
 import { createPtfxRenderer } from "../../../components/desktop/workshop/ptfx/ptfx-renderer.js";
 import { createTextureBank } from "../../../components/desktop/workshop/ptfx/ptfx-textures.js";
 import { createStageCamera } from "../model-stage/stage-camera.js";
-import { carExhaust, carPaint, carWheels, createWheelSmokeCar, gameCarAsset } from "./wheel-smoke-car.js";
+import { createExhaustFloorGlow } from "./exhaust/exhaust-glow.js";
+import { fireLights } from "./exhaust/exhaust-light.js";
+import { carExhausts, carPaint, carWheels, createWheelSmokeCar, gameCarAsset } from "./wheel-smoke-car.js";
 
 /*
- * Что играет в кадре: дым у колёс («Пробуксовка», «Дрифт») или огонь у
- * выхлопной трубы («Задний огонь», «Хлопки»). Машина у огня стоит, труба —
- * кость `exhaust` модели, огонь вспыхивает через равные промежутки, как
- * при сбросе газа.
+ * Что играет в кадре: дым у колёс («Пробуксовка», «Дрифт») или у выхлопных
+ * труб — огонь («Задний огонь», «Хлопки») и дым двигателя («Дым из трубы»).
+ * Машина у труб стоит, трубы — кости `exhaust` модели; вспышки идут через
+ * равные промежутки, у всех труб разом.
  */
-export const WHEEL_SMOKE_MODES = Object.freeze(["burnout", "drift", "backfire", "misfire", "slipstream"]);
-const EXHAUST_MODES = Object.freeze(["backfire", "misfire"]);
+export const WHEEL_SMOKE_MODES = Object.freeze(["burnout", "drift", "backfire", "misfire", "tail", "slipstream"]);
+/* Кадр у труб: машина стоит. Вспышки (огонь и хлопки) — ещё и со светом. */
+const EXHAUST_MODES = Object.freeze(["backfire", "misfire", "tail"]);
 export const isExhaustMode = (mode) => EXHAUST_MODES.includes(mode);
-/* Между вспышками огня: пока играет, потом пауза в секундах. */
-const EXHAUST_GAP = 1.1;
+const isFlashMode = (mode) => mode === "backfire" || mode === "misfire";
+/* Между вспышками огня в кадре: пауза в секундах. В игре, когда вспыхнуть, решает код, а не файлы. */
+const EXHAUST_GAP = 0.5;
 
 /* Колёса, у которых играет дым: задние — ведущие у дрифт-машины (и у запасных колёс). */
 const SMOKING_WHEELS = Object.freeze(["lr", "rr"]);
@@ -97,14 +109,20 @@ export const WHEEL_EVOLUTIONS = Object.freeze({
   /* Огонь выхлопа: у задних правил игра даёт `damage` (побитость двигателя) и `banger` (рыдван) — здоровая машина. */
   backfire: Object.freeze({ damage: 0, banger: 0 }),
   misfire: Object.freeze({}),
+  /* Дым из трубы на холостых: двигатель прогрет наполовину, газ чуть приоткрыт, машина не едет. */
+  tail: Object.freeze({ damage: 0, speed: 0, temp: 0.3, throttle: 0.15 }),
   /* Воздушный пакет: игра даёт эволюции `slipstream` силу струи, полную. */
   slipstream: Object.freeze({ slipstream: 1 }),
 });
 
 /* Час света частиц: день — серый дым читается на тёмном полу. */
 const HOUR = 14;
-/* Прогрев перед показом: дым не должен разрастаться с нуля на каждой правке. */
-const WARMUP = Object.freeze({ burnout: 3, drift: 4.2, backfire: 0, misfire: 0, slipstream: 2 });
+/*
+ * Прогрев перед показом: дым не должен разрастаться с нуля на каждой правке.
+ * У огня выхлопа вспышка короткая: ему хватает ~0,12 с, чтобы неподвижный кадр
+ * не был пустым, а пересборка раз в 140 мс не тратила 90 шагов на четыре трубы.
+ */
+const WARMUP = Object.freeze({ burnout: 3, drift: 4.2, backfire: 0.12, misfire: 0.12, tail: 3.5, slipstream: 2 });
 const STEP = 1 / 30;
 const MAX_STEP = 0.05;
 /* Ползунок шлёт правку на каждый шаг: клоны собираются не чаще этого. */
@@ -161,9 +179,10 @@ const FOV = 38;
 const FRAMES = Object.freeze({
   burnout: Object.freeze({ target: [0.5, -2.3, 0.95], width: 9.4, height: 4.2, view: { yaw: 1.42, pitch: 0.2, zoom: 1 } }),
   drift: Object.freeze({ target: [0.6, -2.8, 0.85], width: 10.4, height: 4.6, view: { yaw: 1.4, pitch: 0.26, zoom: 1 } }),
-  /* Огонь выхлопа: камера сзади с той стороны, где труба, — труба и вспышка в кадре (цель — по трубе машины, `cameraFrame`). */
-  backfire: Object.freeze({ target: [0.3, -2.6, 0.5], width: 3.6, height: 2, view: { yaw: 0.6, pitch: 0.08, zoom: 1 } }),
-  misfire: Object.freeze({ target: [0.3, -2.6, 0.5], width: 3.6, height: 2, view: { yaw: 0.6, pitch: 0.08, zoom: 1 } }),
+  /* Огонь выхлопа: камера сзади с той стороны, где труба, — трубы и вспышка в кадре (цель — по трубам машины, `cameraFrame`). */
+  backfire: Object.freeze({ target: [0.2, -2.55, 0.5], width: 3.5, height: 2, view: { yaw: 0.62, pitch: 0.1, zoom: 1 } }),
+  misfire: Object.freeze({ target: [0.2, -2.55, 0.5], width: 3.5, height: 2, view: { yaw: 0.62, pitch: 0.1, zoom: 1 } }),
+  tail: Object.freeze({ target: [0.2, -2.9, 0.65], width: 4.8, height: 2.7, view: { yaw: 0.8, pitch: 0.14, zoom: 1 } }),
   /* Воздушный пакет: машина боком справа, за ней — место под полосы. */
   slipstream: Object.freeze({ target: [0.3, -2.6, 0.95], width: 11.5, height: 4.4, view: { yaw: 1.5, pitch: 0.2, zoom: 1 } }),
 });
@@ -179,7 +198,9 @@ function cameraFrame(mode, aspect, focus = {}) {
   if (EXHAUST_MODES.includes(mode) && focus.exhaust) {
     const [x, y, z] = focus.exhaust;
     const side = x >= 0 ? 1 : -1;
-    spec.target = [x * 0.7, y - 0.5, z + 0.25];
+    /* Трубы с обеих сторон — цель ближе к середине кормы, камера остаётся со стороны первой трубы. */
+    const both = (focus.exhausts || []).some((point) => point[0] * side < 0);
+    spec.target = [x * (both ? 0.3 : 0.7), y - (mode === "tail" ? 0.8 : 0.45), z + (mode === "tail" ? 0.4 : 0.22)];
     /* Сзади, со стороны трубы (орбита: глаз на (sin yaw, −cos yaw) от цели — при нуле строго за машиной): огонь летит назад — на камеру. */
     spec.view = { ...base.view, yaw: side * Math.abs(base.view.yaw) };
   }
@@ -261,12 +282,19 @@ export function wheelEffectFrame(heading, wheel) {
  * дыма»). Ровно как `compileWheelSmoke` раскладывает столбцы wheelfx.dat:
  * выключенная в «Где» цель остаётся с дымом игры.
  */
-export function wheelSmokeEffectFor(project, mode) {
-  const compiled = compileWheelSmoke(project);
+export function wheelSmokeEffectFor(project, mode, donors = null) {
+  /* С выпиской доноров (база кадра) клоны несут свой свет и переход цвета огня, как в игре. */
+  const compiled = compileWheelSmoke(project, { donors });
   /* Воздушный пакет: клон встаёт под штатным именем, в кадре окна — под своим. */
   if (mode === "slipstream") {
     const own = !compiled.slipstreamStock;
     return { name: own ? WHEEL_SMOKE_SLIPSTREAM.clone : WHEEL_SMOKE_SLIPSTREAM.stock, own, compiled };
+  }
+  /* Дым из трубы: правило легковой машины (штатное или клон). */
+  if (mode === "tail") {
+    const entry = WHEEL_SMOKE_TAIL[0];
+    const own = !compiled.tailStock;
+    return { name: own ? entry.clone : entry.stock, own, compiled };
   }
   /* Огонь выхлопа: правило группы (штатное или клон), по одному на показ. */
   if (isExhaustMode(mode)) {
@@ -307,12 +335,23 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
   let effectName = "";
   /* Что решает дым в кадре: вид движения, правило и заказ клонов. */
   let projectKey = "";
+  /* Выбор правила и заказ клонов — по работе, виду кадра и базе: протяжка считает его на шаге и тут же на пересборке, второй расчёт не нужен. */
+  let chosen = null;
+  const choose = (exported) => {
+    if (chosen && chosen.project === project && chosen.mode === mode && chosen.exported === exported) return chosen.choice;
+    const choice = wheelSmokeEffectFor(project, mode, exported);
+    chosen = { project, mode, exported, choice };
+    return choice;
+  };
   let instances = [];
   let failures = [];
   let car = null;
   let carFailure = "";
   let wheels = carWheels(null);
-  let exhaust = carExhaust(null);
+  /* Все трубы машины кадра: первая — для камеры. */
+  let exhausts = carExhausts(null);
+  /* Свет вспышки на полу — своей плоскостью (на кузове его ведёт материал машины). */
+  const floorGlow = createExhaustFloorGlow();
   /* Габариты машины (рамка кузова, метры кадра): полосы воздуха встают у её носа. */
   let carBounds = { min: [-0.92, -2.17, 0], max: [0.92, 2.04, 1.3] };
   let paint = carPaint("white").colour;
@@ -326,6 +365,8 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
   let dirty = true;
   /* Сколько пачек ушло на последнюю отрисовку: спрайты, модели, ленты (стенд и тест). */
   let batches = { sprites: 0, models: 0, trails: 0 };
+  /* Сколько огней вспышки светило в последнем кадре (стенд). */
+  let litBy = 0;
   let rebuildTimer = 0;
   let stillFrame = 0;
   let disposed = false;
@@ -347,7 +388,7 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
     onKick: () => wake(),
     onMode: (cameraMode, info) => onCamera?.(cameraMode, info),
   });
-  const cameraFor = () => cameraFrame(mode, aspectOf, { exhaust });
+  const cameraFor = () => cameraFrame(mode, aspectOf, { exhaust: exhausts[0], exhausts });
   eye.setFrame(cameraFor());
 
   const particleCount = () =>
@@ -369,6 +410,7 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       uniforms: matteFloorUniforms(lighting, { grid: GRID, fade: 24 }),
     });
     car?.setLighting(filmicUniforms(lighting));
+    floorGlow.setExposure(filmicUniforms(lighting).uExposure);
     dirty = true;
   }
   applyLighting();
@@ -393,12 +435,12 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
     carKind = kind;
     carFailure = "";
     wheels = carWheels(asset);
-    exhaust = carExhaust(asset);
+    exhausts = carExhausts(asset);
     carBounds = asset?.bounds || { min: [-0.92, -2.17, 0], max: [0.92, 2.04, 1.3] };
     /* У огня выхлопа камера смотрит на трубу — а у другой машины она в другом месте. */
     if (isExhaustMode(mode)) eye.setFrame(cameraFor());
     car.setLighting(filmicUniforms(lighting));
-    renderer.setSceneObjects([car.object]);
+    renderer.setSceneObjects([car.object, floorGlow.object]);
     /* Колёса и труба другой машины — дым и огонь встают заново на её места. */
     if (model) place();
     pose();
@@ -439,7 +481,10 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
    * игры лежит у глушителя, на ~0,25 м глубже среза трубы (внутри бампера), и огонь,
    * рождённый там, прятался бы за кузовом: точка — у среза, у самой кормы. В игре не сверено.
    */
-  const exhaustFrame = () => effectFrame({ origin: [exhaust[0], Math.min(exhaust[1], carBounds.min[1] + 0.06), exhaust[2]], z: [0, 0, 1], up: [0, -1, 0] });
+  const exhaustFrame = (pipe = 0) => {
+    const [x, y, z] = exhausts[pipe] || exhausts[0];
+    return effectFrame({ origin: [x, Math.min(y, carBounds.min[1] + 0.06), z], z: [0, 0, 1], up: [0, -1, 0] });
+  };
   /*
    * Нос: два края капота — слева и справа, чуть выступая за кузов, на высоте
    * капота; Y эффекта — назад. Полоса из точки на оси машины шла бы внутри кузова
@@ -497,8 +542,8 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
   }
 
   /* Чей кадр у экземпляра: колесо, труба или нос машины. */
-  const frameOf = (wheel, state, side) => (wheel ? wheelFrame(state, wheel) : mode === "slipstream" ? noseFrame(side) : exhaustFrame());
-  const keyOf = (wheel, side) => wheel?.id || (mode === "slipstream" ? `nose${side}` : "exhaust");
+  const frameOf = (wheel, state, side) => (wheel ? wheelFrame(state, wheel) : mode === "slipstream" ? noseFrame(side) : exhaustFrame(side));
+  const keyOf = (wheel, side) => wheel?.id || (mode === "slipstream" ? `nose${side}` : `exhaust${side}`);
 
   function newInstance(wheel, state, side = 0) {
     return new EffectInstance(model, effectName, {
@@ -522,15 +567,24 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       if (item.wheel) item.effect.frame = wheelFrame(state, item.wheel);
       item.effect.evolutions.LOD = lod;
       item.effect.step(dt);
-      if (!item.effect.finished) continue;
-      /* Огонь выхлопа вспыхивает с паузой, дым у колеса — без перерыва. */
-      if (!item.wheel && mode !== "slipstream") {
-        item.idle = (item.idle || 0) + dt;
-        if (item.idle < EXHAUST_GAP) continue;
-        item.idle = 0;
-      }
+      /* Вспышка у труб — общая на все (их перезапускает `flash`), дым у колеса — без перерыва. */
+      if (!item.effect.finished || isFlashMode(mode)) continue;
       item.effect = newInstance(item.wheel, state, item.side);
     }
+    if (isFlashMode(mode)) flash(dt, state);
+  }
+
+  /*
+   * Игра вспыхивает у всех труб разом. Когда догорели все, пауза и новая
+   * вспышка со всех труб вместе.
+   */
+  let flashIdle = 0;
+  function flash(dt, state) {
+    if (!instances.length || instances.some((item) => !item.effect.finished)) return;
+    flashIdle += dt;
+    if (flashIdle < EXHAUST_GAP) return;
+    flashIdle = 0;
+    for (const item of instances) item.effect = newInstance(item.wheel, state, item.side);
   }
 
   /* Экземпляры у задних колёс — заново, с прогревом. */
@@ -539,14 +593,15 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
     if (model && effectName && model.effects.has(effectName)) {
       try {
         const state = kinematics(clock);
+        flashIdle = 0;
         instances = mode === "slipstream"
           ? [-1, 1].map((side) => ({ wheel: null, side, effect: newInstance(null, state, side) }))
           : isExhaustMode(mode)
-            ? [{ wheel: null, side: 0, effect: newInstance(null, state) }]
+            ? exhausts.map((_, pipe) => ({ wheel: null, side: pipe, effect: newInstance(null, state, pipe) }))
             : wheels
               .filter((wheel) => SMOKING_WHEELS.includes(wheel.id))
               .map((wheel) => ({ wheel, effect: newInstance(wheel, state) }));
-        const warm = WARMUP[mode] || 3;
+        const warm = WARMUP[mode] ?? 3;
         clock -= warm;
         for (let time = 0; time < warm; time += STEP) advance(STEP);
       } catch (error) {
@@ -564,8 +619,8 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
   function rebuild() {
     rebuildTimer = 0;
     failures = [];
-    const choice = wheelSmokeEffectFor(project, mode);
     const exported = base?.model;
+    const choice = choose(exported || null);
     projectKey = `${mode}|${choice.name}|${JSON.stringify(choice.compiled.clones)}`;
     effectName = choice.name;
     if (!exported) {
@@ -589,9 +644,11 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
         effectName =
           mode === "slipstream"
             ? WHEEL_SMOKE_SLIPSTREAM.stock
-            : isExhaustMode(mode)
-              ? WHEEL_SMOKE_EXHAUST.find((item) => item.id === (mode === "misfire" ? "misfire" : "backfire"))?.stock || ""
-              : WHEEL_SMOKE_TARGETS.find((item) => item.id === mode)?.stock || "";
+            : mode === "tail"
+              ? WHEEL_SMOKE_TAIL[0].stock
+              : isExhaustMode(mode)
+                ? WHEEL_SMOKE_EXHAUST.find((item) => item.id === (mode === "misfire" ? "misfire" : "backfire"))?.stock || ""
+                : WHEEL_SMOKE_TARGETS.find((item) => item.id === mode)?.stock || "";
       }
     }
     if (effectName && !model.effects.has(effectName)) failures.push(`в ядре игры нет правила ${effectName}`);
@@ -634,6 +691,11 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       return;
     }
     car?.setEye(renderer.camera.position);
+    const lights = isFlashMode(mode) ? fireLights(instances) : [];
+    car?.setFireLights(lights);
+    floorGlow.setLights(lights);
+    floorGlow.setEye(renderer.camera.position);
+    litBy = lights.length;
     const camera = cameraBasis();
     const sprites = [];
     const models = [];
@@ -710,7 +772,7 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       project = normalizeWheelSmokeProject(next);
       /* Имя работы и выключенные цели, что дыма в кадре не меняют, — без
          пересборки: дым не перезапускается на каждую букву имени. */
-      const choice = wheelSmokeEffectFor(project, mode);
+      const choice = choose(base?.model || null);
       const key = `${mode}|${choice.name}|${JSON.stringify(choice.compiled.clones)}`;
       if (key === projectKey) return;
       projectKey = key;
@@ -802,6 +864,7 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       if (stillFrame) window.clearTimeout(stillFrame);
       eye.dispose();
       car?.dispose();
+      floorGlow.dispose();
       bank.dispose();
       renderer.dispose();
     },
@@ -833,6 +896,8 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       car: Boolean(car),
       carKind,
       batches,
+      lights: litBy,
+      pipes: exhausts.length,
       base: Boolean(base?.model),
       failures: [...failures, ...(carFailure ? [carFailure] : [])],
       ev: lighting.post.ev,

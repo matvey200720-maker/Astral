@@ -114,15 +114,17 @@ function fromReporting(event) {
   const n = event.named;
   const bucket = n.EventName || "";
   const hang = /hang/i.test(bucket);
+  /* RADAR_PRE_LEAK_64: «Windows Resource Exhaustion Detector» — процесс разросся по памяти; ни исключения, ни модуля, ни смещения в такой записи нет. */
+  const leak = /^RADAR_PRE_LEAK/i.test(bucket);
   const swapped = /^BEX/i.test(bucket);
   return {
-    kind: hang ? "hang" : "crash",
+    kind: hang ? "hang" : leak ? "leak" : "crash",
     name: n.P1 || "",
     version: n.P2 || "",
-    module: hang ? "" : n.P4 || "",
-    moduleVersion: hang ? "" : n.P5 || "",
-    exception: hang ? "" : normalizeException(swapped ? n.P8 : n.P7),
-    offset: hang ? "" : (swapped ? n.P7 : n.P8) || "",
+    module: hang || leak ? "" : n.P4 || "",
+    moduleVersion: hang || leak ? "" : n.P5 || "",
+    exception: hang || leak ? "" : normalizeException(swapped ? n.P8 : n.P7),
+    offset: hang || leak ? "" : (swapped ? n.P7 : n.P8) || "",
     pid: null,
     appPath: "",
     modulePath: "",
@@ -171,7 +173,12 @@ const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 /** Читаемое описание исключения и «чужой ли модуль» — по пути, без Windows. */
 function withReading(crash) {
-  const reading = crash.kind === "hang" ? { code: "hang", text: "процесс перестал отвечать и был закрыт (зависание)", hex: "" } : describeException(crash.exception);
+  const reading =
+    crash.kind === "hang"
+      ? { code: "hang", text: "процесс перестал отвечать и был закрыт (зависание)", hex: "" }
+      : crash.kind === "leak"
+        ? { code: "memory-leak", text: "Windows: процесс занял слишком много памяти (отчёт об исчерпании ресурсов)", hex: "" }
+        : describeException(crash.exception);
   return { ...crash, reading, moduleIsSystem: isSystemModule(crash.modulePath || crash.module) };
 }
 

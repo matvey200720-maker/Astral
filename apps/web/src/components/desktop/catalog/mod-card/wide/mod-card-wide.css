@@ -344,34 +344,16 @@
     font-size: var(--astral-text-small);
   }
 
-  .desktop-app .xw-drawer .xw-row-play {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: var(--astral-control-h-sm);
+  /* Звук строки пака — полоска голоса (`ui/voice-strip/`, 05.12.2026) вместо круглой ▶: узкая, во всю высоту кнопок строки. */
+  .desktop-app .xw-drawer .xw-row-sound {
+    flex: 0 0 132px;
+    width: 132px;
     height: var(--astral-control-h-sm);
-    padding: 0;
-    border: 1px solid var(--astral-line-strong);
-    border-radius: 999px;
-    background: var(--astral-surface-raised);
-    color: var(--astral-ink);
-    cursor: pointer;
-  }
+    padding-inline: 6px;
 
-  .desktop-app .xw-drawer .xw-row-play svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .desktop-app .xw-drawer .xw-row-play:hover,
-  .desktop-app .xw-drawer .xw-row-play.is-on {
-    border-color: var(--astral-line-focus);
-    background: var(--astral-surface-hover);
-  }
-
-  .desktop-app .xw-drawer .xw-row-play:focus-visible {
-    outline: 2px solid var(--astral-line-focus);
-    outline-offset: 2px;
+    & .voice-strip-art {
+      height: 22px;
+    }
   }
 
   .desktop-app .xw-drawer .xw-components-note {

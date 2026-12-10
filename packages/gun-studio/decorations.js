@@ -100,6 +100,17 @@ export const DECORATION_ATLAS_SIZE = 32;
 export const DECORATION_LOGO_SIZE = 128;
 /* Над поверхностью: украшение не утопает в детали и не мерцает с ней. */
 export const DECORATION_LIFT = 0.0008;
+/*
+ * Поза своей модели (задача 4 владельца 07.12.2026: «двигать, вращать по трём осям… приклеивать к поверхности вкл/выкл»).
+ * `rotation` — поворот вокруг нормали места (как у всех украшений), `tilt` — наклон вокруг своей оси x, `roll` — крен вокруг
+ * своей оси y, в градусах. `stick` — «Приклеивать к поверхности»: включено — модель стоит на точке ствола, как прежде;
+ * выключено — свободная установка: к точке прибавляется `offset` в миллиметрах по осям модели ствола (x — вдоль ствола,
+ * y — вверх, z — вбок), так прицел встаёт над планкой. Прежние украшения — `stick` включено, наклона и сдвига нет: сетка та же.
+ */
+export const MODEL_POSE_LIMITS = Object.freeze({
+  angle: Object.freeze({ min: -180, max: 180, standard: 0 }),
+  offset: Object.freeze({ min: -150, max: 150, standard: 0 }),
+});
 export const DECORATION_LODS = Object.freeze(["high", "low"]);
 
 /* `accentLabel` — как зовётся второй цвет у этого вида (нет — его не видно). */
@@ -314,6 +325,19 @@ export function hologramText(input) {
   };
 }
 
+/* Угол позы — целые градусы в −180…180 (370° — это 10°). */
+const angleOf = (value) => {
+  const number = Math.round(Number(value) || 0);
+  const wrapped = ((((number + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 && number > 0 ? 180 : wrapped;
+};
+/* Сдвиг свободной модели — миллиметры с шагом 0,1 в пределах `MODEL_POSE_LIMITS.offset`. */
+const offsetOf = (value) => {
+  const { min, max } = MODEL_POSE_LIMITS.offset;
+  const axis = (number) => Math.round(clamp(number, min, max) * 10) / 10;
+  return { x: axis(value?.x), y: axis(value?.y), z: axis(value?.z) };
+};
+
 let sequence = 0;
 const SAFE_ID = /^deco-[0-9a-z]{1,12}$/;
 
@@ -359,6 +383,15 @@ export function createDecoration(input = {}) {
       ...(look.id === "lights" ? { glow: limited(input.glow, GARLAND_LIMITS.glow) } : {}),
       wrap: normalizeWrap(input.wrap),
     });
+  if (kind.id === "model") {
+    const stick = input.stick !== false;
+    Object.assign(decoration, {
+      tilt: angleOf(input.tilt),
+      roll: angleOf(input.roll),
+      stick,
+      offset: stick ? { x: 0, y: 0, z: 0 } : offsetOf(input.offset),
+    });
+  }
   if (kind.id === "hologram") {
     const glow = look.id === "glow";
     Object.assign(decoration, {
@@ -421,6 +454,27 @@ export function updateDecoration(project, id, patch) {
   project.decorations = normalizeDecorations(project.decorations).map((item) =>
     item.id === id ? createDecoration({ ...item, ...patch, id: item.id, kind: item.kind }) : item,
   );
+}
+
+/**
+ * Копия украшения (кнопка «Копировать», Ctrl+D): те же вид, цвет и поза, новое `id`, на полразмера в сторону
+ * по плоскости места — чтобы копию было видно рядом. Только создаёт (`createDecoration`), в проект не ставит:
+ * окно делает копию вне обновителя истории, как и новое украшение. Нет такого украшения — `null`.
+ */
+export function decorationCopy(project, id) {
+  const source = normalizeDecorations(project?.decorations).find((item) => item.id === id);
+  if (!source) return null;
+  if (isWrapKind(source.kind)) return createDecoration({ ...source, id: "" });
+  const { x } = decorationFrame({ ...source, tilt: 0, roll: 0 });
+  const step = (source.size / 100) * 0.6;
+  const anchor = { x: source.anchor.x + x[0] * step, y: source.anchor.y + x[1] * step, z: source.anchor.z + x[2] * step };
+  return createDecoration({ ...source, id: "", anchor });
+}
+
+/** Ставит копию украшения в проект (`decorationCopy` + `addDecoration`) и отдаёт её; предел — как у `addDecoration`. */
+export function duplicateDecoration(project, id) {
+  const copy = decorationCopy(project, id);
+  return copy ? addDecoration(project, copy) : null;
 }
 
 export function removeDecoration(project, id) {
@@ -642,12 +696,60 @@ export function decorationFrame(input) {
   y = [y[0] * Math.cos(angle) + side[0] * Math.sin(angle), y[1] * Math.cos(angle) + side[1] * Math.sin(angle), y[2] * Math.cos(angle) + side[2] * Math.sin(angle)];
   const x = cross(y, n);
   const scale = decoration.size / 100;
-  const origin = [
-    decoration.anchor.x + n[0] * DECORATION_LIFT,
-    decoration.anchor.y + n[1] * DECORATION_LIFT,
-    decoration.anchor.z + n[2] * DECORATION_LIFT,
-  ];
-  return { x, y, z: n, origin, scale };
+  const origin = decorationAttachPoint(decoration);
+  if (decoration.kind !== "model" || (!decoration.tilt && !decoration.roll)) return { x, y, z: n, origin, scale };
+  /* Наклон и крен своей модели: оси места × Rx(tilt) × Ry(roll). */
+  const [ct, st] = [Math.cos((decoration.tilt * Math.PI) / 180), Math.sin((decoration.tilt * Math.PI) / 180)];
+  const [cr, sr] = [Math.cos((decoration.roll * Math.PI) / 180), Math.sin((decoration.roll * Math.PI) / 180)];
+  const column = (a, b, c) => [0, 1, 2].map((axis) => a * x[axis] + b * y[axis] + c * n[axis]);
+  return { x: column(cr, st * sr, -ct * sr), y: column(0, ct, st), z: column(sr, -st * cr, ct * cr), origin, scale };
+}
+
+/**
+ * Точка, где украшение держится, в осях модели кадра: точка места чуть над поверхностью, у свободной своей модели —
+ * со сдвигом `offset`. По ней хост выбирает кость ствола (`anchor` запроса `decorate-drawable`).
+ */
+export function decorationAttachPoint(input) {
+  const decoration = createDecoration(input);
+  const { anchor, normal } = decoration;
+  if (decoration.kind === "model" && !decoration.stick) {
+    const { x, y, z } = decoration.offset;
+    return [round5(anchor.x + x / 1000), round5(anchor.y + y / 1000), round5(anchor.z + z / 1000)];
+  }
+  return [anchor.x + normal.x * DECORATION_LIFT, anchor.y + normal.y * DECORATION_LIFT, anchor.z + normal.z * DECORATION_LIFT];
+}
+
+/**
+ * Поза своей модели из ручек кадра (`TransformControls`): `origin` и оси `x`, `y`, `z` в осях модели кадра,
+ * `grow` — во сколько раз ручка размера изменила модель. Отдаёт правку украшения: углы — относительно места
+ * (`anchor`, `normal`), сдвиг — у свободной модели; у приклеенной сдвиг не держится (её ставят на ствол щелчком).
+ */
+export function modelPoseFromFrame(input, { origin, x, y, z, grow = 1 }) {
+  const decoration = createDecoration(input);
+  const base = decorationFrame({ ...decoration, rotation: 0, tilt: 0, roll: 0, stick: true });
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  /* L = основа места⁻¹ × новые оси = Rz(rotation) × Rx(tilt) × Ry(roll). */
+  const l01 = dot(base.x, y);
+  const l11 = dot(base.y, y);
+  const l21 = dot(base.z, y);
+  const l20 = dot(base.z, x);
+  const l22 = dot(base.z, z);
+  const deg = (radians) => (radians * 180) / Math.PI;
+  const tilt = deg(Math.asin(clamp(l21, -1, 1)));
+  const rotation = deg(Math.atan2(-l01, l11));
+  const roll = deg(Math.atan2(-l20, l22));
+  const kind = decorationKind("model");
+  const size = Math.round(clamp(decoration.size * (Number(grow) || 1), kind.size.min, kind.size.max) * 10) / 10;
+  const patch = { rotation: angleOf(rotation), tilt: angleOf(tilt), roll: angleOf(roll), size };
+  if (!decoration.stick && origin) {
+    const { anchor } = decoration;
+    patch.offset = {
+      x: (origin[0] - anchor.x) * 1000,
+      y: (origin[1] - anchor.y) * 1000,
+      z: (origin[2] - anchor.z) * 1000,
+    };
+  }
+  return patch;
 }
 
 /**

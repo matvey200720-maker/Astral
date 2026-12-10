@@ -1,0 +1,67 @@
+/*
+ * «Игра запущена не из папки с модами» (`LauncherPathNotice.jsx`): небольшая стеклянная карточка в правом нижнем углу окна, в слое
+ * оверлеев оболочки. Прежнее место — док «Подготовка GTA V» — скрыто (`product-v5.css`), и плашка в нём не была видна никому.
+ * Тост действий стоит по центру снизу и ниже карточки по слою; плашка первой установки («Быстрая установка») — в том же углу,
+ * поэтому, пока она на экране, карточка стоит над ней.
+ */
+@layer overrides {
+  .launcher-path-notice {
+    position: fixed;
+    z-index: 20;
+    inset-block-end: max(20px, env(safe-area-inset-bottom));
+    inset-inline-end: 20px;
+    inline-size: min(440px, calc(100vw - 40px));
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--astral-glass-border);
+    border-radius: var(--astral-radius-lg);
+    font-size: var(--astral-text-small);
+    line-height: 1.4;
+    color: var(--astral-ink);
+  }
+
+  /* Тост действий — по центру снизу: на окне уже ~1400 он доходит до правого угла и закрывал бы карточку (кадр на 1180, 27.11.2026). Пока тост на
+     экране, карточка стоит над ним. Высоту тост имеет разную (короткий «мало места» и высокий с кнопкой «Закрыть зависшую GTA V»), поэтому подъём
+     карточки считает `toast-lift.js` (`--launcher-path-lift`); 190 px — запасное число, пока замера нет. Правило ниже (плашка первой установки) идёт
+     позже: карточка не ниже 236 px, а если тост выше — над ним. */
+  @media (max-width: 1400px) {
+    .desktop-overlay-host:has(> .desktop-action-toast) > .launcher-path-notice {
+      inset-block-end: var(--launcher-path-lift, 190px);
+    }
+  }
+
+  .desktop-overlay-host:has(> .fast-install-offer) > .launcher-path-notice {
+    inset-block-end: max(236px, var(--launcher-path-lift, 0px));
+  }
+
+  .launcher-path-notice > p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .launcher-path-notice .launcher-path-title {
+    font-weight: 650;
+  }
+
+  .launcher-path-notice .launcher-path-problem {
+    color: var(--astral-danger);
+  }
+
+  .launcher-path-notice.is-done {
+    padding-block: 12px;
+  }
+
+  /* Спокойная строка про чужую третью папку: тише плашки «моды не появятся». */
+  .launcher-path-notice.is-calm {
+    padding-block: 12px;
+    color: var(--astral-ink-muted);
+  }
+
+  .launcher-path-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

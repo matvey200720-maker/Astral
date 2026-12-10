@@ -349,6 +349,71 @@ export function sceneElementIsland(scene, key, texture, place) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Счёт вне кадра щелчка (`item-element-prepare.js`, 28.11.2026)       */
+/* ------------------------------------------------------------------ */
+
+/** Есть ли у вещи листы, чьи доли и обёртки ещё не посчитаны (посчитанное берётся из памяти сцены). */
+export function elementFactsPending(scene, entity) {
+  const sheets = sheetList(scene, entity);
+  if (!sheets.length) return false;
+  const memo = memoOf(scene);
+  return !memo.wraps.has(entity) || (sheets.length > 1 && !memo.shares.has(entity));
+}
+
+const copyMesh = (mesh) => ({
+  positions: mesh.positions.slice(),
+  indices: mesh.indices.slice(),
+  uvs: mesh.uvs.slice(),
+  normals: mesh.normals ? mesh.normals.slice() : null,
+});
+
+/** Что нужно счётчику обёрток вне окна (`item-wrap-facts.js`): копии сеток рамки вещи и сеток каждого листа. */
+export function elementWrapJob(scene, entity) {
+  return {
+    frameMeshes: scene.meshes.filter((mesh) => mesh.entity === entity).map((mesh) => ({ positions: mesh.positions.slice() })),
+    sheets: sheetList(scene, entity).map((sheet) => ({ key: sheet.key, meshes: sheet.meshes.map(copyMesh) })),
+  };
+}
+
+/** Тот же счёт видимых долей, что `visibleShares`, но с передышками `pause()`; `null` — листов меньше двух (доли не нужны). */
+export async function elementSharesInSteps(scene, entity, pause) {
+  const sheets = sheetList(scene, entity);
+  if (sheets.length < 2) return null;
+  const { low, high } = extent(sheets.flatMap((sheet) => sheet.meshes));
+  const centre = low.map((value, axis) => (value + high[axis]) / 2);
+  const radius = Math.hypot(...high.map((value, axis) => value - low[axis])) / 2;
+  const counts = sheets.map(() => 0);
+  if (radius > 0) {
+    const grid = createDepthGrid();
+    const clouds = new Map();
+    for (const mesh of sheets.flatMap((sheet) => sheet.meshes)) {
+      clouds.set(mesh, centred(mesh.positions, centre));
+      await pause();
+    }
+    for (const sight of SIGHTS) {
+      for (let who = 0; who < sheets.length; who += 1)
+        for (const mesh of sheets[who].meshes) {
+          const cols = projectCloud(clouds.get(mesh), sight, radius);
+          forTriangles(mesh.indices, (a, b, c) => grid.stamp(cols, a, b, c, who));
+          await pause();
+        }
+      grid.collect(counts);
+      grid.reset();
+    }
+  }
+  const sum = counts.reduce((acc, count) => acc + count, 0);
+  return new Map(sheets.map((sheet, who) => [sheet.key, sum > 0 ? counts[who] / sum : 0]));
+}
+
+/** Посчитанное вне кадра — в ту же память, из которой читает `sceneItemElements`. */
+export function storeElementFacts(scene, entity, { frame, wraps, shares }) {
+  const memo = memoOf(scene);
+  if (frame) memo.frames.set(entity, frame);
+  memo.wraps.set(entity, new Map(wraps));
+  if (shares) memo.shares.set(entity, shares);
+}
+
+/* ------------------------------------------------------------------ */
 /* Холст листа                                                         */
 /* ------------------------------------------------------------------ */
 

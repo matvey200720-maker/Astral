@@ -76,6 +76,33 @@ export async function reachedByOwnNativeChanges({ gameRoot, known = [], live }) 
   return known.some((item) => ancestors.has(fingerprintOf(item)));
 }
 
+/*
+ * Своя перемотка (снятие в «Библиотеке», `markRewound`) ведёт архив назад по цепочке: живой — «до» перематываемой точки и предок
+ * известного. `reachedByOwnNativeChanges` смотрит только вперёд, и ганпак под работой мастерской не снимался: «Astral Weapons DLC
+ * изменён» на каждую попытку (журнал человека 30.11–02.12.2026). Проверка файлов к такой точке не ведёт: она кладёт архив до Astral,
+ * его отсекает зовущий (`preAstralHashes`).
+ */
+export async function rewoundToOwnAncestor({ gameRoot, known = [], live }) {
+  const target = fingerprintOf(live);
+  if (target === null) {
+    return false;
+  }
+  const points = await readPoints(gameRoot);
+  if (points === null) {
+    return false;
+  }
+  if (!Array.isArray(known)) {
+    throw new TypeError("Известные отпечатки должны быть массивом.");
+  }
+  if (!points.some((point) => point.rewound && fingerprintOf(point.before) === target)) {
+    return false;
+  }
+  return known.some((item) => {
+    const from = fingerprintOf(item);
+    return from !== null && ancestorsOf(from, points).has(target);
+  });
+}
+
 export async function rewoundEngineSteps({ gameRoot }) {
   const points = (await readPoints(gameRoot)) ?? [];
   const steps = points

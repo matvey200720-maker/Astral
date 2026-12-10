@@ -57,6 +57,7 @@ import { provisionArchiveSupport } from "./loader-provisioner.js";
 import { preAstralUpdateArchive } from "./pre-astral-base.js";
 import { callNativeEngine } from "./native-engine.js";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
+import { extractBatchTolerant } from "./rpf-batch-tolerant.js";
 import { extractRpfEntries, patchYtdTextures } from "./rpf-composer.js";
 
 const defaultTools = () => ({
@@ -109,6 +110,8 @@ async function readBases(input, stateDir, tools) {
   const directory = path.join(path.resolve(stateDir || os.tmpdir()), "group-marker-bases", randomUUID());
   await fs.mkdir(directory, { recursive: true });
   const outputs = (result) => new Map((result?.extracted || []).map((item) => [normalizeEntry(item.entry), item.output]));
+  /* Партия терпимо (`rpf-batch-tolerant.js`): записи, которой в архиве нет, просто нет в ответе; остальные прочитаны. */
+  const read = (request) => extractBatchTolerant(extract, request, { origin: "group-markers" });
   const dicts = GROUP_MARKER_DICTS;
   /* Словари меток и, пока в каталоге есть накладки радара, minimap.gfx с листом значков. */
   const entries = [
@@ -120,10 +123,13 @@ async function readBases(input, stateDir, tools) {
      * 19.10.2026, журнал тестера: «Nested RPF not found: script_txds.rpf» — помощник отказывал за весь
      * список, и редактор рисовал все метки очерком Astral. Теперь чего нет в update.rpf — нет только этого:
      * эталоны Rockstar (`x64v.rpf`, `x64a.rpf`) читаются ниже, а причина — в ответе окну.
+     * 03.12.2026, автоотчёты 1.0.15: обещанное выше выполнялось только для эталонов — живую партию движок ронял целиком на
+     * первом же словаре, которого в update.rpf нет (`mppublicmissioncreatoricons.ytd`, `minimap.gfx`). Теперь партия
+     * читается терпимо: отсутствующий словарь — метка без листа (`present: false`), остальные метки работают.
      */
     let liveFailure = "";
     const live = outputs(
-      await extract({
+      await read({
         archivePath: path.join(gameRoot, "update", "update.rpf"),
         archiveTarget: "update/update.rpf",
         entries,
@@ -138,7 +144,7 @@ async function readBases(input, stateDir, tools) {
     const beforeArchive = await preAstral({ stateDir, gameRoot }).catch(() => null);
     const before = beforeArchive
       ? outputs(
-          await extract({
+          await read({
             archivePath: beforeArchive,
             archiveTarget: "update/update.rpf",
             entries,
@@ -159,7 +165,7 @@ async function readBases(input, stateDir, tools) {
       }
     for (const [archive, list] of perArchive) {
       const got = outputs(
-        await extract({
+        await read({
           archivePath: path.join(gameRoot, archive),
           archiveTarget: archive,
           entries: list.map(([, entry]) => entry),

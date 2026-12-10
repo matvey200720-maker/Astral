@@ -1194,6 +1194,11 @@ button.fx-chip:focus-visible {
   line-height: 1.45;
 }
 
+/* Отказ строкой под полем (своя картинка вместо луны: «Это не PNG, JPG или WebP»): красным, а не серым, как подсказка рядом. */
+.fx-hint.is-error {
+  color: var(--astral-danger);
+}
+
 /* Выключатель внутри раздела — строка раздела, а не отдельная карточка. */
 .fx-switch.is-inline {
   padding: 6px 10px;
@@ -1526,4 +1531,32 @@ button.fx-chip:focus-visible {
   padding: 0;
   border: 0;
   background: none;
+}
+
+/* Вылет при выстреле: набор — карточка вида следа (`.fx-style`), слева метка
+   цвета набора вместо холста; «Все стволы» и «Снять со всех» — рядом. */
+.fx-burst-mark {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--astral-radius-sm);
+  background-color: var(--fx-plate);
+  box-shadow: inset 0 0 0 1px var(--fx-line);
+}
+
+/* Форма вспышки: карточка без метки — название во всю ширину карточки, карточки по две в ряд. */
+.fx-style-grid.is-shapes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fx-style.fx-shape {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-height: 36px;
+}
+
+.fx-burst-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

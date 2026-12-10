@@ -599,7 +599,7 @@ impl Session<'_> {
         let records_end = HEADER_SIZE + head.count as usize * ENTRY_SIZE;
         let mut records = old_head_all[HEADER_SIZE..records_end].to_vec();
         keys.decrypt_ng(key, &mut records);
-        let nodes = seal::read_nodes(&records, &toc.names);
+        let nodes = seal::read_nodes(&records, &toc.names, toc.name_shift);
         let mut tree = tree_of(&nodes)?;
 
         // слои: выключаются сверху вниз, включаются снизу вверх
@@ -772,14 +772,11 @@ impl Session<'_> {
         sealed.extend_from_slice(&names);
         keys.encrypt_ng(key_index, &mut sealed)?;
         let mut new_head = Vec::with_capacity(HEADER_SIZE + sealed.len());
-        for value in [
-            MAGIC,
-            new_nodes.len() as u32,
-            names.len() as u32,
-            ENCRYPTION_NG,
-        ] {
-            new_head.extend_from_slice(&value.to_le_bytes());
-        }
+        new_head.extend_from_slice(&seal::sealed_header(
+            new_nodes.len(),
+            names.len(),
+            layout.shift,
+        )?);
         new_head.extend_from_slice(&sealed);
 
         // голова не должна дорасти до первого тела: живого или спящего

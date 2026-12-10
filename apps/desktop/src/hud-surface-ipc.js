@@ -18,11 +18,6 @@ import {
   planMinimapCustomization,
 } from "./minimap-customizer.js";
 import {
-  checkMinimapFilm,
-  healMinimapFilm,
-  reportMinimapFilm,
-} from "./minimap-film-repair.js";
-import {
   applyGps,
   planGps,
   readGpsRoadGraph,
@@ -38,6 +33,8 @@ import {
   planGroupMarkers,
   readGroupMarkersState,
 } from "./group-markers-customizer.js";
+import { withResolvedAuthorFiles } from "./part-author-source.js";
+import { withSniperAuthorFile } from "./reticle-sniper-author.js";
 /* «Иконки» большой карты (05.11.2026): клетки листов значков в minimap.ytd. */
 import {
   applyBlipIcons,
@@ -63,6 +60,12 @@ export function registerHudSurfaceIpc({
   groupMarkersGuard = reticleGuard,
   /* «Иконки» большой карты: свой предохранитель, по умолчанию — прицела. */
   blipIconsGuard = reticleGuard,
+  /* Нетронутые файлы автора части («большой режим»): `(side, partOrigin, tolerant) → { files, status }`. Окно присылает только ссылку на часть,
+     файлы читает главный процесс (`part-author-source.js`); без этой зависимости файлов автора нет вовсе. */
+  partAuthorFiles,
+  /* Оптика автора части «Прицел на снайперку»: `(link) → Buffer` (`reticle-sniper-author.js`). Окно присылает только ссылку в модуле
+     снайперки, файл читает главный процесс; без этой зависимости прицел со ссылкой не ставится. */
+  sniperAuthorFile,
   /* Установщики прицела и мини-карты: подменяются в тестах, чтобы проверить запрос. */
   customizers = {
     planReticleCustomization,
@@ -220,7 +223,9 @@ export function registerHudSurfaceIpc({
     trusted(event, async () => {
       const storage = await installOptions();
       return customizers.planReticleCustomization(
-        await withGameScreen(safeInput(input)),
+        await withGameScreen(
+          await withSniperAuthorFile(safeInput(input), sniperAuthorFile),
+        ),
         nativeContext(),
         storage.stateDir,
       );
@@ -229,7 +234,9 @@ export function registerHudSurfaceIpc({
 
   handleIpc(IPC.WORKSHOP_APPLY_RETICLE, (event, input) =>
     trusted(event, async () => {
-      const value = await withGameScreen(safeInput(input));
+      const value = await withGameScreen(
+        await withSniperAuthorFile(safeInput(input), sniperAuthorFile),
+      );
       const storage = await installOptions();
       return customizers.applyReticleCustomization(
         value,
@@ -244,7 +251,7 @@ export function registerHudSurfaceIpc({
     trusted(event, async () => {
       const storage = await installOptions();
       return customizers.planMinimapCustomization(
-        await withGameScreen(safeInput(input)),
+        await withGameScreen(await withResolvedAuthorFiles(safeInput(input), "minimap")),
         nativeContext(),
         storage.stateDir,
       );
@@ -253,7 +260,9 @@ export function registerHudSurfaceIpc({
 
   handleIpc(IPC.WORKSHOP_APPLY_MINIMAP, (event, input) =>
     trusted(event, async () => {
-      const value = await withGameScreen(safeInput(input));
+      const value = await withGameScreen(
+        await withResolvedAuthorFiles(safeInput(input), "minimap", partAuthorFiles),
+      );
       const storage = await installOptions();
       return customizers.applyMinimapCustomization(
         value,
@@ -264,31 +273,5 @@ export function registerHudSurfaceIpc({
     }),
   );
 
-  /* Фильм мини-карты от прежней опции «HP по всему экрану»: проверка при запуске, штатный файл, запись итога. */
-  handleIpc(IPC.WORKSHOP_CHECK_MINIMAP_FILM, (event, input) =>
-    trusted(event, async () => {
-      const storage = await installOptions();
-      return checkMinimapFilm(safeInput(input), storage.stateDir, minimapGuard);
-    }),
-  );
-
-  handleIpc(IPC.WORKSHOP_APPLY_MINIMAP_FILM_REPAIR, (event, input) =>
-    trusted(event, async () => {
-      const value = safeInput(input);
-      const storage = await installOptions();
-      return healMinimapFilm(
-        value,
-        nativeContext(),
-        storage.stateDir,
-        minimapGuard,
-      );
-    }),
-  );
-
-  handleIpc(IPC.WORKSHOP_REPORT_MINIMAP_FILM, (event, input) =>
-    trusted(event, async () => {
-      const storage = await installOptions();
-      return reportMinimapFilm(safeInput(input), storage.stateDir);
-    }),
-  );
+  /* Фильм мини-карты (проверка при запуске, штатный файл, итог) — свой ленивый модуль `minimap-film-ipc.js`. */
 }

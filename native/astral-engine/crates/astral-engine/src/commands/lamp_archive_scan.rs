@@ -1899,12 +1899,19 @@ mod tests {
                 "a.rpf: the file is too short to be an RPF7 archive".into()
             )
         );
+        // отказ называет, что лежит в заголовке: записи, слово длины имён, метку шифра и размер файла
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let beyond = format!(
+            "a.rpf: the table of contents goes beyond the end of the file (entries {}, names field 0x{:08X} (length {}, shift {}), encryption mark 0x{:08X}, file 16 bytes)",
+            word(4),
+            word(8),
+            word(8) & 0x0fff_ffff,
+            (word(8) >> 28) & 7,
+            word(12)
+        );
         assert_eq!(
             failure(cut(16)),
-            (
-                "InvalidDataException".into(),
-                "a.rpf: the table of contents goes beyond the end of the file".into()
-            )
+            ("InvalidDataException".into(), beyond)
         );
         let mut wrong = bytes.clone();
         wrong[..4].copy_from_slice(b"XXXX");

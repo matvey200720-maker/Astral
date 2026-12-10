@@ -64,7 +64,11 @@ export async function startPackagedServices(
   /* `betaWeb` может быть ещё не готов (проверка pak идёт в потоке, пока импортируется сервер). Не открылся — сервер не поднимаем. */
   const bundle = await betaWeb;
   if (betaWeb && !bundle) return { server: null, webUrl: "" };
-  if (bundle) serveWebFromMemory(bundle.files, { accessToken: shellToken });
+  if (bundle) {
+    serveWebFromMemory(bundle.files, { accessToken: shellToken });
+    /* Те же файлы читает и главный процесс (сцены арены, карта для обложек): открытой папки у беты нет. Модуль грузится здесь, не на старте (`web-assets.js`). */
+    (await import("./web-assets.js")).provideWebAssets(bundle.files);
+  }
   let apiRuntime = startServer({ port: 4174 });
   let server;
   try {

@@ -21,6 +21,9 @@ export const MAX_STATE_BYTES = 300 * 1024 * 1024;
 const FILES_PER_MOD = 6;
 const MODS_LISTED = 40;
 
+/** Модули самого клиента, игры и системы в строках журнала RAGE MP (`…inside …\VCRUNTIME140.dll`): виновным файлом мода не бывают. */
+const CLIENT_OR_SYSTEM_FILE = /^(?:vcruntime\d*|msvcp\d*|msvcr\d*|ucrtbase|ntdll|kernel32|kernelbase|multiplayer|ragemp[\w-]*|rage-?mp[\w-]*|gta5[\w]*|playgtav|socialclub|steam_api\d*|d3d\w*|dxgi|nv\w+|amd\w+|atid\w+)\.(?:dll|exe)$/i;
+
 const leafOf = (value) => String(value || "").split(/[\\/]/).pop().toLowerCase();
 
 /** Имена файлов из текста улики: `Invalid asset X.ydr`, `X.asi`, `X.dll`. */
@@ -37,7 +40,7 @@ export function fileNamesIn(text) {
 export function wantedFiles({ majestic, rage, wer } = {}) {
   const wanted = new Set();
   for (const asset of majestic?.assets || []) wanted.add(leafOf(asset.name));
-  for (const line of rage?.hitLines || []) for (const name of fileNamesIn(line)) wanted.add(name);
+  for (const line of rage?.hitLines || []) for (const name of fileNamesIn(line)) if (!CLIENT_OR_SYSTEM_FILE.test(name)) wanted.add(name);
   const module = leafOf(wer?.modulePath || wer?.module);
   if (module && wer && !wer.moduleIsSystem && !/^(?:majestic|ragemp|multiplayer|gta5)/i.test(module)) wanted.add(module);
   return [...wanted].filter(Boolean).slice(0, 12);
@@ -69,6 +72,7 @@ export function indexInstalled(state, wanted = []) {
         version: String(item.version || ""),
         installedAt: item.installedAt || null,
         title: String(item.origin?.title || item.title || ""),
+        item: String(item.origin?.item || ""),
         catalogModId: String(item.origin?.catalogModId || ""),
         slots: Array.isArray(item.slots) ? item.slots.map(String).slice(0, 12) : [],
         adapter: String(item.adapter || ""),
@@ -105,6 +109,7 @@ export function resolveSuspects(index, { wanted = [], t = Date.now() } = {}) {
       catalogModId: record.catalogModId,
       version: record.version,
       title: record.title,
+      ...(record.item ? { item: record.item } : {}),
       slots: record.slots,
       installedAt: record.installedAt,
       files: record.files.map((file) => file.name),

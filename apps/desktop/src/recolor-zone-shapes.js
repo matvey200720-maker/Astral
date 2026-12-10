@@ -1,5 +1,5 @@
 /*
- * Зоны со своей формой (задача 23 ТЗ 18.10.2026): ширина линии, высота стенки и неон.
+ * Зоны со своей формой (задача 23 ТЗ 18.10.2026): ширина линии, высота стенки и неон; свечение вверх (06.12.2026).
  *
  * Если у вида форма не как у мода (`zonesShapeChanged`), его модели Astral строит заново из сеток мода под теми же
  * именами файлов (хост, `compile-sign-models`; тот же путь, что у зелёных зон при подготовке набора и у МСЛ-зон):
@@ -13,13 +13,21 @@
  *   • рамки архетипов в типах (`.ytyp` набора) вырастают до новой сетки (`zone-bounds.js`): игра отсекает вещь по
  *     рамке архетипа. Карта не трогается.
  *
- * Вид с формой как у мода сюда не попадает: его файлы — автора (ровный цвет на месте, эффект — `restyle-drawable`).
- * Невидимые зоны (альфа 0) не пересобираются: им хватает прежней правки листа.
+ * Свечение вверх (06.12.2026) — шторка над лентой (`zoneRiseMesh`) первым шейдером модели: `emissive_alpha.sps` с листом
+ * «гаснет кверху» (`zoneRiseSheet`), множитель свечения — по яркости. Движение вверх — клип развёртки `<модель>_uv_0` в
+ * словаре `<модель>_rise.ycd`: его собирает `compile-star-model` (клип зовётся именем модели, ключ — joaat(модель) + 1, то
+ * есть первый шейдер); сама модель звезды из ответа не нужна. Архетипу — флаг 0x400 и словарь клипов (`zone-bounds.js`).
+ * Вторым шейдером — дневной слой (07.12.2026): та же шторка в `alpha.sps` с нормалью вверх. Днём свечение шейдера в игре
+ * почти не видно (стенд в сюжете 07.12: 0–0,4 % кадра против 5–17 % ночью), а этот слой освещает солнце.
+ * Имя модели не из строчных латинских букв, цифр и «_» (`mcl_kt1_08_bld.model`) клипу не годится: там шторка без движения.
+ *
+ * Вид с формой как у мода и без свечения сюда не попадает: его файлы — автора (ровный цвет на месте, эффект —
+ * `restyle-drawable`). Невидимые зоны (альфа 0) не пересобираются: им хватает прежней правки листа.
  */
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { encodeDds, fullMipLevels } from "@modovik/dds";
 import { joaat, readDrawable } from "@modovik/rage-drawable";
 import { inflateRawNode } from "@modovik/rpf7/node";
@@ -27,12 +35,19 @@ import { openResourceWith } from "@modovik/ypt/resource-core";
 import { colourEffectProjection, colourEffectStrip } from "@modovik/climb-contract/recolor/colour-effects";
 import {
   ZONES,
+  ZONES_RISE_MOTION,
+  ZONES_RISE_SHEET,
   ZONE_KINDS,
   zoneKindHasWidth,
   zoneLook,
+  zoneRiseDayAlpha,
+  zoneRiseLook,
+  zoneRiseMesh,
+  zoneRiseSheet,
+  zoneRiseShifts,
   zoneShape,
   zoneShapeMesh,
-  zonesShapeChanged,
+  zonesRebuilt,
   normalizeZonesProject,
 } from "@modovik/climb-contract/recolor/zones";
 import { growArchetypeBounds } from "./zone-bounds.js";
@@ -43,6 +58,9 @@ const MAX_VERTICES = 60000;
 const LOD_DIST = 9998;
 /* Полоса эффекта — четыре одинаковые строки (как у `restyle-drawable`): текстуры в одну строку игра не любит. */
 const ROWS = 4;
+
+/* Имя модели, годное клипу развёртки (`compile-star-model`): строчные латинские буквы, цифры, «_». */
+const CLIP_MODEL_NAME = /^[a-z0-9][a-z0-9_]{0,56}$/;
 
 /* Y-вверх `rage-drawable` → Z-вверх игры: (x, y, z) → (x, −z, y). */
 const toGame = (x, y, z) => [x, -z, y];
@@ -83,19 +101,21 @@ function normalsOf(positions, indices) {
   return normals;
 }
 
-/* Сетка → части до 60 000 вершин. */
+/* Сетка → части до 60 000 вершин (развёртка `uvs`, если есть, едет с вершинами). */
 function splitMesh(mesh) {
   const count = mesh.positions.length / 3;
   if (count <= MAX_VERTICES) return [mesh];
   const parts = [];
   let remap = new Map();
   let positions = [];
+  let uvs = [];
   let indices = [];
   const flush = () => {
     if (!indices.length) return;
-    parts.push({ positions: new Float32Array(positions), indices: new Uint32Array(indices) });
+    parts.push({ positions: new Float32Array(positions), indices: new Uint32Array(indices), ...(mesh.uvs ? { uvs: new Float32Array(uvs) } : {}) });
     remap = new Map();
     positions = [];
+    uvs = [];
     indices = [];
   };
   for (let at = 0; at + 2 < mesh.indices.length; at += 3) {
@@ -105,6 +125,7 @@ function splitMesh(mesh) {
       if (!remap.has(index)) {
         remap.set(index, remap.size);
         positions.push(mesh.positions[index * 3], mesh.positions[index * 3 + 1], mesh.positions[index * 3 + 2]);
+        if (mesh.uvs) uvs.push(mesh.uvs[index * 2], mesh.uvs[index * 2 + 1]);
       }
       indices.push(remap.get(index));
     }
@@ -125,14 +146,67 @@ const boundsOf = (list) => {
   return { min, max };
 };
 
+/* Нормаль дневного слоя шторки — вверх: солнце освещает его, как ленту на земле, с какой стороны ни стой. */
+const UP = [0, 0, 1];
+
+/* Сетка части → файл геометрии хоста: позиция, нормаль (своя у треугольника или общая `normal`), развёртка (`uvs` части или `uvOf(x, y, z)`). */
+function geometryBytes(part, uvOf, normal = null) {
+  const count = part.positions.length / 3;
+  const normals = normal ? Float32Array.from({ length: count * 3 }, (_, at) => normal[at % 3]) : normalsOf(part.positions, part.indices);
+  const data = new Float32Array(count * 8);
+  for (let at = 0; at < count; at += 1) {
+    const x = part.positions[at * 3];
+    const y = part.positions[at * 3 + 1];
+    const z = part.positions[at * 3 + 2];
+    const [u, v] = part.uvs ? [part.uvs[at * 2], part.uvs[at * 2 + 1]] : uvOf(x, y, z);
+    data.set([x, y, z, normals[at * 3], normals[at * 3 + 1], normals[at * 3 + 2], u, v], at * 8);
+  }
+  return Buffer.concat([Buffer.from(data.buffer), Buffer.from(part.indices.buffer, part.indices.byteOffset, part.indices.byteLength)]);
+}
+
+/*
+ * Клип движения свечения: `compile-star-model` с клипом развёртки на модель-заглушку под именем модели зоны — из ответа
+ * берётся только словарь клипов (`<словарь>.ycd`, клип `<модель>_uv_0`).
+ */
+async function riseClip(name, clipName, { compile, write, staging, stub }) {
+  const request = await write(
+    `${clipName}.json`,
+    JSON.stringify({
+      format: "astral.compile-star-model",
+      version: 1,
+      name,
+      clipDictionary: clipName,
+      texture: stub.file,
+      textureSha256: stub.sha256,
+      width: 4,
+      height: 4,
+      lodDist: 100,
+      shader: "default",
+      mesh: { positions: [0, 0, 0, 0.1, 0, 0, 0, 0.1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], uvs: [0, 0, 1, 0, 0, 1], parts: [0, 0, 0], indices: [0, 1, 2] },
+      uvAnimation: { duration: ZONES_RISE_MOTION.duration, shifts: zoneRiseShifts() },
+    }),
+  );
+  const output = path.join(staging, `clip-${clipName}`);
+  await compile("compile-star-model", { input: request, output });
+  const bytes = await fs.readFile(path.join(output, `${clipName}.ycd`)).catch(() => null);
+  if (!bytes?.length) throw new Error(`Сборка свечения зоны ${name} не дала клипа движения.`);
+  return bytes;
+}
+
 /**
- * Файлы зон видов с новой формой: `{ files: Map(имя файла → байты), types: Map(имя типов → байты), report }`.
- * `resources` — файлы набора (`Map`), `compile(команда, вход)` — вызов хоста. Вид с формой как у мода — пусто.
+ * Файлы зон видов с новой формой или свечением вверх: `{ files: Map(имя файла → байты), types: Map(имя типов → байты),
+ * clips: Map(имя словаря клипов → байты), report }`. `resources` — файлы набора (`Map`), `compile(команда, вход)` — вызов
+ * хоста. Вид с формой как у мода и без свечения — пусто.
  */
 export async function shapeZoneFiles(input, resources, { compile = null, stateDir = "" } = {}) {
   const project = normalizeZonesProject(input);
-  const kinds = ZONE_KINDS.filter((kind) => zonesShapeChanged(project, kind));
-  const out = { files: new Map(), types: new Map(), report: { kinds, models: 0, vertices: 0, grownArchetypes: 0 } };
+  const kinds = ZONE_KINDS.filter((kind) => zonesRebuilt(project, kind));
+  const out = {
+    files: new Map(),
+    types: new Map(),
+    clips: new Map(),
+    report: { kinds, models: 0, vertices: 0, grownArchetypes: 0, risen: 0, clips: 0 },
+  };
   if (!kinds.length) return out;
 
   /* Модели видов: файл → зоны (у обвода — две линии в одном файле). */
@@ -159,18 +233,75 @@ export async function shapeZoneFiles(input, resources, { compile = null, stateDi
     };
     const requests = [];
     const wanted = new Map();
+    const clipJobs = [];
+    const addGeometry = async (geometries, shaped, slot, mesh, uvOf, normal = null) => {
+      for (const part of splitMesh(mesh)) {
+        const count = part.positions.length / 3;
+        geometries.push({ shader: slot, data: await write(`${(fileCount += 1)}-geometry.bin`, geometryBytes(part, uvOf, normal)), vertexCount: count, indexCount: part.indices.length });
+        shaped.push(part.positions);
+        out.report.vertices += count;
+      }
+    };
     for (const model of models.values()) {
       const source = resources.get(model.file);
       if (!source) throw new Error(`В наборе нет файла ${model.file}.`);
       const meshes = modelMeshes(source);
+      const ownMeshes = (target) => meshes.filter((mesh) => mesh.texture === String(target.texture).toLowerCase());
       const shaders = [];
       const textures = [];
       const geometries = [];
       const shaped = [];
-      for (const [slot, { zone, target }] of model.zones.entries()) {
+      /* Имя для хоста — строчные буквы, цифры и «_»; у зоны `mcl_kt1_08_bld.model` в имени точка, файл же кладётся под своим именем. */
+      const name = model.file.replace(/\.ydr$/i, "");
+      const compileName = name.toLowerCase().replace(/[^a-z0-9_+]/g, "_");
+      /* Свечение вверх — первый шейдер модели (клип развёртки `<модель>_uv_0` движет именно его): облик — у первой зоны со свечением. */
+      const risen = model.zones.filter(({ zone }) => zoneRiseLook(project, zone));
+      const rise = risen.length ? zoneRiseLook(project, risen[0].zone) : null;
+      let clipName = null;
+      if (rise) {
+        const sheet = zoneRiseSheet(rise);
+        const riseTexture = `${String(risen[0].target.texture).toLowerCase()}_rise`;
+        const dds = encodeDds({ width: sheet.width, height: sheet.height, format: "DXT5", mipLevels: fullMipLevels(sheet.width, sheet.height), rgba: sheet.rgba });
+        shaders.push({ name: "emissive", file: "emissive_alpha.sps", texture: riseTexture, emissive: rise.emissive });
+        textures.push({ name: riseTexture, dds: await write(`${(fileCount += 1)}-rise.dds`, dds) });
+        /* Дневной слой (07.12.2026): днём свечение шейдера гасит экспозиция игры — та же шторка без свечения
+           (`alpha.sps`, лист «гаснет кверху» без полос), её освещает солнце; ночью она тёмная, светит первый слой.
+           В модели — раньше светящегося: ночью свет ложится поверх неё. */
+        const day = zoneRiseSheet({ ...rise, alpha: zoneRiseDayAlpha(rise.alpha), motion: false });
+        const dayTexture = `${riseTexture}_day`;
+        shaders.push({ name: "default", file: "alpha.sps", texture: dayTexture });
+        textures.push({
+          name: dayTexture,
+          dds: await write(
+            `${(fileCount += 1)}-rise-day.dds`,
+            encodeDds({ width: day.width, height: day.height, format: "DXT5", mipLevels: fullMipLevels(day.width, day.height), rgba: day.rgba }),
+          ),
+        });
+        for (const { zone, target } of risen) {
+          const shape = zoneShape(project, zone.kind);
+          for (const mesh of ownMeshes(target)) {
+            const curtain = zoneRiseMesh(mesh, {
+              width: zoneKindHasWidth(zone.kind) ? shape.width : null,
+              height: rise.height,
+              sheetWidth: ZONES_RISE_SHEET.width,
+              repeats: ZONES_RISE_SHEET.repeats,
+            });
+            if (!curtain.indices.length) continue;
+            await addGeometry(geometries, shaped, 1, curtain, null, UP);
+            await addGeometry(geometries, shaped, 0, curtain, null);
+          }
+        }
+        out.report.risen += 1;
+        if (rise.motion && CLIP_MODEL_NAME.test(name)) {
+          clipName = `${name}_rise`;
+          clipJobs.push({ name, clipName });
+        }
+      }
+      for (const { zone, target } of model.zones) {
+        const slot = shaders.length;
         const look = zoneLook(project, zone);
         const shape = zoneShape(project, zone.kind);
-        const own = meshes.filter((mesh) => mesh.texture === String(target.texture).toLowerCase());
+        const own = ownMeshes(target);
         if (!own.length) throw new Error(`В модели ${model.file} нет сетки с листом ${target.texture}.`);
         /* Лист зоны: клетка 4×4 с альфой или полоса эффекта; имя листа — как у мода. */
         let ddsFile;
@@ -201,28 +332,11 @@ export async function shapeZoneFiles(input, resources, { compile = null, stateDi
         textures.push({ name: String(target.texture), dds: ddsFile });
         for (const mesh of own) {
           const shapedMesh = zoneShapeMesh(mesh, { width: zoneKindHasWidth(zone.kind) ? shape.width : null, height: shape.height });
-          for (const part of splitMesh(shapedMesh)) {
-            const count = part.positions.length / 3;
-            const normals = normalsOf(part.positions, part.indices);
-            const data = new Float32Array(count * 8);
-            for (let at = 0; at < count; at += 1) {
-              const x = part.positions[at * 3];
-              const y = part.positions[at * 3 + 1];
-              const z = part.positions[at * 3 + 2];
-              data.set([x, y, z, normals[at * 3], normals[at * 3 + 1], normals[at * 3 + 2], uAt(x, y, z), 0.5], at * 8);
-            }
-            const bytes = Buffer.concat([Buffer.from(data.buffer), Buffer.from(part.indices.buffer, part.indices.byteOffset, part.indices.byteLength)]);
-            geometries.push({ shader: slot, data: await write(`${(fileCount += 1)}-geometry.bin`, bytes), vertexCount: count, indexCount: part.indices.length });
-            shaped.push(part.positions);
-            out.report.vertices += count;
-          }
+          await addGeometry(geometries, shaped, slot, shapedMesh, (x, y, z) => [uAt(x, y, z), 0.5]);
         }
       }
-      /* Имя для хоста — строчные буквы, цифры и «_»; у зоны `mcl_kt1_08_bld.model` в имени точка, файл же кладётся под своим именем. */
-      const name = model.file.replace(/\.ydr$/i, "");
-      const compileName = name.toLowerCase().replace(/[^a-z0-9_+]/g, "_");
       requests.push({ name: compileName, file: model.file, kind: "ydr", drawables: [{ lodDist: LOD_DIST, shaders, textures, geometries }] });
-      wanted.set(joaat(name), boundsOf(shaped));
+      wanted.set(joaat(name), { ...boundsOf(shaped), ...(clipName ? { clipDictionary: joaat(clipName) } : {}) });
     }
 
     for (let at = 0; at < requests.length; at += MODELS_PER_CALL) {
@@ -241,11 +355,19 @@ export async function shapeZoneFiles(input, resources, { compile = null, stateDi
     }
     out.report.models = out.files.size;
 
-    /* Рамки архетипов — до новой сетки: во всех типах набора, где они есть. */
+    /* Клипы движения свечения: заглушка-лист один на все запросы. */
+    if (clipJobs.length) {
+      const stubDds = encodeDds({ width: 4, height: 4, format: "DXT5", mipLevels: fullMipLevels(4, 4), rgba: new Uint8ClampedArray(64).fill(255) });
+      const stub = { file: await write("rise-stub.dds", stubDds), sha256: `sha256:${createHash("sha256").update(stubDds).digest("hex")}` };
+      for (const job of clipJobs) out.clips.set(`${job.clipName}.ycd`, await riseClip(job.name, job.clipName, { compile, write, staging, stub }));
+      out.report.clips = out.clips.size;
+    }
+
+    /* Рамки архетипов — до новой сетки, а у моделей с клипом движения — флаг 0x400 и словарь клипов: во всех типах набора, где они есть. */
     for (const [name, bytes] of resources) {
       if (!name.toLowerCase().endsWith(".ytyp")) continue;
-      const { bytes: grown, grown: count } = growArchetypeBounds(bytes, wanted);
-      if (!count) continue;
+      const { bytes: grown, grown: count, changed } = growArchetypeBounds(bytes, wanted);
+      if (!changed) continue;
       out.types.set(name, grown);
       out.report.grownArchetypes += count;
     }

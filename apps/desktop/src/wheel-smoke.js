@@ -10,7 +10,9 @@
  *    целей вместо штатных правил имена клонов (или «-» у вида «Без дыма»);
  *  • клоны `astral_wheel_*` в трёх ядрах частиц (`core.ypt` в ptfx.rpf,
  *    ptfx_hi.rpf и ptfx_lo.rpf) — двоичные копии штатных правил игрока со
- *    своим цветом и ползунками; штатных правил помощник не трогает;
+ *    своим цветом и ползунками; штатных правил помощник не трогает. Свет и
+ *    переход цвета огня выхлопа кладутся кадрами доноров ТОГО ЖЕ ядра,
+ *    выписанных из него перед сборкой (`needsDonors`);
  *  • листы значков (звезда, сердце) — их рисует приложение
  *    (`wheelGlyphSheet`), текстур Rockstar в поставке нет — и их сетка в
  *    `ptxclipregions.dat`.
@@ -42,6 +44,7 @@ import {
   VEHICLE_VFX_ENTRY,
   WHEEL_FX_ENTRY,
   WHEEL_SMOKE_DONORS,
+  WHEEL_SMOKE_LIGHT_DONORS,
   WHEEL_SMOKE_PREFIX,
   WHEEL_SMOKE_SLIPSTREAM,
   compileWheelSmoke,
@@ -54,11 +57,11 @@ import {
 import { openResource, readYptTextures } from "@modovik/ypt";
 import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisioner.js";
 import { callNativeEngine } from "./native-engine.js";
-import { assertRpfHelperFeatures, exportYptRules, patchYptTextures, resolveRpfHelperExecutable } from "./rpf-composer.js";
-import { createPtfxBaseCache, sourceStampOf } from "./ptfx-base-cache.js";
+import { assertRpfHelperFeatures, exportYptRules, patchYptTextures } from "./rpf-composer.js";
 import { readClipGrids, upsertClipRegions } from "./ptfx-clip-regions.js";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
 import { retargetVehicleVfx } from "./vehicle-vfx.js";
+import { sirenActions } from "./vehicle-sirens-install.js";
 
 const defaultTools = () => ({
   native: callNativeEngine,
@@ -319,24 +322,8 @@ export async function readWheelSmokeBase(input, context, stateDir, tools = {}) {
   }
 }
 
-/* Что читает базу дыма: поменялся код — база читается заново. */
-const READER_MODULES = Object.freeze(["./wheel-smoke.js", "./ptfx-clip-regions.js", "./ptfx-base-cache.js"]);
-const READER_PACKAGES = Object.freeze(["@modovik/ptfx-studio/wheel-smoke.js", "@modovik/ypt", "@modovik/dds"]);
-
-/**
- * База дыма читается из игры один раз на её состояние — тем же кэшем, что
- * база эффектов и фонарей (`ptfx-base-cache.js`), в своей папке. Один на
- * главный процесс и на запекание песочницы (`scripts/bake-wheel-smoke-base.mjs`):
- * отпечаток у них обязан совпадать.
- */
-export function createWheelSmokeBaseCache(options = {}) {
-  return createPtfxBaseCache({
-    helperExecutable: () => resolveRpfHelperExecutable(),
-    sourceStamp: () => sourceStampOf(READER_MODULES, READER_PACKAGES),
-    folder: "wheel-smoke-base",
-    ...options,
-  });
-}
+/* Кэш базы дыма (что читает базу, папка записей, отпечаток) — `wheel-smoke-base-cache.js`: канал чтения берёт его без этого модуля. */
+export { createWheelSmokeBaseCache } from "./wheel-smoke-base-cache.js";
 
 /* ---------- память чистой основы таблицы ---------- */
 
@@ -391,9 +378,33 @@ function remember(list, written, base) {
   return [...(list || []).filter(([item]) => item !== written), [written, base]].slice(-PRODUCED_LIMIT);
 }
 
+/*
+ * Штатные байты ядра, из которого собрано то, что лежит в игре сейчас: ядро в
+ * игре — ровно то, что записали мы (хеш в нашей памяти), и копия основы цела.
+ * Тогда «как в игре» кладёт эти байты обратно как есть, без пересборки
+ * помощником: пересборка не бывает байт в байт (порядок и выравнивание
+ * ресурса другие). Ядро, которое с тех пор тронул кто-то другой (фонари,
+ * чужой мод, проверка файлов), хешем не узнаётся — его по-прежнему пересобирает
+ * помощник, сняв только клоны Astral.
+ */
+async function knownCoreBase(store, entry, live) {
+  const liveSha = sha256(live);
+  const hit = (store.meta.files[entry]?.produced || []).find(([written]) => written === liveSha);
+  if (!hit) return null;
+  const bytes = await readBlob(store, hit[1]);
+  return bytes ? { bytes, sha256: hit[1] } : null;
+}
+
 /** Запомнить поставленное: что записано и из какой основы. */
 async function commitBaseStore(store, pending) {
-  for (const { entry, written, base } of pending) {
+  for (const { entry, written, base, blobFile } of pending) {
+    /* Основа ядра — файл живого ядра на момент сборки: копия ложится только
+       теперь, когда патч встал, и только если файл всё ещё тот же. */
+    if (blobFile) {
+      const bytes = await fs.readFile(blobFile).catch(() => null);
+      if (!bytes || sha256(bytes) !== base) continue;
+      await writeBlob(store, base, bytes);
+    }
     const record = store.meta.files[entry] || { base, produced: [] };
     record.produced = remember(record.produced, written, base);
     store.meta.files[entry] = record;
@@ -500,16 +511,29 @@ async function tableAction({ store, wheelfx, compiled }) {
   };
 }
 
+/* Что сказать, когда файла классов машин нет вовсе. */
+const NO_FILE = Object.freeze({
+  fire: "В update.rpf нет vfxvehicleinfo.ymt — огню выхлопа некуда встать (другая сборка игры).",
+  tail: "В update.rpf нет vfxvehicleinfo.ymt — дыму из трубы некуда встать (другая сборка игры).",
+});
+
+/* Что сказать, когда в классах машин части выхлопа не нашлось ни штатного имени, ни клона. */
+const NO_PLACE = Object.freeze({
+  fire: "В vfxvehicleinfo.ymt игры нет ни штатного заднего огня, ни хлопков — так его оставляет чужой мод. Огню выхлопа некуда встать.",
+  tail: "В vfxvehicleinfo.ymt игры нет штатного дыма из трубы — так его оставляет чужой мод. Дыму из трубы некуда встать.",
+});
+
 /*
- * Классы машин: имена огня выхлопа в vfxvehicleinfo.ymt — клоны работы или
- * штатные (`retargetVehicleVfx`). Отказ — когда огню выхлопа есть что
+ * Классы машин: имена огня и дыма выхлопа в vfxvehicleinfo.ymt — клоны работы
+ * или штатные (`retargetVehicleVfx`). Отказ — когда части выхлопа есть что
  * ставить, а в файле нет ни штатных правил, ни наших клонов (другая сборка
  * игры или чужой мод): «Применить» не должно отчитаться успехом.
  */
 function vehicleAction({ vehicle, compiled }) {
-  const wants = compiled.vehicleVfx.effects.some((effect) => effect.value !== effect.stock);
+  const parts = new Set(compiled.vehicleVfx.effects.filter((effect) => effect.value !== effect.stock).map((effect) => effect.part));
+  const wants = parts.size > 0;
   if (!vehicle) {
-    if (wants) throw new Error("В update.rpf нет vfxvehicleinfo.ymt — огню выхлопа некуда встать (другая сборка игры).");
+    if (wants) throw new Error(NO_FILE[parts.has("fire") ? "fire" : "tail"]);
     return { action: null, report: null };
   }
   let next;
@@ -520,10 +544,7 @@ function vehicleAction({ vehicle, compiled }) {
     return { action: null, report: null };
   }
   const report = { instances: next.instances, matched: next.matched, changed: next.changed };
-  if (wants && next.matched === 0)
-    throw new Error(
-      "В vfxvehicleinfo.ymt игры нет ни штатного заднего огня, ни хлопков — так его оставляет чужой мод. Огню выхлопа некуда встать.",
-    );
+  for (const part of parts) if (!next.planted[part]) throw new Error(NO_PLACE[part] || NO_PLACE.fire);
   if (!next.changed)
     return {
       action: null,
@@ -536,6 +557,18 @@ function vehicleAction({ vehicle, compiled }) {
     action: { action: "Replace", entry: VEHICLE_VFX_ENTRY, bytes: Buffer.from(next.bytes), restore: !wants },
     report,
   };
+}
+
+/*
+ * Клоны одного ядра. Свет и переход цвета огня выхлопа — кадры донора из
+ * ЭТОГО ядра (у трёх ядер и у редукса они свои), поэтому тогда работа
+ * собирается заново по выписке именно его правил.
+ */
+async function clonesForCore({ core, compiled, project, gameRoot, tools }) {
+  if (!compiled.needsDonors) return compiled.clones;
+  const exported = await tools.exportRules({ gameRoot, input: core.file, rules: [...WHEEL_SMOKE_LIGHT_DONORS] });
+  if (!exported?.export) throw new Error("Помощник RPF не выписал правила огня выхлопа — свет и цвет пламени не поставить.");
+  return compileWheelSmoke(project, { donors: exported.export }).clones;
 }
 
 /**
@@ -582,6 +615,16 @@ async function materialize(input, context, stateDir, tools) {
     if (vehicle.action) actions.push(vehicle.action);
     else if (vehicle.carry) carry.push(vehicle.carry);
 
+    /* 1c. Проблесковые маячки: carcols и записка о штатных значениях. */
+    const sirens = await sirenActions({
+      extract: (entries, directory) => extractEntries(io, UPDATE_ARCHIVE, entries, directory),
+      gameRoot,
+      directory: path.join(read, "sirens"),
+      settings: project.sirens,
+    });
+    actions.push(...sirens.actions);
+    carry.push(...sirens.carry);
+
     /* 2. Сетка листов значков: строки семейства снимаются и ставятся заново. */
     const { clip } = files;
     if (compiled.clipSheets.length && !clip)
@@ -602,25 +645,41 @@ async function materialize(input, context, stateDir, tools) {
        пересобрать ядро и без клонов в работе: иначе прежний дым остался бы
        висеть в ядре без ссылок на него. */
     const wantsClones = compiled.clones.length > 0;
+    const corePending = [];
     const coreHasOurs = files.cores.some((core) => coreCarriesWheelSmoke(core.bytes));
     if (wantsClones || coreHasOurs) {
       if (!files.cores.length) throw new Error("В update.rpf нет ядра частиц core.ypt.");
       const texturePatches = wantsClones ? await glyphTextures(compiled.textures, path.join(out, "glyphs")) : [];
       await fs.mkdir(path.join(out, "core"), { recursive: true });
       for (const core of files.cores) {
+        const entry = coreEntry(core.archive);
+        const ours = coreCarriesWheelSmoke(core.bytes);
+        const known = ours ? await knownCoreBase(store, entry, core.bytes) : null;
+        /* «Как в игре» над ядром, которое собрали мы: штатные байты — обратно как есть. */
+        if (!wantsClones && known) {
+          if (!known.bytes.equals(core.bytes)) actions.push({ action: "Replace", entry, bytes: known.bytes, restore: true });
+          continue;
+        }
         const output = path.join(out, "core", `core-${core.archive.replace(/\./g, "-")}.ypt`);
         await t.patchCore({
           gameRoot,
           input: core.file,
           output,
           patches: texturePatches,
-          effectClones: compiled.clones,
+          effectClones: await clonesForCore({ core, compiled, project, gameRoot, tools: t }),
           effectCloneReset: compiled.cloneReset,
         });
         const bytes = await fs.readFile(output);
-        const action = { action: "Replace", entry: coreEntry(core.archive), bytes, restore: !wantsClones };
+        const action = { action: "Replace", entry, bytes, restore: !wantsClones };
         if (!bytes.equals(core.bytes)) actions.push(action);
         else if (wantsClones) carry.push(action);
+        /* Что запомнить об основе ядра: ядро без нашего — само основа (до нас
+           оно было таким), наше известное — прежняя основа. Ядро с нашим, которого
+           мы не знаем (память пропала), основой не бывает: его снимет пересборка. */
+        if (wantsClones && !bytes.equals(core.bytes)) {
+          if (!ours) corePending.push({ entry, written: sha256(bytes), base: sha256(core.bytes), blobFile: core.file });
+          else if (known) corePending.push({ entry, written: sha256(bytes), base: known.sha256 });
+        }
       }
     }
 
@@ -660,8 +719,9 @@ async function materialize(input, context, stateDir, tools) {
       glyphs: compiled.textures.map((item) => item.texture),
       table: table.table,
       vehicle: vehicle.report,
+      sirens: sirens.report,
       store,
-      pending: table.pending,
+      pending: [...table.pending, ...corePending],
       summary,
       work,
     };
@@ -682,6 +742,7 @@ const answerOf = (generated) => ({
   glyphs: generated.glyphs,
   table: generated.table,
   vehicle: generated.vehicle,
+  sirens: generated.sirens,
   restoresOnly: generated.restoresOnly,
 });
 

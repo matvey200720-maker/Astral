@@ -231,6 +231,9 @@ export function createModelGizmo() {
   );
 
   let mode = "place";
+  /* Вещь неизменного размера: ручек размера нет (ни кубика на кольце, ни кубиков осей). */
+  let fixedSize = false;
+  const sizing = (entry) => entry.id.startsWith("scale");
   let target = null;
   let hovered = null;
   let active = null;
@@ -285,6 +288,12 @@ export function createModelGizmo() {
     paint();
   }
 
+  function setFixedSize(next) {
+    fixedSize = Boolean(next);
+    for (const entry of handles.filter(sizing))
+      for (const mesh of entry.meshes) mesh.visible = !fixedSize;
+  }
+
   /** Один размер на экране: от расстояния до камеры и угла объектива. */
   function update(camera, viewportHeight) {
     if (!root.visible) return;
@@ -301,7 +310,7 @@ export function createModelGizmo() {
     if (!root.visible) return null;
     raycaster.ray.copy(ray);
     const catchers = handles
-      .filter((entry) => entry.group.visible)
+      .filter((entry) => entry.group.visible && !(fixedSize && sizing(entry)))
       .map((entry) => entry.catcher);
     root.updateMatrixWorld(true);
     const found = raycaster.intersectObjects(catchers, false)[0];
@@ -479,6 +488,7 @@ export function createModelGizmo() {
     object: root,
     setTarget,
     setMode,
+    setFixedSize,
     update,
     hit,
     begin,

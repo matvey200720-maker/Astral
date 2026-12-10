@@ -27,6 +27,38 @@ const modIdsOf = (record) =>
 const worksOf = (record) => (record ? (record.works?.length ? record.works : [{ ...record, works: undefined }]) : []);
 
 /**
+ * «Новый мод старше» (09.12.2026): запись другой вещи без пакетов `gone`, которые установка новой вещи сменила на той же вещи игры. Остались пакеты — запись остаётся с ними; не осталось — `null`.
+ * У записи с несколькими местами пакет на место, в том же порядке: ушёл пакет — уходит и его место (иначе окно «Установить комплект» подставило бы вещи место, где уже стоит чужая замена).
+ */
+function withoutDisplaced(record, gone) {
+  if (record?.works?.length) {
+    const works = record.works.map((work) => workWithoutMods(work, gone)).filter(Boolean);
+    if (works.length === record.works.length && works.every((work, at) => work === record.works[at])) return record;
+    return works.length ? { ...record, ...works.at(-1), works, modIds: works.flatMap(workModIds) } : null;
+  }
+  const modIds = workModIds(record);
+  const left = modIds.filter((modId) => !gone.has(modId));
+  if (left.length === modIds.length) return record;
+  if (!left.length) return null;
+  const targets = Array.isArray(record.targets) && record.targets.length === modIds.length ? record.targets.filter((_, at) => !gone.has(modIds[at])) : record.targets;
+  return { ...record, modId: left[0], modIds: left, ...(targets ? { targets } : {}) };
+}
+
+/** Записи без пакетов, которые установка вещи `key` сменила у чужих вещей; сама `key` не трогается. */
+function withoutDisplacedOthers(records, key, gone) {
+  if (!gone.size) return records;
+  const next = { ...records };
+  for (const [other, record] of Object.entries(records)) {
+    if (other === key || !record || typeof record !== "object") continue;
+    const trimmed = withoutDisplaced(record, gone);
+    if (trimmed === record) continue;
+    if (trimmed) next[other] = trimmed;
+    else delete next[other];
+  }
+  return next;
+}
+
+/**
  * @param {{
  *   storageKey: string,
  *   idPattern: RegExp,
@@ -107,6 +139,8 @@ export function createSkinInstalls({ storageKey, idPattern, apply, remove, accum
       (installed.results || [installed]).flatMap((item) => item.replaced || []),
     );
     const installedAt = new Date().toISOString();
+    /* Что движок сменил, кроме самого нового пакета: его же прежний пакет (та же вещь на то же место) своей записи не вытесняет. */
+    const displacedOf = (made) => new Set([...replaced].filter((modId) => !workModIds(made).includes(modId)));
     let record = {
       ...kept,
       modId: installed.modId,
@@ -145,7 +179,7 @@ export function createSkinInstalls({ storageKey, idPattern, apply, remove, accum
       const save = (leftover) => {
         const works = [...kept, ...leftover, work];
         record = { ...record, ...work, modIds: works.flatMap(workModIds), works };
-        writeAll({ ...readAll(), [key]: record });
+        writeAll(withoutDisplacedOthers({ ...readAll(), [key]: record }, key, displacedOf(work)));
       };
       /* Сначала память: пока прежний пакет не снят, он остаётся строкой работы — сорвётся снятие, и «Снять» до него дотянется. */
       const pending = same.map((item) => workWithoutMods(item, gone)).filter(Boolean);
@@ -163,7 +197,8 @@ export function createSkinInstalls({ storageKey, idPattern, apply, remove, accum
       await after?.(report);
       return { record, installed, displaced };
     }
-    writeAll({ ...readAll(), [key]: record });
+    /* Чужие записи теряют то, что эта установка сменила на той же вещи игры («Заменить её»): в «Библиотеке» нет строки вещи, которой в игре уже нет. */
+    writeAll(withoutDisplacedOthers({ ...readAll(), [key]: record }, key, displacedOf(record)));
     /* Та же работа поставлена на другие вещи: прежние пакеты, которые новая
        установка не сменила сама (другой слот), снимаются — иначе они
        остались бы в игре без кнопки «Снять». */

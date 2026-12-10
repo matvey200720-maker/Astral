@@ -66,6 +66,14 @@ function takePart(owners, partById, bundle, partId) {
 
 const idEntry = (mod) => [mod?.id, mod];
 
+// Тот же справочник, один на массив каталога: страница мода спрашивает его на каждое открытие (perf-catalog-ui-0912). Справочник общий — только для чтения.
+const owners = new WeakMap();
+export const reduxOwnersOf = (mods) => {
+  if (!Array.isArray(mods)) return reduxOfParts(mods);
+  if (!owners.has(mods)) owners.set(mods, reduxOfParts(mods));
+  return owners.get(mods);
+};
+
 export const reduxOfParts = (mods = []) => {
   const bundles = modsWithParts(mods).filter((mod) => mod.publicationMode === "bundle");
 

@@ -5,6 +5,10 @@
 //! с четырьмя слоями и маской, тинт по палитре, склейка по материалу и клеткам, вода. Чтение моделей, разбор и поиск листов — в пуле потоков порциями
 //! (результат от числа потоков не зависит: расстановка идёт по порядку JS, одним потоком). Файлы игры отдаёт `WorldSource`; кодирует `ars1`.
 //!
+//! Растения (сборщик JS версии 10): у деревьев и кустов с палитрой (`trees_*_tnt`) столбец палитры — из второго цвета вершины; модели не для кадра (теневые копии,
+//! копии для отражений) отсеиваются по маске отрисовки модели в файле (`drawable_js::model_render_masks`), а не по имени шейдера; трава пачек карт
+//! (`Request::grass`) — `world_place/grass.rs`: травинки не дальше дальности пачки от глаза кадра, цвет экземпляра в цветах вершин, свой признак в ключе материала.
+//!
 //! Обвод (`outline`): линии зон из моделей набора Astral — `world_place/outline.rs`; описание зон присылает оболочка. Чего движок не умеет, он отдаёт прежнему пути JS:
 //! `Error` с текстом «unsupported: …» (модель обвода, что не разобралась).
 //! Сверка с JS — `fixtures/world-place/` (игра из отдельных файлов, ответ настоящего `buildWorldPlaceMeshes`, распакованная нагрузка до байта).
@@ -30,9 +34,10 @@ use crate::texture::{self, TextureRef};
 use crate::world_mesh::{self, Area, Palette, Placed};
 use crate::world_rules::{
     entity_drawn_in_view, entity_in_reach, entity_key, entity_touches_plan, maps_for_place,
-    model_in_frame, near_level, plan_shape, Footprint, MapRow, BIG_LOD_DIST,
+    model_in_frame, near_level, plan_distance, plan_shape, Footprint, MapRow, BIG_LOD_DIST,
 };
 
+mod grass;
 mod outline;
 pub use outline::{OutlineTarget, OutlineZone};
 
@@ -98,8 +103,19 @@ pub struct Request {
     pub outline: String,
     /// Линии этой части (зоны `ZONES` JS с `line`, в порядке набора); пусто — обвода нет, как у JS без папки зон.
     pub zones: Vec<OutlineZone>,
+    /// Трава пачек карт (`grass` у `buildWorldPlaceMeshes`); `None` — сцена без травы.
+    pub grass: Option<Grass>,
     /// Потоков чтения моделей; 0 — половина ядер.
     pub threads: usize,
+}
+
+/// Просьба о траве: пачка рисуется, пока травинка не дальше её дальности от глаза кадра.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Grass {
+    /// Глаз кадра в осях игры; `None` — начало места.
+    pub eye: Option<[f64; 3]>,
+    /// Собрать одну траву: без сущностей карт и без воды (кадр меток докладывает траву по найденному глазу).
+    pub only: bool,
 }
 
 /// Счётчики и времена сборки (поля как у `report` JS; `ms` — по этапам, `work_ms` — суммарное время потоков по этапам чтения и расстановки).
@@ -112,6 +128,8 @@ pub struct Report {
     pub models: u32,
     pub missing_models: u32,
     pub no_colour: u32,
+    /// Сетки моделей не для кадра (теневые копии, копии для отражений): отсеяны по маске отрисовки модели.
+    pub not_in_view: u32,
     pub sheets: usize,
     pub missing_sheets: u32,
     pub dropped: u32,
@@ -119,6 +137,14 @@ pub struct Report {
     pub triangles: u64,
     pub meshes: usize,
     pub water: bool,
+    /// Трава: карт травы в месте, травинок в кадре, дальше дальности пачки, отброшено потолком числа, не влезло в предел вершин, без модели, треугольников.
+    pub grass_maps: u32,
+    pub grass_blades: u64,
+    pub grass_far: u64,
+    pub grass_cut: u64,
+    pub grass_dropped: u64,
+    pub grass_no_model: u64,
+    pub grass_triangles: u64,
     pub ms: Vec<(&'static str, f64)>,
     pub work_ms: Vec<(&'static str, f64)>,
     pub dictionaries: DictReport,
@@ -430,14 +456,19 @@ struct Model {
     materials: Vec<Option<Material>>,
     surfaces: Vec<f64>,
     far_surfaces: Vec<f64>,
+    /// Маски отрисовки моделей высшего и дальнего уровней по номеру модели (`Mesh::model`); у травинок пачек пусто: их рисует пачка, не сущность.
+    masks: Vec<u8>,
+    far_masks: Vec<u8>,
 }
 
-/// Сетка модели из файла игры (`readDrawable(resource, { kind })` JS) вместе с материалами и параметрами шейдеров.
+/// Сетка модели из файла игры (`readDrawable(resource, { kind })` JS) вместе с материалами, параметрами шейдеров и масками отрисовки моделей уровней
+/// (высшего и дальнего; `with_masks` — читать ли их).
 #[allow(clippy::type_complexity)]
 fn read_model(
     bytes: &[u8],
     fragment: bool,
     with_far: bool,
+    with_masks: bool,
 ) -> Result<(
     Arc<Resource>,
     drawable_js::Drawable,
@@ -445,6 +476,7 @@ fn read_model(
     Vec<Option<Material>>,
     HashMap<String, TextureRef>,
     Vec<ShaderVectors>,
+    [Vec<u8>; 2],
 )> {
     let res = Resource::parse(bytes)?;
     if ENHANCED_MODEL_VERSIONS.contains(&res.version()) {
@@ -468,7 +500,20 @@ fn read_model(
         by_name.insert(tex.name.to_lowercase(), tex);
     }
     let vectors = shader_vectors::shader_vectors(&res, root)?;
-    Ok((Arc::new(res), drawable, far, materials, by_name, vectors))
+    let masks_of = |level: Option<&drawable_js::Drawable>| match level {
+        Some(level) if with_masks => drawable_js::model_render_masks(&res, root, level.lod),
+        _ => Vec::new(),
+    };
+    let masks = [masks_of(Some(&drawable)), masks_of(far.as_ref())];
+    Ok((
+        Arc::new(res),
+        drawable,
+        far,
+        materials,
+        by_name,
+        vectors,
+        masks,
+    ))
 }
 
 struct Counters {
@@ -481,6 +526,7 @@ fn load_model(
     world: &World,
     name: &str,
     with_far: bool,
+    with_masks: bool,
     txd: u32,
     counters: &Counters,
 ) -> Option<Model> {
@@ -495,11 +541,12 @@ fn load_model(
             .fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
         let Some(bytes) = bytes else { continue };
         let began = Instant::now();
-        let attempt = read_model(&bytes, ext == "yft", with_far);
+        let attempt = read_model(&bytes, ext == "yft", with_far, with_masks);
         counters
             .parse_ns
             .fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
-        let Ok((res, drawable, far, materials, embedded, vectors)) = attempt else {
+        let Ok((res, drawable, far, materials, embedded, vectors, [masks, far_masks])) = attempt
+        else {
             continue;
         };
         let surfaces = drawable.meshes.iter().map(world_mesh::surface_of).collect();
@@ -518,6 +565,8 @@ fn load_model(
             materials,
             surfaces,
             far_surfaces,
+            masks,
+            far_masks,
         });
     }
     None
@@ -534,6 +583,15 @@ struct Item {
     turn: [f64; 9],
     tint: u32,
     distance: f64,
+    /// Травинка пачки карты: место считается по ней (`bladePose`), а не по матрице сущности.
+    blade: Option<grass::Blade>,
+}
+
+/// Места одной модели: все подряд, модель читается один раз. `grass` — модель травинки пачек: свои шейдер, цвет и нормали.
+struct Group {
+    name: String,
+    list: Vec<Item>,
+    grass: bool,
 }
 
 struct Interior {
@@ -557,6 +615,8 @@ enum Look {
         vertex: bool,
         through: bool,
         double_sided: bool,
+        /// Трава тень принимает, но не бросает.
+        no_cast: bool,
         texture: Option<usize>,
     },
     Water,
@@ -587,7 +647,44 @@ struct ModelLook {
     mask: bool,
     vertex: bool,
     pixels: Option<Arc<texture::Image>>,
+    /// Столбец палитры — из второго цвета вершины: деревья и кусты с палитрой (`trees_*_tnt`).
+    second: bool,
     vertex_alpha: bool,
+}
+
+/// Деревья и кусты с палитрой (`TREE_PALETTE_SHADERS` JS): столбец палитры выбирает синий канал ВТОРОГО цвета вершины, а не первого, как у вещей
+/// (`normal_spec_tnt`, `default_tnt`). Первый цвет у листвы занят ветром и затенением. `trees_normal_diffspec_tnt` в списке нет: откомпилированного шейдера у
+/// него в игре нет. Таблица своя, по хешу имени шейдера и имени его файла `.sps`: общий список шейдеров сборщика магазинов не тронут.
+const TREE_PALETTE_SHADERS: [&str; 5] = [
+    "trees_tnt",
+    "trees_lod_tnt",
+    "trees_normal_spec_tnt",
+    "trees_normal_spec_camera_aligned_tnt",
+    "trees_normal_spec_camera_facing_tnt",
+];
+
+/// Класс материала травинки (`GRASS_CLASS` JS): вырез по альфе.
+const GRASS_CLASS: shop_material::ShopClass = shop_material::ShopClass {
+    alpha: shop_material::Alpha::Cutout,
+    decal: false,
+    dirt: false,
+    mirror: false,
+    glass: false,
+    emission: 0.0,
+    vertex_alpha: false,
+    tint: false,
+};
+
+/// Материал дерева с палитрой (`treePaletteMaterial` JS): по хешу имени шейдера или имени его файла.
+fn tree_palette_material(material: &Material) -> bool {
+    static HASHES: OnceLock<HashSet<u32>> = OnceLock::new();
+    let hashes = HASHES.get_or_init(|| {
+        TREE_PALETTE_SHADERS
+            .iter()
+            .flat_map(|name| [joaat(name), joaat(&format!("{name}.sps"))])
+            .collect()
+    });
+    hashes.contains(&material.shader_file_hash) || hashes.contains(&material.shader_hash)
 }
 
 fn entity_of(entity: &MapEntity) -> Entity {
@@ -639,6 +736,7 @@ fn materials_json(materials: &[SceneMaterial]) -> String {
                     vertex,
                     through,
                     double_sided,
+                    no_cast,
                     texture,
                 } => {
                     parts.push(format!("\"alpha\":\"{alpha}\""));
@@ -662,6 +760,9 @@ fn materials_json(materials: &[SceneMaterial]) -> String {
                         parts.push("\"through\":true".to_owned());
                     }
                     parts.push(format!("\"doubleSided\":{double_sided}"));
+                    if *no_cast {
+                        parts.push("\"noCast\":true".to_owned());
+                    }
                     parts.push(format!("\"colour\":{}", json_string(&m.colour)));
                     parts.push(format!("\"texture\":{}", json_opt(*texture)));
                 }
@@ -832,7 +933,12 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
 
     // Карты и типы — действующими копиями.
     let mut since = Instant::now();
-    let wanted = maps_for_place(&tables.maps, centre, reach);
+    let grass_only = request.grass.as_ref().is_some_and(|grass| grass.only);
+    let wanted = if grass_only {
+        Vec::new()
+    } else {
+        maps_for_place(&tables.maps, centre, reach)
+    };
     let mut type_files: Vec<&str> = Vec::new();
     for map in &wanted {
         for &id in &map.types {
@@ -842,6 +948,10 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
                 }
             }
         }
+    }
+    // Модели травинок всех пачек лежат в одном файле типов; он читается после типов карт места, как у JS.
+    if request.grass.is_some() && !type_files.contains(&grass::GRASS_TYPES) {
+        type_files.push(grass::GRASS_TYPES);
     }
     let loaded: Vec<Option<meta_map::MapTypes>> = parallel_map_with(threads, &type_files, |name| {
         let at = source.lookup(&format!("{name}.ytyp"))?;
@@ -922,6 +1032,7 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
                 world_point[0] - centre[0],
                 world_point[1] - centre[1],
             ]),
+            blade: None,
         };
         match picked_at.get(&key) {
             Some(&at) => picked[at] = item,
@@ -1025,19 +1136,99 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
             );
         }
     }
+    // Трава пачек карт: не дальше дальности пачки от глаза кадра (`world_place/grass.rs`). Каждая модель травинки — своя группа: у неё свои шейдер и цвет.
+    let mut grass_groups: Vec<Group> = Vec::new();
+    if let Some(wanted_grass) = &request.grass {
+        let eye = wanted_grass.eye.unwrap_or(origin);
+        let radius = reach + TRIM;
+        let in_circle =
+            |x: f64, y: f64| crate::js_math::hypot(&[x - centre[0], y - centre[1]]) <= radius;
+        let circle_touches =
+            |min: &[f64], max: &[f64]| grass::box_gap(min, max, centre[0], centre[1]) <= radius;
+        let in_plan = |x: f64, y: f64| {
+            shape
+                .as_ref()
+                .is_some_and(|shape| plan_distance(shape, x - origin[0], y - origin[1]) <= 1.0)
+        };
+        let plan_touches = |min: &[f64], max: &[f64]| {
+            shape.as_ref().is_some_and(|shape| {
+                let frame = shape.bounds;
+                max[0] >= frame[0] + origin[0] - 1.0
+                    && min[0] <= frame[2] + origin[0] + 1.0
+                    && max[1] >= frame[1] + origin[1] - 1.0
+                    && min[1] <= frame[3] + origin[1] + 1.0
+            })
+        };
+        let place = if shape.is_some() {
+            grass::Place {
+                eye,
+                inside: &in_plan,
+                touches: &plan_touches,
+            }
+        } else {
+            grass::Place {
+                eye,
+                inside: &in_circle,
+                touches: &circle_touches,
+            }
+        };
+        let found = grass::gather(&world, threads, &place, grass::GRASS_LIMIT)?;
+        st.report.grass_maps = found.maps;
+        st.report.grass_far = found.far;
+        st.report.grass_cut = found.cut;
+        let mut grass_at: HashMap<String, usize> = HashMap::new();
+        for blade in found.blades {
+            let archetype = types.get(&blade.archetype);
+            let asset = archetype
+                .map(|a| a.asset_name)
+                .filter(|h| *h != 0)
+                .unwrap_or(blade.archetype);
+            let Some(name) = world
+                .name_of(asset, "ydr")
+                .or_else(|| world.name_of(asset, "yft"))
+                .or_else(|| world.name_of(blade.archetype, "ydr"))
+                .or_else(|| world.name_of(blade.archetype, "yft"))
+            else {
+                st.report.grass_no_model += 1;
+                continue;
+            };
+            let at = *grass_at.entry(name.to_owned()).or_insert_with(|| {
+                grass_groups.push(Group {
+                    name: name.to_owned(),
+                    list: Vec::new(),
+                    grass: true,
+                });
+                grass_groups.len() - 1
+            });
+            grass_groups[at].list.push(Item {
+                name: String::new(),
+                lod_dist: f64::from(blade.lod_dist),
+                texture_dictionary: archetype.map_or(0, |a| a.texture_dictionary),
+                matrix: [0.0; 12],
+                turn: [0.0; 9],
+                tint: 0,
+                distance: crate::js_math::hypot(&[blade.x - centre[0], blade.y - centre[1]]),
+                blade: Some(blade),
+            });
+        }
+    }
     st.report.entities = picked.len();
     st.report.ms.push(("maps", ms_since(since)));
 
     // Модели: все места одной модели подряд.
     since = Instant::now();
-    let mut by_model: Vec<(String, Vec<Item>)> = Vec::new();
+    let mut by_model: Vec<Group> = Vec::new();
     let mut by_model_at: HashMap<String, usize> = HashMap::new();
     for item in picked {
         let at = *by_model_at.entry(item.name.clone()).or_insert_with(|| {
-            by_model.push((item.name.clone(), Vec::new()));
+            by_model.push(Group {
+                name: item.name.clone(),
+                list: Vec::new(),
+                grass: false,
+            });
             by_model.len() - 1
         });
-        by_model[at].1.push(item);
+        by_model[at].list.push(item);
     }
     let big = |list: &Vec<Item>| {
         list.iter()
@@ -1048,9 +1239,9 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
             .fold(f64::INFINITY, |m, item| m.min(item.distance))
     };
     by_model.sort_by(|a, b| {
-        let (big_a, big_b) = (big(&a.1), big(&b.1));
+        let (big_a, big_b) = (big(&a.list), big(&b.list));
         let result = if (big_b >= BIG_LOD_DIST) == (big_a >= BIG_LOD_DIST) {
-            near(&a.1) - near(&b.1)
+            near(&a.list) - near(&b.list)
         } else {
             big_b - big_a
         };
@@ -1058,6 +1249,8 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    // Трава — после всего остального: предел вершин заберёт её, а не землю.
+    by_model.extend(grass_groups);
 
     let mut cells: Vec<(usize, CellGroups)> = Vec::new();
     let mut cells_at: HashMap<usize, usize> = HashMap::new();
@@ -1068,7 +1261,7 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
     // порядок — по очереди моделей, а не по потокам; отпущенный словарь не влияет на результат, это кэш.
     let model_files: Vec<Vec<String>> = by_model
         .iter()
-        .map(|(name, list)| world.dictionary_files(name, list[0].texture_dictionary))
+        .map(|group| world.dictionary_files(&group.name, group.list[0].texture_dictionary))
         .collect();
     let mut readers: HashMap<&str, usize> = HashMap::new();
     for files in &model_files {
@@ -1080,16 +1273,20 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
     let window = (threads * 3).max(1);
     for (chunk_at, chunk) in by_model.chunks(window).enumerate() {
         // Чтение и разбор моделей порции — в потоках; поиск листов у каждой модели греет словари в тех же потоках.
-        let prepared: Vec<Option<Model>> = parallel_map_with(threads, chunk, |(name, list)| {
+        let prepared: Vec<Option<Model>> = parallel_map_with(threads, chunk, |group| {
+            let (name, list) = (&group.name, &group.list);
             let repeated = list.len() >= REPEATED_MODEL
                 || ["prop_", "p_", "v_"]
                     .iter()
                     .any(|prefix| name.starts_with(prefix));
-            let with_far = repeated && list.iter().any(|item| item.distance > PROP_NEAR);
+            // У травинки дальнего уровня нет, и маски её моделей не читаются: её рисует пачка, не сущность.
+            let with_far =
+                !group.grass && repeated && list.iter().any(|item| item.distance > PROP_NEAR);
             let model = load_model(
                 &world,
                 name,
                 with_far,
+                !group.grass,
                 list[0].texture_dictionary,
                 &counters,
             )?;
@@ -1101,49 +1298,73 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
             Some(model)
         });
         let began_place = Instant::now();
-        for ((name, list), model) in chunk.iter().zip(prepared) {
+        for (group, model) in chunk.iter().zip(prepared) {
             let Some(model) = model else {
                 st.report.missing_models += 1;
-                let _ = name;
                 continue;
             };
             st.report.models += 1;
+            // Модели не для кадра (теневые копии, копии для отражений) — по маске отрисовки модели в файле; считаются сетки высшего уровня.
+            st.report.not_in_view += model
+                .drawable
+                .meshes
+                .iter()
+                .filter(|mesh| {
+                    !mesh.indices.is_empty()
+                        && !drawable_js::model_in_view(model.masks.get(mesh.model).copied())
+                })
+                .count() as u32;
             let mut looks: HashMap<usize, Option<ModelLook>> = HashMap::new();
-            for item in list {
-                if spent > VERTEX_BUDGET
-                    && item.lod_dist < BIG_LOD_DIST
-                    && item.distance > reach * 0.45
-                {
-                    st.report.dropped += 1;
+            for item in &group.list {
+                let over_budget = spent > VERTEX_BUDGET
+                    && (group.grass
+                        || (item.lod_dist < BIG_LOD_DIST && item.distance > reach * 0.45));
+                if over_budget {
+                    if group.grass {
+                        st.report.grass_dropped += 1;
+                    } else {
+                        st.report.dropped += 1;
+                    }
                     continue;
                 }
                 let use_far = model.far.is_some() && item.distance > PROP_NEAR;
-                let (level, surfaces) = match (&model.far, use_far) {
-                    (Some(far), true) => (far, &model.far_surfaces),
-                    _ => (&model.drawable, &model.surfaces),
+                let (level, surfaces, masks) = match (&model.far, use_far) {
+                    (Some(far), true) => (far, &model.far_surfaces, &model.far_masks),
+                    _ => (&model.drawable, &model.surfaces, &model.masks),
                 };
+                let pose = item.blade.as_ref().map(grass::blade_pose);
+                let (matrix, turn) = match &pose {
+                    Some((matrix, turn)) => (matrix, turn),
+                    None => (&item.matrix, &item.turn),
+                };
+                let mut taken = false;
                 for (mesh_at, mesh) in level.meshes.iter().enumerate() {
                     if mesh.indices.is_empty() {
                         continue;
                     }
+                    // Теневая копия кроны и ствола, копия для отражений: игра в кадре её не рисует. До материала дело не доходит: лист копии в сцену не едет.
+                    if !drawable_js::model_in_view(masks.get(mesh.model).copied()) {
+                        continue;
+                    }
                     if !looks.contains_key(&mesh.shader_index) {
-                        let look = st.look_of(&world, &model, mesh);
+                        let look = st.look_of(&world, &model, mesh, group.grass);
                         looks.insert(mesh.shader_index, look);
                     }
                     let Some(look) = looks.get(&mesh.shader_index).and_then(|l| l.as_ref()) else {
                         continue;
                     };
-                    let Some(mut placed) = world_mesh::place_mesh(
-                        mesh,
-                        &item.matrix,
-                        &item.turn,
-                        origin,
-                        area,
-                        floor,
-                        top,
-                    ) else {
+                    let Some(mut placed) =
+                        world_mesh::place_mesh(mesh, matrix, turn, origin, area, floor, top)
+                    else {
                         continue;
                     };
+                    if let Some(blade) = &item.blade {
+                        // Травинка светится по нормали земли, лист — с обеих сторон в сетке (обратным обходом) при одностороннем материале.
+                        taken = true;
+                        placed.normals = grass::blade_normals(blade, placed.positions.len() / 3);
+                        placed.indices = grass::both_sides(&placed.indices);
+                        st.report.grass_triangles += (placed.indices.len() / 3) as u64;
+                    }
                     let slot = look.slot;
                     st.materials[slot].area =
                         Some(st.materials[slot].area.unwrap_or(0.0) + surfaces[mesh_at]);
@@ -1159,18 +1380,33 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
                         placed.colours = Some(world_mesh::terrain_weights(&placed));
                     } else {
                         placed.uvs1 = None;
-                        placed.colours = if look.vertex {
+                        let count = placed.positions.len() / 3;
+                        placed.colours = if let Some(blade) = &item.blade {
+                            // Трава: цвет вершины — цвет экземпляра пачки с весом вершины модели (красный канал второго цвета).
+                            Some(grass::blade_colours(
+                                blade.colour,
+                                count,
+                                placed.colours1.as_ref(),
+                            ))
+                        } else if look.vertex {
                             let palette = look.pixels.as_ref().map(|image| Palette {
                                 width: image.width as usize,
                                 height: image.height as usize,
                                 rgba: &image.rgba,
                             });
+                            // Столбец палитры: у деревьев — из второго цвета вершины, у вещей — из первого.
+                            let columns = if look.second {
+                                placed.colours1.as_ref()
+                            } else {
+                                placed.colours.as_ref()
+                            };
                             Some(world_mesh::vertex_colours(
                                 placed.colours.as_ref(),
+                                columns,
                                 palette.as_ref(),
                                 look.vertex_alpha,
                                 item.tint,
-                                placed.positions.len() / 3,
+                                count,
                             ))
                         } else {
                             None
@@ -1186,6 +1422,9 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
                         cells.len() - 1
                     });
                     cells[at].1.add(cell, placed);
+                }
+                if taken {
+                    st.report.grass_blades += 1;
                 }
             }
         }
@@ -1252,7 +1491,8 @@ pub fn build(source: &dyn WorldSource, tables: &Tables, request: &Request) -> Re
 
     // Вода — плоскостями квадов, если они в круге: у моря в игре моделей нет.
     let mut water = false;
-    if let Some(text) = source.water() {
+    let water_text = if grass_only { None } else { source.water() };
+    if let Some(text) = water_text {
         if let Some((positions, normals, indices)) = water_mesh(&water_quads(&text), origin, reach)
         {
             water = true;
@@ -1491,7 +1731,15 @@ impl State {
         self.materials.len() - 1
     }
 
-    fn look_of(&mut self, world: &World, model: &Model, mesh: &Mesh) -> Option<ModelLook> {
+    /// Как рисуется сетка модели (`lookOf` JS). `grass` — модель травинки пачки карты: шейдер травы у неё свой (`grass_batch`), класс материала — вырез по альфе;
+    /// травинка узнаётся по тому, что модель пришла из пачки, а не по общему списку шейдеров сборщика магазинов.
+    fn look_of(
+        &mut self,
+        world: &World,
+        model: &Model,
+        mesh: &Mesh,
+        grass: bool,
+    ) -> Option<ModelLook> {
         let material = model
             .materials
             .get(mesh.shader_index)
@@ -1511,8 +1759,16 @@ impl State {
                 | "emissive_additive_alpha"
                 | "emissive_additive_uv_alpha"
         );
-        let kind = if night_only || has_word(&named, &["grass", "fur", "billboard", "ped_"]) {
+        // Шейдеры, что кадр не рисует (трава-мех, биллборды, персонажи); у травы пачек шейдер травы — её собственный.
+        let not_drawn: &[&str] = if grass {
+            &["fur", "billboard", "ped_"]
+        } else {
+            &["grass", "fur", "billboard", "ped_"]
+        };
+        let kind = if night_only || has_word(&named, not_drawn) {
             None
+        } else if grass {
+            Some(GRASS_CLASS)
         } else {
             shop_material_class(material, vectors)
         };
@@ -1576,6 +1832,7 @@ impl State {
                 mask: mask.is_some(),
                 vertex: false,
                 pixels: None,
+                second: false,
                 vertex_alpha: false,
             });
         }
@@ -1585,9 +1842,10 @@ impl State {
         } else {
             kind.emission
         };
-        let vertex = pixels.is_some() || kind.vertex_alpha;
+        // Трава: цвет вершины — цвет экземпляра пачки с весом вершины модели, лист на него умножается.
+        let vertex = pixels.is_some() || kind.vertex_alpha || grass;
         let base_slot = base.as_ref().map(|b| b.1);
-        let key = [
+        let mut key = [
             base_slot.map_or_else(|| format!("c:{diffuse}"), |slot| slot.to_string()),
             kind.alpha.as_str().to_owned(),
             u8::from(kind.decal).to_string(),
@@ -1597,6 +1855,10 @@ impl State {
             u8::from(vertex).to_string(),
         ]
         .join("|");
+        // Признак травы дописывается только траве: ключи остальных материалов прежние.
+        if grass {
+            key.push_str("|g");
+        }
         let colour = if self.material_index.contains_key(&key) {
             String::new()
         } else {
@@ -1617,17 +1879,21 @@ impl State {
                 emission,
                 vertex,
                 through: kind.decal || kind.dirt || kind.glass,
-                double_sided: kind.alpha == shop_material::Alpha::Blend && !kind.decal,
+                // Трава — односторонний материал: обе стороны листа уже в сетке, с нормалью земли. Тень она принимает, но не бросает.
+                double_sided: !grass && kind.alpha == shop_material::Alpha::Blend && !kind.decal,
+                no_cast: grass,
                 texture: if kind.mirror { None } else { base_slot },
             },
             area: None,
         });
+        let second = pixels.is_some() && tree_palette_material(material);
         Some(ModelLook {
             slot,
             terrain: false,
             mask: false,
             vertex,
             pixels,
+            second,
             vertex_alpha: kind.vertex_alpha,
         })
     }

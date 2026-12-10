@@ -1,7 +1,8 @@
 import { cacheHousekeepingRunning, compactRestorePointsNow } from "./cache-housekeeping.js";
 import { restorePointsGuard } from "./restore-points-move.js";
 import { createStorageManager } from "./storage-manager.js";
-import { defaultCacheRootFor, legacyStateRootFor } from "./qa-isolation.js";
+import { defaultCacheRootFor, legacyStateRootFor } from "./closed-part/part-04.js";
+import { appLog } from "./app-log.js";
 
 export const CHROMIUM_CACHE_BYTES = 256 * 1024 * 1024;
 
@@ -62,7 +63,7 @@ export function createDesktopStorage(parts) {
   const roots = storageRoots(app);
   const pointsGuard = restorePointsGuard(writingProbe(workshopOperations, activeOperations));
   const userDataRoot = app.getPath("userData");
-  const manager = createStorageManager({ ...roots, pointsGuard, userDataRoot, announceFastInstall, ...storageChores(session, updates) });
+  const manager = createStorageManager({ ...roots, pointsGuard, userDataRoot, announceFastInstall, log: (entry) => appLog.record(entry), ...storageChores(session, updates) });
   /* Установка из мастерской началась — хранилище предлагает «Быструю установку», если ещё не предлагало. */
   workshopOperations.watchInstallStart?.(() => manager.offerFastInstall());
   return manager;

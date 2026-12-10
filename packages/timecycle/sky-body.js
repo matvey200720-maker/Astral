@@ -14,6 +14,11 @@
  * `lightAngle` — откуда светит солнце в плоскости картинки (0° — справа, против часовой стрелки).
  */
 
+import { fitImageSheet, normalizeAutoSlots, normalizeImageFit, normalizeImageRef } from "./sky-image.js";
+
+/** Вид «своя картинка» (27.11.2026): не планета генератора, а лист из файла человека (`sky-image.js`); в `BODY_KINDS` его нет. */
+export const IMAGE_BODY_KIND = "image";
+
 /** Тела, которые умеет рисовать генератор. */
 export const BODY_KINDS = Object.freeze([
   Object.freeze({ id: "moon", ru: "Луна", ring: null }),
@@ -71,6 +76,21 @@ const clamp = (value, { min, max }, fallback) => {
 
 /** Тело в границах: неизвестное — `null` (тела нет, луна остаётся игры). */
 export function normalizeBody(raw) {
+  /* Своя картинка: без ссылки на файл тела нет (луна остаётся игры). Фаз у неё нет — рисует их игра по своим правилам. */
+  if (raw?.kind === IMAGE_BODY_KIND) {
+    const image = normalizeImageRef(raw.image);
+    if (!image) return null;
+    const autoSlots = normalizeAutoSlots(raw.autoSlots);
+    return {
+      kind: IMAGE_BODY_KIND,
+      fit: normalizeImageFit(raw.fit),
+      image,
+      size: clamp(raw.size, BODY_LIMITS.size, 1),
+      rotation: clamp(raw.rotation, { min: -180, max: 180 }, 0),
+      /* Какие слоты «Яркость луны» поставила сама (`look.js: setMoonBody`): их, и только их, вернёт на 1 уход от картинки. Пустой список не пишется. */
+      ...(autoSlots.length ? { autoSlots } : null),
+    };
+  }
   const kind = BODY_IDS.includes(raw?.kind) ? raw.kind : null;
   if (!kind) return null;
   const base = DEFAULTS[kind];
@@ -336,9 +356,11 @@ export function bodyReach(kind) {
 }
 
 /*
- * Лист луны в игре — 128×128 (`moon-new`), и на крупных размерах он мылит: пиксель листа растягивается на несколько пикселей экрана. Предел размера луны
- * считается так, чтобы лист на экране 1920×1080 при обычном угле обзора (50° по вертикали) был увеличен не больше чем в 1,3 раза. Пока в движке нет команды
- * листа больше 128 (`ytd-texture-replace` написана, не собрана), выше предела размер не пускаем ни в окне, ни в файле.
+ * Лист луны в игре — 128×128 (`moon-new`), и на крупных размерах он мылит: пиксель листа растягивается на несколько пикселей экрана. До `MOON_SHEET_CLEAN_SIZE`
+ * (×2,3) лист на экране 1920×1080 при обычном угле обзора (50° по вертикали) увеличен не больше чем в 1,3 раза — в игре снято чисто на ×1 и ×2,3 (край ровный,
+ * без рамки, точек и полос; `docs/handoff/SKY-NIGHT-FREEZE-2111.md`). Ползунок идёт дальше, до `MOON_SIZE_LIMIT` (×5, «максимум делаешь, а оно не особо
+ * большое», владелец 03.12.2026): диск крупнее вдвое, но мягче (пиксель листа — до 2,8 пикселя экрана); выше ×2,3 кадром игры не проверено. Резче на крупном —
+ * только листом больше 128 (команда движка `ytd-texture-replace` написана, не собрана).
  *
  * Число `MOON_QUAD_PER_DISC_SIZE` — угол стороны квадрата луны на единицу `sky_moon_disc_size` (рад). Снято по кадрам стенда пачки-1 (02:00 и 04:00, одна
  * «полка» размера ×2, `sky_moon_disc_size` 6): диск луны 0,093…0,097 рад на кадрах с углом 70° и 35° (подгонка круга по кромке), диск занимает 0,78 стороны
@@ -360,11 +382,14 @@ export function moonSheetZoom(discSize, { fov = MOON_SHEET_REFERENCE_VIEW.fov, s
   return (Math.max(Number(discSize) || 0, 0) * MOON_QUAD_PER_DISC_SIZE * pixelsPerRadian) / sheet;
 }
 
-/** Штатный `sky_moon_disc_size` (3): предел «размера луны» в окне — множитель к нему, при котором лист ещё не мылит (шаг 0,05 ползунка). */
+/** Штатный `sky_moon_disc_size` (3): «размер луны» в окне — множитель к нему. */
 export const MOON_DISC_SIZE_STOCK = 3;
-export const MOON_SIZE_LIMIT = Math.floor((MOON_SHEET_MAX_ZOOM / moonSheetZoom(MOON_DISC_SIZE_STOCK)) * 20) / 20;
+/** До этого множителя лист на экране ещё не мылит (шаг 0,05 ползунка); выше окно говорит, что луна мягче. */
+export const MOON_SHEET_CLEAN_SIZE = Math.floor((MOON_SHEET_MAX_ZOOM / moonSheetZoom(MOON_DISC_SIZE_STOCK)) * 20) / 20;
+/** Предел ползунка «Размер луны»: больше не уходит ни окно, ни файл. */
+export const MOON_SIZE_LIMIT = 5;
 /** Тот же предел в самом `sky_moon_disc_size` (для типов погоды, где штатный размер не 3: выше него наше увеличение не поднимает). */
-export const MOON_DISC_SIZE_LIMIT = Math.round(MOON_SIZE_LIMIT * MOON_DISC_SIZE_STOCK * 100) / 100;
+export const MOON_DISC_SIZE_LIMIT = MOON_SIZE_LIMIT * MOON_DISC_SIZE_STOCK;
 
 const SAMPLES = 3;
 
@@ -375,11 +400,13 @@ export const bodySide = (size) => Math.max(8, Math.min(1024, Math.round(Number(s
  * Рисует тело: `{ width, height, rgba }` (прямая прозрачность, 8 бит). `size` — сторона квадрата в пикселях (степень двойки
  * для игры: 128). `maps` — необязательные карты поверхности `{ [тело]: { width, height, rgba } }` (равнопромежуточные).
  */
-export function renderBody(rawBody, { size = 128, maps = null } = {}) {
+export function renderBody(rawBody, { size = 128, maps = null, images = null } = {}) {
   const body = normalizeBody(rawBody);
   const side = bodySide(size);
   const rgba = new Uint8ClampedArray(side * side * 4);
   if (!body) return { width: side, height: side, rgba };
+  /* Своя картинка: пиксели файла берутся из `images[id]` (окно и установка кладут их сами); нет их — пустой квадрат, пока файл читается. */
+  if (body.kind === IMAGE_BODY_KIND) return fitImageSheet(images?.[body.image.id], { fit: body.fit, side, size: body.size, rotation: body.rotation });
 
   const item = BODY_KINDS.find((entry) => entry.id === body.kind);
   const radius = bodyRadius(body.kind, body.size);

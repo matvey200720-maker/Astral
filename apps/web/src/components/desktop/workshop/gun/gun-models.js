@@ -30,8 +30,9 @@ function gunSlotInfo(slotId) {
   return null;
 }
 
-// Моды каталога, подходящие к полке, затем её собственный скин, если каталог его не прислал.
-const weaponCatalogModels = (slotId, items = []) => {
+// Моды каталога, подходящие к полке, затем её собственный скин, если каталог его не прислал, затем доноры — стволы других паков и видов, выбранные на эту полку
+// («Выбрать из другого ганпака», `gun-donors.js`): та же запись «Из каталога», только `weaponId` — модель донора, а не полки.
+const weaponCatalogModels = (slotId, items = [], donorIds = []) => {
   const mods = items || [];
   if (!Array.isArray(mods)) throw new TypeError("Список модов должен быть массивом.");
 
@@ -43,10 +44,16 @@ const weaponCatalogModels = (slotId, items = []) => {
     (mod) => Boolean(gameModel) && mod.domain?.weapon?.model === gameModel,
   ];
   const fitting = mods.filter((mod) => hasModelUrl(mod) && fitRules.some((rule) => rule(mod)));
+  const fitIds = new Set(fitting.map((mod) => mod.id));
+  const wanted = new Set(Array.isArray(donorIds) ? donorIds : []);
+  const donors = wanted.size ? mods.filter((mod) => wanted.has(mod.id) && !fitIds.has(mod.id) && hasModelUrl(mod) && isGunModel(mod)) : [];
 
   const queue = [];
   for (const mod of workshopOrder(fitting)) queue.push(["mod", mod]);
   if (SKIN_TITLES.has(slotId)) queue.push(["skin", { shelf: slotId, title: SKIN_TITLES.get(slotId) }]);
+  /* Доноры — в порядке выбора (свежий первым), а не по популярности: человек ищет только что взятый. */
+  const order = [...wanted];
+  for (const mod of donors.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) queue.push(["mod", mod]);
 
   const modKeys = new Set();
   const result = [];
@@ -108,6 +115,13 @@ function gameGunModels(slotId) {
 function hasModelUrl(mod) {
   const url = mod?.model;
   return typeof url === "string" && url !== "";
+}
+
+// Ствол, а не пак и не обвес пака (`w_at_scope_medium`): донором встаёт только модель оружия.
+function isGunModel(mod) {
+  const model = mod?.domain?.weapon?.model;
+  if (typeof model !== "string" || !model || mod.domain.weapon.pack) return false;
+  return identity.identifyWeaponModel(model).kind !== "attachment";
 }
 
 const assetPath = (folder, key, extension) => [ASSET_ROOT, folder, `${key}.${extension}`].join("/");

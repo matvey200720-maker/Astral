@@ -1,0 +1,74 @@
+/*
+ * Живые петли под HUD автора (`ReticleLoopView`, `MinimapLoopView`, 06.12.2026): кадр 16:9 вписан в родителя любого размера — окно предпросмотра, кадр страницы
+ * мода, плитка карусели. Своих окон и рамок у вида нет, место даёт хозяин. Вписывание — по размеру родителя (`container-type: size`), а не по высоте окна.
+ */
+@layer overrides {
+  .desktop-app .hud-loop {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    container-type: size;
+  }
+
+  .desktop-app .hud-loop-frame {
+    position: relative;
+    width: min(100cqw, calc(100cqh * 16 / 9));
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+  }
+
+  .desktop-app .hud-loop-frame > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .desktop-app .hud-loop-label,
+  .desktop-app .hud-loop-state {
+    position: absolute;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .desktop-app .hud-loop-label {
+    transform: translate(-50%, 0);
+  }
+
+  /* На кадре игры подпись стоит внутри ячейки, у нижнего края, светлая с тенью: фон под ней — мир игры. */
+  .desktop-app .hud-loop.is-game .hud-loop-label {
+    color: var(--astral-ink);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    transform: translate(-50%, calc(-100% - 6px));
+  }
+
+  .desktop-app .hud-loop-state {
+    right: 12px;
+    bottom: 10px;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-strong);
+  }
+
+  .desktop-app .hud-loop.is-game .hud-loop-state {
+    top: 10px;
+    bottom: auto;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  }
+
+  /* Мини-карта автора поверх прогулки: в прямоугольнике, где её ставит игра (`calculateMinimapRect`), в долях кадра. */
+  .desktop-app .hud-loop-minimap {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .desktop-app .hud-loop-minimap .mmc-map {
+    width: 100%;
+    max-width: none;
+  }
+}

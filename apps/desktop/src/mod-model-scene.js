@@ -21,7 +21,7 @@ import { inflateRawNode } from "@modovik/rpf7/node";
 import { decodeTextureRef, readDrawable, readTextureDictionary } from "@modovik/rage-drawable";
 import { facadeOf } from "./building-facade.js";
 import { sceneBuilder } from "./mod-place-scene.js";
-import { PROP_EXTENT, planModelCover, usableModel } from "./model-cover-plan.js";
+import { PROP_EXTENT, planMainObjectCover, planModelCover, usableModel } from "./model-cover-plan.js";
 
 /** Лист крупнее этого сжимается: окну хватает, а 2048² на каждую модель — десятки мегабайт. */
 const SHEET_MAX = 1024;
@@ -85,13 +85,29 @@ const OPEN_LIKE = /glass|window|door|vitr/i;
 
 /** Сетки модели для `building-facade.js`: вершины в осях игры (x, y — по земле, z — вверх), индексы и признаки материала; наклейки и тени не берутся. */
 export function modelParts(drawable) {
+  const embedded = new Map((drawable.embeddedTextures || []).map((ref) => [String(ref.name || "").toLowerCase(), ref]));
   return drawable.meshes.filter(isDrawn).map((mesh) => {
     const positions = new Float32Array(mesh.positions.length);
     for (let at = 0; at + 2 < positions.length; at += 3) positions.set(toGame([mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]]), at);
     const material = mesh.material || {};
     const words = `${material.shader || ""} ${material.textures?.diffuse || ""}`;
-    return { positions, indices: mesh.indices, open: alphaOf(material) !== "opaque" || OPEN_LIKE.test(words), sign: SIGN_LIKE.test(words) };
+    return { positions, indices: mesh.indices, open: alphaOf(material) !== "opaque" || OPEN_LIKE.test(words), sign: SIGN_LIKE.test(words), tint: flatTint(embedded.get(String(material.textures?.diffuse || "").toLowerCase())) };
   });
+}
+
+/** Лист-«краска» (до 8×8 точек, как у лент зон автора: один цвет на лист) — его средний цвет `[r, g, b]`; у настоящего рисунка и без листа — `null`. */
+const FLAT_SHEET_SIDE = 8;
+function flatTint(ref) {
+  if (!ref || !(ref.width <= FLAT_SHEET_SIDE) || !(ref.height <= FLAT_SHEET_SIDE)) return null;
+  try {
+    const { rgba } = decodeTextureRef(ref, { level: 0 });
+    const sum = [0, 0, 0];
+    const count = rgba.length / 4;
+    for (let at = 0; at + 3 < rgba.length; at += 4) for (let axis = 0; axis < 3; axis += 1) sum[axis] += rgba[at + axis];
+    return count ? sum.map((value) => Math.round(value / count)) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Сколько самых больших моделей проверяется на фасад: кадр строится по главной, остальные нужны, если главной окажется не здание. */
@@ -267,8 +283,10 @@ async function sheetOf(ref, { exact = false } = {}) {
 /**
  * Файлы мода → решение кадра: `{ plan, facts }` — или `null`, если рисовать нечего. `files` — `[{ name, bytes | read }]`,
  * `hint` — латиница названия части (id заявки), по ней ищется модель, о которой часть.
+ * `mainObject` (03.12.2026) — часть, у которой здание не опознано по известным признакам (название, наложение полотна): главный объект выбирается по её собственным файлам
+ * (`planMainObjectCover`) и ставится той же камерой, что мегамолл. Ответ в этом режиме всегда объект: без плана — `{ plan: null, facts, why }` (причина словами).
  */
-export async function modelCoverPlan(files, { hint = "", placed = new Set() } = {}) {
+export async function modelCoverPlan(files, { hint = "", placed = new Set(), mainObject = false } = {}) {
   const facts = [];
   const taken = [];
   for (const file of files.filter((item) => /\.(ydr|yft)$/i.test(item.name)).slice(0, SCAN_LIMIT)) {
@@ -280,8 +298,23 @@ export async function modelCoverPlan(files, { hint = "", placed = new Set() } = 
     }
   }
   await withFacades(taken);
+  if (mainObject) {
+    const picked = planMainObjectCover(facts, { placed });
+    return picked.plan ? { plan: picked.plan, facts, main: picked.main, family: picked.family } : { plan: null, facts, why: picked.why };
+  }
   const plan = planModelCover(facts, { hint, placed });
   return plan ? { plan, facts } : null;
+}
+
+/** Размеры моделей (`ydr`/`yft`) файлов части без плана кадра: `[{ name, triangles, min, max }]` (доп. кадры семейств, `family-covers.js`). */
+export async function modelFacts(files) {
+  const facts = [];
+  for (const file of files.filter((item) => /\.(ydr|yft)$/i.test(item.name)).slice(0, SCAN_LIMIT)) {
+    const bytes = await bytesOf(file).catch(() => null);
+    const fact = bytes ? modelFact(file.name, bytes) : null;
+    if (fact) facts.push(fact);
+  }
+  return facts;
 }
 
 /*

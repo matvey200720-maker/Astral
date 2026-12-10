@@ -1,8 +1,13 @@
 import { tr } from "../../../locales/ui.js";
-import { tracerProfileActive, muzzleHasEdits } from "@modovik/ptfx-studio";
+import {
+  tracerProfileActive,
+  muzzleHasBursts,
+  muzzleHasEdits,
+} from "@modovik/ptfx-studio";
 
 // Значения читаются как у объекта: массив подходит, строка/число/null — нет.
-const anyOn = (group) => Object.values(group ?? {}).some((item) => item && item.enabled);
+const anyOn = (group) =>
+  Object.values(group ?? {}).some((item) => item && item.enabled);
 
 // enabled попаданий и removeAll («убрать эффекты совсем») — строго true; у зон и семейств хватает
 // любого истинного enabled. Любое другое название части проверяется как «огонь и взрывы».
@@ -12,11 +17,20 @@ export function projectHasPart(project, part) {
     case "tracer":
       return project?.tracer?.profiles?.some(tracerProfileActive) === true;
     case "muzzle":
-      return muzzleHasEdits(project?.muzzle);
+      /* Дым, гильзы, тишина — без вылета и вспышки: у них своя часть («огонь и взрывы»). */
+      return muzzleHasEdits({ ...project?.muzzle, bursts: [], flashes: [] });
     case "impact":
-      return impact?.enabled === true && (impact.removeAll === true || anyOn(impact.zones));
+      return (
+        impact?.enabled === true &&
+        (impact.removeAll === true || anyOn(impact.zones))
+      );
     default:
-      return anyOn(project?.environment);
+      /* Вылет и вспышку выстрела правят в «Огне и взрывах» и ставят вместе с ним. */
+      return (
+        anyOn(project?.environment) ||
+        muzzleHasBursts(project?.muzzle) ||
+        (project?.muzzle?.flashes || []).length > 0
+      );
   }
 }
 

@@ -89,6 +89,7 @@ import {
   removeArenaInstall,
   removeInteriorCustomization,
 } from "../../../api.js";
+import { pickLegacy, preferLinkedCopy } from "../install-queue/game-root.js";
 import { hotkey } from "../../../utils/hotkeys.js";
 import { tr, useTr } from "../../../locales/ui.js";
 
@@ -226,13 +227,10 @@ export default function InteriorEditor({
 
   const installationPayload = async () => {
     let installations = await detectInstallations();
-    let game = installations.find(
-      (item) =>
-        item.path &&
-        String(item.edition || "Legacy").toLowerCase() === "legacy",
-    );
+    /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy; выбранная руками папка — тем же правилом. */
+    let game = pickLegacy(installations);
     if (!game) game = await chooseGameInstallation();
-    if (!game?.path || String(game.edition || "").toLowerCase() !== "legacy")
+    if (!game?.path || !pickLegacy([game], ""))
       throw new Error("Выберите GTA V Legacy для установки интерьера.");
     if (game.installReadiness !== "ready") {
       await prepareGameInstallation({
@@ -240,7 +238,8 @@ export default function InteriorEditor({
         releaseStockHold: true,
       });
       installations = await detectInstallations();
-      game = installations.find((item) => item.id === game.id) || game;
+      /* Подготовка могла собрать вторую папку Rockstar: цель — она, как у окна (`preferLinkedCopy`). */
+      game = preferLinkedCopy(installations, installations.find((item) => item.id === game.id) || game);
     }
     return {
       projectId: project.id,

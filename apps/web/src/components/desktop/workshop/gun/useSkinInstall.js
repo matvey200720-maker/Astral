@@ -232,7 +232,7 @@ export function useSkinInstall({
       : [];
     const logos = decorations.length
       ? await decorationImagesFor(decorations)
-      : { images: {}, missing: [] };
+      : { images: {}, missing: [], missingModels: [] };
     /* «Вид из каталога» у обвесов (ТЗ 23.10.2026): моды, чьи модели обвесов встанут в игру вместо игровых. */
     const looks = attached
       ? await lookRequests(
@@ -245,12 +245,20 @@ export function useSkinInstall({
           catalogItems,
         )
       : null;
-    if (logos.missing.length)
+    /* Своя модель на стволе без файла .glb — своими словами (разбор задачи 4, 07.12.2026). */
+    const lostModels = logos.missingModels?.length || 0;
+    const lostPictures = logos.missing.length - lostModels;
+    if (lostModels)
       onNotice?.(
-        logos.missing.length > 1
+        tr("Файла своей модели на стволе нет на этом компьютере — в игру она не встанет. Выбери её и нажми «Другая модель», чтобы принести .glb заново."),
+        "error",
+      );
+    if (lostPictures > 0)
+      onNotice?.(
+        lostPictures > 1
           ? fill(
               tr("Картинок {n} украшений (логотип, голограмма) нет на этом компьютере — в игру они не встанут"),
-              { n: logos.missing.length },
+              { n: lostPictures },
             )
           : tr("Картинки украшения (логотип, голограмма) нет на этом компьютере — в игру оно не встанет"),
         "error",

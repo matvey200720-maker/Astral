@@ -70,6 +70,7 @@ export default function IconsPanel({
   commit = null,
   previewLevel = 100,
   onPreviewLevel = null,
+  doubleRingMemory = null,
 }) {
   useTr();
   const copy = useMinimapCopy();
@@ -235,7 +236,7 @@ export default function IconsPanel({
       {commit && onPreviewLevel && anyVitalIcon(config) && (
         <Fine>
         <Section title={tr("Шкала значка")}>
-          <VitalScaleControls config={config} patchEffects={patchEffects} commit={commit} level={previewLevel} onLevel={onPreviewLevel} />
+          <VitalScaleControls config={config} patchEffects={patchEffects} commit={commit} level={previewLevel} onLevel={onPreviewLevel} doubleRingMemory={doubleRingMemory} />
         </Section>
         </Fine>
       )}

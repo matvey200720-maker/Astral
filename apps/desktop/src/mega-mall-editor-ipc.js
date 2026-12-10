@@ -18,6 +18,7 @@ import {
   MEGA_MALL_SOURCE_STORE_LIMITS,
 } from "./mega-mall-source-store.js";
 import { buildingIdForProfile } from "./mega-mall-building-model.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 const PLAN_TTL_MS = 10 * 60 * 1000;
 
@@ -606,86 +607,75 @@ export function registerMegaMallEditorIpc({
   createBuildingModels = null,
   createSectionModels = null,
 }) {
-  let servicePromise = null;
-  const service = async () => {
-    if (!servicePromise) {
-      servicePromise = desktopStorage()
-        .installOptions()
-        .then(({ stateDir }) => {
-          const sourceStore = createMegaMallSourceStore({
-            root: path.join(stateDir, "mega-mall-editor", "source-store"),
+  const service = serviceForStateDir(
+    () => desktopStorage().installOptions(),
+    ({ stateDir }) => {
+      const sourceStore = createMegaMallSourceStore({
+        root: path.join(stateDir, "mega-mall-editor", "source-store"),
+      });
+      return createMegaMallEditorService({
+        sourceStore,
+        installAdapter,
+        buildingModels: createBuildingModels
+          ? createBuildingModels({
+              cacheRoot: path.join(
+                stateDir,
+                "mega-mall-editor",
+                "building-models",
+              ),
+            })
+          : null,
+        sectionModels: createSectionModels
+          ? createSectionModels({
+              cacheRoot: path.join(
+                stateDir,
+                "mega-mall-editor",
+                "section-models",
+              ),
+              stateDir,
+            })
+          : null,
+        chooseSource: async () => {
+          const result = await dialog.showOpenDialog({
+            title: "Выберите изображение для Davis Mega Mall",
+            properties: ["openFile"],
+            filters: [
+              {
+                name: "Изображения",
+                extensions: ["png", "jpg", "jpeg", "webp"],
+              },
+            ],
           });
-          return createMegaMallEditorService({
-            sourceStore,
-            installAdapter,
-            buildingModels: createBuildingModels
-              ? createBuildingModels({
-                  cacheRoot: path.join(
-                    stateDir,
-                    "mega-mall-editor",
-                    "building-models",
-                  ),
-                })
-              : null,
-            sectionModels: createSectionModels
-              ? createSectionModels({
-                  cacheRoot: path.join(
-                    stateDir,
-                    "mega-mall-editor",
-                    "section-models",
-                  ),
-                  stateDir,
-                })
-              : null,
-            chooseSource: async () => {
-              const result = await dialog.showOpenDialog({
-                title: "Выберите изображение для Davis Mega Mall",
-                properties: ["openFile"],
-                filters: [
-                  {
-                    name: "Изображения",
-                    extensions: ["png", "jpg", "jpeg", "webp"],
-                  },
-                ],
-              });
-              return result.canceled ? null : result.filePaths[0];
-            },
-            chooseProjectArchive: async () => {
-              const result = await dialog.showOpenDialog({
-                title: "Импорт проекта Davis Mega Mall",
-                properties: ["openFile"],
-                filters: [
-                  { name: "Astral project", extensions: ["astralpack"] },
-                ],
-              });
-              if (result.canceled || !result.filePaths[0]) return null;
-              return { bytes: await fs.readFile(result.filePaths[0]) };
-            },
-            saveProjectArchive: async ({ suggestedName, bytes }) => {
-              const safeName = String(suggestedName || "davis-mega-mall")
-                .replace(/[^a-z0-9а-яё._ -]+/gi, "-")
-                .slice(0, 80);
-              const result = await dialog.showSaveDialog({
-                title: "Экспорт проекта Davis Mega Mall",
-                defaultPath: `${safeName || "davis-mega-mall"}.astralpack`,
-                filters: [
-                  { name: "Astral project", extensions: ["astralpack"] },
-                ],
-              });
-              if (result.canceled || !result.filePath) return false;
-              if (
-                path.extname(result.filePath).toLowerCase() !== ".astralpack"
-              ) {
-                throw new TypeError("Mega Mall export требует .astralpack.");
-              }
-              await fs.writeFile(path.resolve(result.filePath), bytes);
-              return true;
-            },
+          return result.canceled ? null : result.filePaths[0];
+        },
+        chooseProjectArchive: async () => {
+          const result = await dialog.showOpenDialog({
+            title: "Импорт проекта Davis Mega Mall",
+            properties: ["openFile"],
+            filters: [{ name: "Astral project", extensions: ["astralpack"] }],
           });
-        });
-    }
-    return servicePromise;
-  };
+          if (result.canceled || !result.filePaths[0]) return null;
+          return { bytes: await fs.readFile(result.filePaths[0]) };
+        },
+        saveProjectArchive: async ({ suggestedName, bytes }) => {
+          const safeName = String(suggestedName || "davis-mega-mall")
+            .replace(/[^a-z0-9а-яё._ -]+/gi, "-")
+            .slice(0, 80);
+          const result = await dialog.showSaveDialog({
+            title: "Экспорт проекта Davis Mega Mall",
+            defaultPath: `${safeName || "davis-mega-mall"}.astralpack`,
+            filters: [{ name: "Astral project", extensions: ["astralpack"] }],
+          });
+          if (result.canceled || !result.filePath) return false;
+          if (path.extname(result.filePath).toLowerCase() !== ".astralpack") {
+            throw new TypeError("Mega Mall export требует .astralpack.");
+          }
+          await fs.writeFile(path.resolve(result.filePath), bytes);
+          return true;
+        },
+      });
+    },
+  );
 
   const register = (channel, operation) =>
     handleIpc(channel, (event, input) =>

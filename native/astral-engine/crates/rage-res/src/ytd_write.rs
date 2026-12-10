@@ -11,6 +11,7 @@ use crate::{
     error::{Error, Result},
     hash::joaat,
     resource::{Resource, GRAPHICS_BASE, SYSTEM_BASE, VERSION_YTD},
+    resource_graph::{pack_dense_pages, MAX_RESOURCE_PAGES},
     texture::Format,
     ytd_edit::{self, align16, first_refusal, pack, require, rsc_file, single_page_flags, sizes},
 };
@@ -283,6 +284,17 @@ struct Plan {
     data: Vec<usize>,
     system: (u32, usize),
     graphics: (u32, usize),
+    /// Страниц графики; системная — всегда одна. Эти числа игра читает из карты страниц.
+    graphics_pages: u8,
+}
+
+/// Как раскладывать графику словаря.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Paging {
+    /// Одна страница на все данные (как всегда писал этот модуль).
+    Single,
+    /// Несколько страниц, как делает сама игра: данные ни одной текстуры не пересекают страницу.
+    Pages,
 }
 
 /// Словарь в памяти, готовый к сборке.
@@ -314,10 +326,28 @@ impl Dictionary {
         })
     }
 
-    fn plan(&self) -> Result<Plan> {
+    /// Где лягут данные текстур, флаги и длина графической области и число её страниц.
+    fn graphics_plan(&self, paging: Paging) -> Result<(Vec<usize>, (u32, usize), u8)> {
+        if paging == Paging::Pages {
+            // Системная страница одна, остальные из `MAX_RESOURCE_PAGES` достаются графике.
+            let lens: Vec<usize> = self.entries.iter().map(|entry| entry.payload.len().max(1)).collect();
+            let pages = pack_dense_pages(&lens, GRAPHICS_NIBBLE << 28, MAX_RESOURCE_PAGES - 1)?;
+            let count = u8::try_from(pages.count).map_err(|_| Error::argument("Too many graphics pages."))?;
+            return Ok((pages.starts, (pages.flags, pages.size), count));
+        }
+        let (data, data_end) = lay_out(0, self.align, self.entries.iter().map(|entry| entry.payload.len()));
+        let Some(graphics) = single_page_flags(GRAPHICS_NIBBLE, data_end.max(1)) else {
+            return Err(Error::argument("The texture payloads do not fit one graphics page."));
+        };
+        Ok((data, graphics, 1))
+    }
+
+    fn plan(&self, paging: Paging) -> Result<Plan> {
         let count = self.entries.len();
         let info = sizes::ROOT + TEXTURE_BYTES * count;
-        let list = align16(info + sizes::PAGE_INFO);
+        let (data, graphics, graphics_pages) = self.graphics_plan(paging)?;
+        // Карта страниц: 16 байт заголовка и по 8 на каждую страницу обеих областей (игра пишет туда адреса).
+        let list = align16(info + sizes::PAGE_INFO.max(16 + 8 * (1 + usize::from(graphics_pages))));
         let hashes = list + 8 * count;
         let names_from = align16(hashes + 4 * count);
         // Имена идут подряд, каждое с нулём; данные — каждое с границы страницы данных.
@@ -325,11 +355,7 @@ impl Dictionary {
         let Some(system) = single_page_flags(0, names_end) else {
             return Err(Error::argument("The texture names do not fit one system page."));
         };
-        let (data, data_end) = lay_out(0, self.align, self.entries.iter().map(|entry| entry.payload.len()));
-        let Some(graphics) = single_page_flags(GRAPHICS_NIBBLE, data_end.max(1)) else {
-            return Err(Error::argument("The texture payloads do not fit one graphics page."));
-        };
-        Ok(Plan { info, list, hashes, names, data, system, graphics })
+        Ok(Plan { info, list, hashes, names, data, system, graphics, graphics_pages })
     }
 
     /// Тело файла: системная область, затем графическая.
@@ -346,7 +372,7 @@ impl Dictionary {
         image.put64(root_at::ROOT_LIST, SYSTEM_BASE + plan.list as u64);
         let counters = [root_at::ROOT_HASHES + 8, root_at::ROOT_HASHES + 10, root_at::ROOT_LIST_COUNT, root_at::ROOT_LIST_COUNT + 2];
         counters.iter().for_each(|&at| image.put16(at, count));
-        image.put(plan.info + 8, &[1, 1]);
+        image.put(plan.info + 8, &[1, plan.graphics_pages]);
 
         for (slot, entry) in self.entries.iter().enumerate() {
             let object_at = sizes::ROOT + TEXTURE_BYTES * slot;
@@ -368,13 +394,20 @@ impl Dictionary {
         image
     }
 
-    fn assemble<F>(mut self, deflate: F) -> Result<Vec<u8>>
+    fn assemble<F>(self, deflate: F) -> Result<Vec<u8>>
+    where
+        F: Fn(&[u8]) -> Vec<u8>,
+    {
+        self.assemble_as(Paging::Single, deflate)
+    }
+
+    fn assemble_as<F>(mut self, paging: Paging, deflate: F) -> Result<Vec<u8>>
     where
         F: Fn(&[u8]) -> Vec<u8>,
     {
         self.vet()?;
         self.entries.sort_by_cached_key(|entry| joaat(&entry.name));
-        let plan = self.plan()?;
+        let plan = self.plan(paging)?;
         let image = self.render(&plan);
         Ok(rsc_file(VERSION_YTD, plan.system.0, plan.graphics.0, deflate(image.bytes())))
     }
@@ -563,6 +596,14 @@ pub fn edit_aligned_with(original: &[u8], edits: &[Edit], deflate: impl Fn(&[u8]
     dictionary.assemble(deflate)
 }
 
+/// То же, что `edit_with`, но графика раскладывается на несколько страниц, как у самой игры (`pack_dense_pages`,
+/// куски по `resource_graph::ALIGN`): общий размер страниц близок к размеру данных, а самая большая страница —
+/// наименьшая, что вмещает самую крупную текстуру. Одна страница на весь словарь заняла бы в памяти игры степень
+/// двойки.
+pub fn edit_paged_with(original: &[u8], edits: &[Edit], deflate: impl Fn(&[u8]) -> Vec<u8>) -> Result<Vec<u8>> {
+    Dictionary::rebuilt(original, edits)?.assemble_as(Paging::Pages, deflate)
+}
+
 pub fn edit(original: &[u8], edits: &[Edit]) -> Result<Vec<u8>> {
     let rebuilt = Dictionary::rebuilt(original, edits)?;
     rebuilt.assemble(pack)
@@ -629,6 +670,63 @@ mod tests {
 
     fn find(list: &[Entry], name: &str) -> Entry {
         list.iter().find(|entry| entry.name == name).cloned().expect(name)
+    }
+
+    /// Страницы по слову флагов в порядке памяти: от крупного вида к мелкому.
+    fn pages_of(flags: u32) -> Vec<usize> {
+        let unit = 0x200usize << (flags & 0xf);
+        [(4u32, 1u32, 256usize), (5, 2, 128), (7, 4, 64), (11, 6, 32), (17, 7, 16), (24, 1, 8), (25, 1, 4), (26, 1, 2), (27, 1, 1)]
+            .iter()
+            .flat_map(|&(bit, width, times)| std::iter::repeat(unit * times).take(((flags >> bit) & ((1 << width) - 1)) as usize))
+            .collect()
+    }
+
+    /// Как у штатных словарей игры: счётчики карты страниц равны флагам, данные ни одной текстуры не пересекают
+    /// страницу, страница не крупнее нужной самой большой текстуре, а памяти не больше, чем одной страницей.
+    #[test]
+    fn paged_dictionaries_follow_the_page_rules_of_the_game() {
+        let big: Vec<String> = (0..9).map(|n| format!("big{n}")).collect();
+        let mut textures: Vec<NewTexture> = big
+            .iter()
+            .map(|name| named(&swatch("big", 256, 256, Format::Dxt5, 7).woven(), name))
+            .collect();
+        textures.extend((0..40).map(|n| named(&swatch("tiny", 16, 16, Format::Dxt1, 3).woven(), &format!("tiny{n:02}"))));
+        let single = write(&textures).unwrap();
+        let paged = edit_paged_with(&single, &[], pack).unwrap();
+
+        let res = Resource::parse(&paged).unwrap();
+        let pages = pages_of(res.header.graphics_flags);
+        assert!(pages.len() > 1, "{pages:?}");
+        assert_eq!(pages.iter().sum::<usize>(), res.header.graphics_size);
+        assert_eq!(pages_of(res.header.system_flags).len(), 1);
+        let root = res.root().unwrap();
+        let map = res.pointer_at(root + ytd_edit::offsets::ROOT_PAGES).unwrap();
+        assert_eq!(res.bytes(map + 8, 2).unwrap(), [1, pages.len() as u8]);
+        let list = res.pointer_at(root + ytd_edit::offsets::ROOT_LIST).unwrap();
+        assert!(list - map >= 16 + 8 * (1 + pages.len()), "место под адреса страниц");
+
+        let mut bounds = Vec::new();
+        pages.iter().fold(0, |at, &size| {
+            bounds.push(at..at + size);
+            at + size
+        });
+        let mut entries = read_entries(&paged).unwrap();
+        for entry in &entries {
+            let pointer = u64::from_le_bytes(entry.object[field::DATA..field::DATA + 8].try_into().unwrap());
+            let at = (pointer - GRAPHICS_BASE) as usize;
+            let end = at + entry.payload.len();
+            assert!(bounds.iter().any(|page| page.start <= at && end <= page.end), "{} пересекает страницу", entry.name);
+        }
+        let largest = entries.iter().map(|entry| entry.payload.len()).max().unwrap();
+        assert!(*pages.iter().max().unwrap() <= largest.next_power_of_two().max(0x2000), "{pages:?} при {largest}");
+        let old = Resource::parse(&single).unwrap();
+        assert!(res.header.graphics_size <= old.header.graphics_size, "{} против {}", res.header.graphics_size, old.header.graphics_size);
+
+        let mut expected = read_entries(&single).unwrap();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        expected.sort_by(|a, b| a.name.cmp(&b.name));
+        let shape = |entry: &Entry| (entry.name.clone(), entry.width, entry.height, entry.levels, entry.format, entry.stride, entry.payload.clone());
+        assert_eq!(entries.iter().map(shape).collect::<Vec<_>>(), expected.iter().map(shape).collect::<Vec<_>>());
     }
 
     #[test]

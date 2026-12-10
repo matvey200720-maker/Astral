@@ -50,6 +50,7 @@ import { provisionArchiveSupport } from "./loader-provisioner.js";
 import { preAstralUpdateArchive } from "./pre-astral-base.js";
 import { callNativeEngine } from "./native-engine.js";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
+import { extractBatchTolerant } from "./rpf-batch-tolerant.js";
 import { extractRpfEntries, patchYtdTextures } from "./rpf-composer.js";
 
 const defaultTools = () => ({
@@ -100,15 +101,17 @@ async function readBases(input, stateDir, tools) {
   await fs.mkdir(directory, { recursive: true });
   const outputs = (result) => new Map((result?.extracted || []).map((item) => [normalizeEntry(item.entry), item.output]));
   try {
+    /* Партия терпимо (`rpf-batch-tolerant.js`, 03.12.2026): движок ронял оба файла, когда в update.rpf нет одного, и
+       обещанное выше «отсутствие — состояние» не выполнялось — окно получало сырой отказ вместо причины словами. */
     const live = outputs(
-      await extract({
+      await extractBatchTolerant(extract, {
         archivePath: path.join(gameRoot, "update", "update.rpf"),
         archiveTarget: "update/update.rpf",
         entries: [SCREEN_HITS_SETTINGS_ENTRY, SCREEN_HITS_GRAPHICS_ENTRY],
         outputDirectory: path.join(directory, "update"),
         gameRoot,
         edition: "Legacy",
-      }),
+      }, { origin: "screen-hits" }),
     );
     /* Без капли Rockstar под рукой работа всё равно ставится — «Как в игре»
        тогда просто не трогает словарь. */

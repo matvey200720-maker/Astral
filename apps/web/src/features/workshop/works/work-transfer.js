@@ -29,6 +29,7 @@ import {
   roundSkyNumbers,
   workStateFor,
 } from "./workshop-works.js";
+import { partOriginField } from "./part-origin.js";
 import { tr } from "../../../locales/ui.js";
 
 /**
@@ -182,11 +183,25 @@ export async function effectsPartCode(project, part, { name = "" } = {}) {
   if (!effectsPartsOf(serialized).includes(part))
     throw new WorkTransferError("empty");
   const kind = EFFECTS_PART_KINDS[part];
+  /* Вылет и вспышка выстрела едут в коде «Огня и взрывов»: свою картинку код не несёт (как у попаданий). */
+  const bursts = part === "environment" ? serialized.muzzle?.bursts : null;
+  const flashes = part === "environment" ? serialized.muzzle?.flashes : null;
   return {
     kind,
     code: await encodeWorkCode(kind, {
       name: name || serialized.name,
-      data: { schema: serialized.schema, [part]: serialized[part] },
+      data: {
+        schema: serialized.schema,
+        [part]: serialized[part],
+        ...(bursts?.length || flashes?.length
+          ? {
+              muzzle: {
+                ...(flashes?.length ? { flashes } : {}),
+                ...(bursts?.length ? { bursts } : {}),
+              },
+            }
+          : {}),
+      },
     }),
     lost: part === "impact" ? impactPictureLoss(effects, serialized) : "",
   };
@@ -1040,6 +1055,8 @@ export async function addWorkTemplates(templates) {
       const saved = upsertWorkshopProject({
         ...template.project,
         name: title || template.project.name,
+        /* Ссылка на часть каталога («Редактировать») ложится в сам проект. */
+        ...partOriginField(template.partOrigin),
       });
       addStudioWork(saved.id, { origin: "code" });
       added.push({ kind: template.kind, projectId: saved.id });
@@ -1048,6 +1065,7 @@ export async function addWorkTemplates(templates) {
         kind: template.kind,
         name: title,
         state: template.state,
+        partOrigin: template.partOrigin,
       });
       added.push({ kind: template.kind, workId: work.id });
     }

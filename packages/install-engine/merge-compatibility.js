@@ -42,10 +42,11 @@ export const sharedManifestOwner = (file, entryState, modId) =>
  * сменит владельца (верхний слой), если он есть.
  */
 export function isMergeCompatible(parsed, file, entryState) {
+  const layers = entryState?.layers || [];
   if (parsed.adapter !== "rpf-entry" || !LAYERED.has(file.merge?.strategy)) return false;
-  if (entryState?.layers?.at(-1)?.action === "delete") return false;
+  if (layers.at(-1)?.action === "delete") return false;
   if (sharedManifestOwner(file, entryState, parsed.id)) return false;
-  return (entryState?.layers || []).every((layer) => {
+  return layers.every((layer) => {
     if (file.merge.strategy === "rpf-resource-layer-v1") return layer.merge?.strategy === "rpf-resource-layer-v1";
     /* Модификаторы таймцикла ложатся и поверх файла целиком: сборщик берёт
        верхний такой файл основой и кладёт модификаторы на него (задача 3 ТЗ
@@ -99,6 +100,11 @@ export function slidesUnderMerges(parsed, file, entryState) {
   if (!top) return null;
   const below = layers.slice(0, layers.length - top).at(-1);
   return { owner: below && below.action !== "delete" ? below.modId : null };
+}
+
+/** Слои, из которых собирается запись (`resource-composition.js`). */
+export function composableLayers(layers) {
+  return layers || [];
 }
 
 /** Куда лечь новому слою: наверх или под модификаторы таймцикла. */

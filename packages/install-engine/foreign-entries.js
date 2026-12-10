@@ -245,6 +245,10 @@ export async function nativeWorksUnder({ target, parsed }) {
  * записи, и решённые: «оставить своё» значит что-то, только пока запись в
  * сборке чужая — убрал человек свой мод, и Astral её ставит.
  *
+ * `derivedFromBuild` — пакет собран из самих файлов сборки человека (вода,
+ * `local-trust.js`): его записи — файл человека с правкой, а не чужой файл,
+ * который пакет затирает. Вопроса нет, оставлять своим нечего.
+ *
  * @returns {Promise<(file: {target: string, entry?: string}) => boolean>}
  */
 export async function decideForeignEntries({
@@ -255,7 +259,9 @@ export async function decideForeignEntries({
   targetKey,
   detector = null,
   signal = null,
+  derivedFromBuild = false,
 }) {
+  if (derivedFromBuild) return () => false;
   const foreignNow = await findForeignConflicts({ target, parsed, paths, detector, signal });
   const choices = foreignNow.length ? await loadForeignChoices({ stateDir, targetId: targetKey }) : {};
   const undecided = foreignNow.filter((item) => !foreignChoiceOf(choices, item.archive, item.entry));

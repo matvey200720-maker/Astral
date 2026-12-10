@@ -1,6 +1,7 @@
 import { readWorkshopProjects } from "../../components/desktop/workshop/workshop-project.js";
 import { workshopCopyFor } from "../../workshop-copy.js";
 import { installBuildWorks } from "../workshop/work-install/install-build-works.js";
+import { partOriginField } from "../workshop/works/part-origin.js";
 import { savedWorkCode } from "../workshop/works/work-transfer.js";
 import {
   listWorkshopWorks,
@@ -82,7 +83,7 @@ export async function installCartWork(work, { notify = () => {} } = {}) {
       : null;
   const { code } = await savedWorkCode(work, project);
   return installBuildWorks(
-    [{ name: work.name, workKind: work.workKind, code }],
+    [{ name: work.name, workKind: work.workKind, code, ...partOriginField(work.partOrigin) }],
     { notify },
   );
 }

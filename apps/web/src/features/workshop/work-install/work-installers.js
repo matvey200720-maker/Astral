@@ -1,9 +1,10 @@
 import { currentUiLanguage, tr } from "../../../locales/ui.js";
 import { WORK_KINDS, gunSlotOf, installsAsEffects } from "../works/work-kinds.js";
 import { readInstallRecord } from "../useInstallRecord.js";
-import { applyKillEffectCustomization, applyTimecycleCustomization, desktopHost, setSkyRainbow, skyInstallerCurrent } from "../../../api.js";
+import { applyKillEffectCustomization, applyTimecycleCustomization, desktopHost, setSkyRainbow, skyGroundSnowCurrent, skyInstallerCurrent } from "../../../api.js";
 import { REPLACING_INSTALL_STEPS, workSignature } from "../install-queue/index.js";
 import { locateLegacyTarget } from "../install-queue/game-root.js";
+import { authorFilesNote, authorFilesRequest, killEffectFromRecord, withAuthorFailure, withAuthorNote } from "./part-author-files.js";
 import { installEditorWork } from "../install-queue/tasks/editor-work.js";
 import { RECOLOR_INSTALL_KEYS, installRecolor } from "../install-queue/tasks/recolor.js";
 import { LAMP_INSTALL_KEY, installLamps } from "../install-queue/tasks/lamps.js";
@@ -33,6 +34,7 @@ const WHY = {
   gpsIcon: "своей картинки значка метки нет на этом компьютере",
   markerPicture: "своей картинки метки нет на этом компьютере",
   skyStale: "Astral обновился — перезапустите его, чтобы поставить радугу и готовые облака",
+  snowGroundStale: "Astral обновился — перезапустите его, чтобы поставить снег на земле",
   killMarker: "картинки знака на килле нет на этом компьютере",
   layerPictures: "свои картинки слоёв попаданий не переданы — ставится из «Моих работ»",
   soundHost: "звуки ставятся только в Astral Desktop",
@@ -312,6 +314,7 @@ const GATHERS = {
   sky: async (project) => {
     const wantsExtras = project.look?.weather?.rainbow || project.look?.clouds?.template;
     demand(!wantsExtras || (await skyInstallerCurrent()), WHY.skyStale);
+    demand((project.look?.snowGround ?? null) === null || skyGroundSnowCurrent(), WHY.snowGroundStale);
     return {};
   },
   kill: async (project) => {
@@ -324,11 +327,26 @@ const GATHERS = {
 };
 
 // Небо и килл-эффект ставятся через installEditorWork; различаются только параметрами.
+// Большой режим: работа из части ставится вместе с нетронутыми файлами автора, а ключи поставленного килл-эффекта ложатся поверх них.
+async function skyWithAuthorFiles({ project, gameRoot, entry }) {
+  const request = authorFilesRequest(entry?.partOrigin);
+  const killEffect = request.partOrigin ? killEffectFromRecord(readInstallRecord(INSTALL_KEYS.kill)) : null;
+  const result = await withAuthorFailure(
+    applyTimecycleCustomization({
+      project,
+      gameRoot,
+      ...request,
+      ...(killEffect ? { killEffect } : {}),
+    }),
+  );
+  return { ...result, authorNote: authorFilesNote(result?.authorFiles) };
+}
+
 const EDITOR_JOBS = {
   sky: {
     editor: "timecycle",
     storageKey: INSTALL_KEYS.sky,
-    send: ({ project, gameRoot }) => applyTimecycleCustomization({ project, gameRoot }),
+    send: skyWithAuthorFiles,
     describe: (result) => ({ files: result?.files?.length ?? 0 }),
   },
   kill: {
@@ -346,13 +364,13 @@ const EDITOR_JOBS = {
     }),
   },
 };
-const viaEditorWork = (job) => ({ project, state, found }) => ({ report }) =>
+const viaEditorWork = (job) => ({ project, state, found, entry }) => ({ report }) =>
   installEditorWork({
     editor: job.editor,
     storageKey: job.storageKey,
     state,
     report,
-    apply: async () => job.send({ project, gameRoot: (await locateLegacyTarget()).path, found }),
+    apply: async () => job.send({ project, gameRoot: (await locateLegacyTarget()).path, found, entry }),
     details: job.describe,
   });
 
@@ -383,7 +401,7 @@ const LAUNCHES = {
 };
 const EXTRAS = { sky: () => ({ alsoRemove: removeRainbow }) };
 
-async function singlePlan({ kind, template }) {
+async function singlePlan({ kind, template, entry }) {
   const codec = await CODECS[kind]();
   const project = codec.read(template.state);
   const state = codec.write(project);
@@ -399,9 +417,15 @@ async function singlePlan({ kind, template }) {
     editor: label,
     signature: stamp(project),
     state,
-    run: LAUNCHES[kind]({ project, state, found, codec }),
+    run: LAUNCHES[kind]({ project, state, found, codec, entry }),
     installedSignature: fromRecord(codec.read, stamp, STRICT_STATE.has(kind)),
     extras: EXTRAS[kind]?.(),
+    ...(kind === "sky"
+      ? {
+          doneText: (outcome) =>
+            withAuthorNote(`«${project.name || label}» установлена в GTA V`, outcome?.result?.authorNote),
+        }
+      : null),
   });
 }
 

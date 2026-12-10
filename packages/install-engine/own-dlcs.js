@@ -2,8 +2,8 @@
  * Свои пакеты дополнения Astral, устроенные одинаково: звук (`audio-dlc.js`),
  * растительность (`vegetation-dlc.js`, задача 10) и текстуры
  * (`textures-dlc.js`, задача 1 ТЗ 05.10.2026) и места мастерской
- * (`places-dlc.js`, фикс 1 ТЗ 06.10.2026) и дороги (`roads-dlc.js`, задача 6
- * ТЗ 07.10.2026). Архив пакета собирает хост
+ * (`places-dlc.js`, фикс 1 ТЗ 06.10.2026), дороги (`roads-dlc.js`, задача 6
+ * ТЗ 07.10.2026) и деревья (`trees-dlc.js`, 03.12.2026). Архив пакета собирает хост
  * приложения, движок кладёт его в `dlcpacks` до записи архивов и
  * регистрирует в `dlclist.xml` update.rpf после.
  *
@@ -73,6 +73,7 @@ import {
   preparePlacesDlc,
   registerPlacesDlc,
 } from "./places-dlc.js";
+import { prepareTreesDlc, registerTreesDlc, TREES_DLC_CAPABILITY, TREES_DLC_TARGET } from "./trees-dlc.js";
 import { tailCarriersOfState } from "./rpf-tail-switch.js";
 
 const OWN_DLCS = Object.freeze([
@@ -154,6 +155,14 @@ const OWN_DLCS = Object.freeze([
     host: "roadsDlcBHost",
     prepare: prepareRoadsDlcB,
     register: registerRoadsDlcB,
+  }),
+  /* Деревья в паках Rockstar — своим пакетом поверх них (03.12.2026). */
+  Object.freeze({
+    capability: TREES_DLC_CAPABILITY,
+    target: TREES_DLC_TARGET,
+    host: "treesDlcHost",
+    prepare: prepareTreesDlc,
+    register: registerTreesDlc,
   }),
 ]);
 

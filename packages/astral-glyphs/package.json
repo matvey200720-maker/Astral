@@ -1,0 +1,15 @@
+{
+  "name": "@astral/glyphs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Hand-drawn glyph set shared by the Astral launcher and the public site.",
+  "exports": {
+    ".": "./src/index.js",
+    "./phosphor.jsx": "./src/phosphor.jsx"
+  },
+  "scripts": {
+    "verify": "node verify-glyphs.mjs"
+  }
+}

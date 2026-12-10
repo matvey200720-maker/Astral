@@ -44,6 +44,7 @@ import EditorActions from "../../ui/EditorActions.jsx";
 import EditorShell from "../../ui/EditorShell.jsx";
 import PageTabs from "../../ui/PageTabs.jsx";
 import ReticleStage from "./reticle/ReticleStage.jsx";
+import { SniperAuthorPanel, SniperAuthorStage, useSniperAuthorFile } from "./reticle/SniperAuthorScope.jsx";
 import ReticleStyles from "./reticle/ReticleStyles.jsx";
 import ReticlePresets from "./reticle/ReticlePresets.jsx";
 import { ReticleVariantsPanel, variantTitle } from "./reticle/ReticleVariants.jsx";
@@ -131,6 +132,15 @@ const stylesTool = () => ({
   group: "look",
   note: tr("Набор частей прицела одним щелчком"),
   hint: tr("Выберите вид — части встанут сами, а цвета останутся вашими"),
+});
+/* Оптика автора (часть «Прицел на снайперку»): единственный инструмент снайперки — настроек у файла автора нет. */
+const AUTHOR_TOOL = "author";
+const authorTool = () => ({
+  id: AUTHOR_TOOL,
+  label: tr("Оптика автора"),
+  icon: <Scan />,
+  shortcut: "v",
+  group: "look",
 });
 /* Счётчик патронов — у обоих видов прицела, одним инструментом. */
 const ammoTool = () => ({
@@ -439,7 +449,16 @@ export default function ReticleCustomizer({
 }) {
   useTr();
   const language = useUiLanguage();
-  const kind = activeModuleId === "sniper-scope" ? "sniper" : "ordinary";
+  /* Работа из части «Прицел на снайперку» (`authorFile.scopeOnly`): ставит только оптику автора, обычный прицел игрока не трогает
+     (решение лида 07.12.2026) — вкладки «Обычный» у неё нет. Оптика автора (любая работа со ссылкой `authorFile`) уходит в игру байт в
+     байт: ползунков снайперки нет, в кадре — сам файл автора (`reticle/SniperAuthorScope.jsx`). */
+  const scopeOnly = sniper?.authorFile?.scopeOnly === true;
+  const kind = scopeOnly || activeModuleId === "sniper-scope" ? "sniper" : "ordinary";
+  const authorScope = kind === "sniper" && Boolean(sniper?.authorFile);
+  const authorFile = useSniperAuthorFile(authorScope ? sniper.authorFile : null);
+  /* Проигрыватель не исполнил файл — помнится для этого файла, новый файл пробует заново. */
+  const [failedAuthorKey, setFailedAuthorKey] = useState("");
+  const authorPlayFailed = Boolean(authorFile.key) && failedAuthorKey === authorFile.key;
   /* Выбранный вариант помнится, пока редактор открыт и после; у снайперского
      прицела вариантов нет — оптика одна на все снайперки. */
   const [rememberedVariant, setVariantId] = useRememberedState("reticle:variant", SHARED_VARIANT);
@@ -466,7 +485,9 @@ export default function ReticleCustomizer({
   const variantName = variants.length > 1 && !variant.everything ? variantTitle(variants, variant.id) : "";
   const tools = useMemo(
     () =>
-      kind === "sniper"
+      authorScope
+        ? [authorTool()]
+        : kind === "sniper"
         ? sniperTools().map((item) =>
             item.id === "posts" || item.id === "divisions"
               ? { ...item, hidden: !linesEnabled }
@@ -477,7 +498,7 @@ export default function ReticleCustomizer({
           ),
     /* язык окна: подписи инструментов собираются заново */
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, linesEnabled, language, variantName],
+    [authorScope, kind, linesEnabled, language, variantName],
   );
   /* язык окна: строка органов собирается заново */
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -485,9 +506,11 @@ export default function ReticleCustomizer({
   /* Взятый инструмент помнится один на оба вида: «Цвет» обычного прицела
      остаётся «Цветом» и у снайперки. Нет его у этого вида — запасной. */
   const [remembered, setTool] = useRememberedState("reticle:tool", "styles");
-  const tool = tools.some((item) => item.id === remembered && !item.hidden)
-    ? remembered
-    : TOOL_FALLBACK[remembered] || "styles";
+  const tool = authorScope
+    ? AUTHOR_TOOL
+    : tools.some((item) => item.id === remembered && !item.hidden)
+      ? remembered
+      : TOOL_FALLBACK[remembered] || "styles";
   const shownTools = useMemo(() => tools.filter((item) => !item.hidden), [tools]);
   const onToolStudio = (next) => {
     setTool(next);
@@ -594,11 +617,16 @@ export default function ReticleCustomizer({
           canRedo={canRedo}
           more={[
             ...workActions.items,
-            {
-              value: "reset",
-              label: tr("Сбросить"),
-              icon: <ArrowCounterClockwise />,
-            },
+            /* У оптики автора сбрасывать нечего: сброс стёр бы ссылку на файл и подменил оптику нарисованной. */
+            ...(authorScope
+              ? []
+              : [
+                  {
+                    value: "reset",
+                    label: tr("Сбросить"),
+                    icon: <ArrowCounterClockwise />,
+                  },
+                ]),
           ]}
           onMore={(action) => {
             if (workActions.handle(action)) return;
@@ -621,7 +649,7 @@ export default function ReticleCustomizer({
          панели (ТЗ 03.10) — теперь панель целиком отдана настройкам взятого,
          а выбор того, что правят, стоит там же, где у остальных редакторов. */
       tabs={
-        <PageTabs
+        scopeOnly ? null : <PageTabs
           className="reticle-mode-tabs"
           role="tablist"
           label={tr("Тип прицела")}
@@ -636,6 +664,12 @@ export default function ReticleCustomizer({
         />
       }
       inspector={
+        authorScope ? (
+          <>
+            {rail.switcher}
+            <SniperAuthorPanel state={authorFile.state} playFailed={authorPlayFailed} />
+          </>
+        ) : (
         <>
           {rail.switcher}
           {tool === "weapons" && (
@@ -699,8 +733,16 @@ export default function ReticleCustomizer({
             <OrdinaryInspector tool={tool} config={config} onPatch={patch} hit={hit} onHit={setHit} />
           )}
         </>
+        )
       }
     >
+      {authorScope ? (
+        <SniperAuthorStage
+          key={authorFile.key}
+          gfx={authorFile.state === "ready" ? authorFile.gfx : null}
+          onFail={() => setFailedAuthorKey(authorFile.key)}
+        />
+      ) : (
       <ReticleStage
         kind={kind}
         config={config}
@@ -725,6 +767,7 @@ export default function ReticleCustomizer({
         onReloadMove={(point) => patchReload(point, tr("Перезарядка: место"), "position")}
         animation={animating ? animationPreview : null}
       />
+      )}
       {workActions.dialogs}
     </EditorShell>
   );

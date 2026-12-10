@@ -53,6 +53,7 @@ import {
   sanitizeDesktopErrorMessage,
   wallbangSupported,
 } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 import Button from "../../../components/ui/Button.jsx";
 import EditorActions from "../../../components/ui/EditorActions.jsx";
 import EditorShell from "../../../components/ui/EditorShell.jsx";
@@ -387,11 +388,8 @@ export default function WallbangStudio({ onExit, onNotice }) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) =>
-            item?.path &&
-            String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
       })
       .catch(() => {});

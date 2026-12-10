@@ -1,4 +1,4 @@
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "./closed-part/part-17.js";
 import { GENDER_LABELS } from "@modovik/clothing/taxonomy";
 import { withoutAttachmentCards } from "./features/catalog/attachment-cards.js";
 import { catalogLabel } from "./features/catalog/catalog-words.js";
@@ -65,6 +65,9 @@ const indexes = new WeakMap();
 const byId = (all) =>
   Array.isArray(all) ? indexes.get(all) ?? indexes.set(all, new Map(all.map((m) => [m.id, m]))).get(all) : new Map();
 
+/** Записи каталога по id — тот же справочник на массив (при повторе id — последняя запись, как `new Map(mods.map(…))`). */
+export const catalogModsById = (all) => byId(all);
+
 // Размер — первая ветвь, давшая число больше нуля (pos); 0 — «неизвестно».
 // `trail` — id паков, которые раскрываются сейчас: замкнутый состав считается
 // неизвестным, а не роняет стек (Т-99). Сумма состава берётся, только если
@@ -94,20 +97,56 @@ export const formatModSize = (mod, allMods = [], locale = "ru-RU") => formatSize
 export const packMembers = (mod, allMods = []) =>
   mod?.includedModIds?.length ? mod.includedModIds.map((id) => byId(allMods).get(id)).filter(Boolean) : [];
 
-export const packsContaining = (mod, allMods = []) =>
-  mod?.id ? allMods.filter((o) => o.id !== mod.id && (o.includedModIds || []).includes(mod.id)) : [];
+// Паки по id части — один справочник на массив каталога (страница мода спрашивает его по нескольку раз на открытие; perf-catalog-ui-0912). Состав не
+// списком (строка) — справочника нет, прежний проход: `includes` у строки ищет подстроку.
+const containers = new WeakMap();
+const containersOf = (allMods) => {
+  if (containers.has(allMods)) return containers.get(allMods);
+  const index = allMods.every((o) => !o.includedModIds || Array.isArray(o.includedModIds)) ? new Map() : null;
+  for (const o of index ? allMods : []) {
+    for (const id of new Set(o.includedModIds || [])) {
+      if (!index.has(id)) index.set(id, []);
+      index.get(id).push(o);
+    }
+  }
+  containers.set(allMods, index);
+  return index;
+};
+
+export const packsContaining = (mod, allMods = []) => {
+  if (!mod?.id) return [];
+  const index = Array.isArray(allMods) ? containersOf(allMods) : null;
+  return index
+    ? (index.get(mod.id) ?? []).filter((o) => o.id !== mod.id)
+    : allMods.filter((o) => o.id !== mod.id && (o.includedModIds || []).includes(mod.id));
+};
 
 // ---- варианты и витринная выдача ----
 
 // «по умолчанию» первым, затем order (нет — 99), затем подпись.
 const cmp = (a, b) => +!a.default - +!b.default || (a.order ?? 99) - (b.order ?? 99) || a.label.localeCompare(b.label);
 
+// Моды группы вариантов в порядке массива — один справочник на массив каталога: раздел «Редуксы» спрашивал версии каждого редукса проходом по 13 000 модов
+// с разбором `domain.variant` у каждого (~110 мс одной задачей на вход в раздел; perf-catalog-ui-0912). Правка массива на месте справочнику не видна, как и `byId`.
+const variantGroups = new WeakMap();
+const variantGroupsOf = (allMods) => {
+  if (variantGroups.has(allMods)) return variantGroups.get(allMods);
+  const index = new Map();
+  for (const o of allMods) {
+    const group = grp(o);
+    if (group === undefined) continue;
+    if (!index.has(group)) index.set(group, []);
+    index.get(group).push(o);
+  }
+  variantGroups.set(allMods, index);
+  return index;
+};
+
 export const variantSiblings = (mod, allMods = []) => {
   const group = grp(mod);
-  return group === undefined
-    ? [mod]
-    : [mod, ...allMods.filter((o) => o.id !== mod.id && grp(o) === group)]
-        .sort((a, b) => cmp(variantOf(a), variantOf(b)));
+  if (group === undefined) return [mod];
+  const members = Array.isArray(allMods) ? (variantGroupsOf(allMods).get(group) ?? []) : allMods.filter((o) => grp(o) === group);
+  return [mod, ...members.filter((o) => o.id !== mod.id)].sort((a, b) => cmp(variantOf(a), variantOf(b)));
 };
 
 // Группа вариантов в каталоге — одна карточка (Т-77), её лидер остаётся на своём
@@ -123,7 +162,7 @@ export const listedCatalogMods = (mods = []) => {
 // Карточки обвесов живут в студии ствола (ТЗ 24.10.2026, п. 4), витрина игрока их
 // скрывает; лидер-карточка уносит с собой группу. «Основа редукса» (`redux-base`) карточкой
 // не идёт нигде — ни на Главной, ни среди похожих: она живёт только внутри своего редукса.
-export const shelfCatalogMods = (mods = []) => withoutAttachmentCards(listedCatalogMods(mods)).filter((mod) => !isReduxBase(mod));
+export const shelfCatalogMods = (mods = [], options) => withoutAttachmentCards(listedCatalogMods(mods, options)).filter((mod) => !isReduxBase(mod));
 
 // Подпись варианта — слова через « · »: части переводятся по отдельности, число
 // идёт в готовый перевод, незнакомая часть остаётся как есть.
@@ -144,15 +183,38 @@ export const postKeyOf = (mod) => String((mod?.attribution?.sources || []).find(
 // Не соседи: сам мод, паки с ним, любые части паков, варианты самого мода и целые
 // группы, чей вариант лежит в каком-нибудь паке (вариант по умолчанию в сборке
 // уводит всю группу).
-const matesOf = (mod, allMods, key) => {
+// Что для соседей по посту нужно от всего каталога, — один раз на массив, а не на каждое открытие мода (perf-catalog-ui-0912: 13 000 записей):
+// id частей паков, группы с вариантом в паке и витрина, разложенная по постам в своём порядке.
+const postIndexes = new WeakMap();
+const postIndexOf = (allMods) => {
+  if (postIndexes.has(allMods)) return postIndexes.get(allMods);
   const packed = new Set(allMods.flatMap((o) => o.includedModIds || []));
-  const skipIds = new Set([mod.id, ...packed, ...packsContaining(mod, allMods).map((p) => p.id)]);
-  const skipGroups = new Set(
-    [grp(mod), ...allMods.map((o) => packed.has(o.id) && grp(o))].filter(Boolean),
-  );
-  return listedCatalogMods(allMods).filter(
-    (o) => !skipIds.has(o.id) && !skipGroups.has(grp(o)) && postKeyOf(o) === key,
-  );
+  const packedGroups = new Set(allMods.map((o) => packed.has(o.id) && grp(o)).filter(Boolean));
+  const byPost = new Map();
+  for (const o of listedCatalogMods(allMods)) {
+    const key = postKeyOf(o);
+    if (!byPost.has(key)) byPost.set(key, []);
+    byPost.get(key).push(o);
+  }
+  postIndexes.set(allMods, { packed, packedGroups, byPost });
+  return postIndexes.get(allMods);
+};
+
+const matesOf = (mod, allMods, key) => {
+  const { packed, packedGroups, byPost } = postIndexOf(allMods);
+  const skipIds = new Set([mod.id, ...packsContaining(mod, allMods).map((p) => p.id)]);
+  const own = grp(mod);
+  const skipGroup = (group) => Boolean(group) && (group === own || packedGroups.has(group));
+  return (byPost.get(key) ?? []).filter((o) => !skipIds.has(o.id) && !packed.has(o.id) && !skipGroup(grp(o)));
+};
+
+// Справочники страницы мода по каталогу (паки по части, соседи по посту) — заранее, в простое (`features/catalog/warm.js`).
+export const warmCatalogIndexes = (allMods) => {
+  if (!Array.isArray(allMods)) return;
+  byId(allMods);
+  containersOf(allMods);
+  postIndexOf(allMods);
+  variantGroupsOf(allMods);
 };
 
 export const postMates = (mod, allMods = []) => {

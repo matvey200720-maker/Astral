@@ -1,4 +1,4 @@
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "../../../closed-part/part-17.js";
 import { isClothingCard } from "./mod-card/ModCardParts.jsx";
 import { useMemo as cached } from "react";
 import { variantLabelText as labelText, variantSiblings } from "../../../catalog-utils.js";

@@ -27,10 +27,27 @@ export const rememberInstallRecords = (records = []) => {
   );
 };
 
-export const catalogInstalledIds = (engineIds = [], mods = []) => {
+/* Справочники каталога — раз на массив (09.12.2026, старт окна на 13 000 модов: ~9 мс в кадре прихода каталога, хотя ничего не установлено). */
+const catalogIndexes = new WeakMap();
+const indexesOf = (mods) => {
+  const cached = typeof mods === "object" && mods !== null ? catalogIndexes.get(mods) : undefined;
+  if (cached) return cached;
   const catalog = [...mods].filter((mod) => mod?.id);
-  const known = new Set(catalog.map((mod) => mod.id));
-  const bySlug = new Map(catalog.filter((mod) => mod.slug).map((mod) => [mod.slug, mod.id]));
+  const made = {
+    known: new Set(catalog.map((mod) => mod.id)),
+    bySlug: new Map(catalog.filter((mod) => mod.slug).map((mod) => [mod.slug, mod.id])),
+  };
+  if (typeof mods === "object" && mods !== null) catalogIndexes.set(mods, made);
+  return made;
+};
+
+export const catalogInstalledIds = (engineIds = [], mods = []) => {
+  /* Ставить нечего — переводить нечего: справочники каталога не нужны. */
+  if (![...engineIds].length) {
+    [toCatalog, toEngine] = [new Map(), new Map()];
+    return [];
+  }
+  const { known, bySlug } = indexesOf(mods);
   const moves = [];
   const targets = [...engineIds].map((id) => {
     // порядок предпочтения: сам идентификатор, отметка, слаг (сравнения строгие)

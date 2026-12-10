@@ -134,6 +134,7 @@ import { materializeAwcEntry } from "./audio-composer.js";
 import { materializeAudioRelEntry } from "./audio-rel-composer.js";
 import { materializeAudioChunkEntry } from "./audio-chunk-composer.js";
 import { prepareAudioDlcHost } from "./audio-dlc-host.js";
+import { asTrimmedGame, isGameTrimmed } from "./game-trimmed.js";
 
 /*
  * Helper и движок подставляются снаружи: нативный хост собирается только под
@@ -351,8 +352,19 @@ export function canonicalWav(buffer) {
 /*
  * Сообщения helper'а — техника: NullReferenceException или пути. Известные
  * переводятся в то, что человек может сделать; остальные идут как есть.
+ *
+ * «RPF directory not found» — в архиве игры нет папки: урезанная сборка
+ * выбросила из update.rpf `x64/audio` (журнал тестера 27.11.2026). Отказ —
+ * кодом и меткой `game-trimmed.js` (журнал — предупреждение без стека, окно —
+ * словами); архив — тот, что читал обработчик (`input.archive`), иначе
+ * update.rpf.
  */
-function friendly(error) {
+function friendly(error, input) {
+  const archive = /\.rpf$/i.test(String(input?.archive || ""))
+    ? input.archive
+    : "update.rpf";
+  const trimmed = asTrimmedGame(error, { archive });
+  if (trimmed !== error) return trimmed;
   const text = String(error?.message || error || "");
   if (/Object reference not set/i.test(text))
     return new Error(
@@ -374,7 +386,7 @@ const guarded =
     try {
       return await fn(...args);
     } catch (error) {
-      throw friendly(error);
+      throw friendly(error, args[0]);
     }
   };
 
@@ -910,7 +922,10 @@ async function weaponShotData(gameRoot, stateDir, kit) {
     };
   })();
   shotData.set(key, { at: Date.now(), task });
-  task.catch(() => {
+  task.catch((error) => {
+    /* Урезанная сборка игры (нет `x64/audio`) — ответ игры, а не разовый сбой: он помнится столько же, сколько удача, и
+       нажатия «Огонь» подряд не зовут помощника заново (журнал тестера 27.11.2026: семь чтений за минуту). */
+    if (isGameTrimmed(error)) return;
     if (shotData.get(key)?.task === task) shotData.delete(key);
   });
   return task;
@@ -2482,6 +2497,9 @@ async function readAudioChunks({ gameRoot, sources, from = {} }, stateDir, kit) 
           edition: "Legacy",
         });
         await fs.rename(stage, file);
+      } catch (error) {
+        /* Нет папки (`x64/audio` в урезанной сборке) — отказ с архивом, который читали (`game-trimmed.js`). */
+        throw asTrimmedGame(error, { archive });
       } finally {
         await fs.rm(stage, { force: true }).catch(() => {});
       }

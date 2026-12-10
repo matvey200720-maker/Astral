@@ -24,6 +24,8 @@
 
 import {
   IMPACT_ZONES,
+  burstHasPicture,
+  burstPictureKey,
   createProject,
   layerNeedsUpload,
   layerPictureKey,
@@ -76,16 +78,65 @@ export function composeEffectsInstall({ draft, installed, part }) {
        остальных частей она не трогает — ставится только её часть. */
     if (part !== "muzzle") return own;
     const blank = serializeProject(createProject(own.name));
-    return own.muzzle ? { ...blank, muzzle: own.muzzle } : blank;
+    return withMuzzle(
+      blank,
+      muzzleWithShot(own.muzzle, { bursts: [], flashes: [] }),
+    );
   }
   const base = serializeProject(installed.project);
-  const { muzzle: _ownMuzzle, ...rest } = base;
+  /*
+   * Вылет и вспышка выстрела лежат в разделе выстрела проекта, но правят их в
+   * «Огне и взрывах»: часть `environment` везёт вылет и вспышки из правки, а дым
+   * и гильзы — такими, какими они стоят в игре; часть `muzzle` (студия ствола)
+   * везёт из правки вспышки, дым и гильзы, а вылет — таким, какой стоит в игре.
+   */
+  if (part === "environment")
+    return withMuzzle(
+      { ...base, name: own.name, environment: own.environment },
+      muzzleWithShot(base.muzzle, shotOf(own)),
+    );
   /* Часть без записи в каноническом виде (нет своих вспышек) — пустая. */
   if (part === "muzzle")
-    return own.muzzle
-      ? { ...rest, name: own.name, muzzle: own.muzzle }
-      : { ...rest, name: own.name };
+    return withMuzzle(
+      { ...base, name: own.name },
+      muzzleWithShot(own.muzzle, {
+        bursts: burstsOf(base),
+        flashes: flashesOf(own),
+      }),
+    );
   return { ...base, name: own.name, [part]: own[part] };
+}
+
+const burstsOf = (project) => project?.muzzle?.bursts || [];
+const flashesOf = (project) => project?.muzzle?.flashes || [];
+
+/** То, что правят в «Огне и взрывах»: вылет и вспышки стволов. */
+const shotOf = (project) => ({
+  bursts: burstsOf(project),
+  flashes: flashesOf(project),
+});
+
+/*
+ * Раздел выстрела с заменёнными вылетом и вспышками; пустой раздел — `null`
+ * (в каноническом виде его нет). Порядок полей — как в `serializeMuzzle`.
+ */
+function muzzleWithShot(muzzle, { bursts, flashes }) {
+  const { bursts: _bursts, flashes: _flashes, ...rest } = muzzle || {};
+  if (!bursts.length && !flashes.length && !Object.keys(rest).length)
+    return null;
+  /* Поле `flashes` — как в разделе, который меняем (в каноническом виде оно всегда есть). */
+  const keepFlashes = flashes.length > 0 || (muzzle && "flashes" in muzzle);
+  return {
+    ...(keepFlashes ? { flashes } : {}),
+    ...rest,
+    ...(bursts.length ? { bursts } : {}),
+  };
+}
+
+/* Проект с разделом выстрела `muzzle` (или без него, если он пуст). */
+function withMuzzle(project, muzzle) {
+  const { muzzle: _old, ...rest } = project;
+  return muzzle ? { ...rest, muzzle } : rest;
 }
 
 /**
@@ -94,9 +145,16 @@ export function composeEffectsInstall({ draft, installed, part }) {
  */
 export function partDiffers({ draft, installed, part }) {
   if (!installed?.known || !installed.project) return true;
+  const own = serializeProject(draft);
+  const live = serializeProject(installed.project);
+  /* «Огонь и взрывы» везёт и вылет, и вспышку выстрела: их правка — тоже отличие. */
+  if (part === "environment")
+    return (
+      JSON.stringify([own.environment, burstsOf(own), flashesOf(own)]) !==
+      JSON.stringify([live.environment, burstsOf(live), flashesOf(live)])
+    );
   return (
-    JSON.stringify(serializeProject(draft)[part] ?? null) !==
-    JSON.stringify(serializeProject(installed.project)[part] ?? null)
+    JSON.stringify(own[part] ?? null) !== JSON.stringify(live[part] ?? null)
   );
 }
 
@@ -121,8 +179,18 @@ export function uploadLayers(project) {
   return keys;
 }
 
-const uploadKeys = (project) =>
-  uploadLayers(project).map((item) => layerPictureKey(item.zone, item.layer));
+/** Стволы, чьему вылету нужна картинка человека («своя картинка»). */
+export const burstUploads = (project) =>
+  burstsOf(project)
+    .filter((burst) => burstHasPicture(burst))
+    .map((burst) => burst.weapon);
+
+const uploadKeys = (project) => [
+  ...uploadLayers(project).map((item) =>
+    layerPictureKey(item.zone, item.layer),
+  ),
+  ...burstUploads(project).map(burstPictureKey),
+];
 
 /**
  * Набор без частей `parts`: они возвращаются к пустому старту. Выстрел
@@ -140,7 +208,18 @@ export function withoutEffectsParts(project, parts) {
         .map((part) => [part, blank[part]]),
     ),
   };
-  if (parts.includes("tracer") || parts.includes("muzzle")) delete next.muzzle;
+  /* Вылет и вспышка выстрела уходят с «огнём и взрывами» и остаются при снятии
+     трейсеров и выстрела: их правят в той же части, что и огонь. */
+  const keepShot = !parts.includes("environment");
+  const dropsShot = parts.includes("tracer") || parts.includes("muzzle");
+  if (dropsShot || !keepShot)
+    return withMuzzle(
+      next,
+      muzzleWithShot(
+        dropsShot ? null : base.muzzle,
+        keepShot ? shotOf(base) : { bursts: [], flashes: [] },
+      ),
+    );
   return next;
 }
 
@@ -193,11 +272,25 @@ export function installEffectsSet({
   report = null,
 }) {
   const keys = uploadKeys(set);
+  const burstKeys = new Set(burstUploads(set).map(burstPictureKey));
   const impactImages = Object.fromEntries(
     keys
-      .filter((key) => pictures[key]?.base64)
+      .filter((key) => !burstKeys.has(key) && pictures[key]?.base64)
       .map((key) => [key, pictures[key].base64]),
   );
+  /*
+   * Картинка вылета едет по стволу, но она одна на все его стволы: байты идут
+   * один раз (под первым стволом с этой картинкой), остальным установщик
+   * берёт ту же — канал установки ограничен мегабайтом.
+   */
+  const burstImages = {};
+  const sent = new Set();
+  for (const weapon of burstUploads(set)) {
+    const base64 = pictures[burstPictureKey(weapon)]?.base64;
+    if (!base64 || sent.has(base64)) continue;
+    sent.add(base64);
+    burstImages[weapon] = base64;
+  }
   const pictureKeys = Object.fromEntries(
     keys
       .filter((key) => pictures[key]?.key)
@@ -218,6 +311,7 @@ export function installEffectsSet({
         gameRoot,
         project: set,
         impactImages,
+        ...(Object.keys(burstImages).length ? { burstImages } : {}),
         /* Журнал прошлой установки: по нему приложение снимает прежнюю правку
            bloodfx.dat перед новой — выключенная зона обязана вернуться к
            штатной крови. */

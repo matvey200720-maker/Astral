@@ -349,6 +349,43 @@ function sheetTexture(rgba, width, height) {
  * Составные листы кадра: `Map` имя листа → текстура (лист игры с текстом
  * надписи и табличек в их островах). `asset` — сцена кадра.
  */
+export async function buildCompositeSheets({ asset, project, place, isCancelled = () => false }) {
+  const pieces = buildingTextPieces(project, place);
+  const hidden = hiddenPieces(project, place);
+  const sheets = new Map();
+  for (const piece of pieces) sheets.set(piece.texture, [...(sheets.get(piece.texture) || []), { kind: "text", ...piece }]);
+  for (const piece of hidden) sheets.set(piece.texture, [...(sheets.get(piece.texture) || []), { kind: "hide", ...piece }]);
+  const next = new Map();
+  /* Основы всех листов просятся разом (читатель склеивает их в пачки), а не по одному после ответа на прежний: поздние запросы держали заставку. */
+  const entries = [...sheets.keys()].map((name) => {
+    const info = asset.materials.find((item) => item.name === name && item.texture != null);
+    return info ? asset.textures?.[info.texture] : null;
+  });
+  const bases = await Promise.all(entries.map((entry) => basePixels(entry)));
+  if (isCancelled()) return null;
+  let order = -1;
+  for (const [name, jobs] of sheets) {
+    order += 1;
+    const base = bases[order];
+    if (!base) continue;
+    const rgba = new Uint8ClampedArray(base.rgba);
+    for (const job of jobs) {
+      if (job.kind === "hide") {
+        placeImageInIslands(rgba, base.width, base.height, job.islands, null, { background: job.opaque ? "colour" : "clear", backgroundColour: job.colour });
+        continue;
+      }
+      const canvas = renderBuildingText(job.settings, { aspect: job.island.aspect, lines: job.lines, opaque: job.opaque, vertical: job.vertical });
+      const image = canvas ? pixelsOf(canvas) : null;
+      if (!image) continue;
+      const clear = !job.opaque && job.settings.background !== "colour";
+      placeImageInIslands(rgba, base.width, base.height, [job.island], image, { fit: "stretch", background: clear ? "clear" : "colour", backgroundColour: job.settings.backgroundColour });
+    }
+    const texture = sheetTexture(rgba, base.width, base.height);
+    if (texture) next.set(name, texture);
+  }
+  return next;
+}
+
 export function useBuildingComposites({ asset, project, place }) {
   /* Свой шрифт открылся из хранилища окна — листы с надписями пересобираются им. */
   const fontReady = useOwnFontReady(...buildingFontAssets(project));
@@ -361,37 +398,8 @@ export function useBuildingComposites({ asset, project, place }) {
     if (!asset) return undefined;
     let cancelled = false;
     (async () => {
-      const sheets = new Map();
-      for (const piece of pieces) sheets.set(piece.texture, [...(sheets.get(piece.texture) || []), { kind: "text", ...piece }]);
-      for (const piece of hidden) sheets.set(piece.texture, [...(sheets.get(piece.texture) || []), { kind: "hide", ...piece }]);
-      const next = new Map();
-      /* Основы всех листов просятся разом (читатель склеивает их в пачки), а не по одному после ответа на прежний: поздние запросы держали заставку. */
-      const entries = [...sheets.keys()].map((name) => {
-        const info = asset.materials.find((item) => item.name === name && item.texture != null);
-        return info ? asset.textures?.[info.texture] : null;
-      });
-      const bases = await Promise.all(entries.map((entry) => basePixels(entry)));
-      if (cancelled) return;
-      let order = -1;
-      for (const [name, jobs] of sheets) {
-        order += 1;
-        const base = bases[order];
-        if (!base) continue;
-        const rgba = new Uint8ClampedArray(base.rgba);
-        for (const job of jobs) {
-          if (job.kind === "hide") {
-            placeImageInIslands(rgba, base.width, base.height, job.islands, null, { background: job.opaque ? "colour" : "clear", backgroundColour: job.colour });
-            continue;
-          }
-          const canvas = renderBuildingText(job.settings, { aspect: job.island.aspect, lines: job.lines, opaque: job.opaque, vertical: job.vertical });
-          const image = canvas ? pixelsOf(canvas) : null;
-          if (!image) continue;
-          const clear = !job.opaque && job.settings.background !== "colour";
-          placeImageInIslands(rgba, base.width, base.height, [job.island], image, { fit: "stretch", background: clear ? "clear" : "colour", backgroundColour: job.settings.backgroundColour });
-        }
-        const texture = sheetTexture(rgba, base.width, base.height);
-        if (texture) next.set(name, texture);
-      }
+      const next = await buildCompositeSheets({ asset, project, place, isCancelled: () => cancelled });
+      if (!next) return;
       if (cancelled) {
         for (const texture of next.values()) texture.dispose();
         return;
@@ -421,36 +429,44 @@ export function useBuildingComposites({ asset, project, place }) {
  * ------------------------------------------------------------------ */
 
 /* Листы надписи и табличек пикселями (для печати на плашках сторон). */
+const signSheetNames = (place) => {
+  const out = new Set();
+  for (const region of buildingTitle(place)?.regions || []) out.add(region.texture);
+  for (const sign of buildingSigns(place)) for (const region of sign.regions || []) out.add(region.texture);
+  return [...out];
+};
+
+/** Листы надписи и табличек пикселями: `Map` имя листа → основа (только настоящие листы игры). */
+export async function loadSignSheets(asset, place, names = signSheetNames(place)) {
+  const next = new Map();
+  /* Все листы надписей — разом, в одну пачку чтения; в `next` они ложатся в прежнем порядке имён. */
+  const bases = await Promise.all(
+    names.map((name) => {
+      const info = asset.materials.find((item) => item.name === name && item.texture != null);
+      return info ? basePixels(asset.textures?.[info.texture]) : null;
+    }),
+  );
+  names.forEach((name, order) => {
+    if (bases[order]?.real) next.set(name, bases[order]);
+  });
+  return next;
+}
+
 function useSignSheets(asset, place) {
   const [sheets, setSheets] = useState(() => new Map());
-  const names = useMemo(() => {
-    const out = new Set();
-    for (const region of buildingTitle(place)?.regions || []) out.add(region.texture);
-    for (const sign of buildingSigns(place)) for (const region of sign.regions || []) out.add(region.texture);
-    return [...out];
-  }, [place]);
+  const names = useMemo(() => signSheetNames(place), [place]);
   useEffect(() => {
     if (!asset || !names.length) return undefined;
     let cancelled = false;
     (async () => {
-      const next = new Map();
-      /* Все листы надписей — разом, в одну пачку чтения; в `next` они ложатся в прежнем порядке имён. */
-      const bases = await Promise.all(
-        names.map((name) => {
-          const info = asset.materials.find((item) => item.name === name && item.texture != null);
-          return info ? basePixels(asset.textures?.[info.texture]) : null;
-        }),
-      );
+      const next = await loadSignSheets(asset, place, names);
       if (cancelled) return;
-      names.forEach((name, order) => {
-        if (bases[order]?.real) next.set(name, bases[order]);
-      });
       setSheets(next);
     })();
     return () => {
       cancelled = true;
     };
-  }, [asset, names]);
+  }, [asset, names, place]);
   return sheets;
 }
 
@@ -840,7 +856,7 @@ export async function buildingImages(input, place) {
  * рельефа и надпись-плашка — сразу, без загрузок. Баннеры и логотипы —
  * картинки человека: они есть только в кадре редактора.
  */
-export function buildingPlateObjectsNow(input, place) {
+export function buildingPlateObjectsNow(input, place, { sheets = new Map(), asset = null } = {}) {
   const project = normalizeBuildingProject(place, input);
   const out = [];
   for (const id of BUILDING_SIDE_IDS) {
@@ -848,7 +864,7 @@ export function buildingPlateObjectsNow(input, place) {
     const decal = buildingSideDecal(project, place, id);
     if (!side || !decal || project.sides[id].mode !== "colour") continue;
     const plain = sidePlatePixels(project.sides[id], side, { longest: 256 });
-    const pixels = plain ? printSidePlate(plain, project, place, id, { textImage: textImageOf(place) }) : null;
+    const pixels = plain ? printSidePlate(plain, project, place, id, { sheets, textImage: textImageOf(place) }) : null;
     if (pixels) out.push(plateObject(decal, plateTexture(pixels.rgba, pixels.width, pixels.height), { offset: 0.06 }));
   }
   const title = buildingTitle(place);
@@ -860,5 +876,7 @@ export function buildingPlateObjectsNow(input, place) {
     if (image) out.push(plateObject({ point: project.title.point, normal: project.title.normal, width: height * aspect, height, angle: 0, opacity: 1 }, plateTexture(image.rgba, image.width, image.height), { offset: 0.1 }));
   }
   out.push(...coverPlateObjects(project, place, 128));
+  /* Места разошедшихся надписей и табличек — своими плашками, как в кадре редактора (листы игры — `sheets`). */
+  if (sheets.size) out.push(...markPlateObjects(project, place, sheets, 128, asset));
   return out.map((item) => ({ object: item.object, dispose: item.dispose }));
 }

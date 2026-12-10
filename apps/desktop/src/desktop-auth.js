@@ -13,7 +13,9 @@ import {
   REMEMBERED_CATALOG_FILE,
   CATALOG_V2_DICTIONARIES,
   CLOSED_CLOUD_CATALOG,
+  REMEMBERED_GIFTS_FILE,
   FRESH_FOR_MS,
+  FULL_REFRESH_EVERY_MS,
   createCatalogAccess,
   createCloudCatalog,
 } from "./cloud-catalog.js";
@@ -48,6 +50,8 @@ import { releaseVersionFor } from "./updates/display-version.js";
 import { openUrl } from "./elevation.js";
 import { BROWSER_UNSAFE_PORTS, isBrowserUnsafePort, listenOnSafePort } from "./loopback-port.js";
 import { CALLBACK_PAGE_HEADERS, callbackLanguage, oauthCallbackPage } from "./oauth-callback-page.js";
+import { lazyAdventClient, lazyAdventGifts, registerAdventIpc } from "./advent-lazy.js";
+import { lazyWeeklyClient, lazyWeeklyMods, registerWeeklyIpc } from "./weekly-lazy.js";
 
 const b64url = (value) => Buffer.from(value).toString("base64url");
 const sha256 = (value) => createHash("sha256").update(value).digest();
@@ -248,7 +252,22 @@ function isLoopbackHTTPOrigin(raw) {
   }
 }
 
-export function registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth, dialog = null }) {
+/* Поток каталога (`cloud-catalog-thread.js`) грузится по первой загрузке, а не на старте главного процесса. Не загрузился — загрузка идёт на главном (`workerFailed`). */
+function lazyCatalogThread(fetchImpl) {
+  let thread = null;
+  return async (input, hooks) => {
+    thread ||= import("./cloud-catalog-thread.js").then(
+      ({ createCatalogThread }) => createCatalogThread({ fetchImpl }),
+      (error) => {
+        thread = null;
+        throw Object.assign(error, { workerFailed: true });
+      },
+    );
+    return (await thread)(input, hooks);
+  };
+}
+
+export function registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth, dialog = null, catalogFeed = null }) {
   handleIpc(IPC.CLOUD_LOGIN, (event, mode) =>
     trusted(event, () => auth.login(mode)),
   );
@@ -259,7 +278,22 @@ export function registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth, dialog =
     trusted(event, () => auth.loginLink()),
   );
   handleIpc(IPC.CLOUD_SESSION, (event) => trusted(event, () => auth.session()));
-  handleIpc(IPC.CLOUD_CATALOG, (event) => trusted(event, () => auth.catalog()));
+  /* Окно говорит, какой каталог у него (`revision`), и получает разницу к нему (catalog-0812, `catalog-window-feed.js`). */
+  handleIpc(IPC.CLOUD_CATALOG, (event, known) =>
+    trusted(event, async () => {
+      const catalog = await auth.catalog();
+      return catalogFeed ? catalogFeed.answer(catalog, Number.isSafeInteger(known) ? known : null) : catalog;
+    }),
+  );
+  /* Тот же ответ частями (perf-catalog-ui-0912): голова — как у `CLOUD_CATALOG`, но большой каталог — первыми модами и `part.total`; остальное окно берёт по куску на кадр с того же снимка. */
+  handleIpc(IPC.CLOUD_CATALOG_PART, (event, known, from, limit) =>
+    trusted(event, async () => {
+      const revision = Number.isSafeInteger(known) ? known : null;
+      if (!catalogFeed) return from === 0 ? auth.catalog() : null;
+      if (from > 0) return catalogFeed.part(revision, from, limit);
+      return catalogFeed.head(await auth.catalog(), revision, limit);
+    }),
+  );
   handleIpc(IPC.CLOUD_NEWS, (event) => trusted(event, () => auth.news()));
   /* Реклама выключена, пока не включили явно (Т-165): витрину не спрашиваем,
      показы не шлём. */
@@ -309,6 +343,8 @@ export function registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth, dialog =
   handleIpc(IPC.CLOUD_TELEMETRY, (event, input) =>
     trusted(event, () => auth.telemetry(input)),
   );
+  registerAdventIpc({ IPC, handleIpc, trusted, advent: auth.advent });
+  registerWeeklyIpc({ IPC, handleIpc, trusted, weekly: auth.weekly });
   handleIpc(IPC.CLOUD_LOGOUT, (event) => trusted(event, () => auth.logout()));
   registerAppLogIpc({
     IPC,
@@ -381,6 +417,10 @@ export function createDesktopAuth({
   openCheckBudgetMs = OPEN_CHECK_BUDGET_MS,
   /* Сколько запомненный каталог считается свежим (`cloud-catalog.js`); 0 — всегда спрашивать сеть. */
   catalogFreshForMs = FRESH_FOR_MS,
+  /* Как часто каталог скачивается целиком, а не догрузкой верха (`cloud-catalog.js`); 0 — всегда целиком. */
+  catalogFullEveryMs = FULL_REFRESH_EVERY_MS,
+  /* Загрузка каталога v2 — в своём потоке (catalog-0812); `false` — на главном процессе. */
+  catalogThread = true,
 }) {
   const cloudOrigin = validateOrigin(origin);
   /* Каждый ответ облака сверяет часы: следующая подпись DPoP уйдёт по ним. */
@@ -913,6 +953,9 @@ export function createDesktopAuth({
     /* Метка в запомненном файле — только у каталога, скачанного с входом: страницы без входа (гость) пусты и под аккаунт не пишутся. */
     accountOf: () => (catalogFetch.anonymous() ? "" : signedInAccountId()),
     freshForMs: catalogFreshForMs,
+    fullEveryMs: catalogFullEveryMs,
+    /* Страницы каталога разбирает, проверяет и пишет на диск свой поток: главный процесс только ходит в сеть (catalog-0812). */
+    runJob: catalogThread ? lazyCatalogThread(catalogFetch) : null,
     log: (level, message) => note(level, message),
     /* Запомненный каталог разбирает поток пула: главный процесс на старте не ждёт файл. */
     offThread: (input) => heavyWork.run("remembered-catalog", input),
@@ -931,6 +974,31 @@ export function createDesktopAuth({
           .catch(() => {});
       }),
   });
+
+  /* «Мои подарки» календаря: паки из забранных призов, видимые только получившему (`advent-gifts.js`). Подмешиваются в каталог окна
+     (`withLocalCatalog`); общий каталог облака и его кэш не трогаются. Изменились подарки — окно получает свежий каталог событием. */
+  const personalCatalog = {
+    authenticatedJSON,
+    mediaOrigin,
+    dictionaries: CATALOG_V2_DICTIONARIES,
+    accountOf: signedInAccountId,
+    file: catalogFile ? path.join(path.dirname(catalogFile), REMEMBERED_GIFTS_FILE) : "",
+    origin: String(cloudOrigin),
+    log: (level, message) => note(level, message),
+    onChange: () => {
+      if (!onCatalogUpdate) return;
+      cloudCatalogs
+        .load()
+        .then(async (cloud) => {
+          const revision = ++catalogRevision;
+          onCatalogUpdate({ ...(await withLocalCatalog(cloud)), revision });
+        })
+        .catch(() => {});
+    },
+  };
+  const adventGifts = lazyAdventGifts(personalCatalog);
+  /* Моды «Витрины недели» (05.12.2026): тот же путь, что у подарков, своя ручка и своя копия на диске (`weekly-lazy.js`). */
+  const weeklyMods = lazyWeeklyMods(personalCatalog);
 
   /* «Новости Astral» главной: публичный список облака (T-129). Сеть легла —
      ошибка, и окно остаётся со своими записями. */
@@ -987,6 +1055,8 @@ export function createDesktopAuth({
    * окно получает пустой каталог событием, свежий — событием, как и после запомненного прежде.
    */
   async function catalog() {
+    void adventGifts.refresh();
+    void weeklyMods.refresh();
     const accountId = await signedInAccountId();
     const quick = accountId ? await cloudCatalogs.remembered(accountId).catch(() => null) : null;
     if (quick) {
@@ -1067,7 +1137,8 @@ export function createDesktopAuth({
   }
 
   /* Локальная сборка: к облачному каталогу — тестовые моды локального API. */
-  async function withLocalCatalog(cloud) {
+  async function withLocalCatalog(cloudCatalog) {
+    const cloud = await weeklyMods.mix(await adventGifts.mix(cloudCatalog));
     if (!localAgentOrigin) return cloud;
     let local;
     try {
@@ -1288,14 +1359,14 @@ export function createDesktopAuth({
     ) {
       throw new Error("Invalid Astral work code.");
     }
-    if (Buffer.byteLength(input.code, "utf8") > SHARED_WORK_CODE_MAX_BYTES)
-      return { status: "too-large" };
+    const codeBytes = Buffer.byteLength(input.code, "utf8");
+    if (codeBytes > SHARED_WORK_CODE_MAX_BYTES) return { status: "too-large" };
     if (!(await currentState())) return { status: "signin" };
     let payload;
     try {
       payload = await authenticatedJSON("POST", "/api/v1/app/work-codes", {
         body: { code: input.code },
-        timeoutMs: SHARED_WORK_CODE_TIMEOUT_MS,
+        timeoutMs: sharedWorkCodeTimeout(codeBytes),
       });
     } catch (error) {
       /* 403 — места на сервере нет (свои старые записи сервер освобождает сам), 413 — код больше потолка сервера, 429 — лимит частоты: у каждого свои слова. */
@@ -1545,9 +1616,11 @@ export function createDesktopAuth({
       throw Object.assign(cloudUnreachable(), { status: response.status });
     }
     if (!response.ok || (options.noContent && response.status !== 204)) {
+      const code = options.problems ? await readProblemCode(response) : "";
       await response.body?.cancel?.().catch(() => {});
       throw Object.assign(new Error("Astral cloud request failed."), {
         status: response.status,
+        ...(code ? { code } : {}),
       });
     }
     if (options.noContent) return null;
@@ -1566,6 +1639,8 @@ export function createDesktopAuth({
 
   async function logout() {
     catalogAccess.forget();
+    void adventGifts.clear().catch(() => {});
+    void weeklyMods.clear().catch(() => {});
     grantReuse.clear();
     let stored = null;
     try {
@@ -1594,6 +1669,9 @@ export function createDesktopAuth({
     } finally {
       await vault.forget("выход из аккаунта");
     }
+    /* Ещё раз, когда вход уже забыт: ответ, спрошенный с ним по дороге, не вернёт подарки ни в каталог, ни на диск. */
+    await adventGifts.clear().catch((error) => note("warn", `подарки календаря: копия не стёрта — ${describeError(error)}`));
+    await weeklyMods.clear().catch((error) => note("warn", `витрина недели: копия не стёрта — ${describeError(error)}`));
     /* Без входа — каталог гостя: командное не остаётся на экране. */
     reloadCatalog("выход из аккаунта");
     return { ok: true };
@@ -1651,6 +1729,14 @@ export function createDesktopAuth({
     downloadGrant,
     rating,
     setRating,
+    advent: lazyAdventClient({
+      authenticatedJSON,
+      onClaimed: () => void adventGifts.refresh(),
+    }),
+    weekly: lazyWeeklyClient({
+      authenticatedJSON,
+      onModsChange: () => void weeklyMods.refresh(),
+    }),
     libraryFavorites,
     setLibraryFavorite,
     libraryBuilds,
@@ -1674,6 +1760,11 @@ const SHARED_WORK_CODE_ID = /^[2-9A-HJ-NP-Z]{10}$/;
 const SHARED_WORK_CODE_MAX_BYTES = 1 << 20;
 /* Записи кода — до мегабайта в обе стороны, а сервер даёт телу запроса 30 с. Общие 8 с облака (`CLOUD_TIMEOUT_MS`) рвали их на обычной домашней отдаче. */
 const SHARED_WORK_CODE_TIMEOUT_MS = 60_000;
+/* «Скопировать код» ходит на сервер за каждым кодом, и короткий не ждёт минуту: при молчащем сервере человек иначе ждал бы 60 с ради строки в 600 знаков.
+   Запись — 10 с и ещё секунда на каждые 16 КиБ кода, не больше общего потолка (мегабайт — минута, как было). */
+function sharedWorkCodeTimeout(bytes) {
+  return Math.min(SHARED_WORK_CODE_TIMEOUT_MS, 10_000 + Math.ceil(bytes / 16_384) * 1000);
+}
 
 async function readProblemCode(response) {
   try {
@@ -1935,6 +2026,9 @@ function createLoopbackCallback(expectedState) {
       failure.loginRefusal = refusal;
       return void settle(failure);
     }
+    /* Чужой запрос (другой путь или `state`) на случайный порт вход не обрывает: слушатель ждёт
+       настоящий возврат, срок или отмену. Сорвать вход может только возврат с верным `state`. */
+    if (!ours) return;
     settle(new Error(LOGIN_CALLBACK_REJECTED_TEXT));
   });
   return listenOnSafePort(server).then((port) => {

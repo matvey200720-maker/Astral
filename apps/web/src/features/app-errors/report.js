@@ -1,4 +1,5 @@
 import { createErrorReporter } from "@modovik/contracts/app-errors";
+import { ATTENTION_HIDDEN, ATTENTION_PASSIVE, getAttention, subscribeAttention } from "../../attention.js";
 
 // Отчёты об ошибках окна (Т-130, docs/runbooks/app-errors.md): у страницы нет ключей облака и очереди на диске,
 // поэтому слать может только главный процесс через мост. Очистку текста, отпечаток, повторы и пачки держит
@@ -88,56 +89,58 @@ export const captureRendererError = (error, options = {}) => {
   return attempt(() => reporter.capture(error, { ...options, source: "renderer" }), false);
 };
 
-// Имя файла из адреса скрипта: хвост после / или \, без ?запроса и #якоря
-const leafOf = (url) =>
-  String(url ?? "")
-    .split(/[\\/]/)
-    .pop()
-    .split(/[?#]/)[0] || "<page>";
+// Окно не на виду: скрыто, свёрнуто, заблокировано, спит (hidden) или не в фокусе (passive). Простой (idle) —
+// окно на виду и в фокусе, человек минуту не трогал ввод: кадр в нём настоящий, и первый щелчок после чтения
+// не должен попадать в паузу возврата.
+const windowAway = () => [ATTENTION_PASSIVE, ATTENTION_HIDDEN].includes(getAttention());
 
-export function longFrameReport(frame) {
-  const rawMs = Number(frame?.duration);
-  const seconds = Number.isFinite(rawMs) ? rawMs / 1000 : 0;
-  const slowest = Array.from(frame?.scripts ?? []).sort(
-    (left, right) => (right.duration || 0) - (left.duration || 0),
-  );
-
-  const lead = slowest.length > 0 ? ` in ${leafOf(slowest[0].sourceURL)}` : "";
-  const lines = slowest.slice(0, 3).map((script) => {
-    const caller = script.sourceFunctionName || script.invoker || "<anonymous>";
-    return `    at ${caller} (${leafOf(script.sourceURL)})`;
-  });
-
-  return {
-    name: "LongFrame",
-    message: `Window frame took ${seconds.toFixed(1)} s${lead}`,
-    stack: lines.join("\n"),
-  };
-}
+// Пауза после возврата окна на вид: первые кадры тогда — догоняющая перерисовка, залпом сработавшие таймеры и
+// возврат сцен, а не работа интерфейса. 2 с — с запасом над появлением экрана (0,48 с) и спуском внимания (0,6 с).
+export const LONG_FRAME_RETURN_MS = 2000;
 
 // Долгие кадры (20.10.2026, зависания): в журнал не чаще раза в 15 с, отчётом — не больше трёх за 10 минут,
-// чтобы кадры не вытесняли настоящие ошибки; повтор по отпечатку квоту тоже тратит
-export const watchLongFrames = (target = globalThis, clock = Date.now) => {
+// чтобы кадры не вытесняли настоящие ошибки; повтор по отпечатку квоту тоже тратит.
+// Шум (03.12.2026) не идёт ни в журнал, ни отчётом: окно не на виду сейчас; кадр начался раньше, чем кончилась
+// пауза после возврата (значит, шёл при скрытом окне или сразу за возвратом); кадр без единого скрипта, в котором
+// главный поток был занят меньше половины времени (blockingDuration < duration / 2) — ожидание отрисовки, а не
+// наш код. Часы — те же, что у startTime кадра. Текст отчёта собирает `long-frame-report.js` — отдельным куском,
+// при первом долгом кадре: квота и журнал решаются сразу, запись идёт следом.
+export const watchLongFrames = (target = globalThis, clock = () => performance.now()) => {
   const types = target?.PerformanceObserver?.supportedEntryTypes;
   if (!Array.isArray(types) || !types.includes("long-animation-frame")) return noop;
   const seen = { log: -Infinity, reports: [] };
+  let away = windowAway();
+  let backAt = -Infinity;
   const consider = (entry) => {
-    if (entry.duration < 1000) return;
-    const frame = longFrameReport(entry);
+    if (entry.duration < 1000 || away || entry.startTime < backAt + LONG_FRAME_RETURN_MS) return;
+    if (!entry.scripts?.length && !(entry.blockingDuration >= entry.duration / 2)) return;
     const now = clock();
-    if (seen.log + 15000 <= now) {
-      seen.log = now;
-      writeWindowLog({ level: "warn", message: `${frame.message}; страница: ${shellPage || "—"}`, detail: frame.stack });
-    }
+    const page = shellPage;
+    const logged = seen.log + 15000 <= now;
+    if (logged) seen.log = now;
     // третье с конца событие должно выйти из окна в 10 минут
-    if (seen.reports.length >= 3 && now - seen.reports.at(-3) < 600000) return;
-    seen.reports = [...seen.reports.slice(-2), now];
-    attempt(() => reporter.capture(frame, { kind: "LongFrame", source: "renderer" }));
+    const reported = seen.reports.length < 3 || now - seen.reports.at(-3) >= 600000;
+    if (reported) seen.reports = [...seen.reports.slice(-2), now];
+    if (!logged && !reported) return;
+    import("./long-frame-report.js")
+      .then(({ longFrameReport }) => {
+        const frame = longFrameReport(entry, page);
+        if (logged) writeWindowLog({ level: "warn", message: `${frame.message}; страница: ${page || "—"}`, detail: frame.stack });
+        if (reported) reporter.capture(frame, { kind: "LongFrame", source: "renderer" });
+      })
+      .catch(noop);
   };
   return attempt(() => {
     const watcher = new target.PerformanceObserver((list) => list.getEntries().forEach(consider));
     watcher.observe({ type: "long-animation-frame", buffered: false });
-    return () => watcher.disconnect();
+    const offAttention = subscribeAttention(() => {
+      if (away) backAt = clock();
+      away = windowAway();
+    });
+    return () => {
+      offAttention();
+      watcher.disconnect();
+    };
   }, noop);
 };
 

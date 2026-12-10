@@ -72,13 +72,15 @@ export { shopSurfaceOp };
 export const HIDDEN_LOD = 0.01;
 /* Структура Meta интерьера (`CMloArchetypeDef`) — хеш с регистром, как в `rage-meta.mjs`. */
 const MLO_ARCHETYPE = 0x10506455;
+const ENTITY_SET_BYTES = 48;
 
 /*
  * Интерьеры распакованного ресурса типов: хеш имени → смещения его
- * сущностей (`CEntityDef`, 128 байт). Разметка Meta — как у
+ * сущностей (`CEntityDef`, 128 байт): своих (`own`) и каждого набора
+ * сущностей (`sets`, записи `CMloEntitySet` по 48 байт). Разметка Meta — как у
  * `scripts/lib/rage-meta.mjs` (CodeWalker `MetaTypes.cs`).
  */
-function mloEntityTable(resource) {
+function typesMeta(resource) {
   const view = resource.view;
   const rootAt = resource.at(resource.root);
   const rootBlockIndex = view.getInt32(rootAt + 0x1c, true);
@@ -93,6 +95,12 @@ function mloEntityTable(resource) {
     const block = blocks[Number(pointer & 0xfffn) - 1];
     return block ? { at: block.dataAt + Number((pointer >> 12n) & 0xfffffn), structure: block.nameHash } : null;
   };
+  /* Сами записи набора лежат подряд, а не списком указателей. */
+  const setsOf = (at) => {
+    const count = view.getUint16(at + 8, true);
+    const first = count ? resolve(view.getBigUint64(at, true)) : null;
+    return first ? Array.from({ length: count }, (_, number) => pointers(first.at + number * ENTITY_SET_BYTES + 32).map((entity) => entity.at)) : [];
+  };
   const pointers = (at) => {
     const count = view.getUint16(at + 8, true);
     const list = count ? resolve(view.getBigUint64(at, true)) : null;
@@ -105,9 +113,15 @@ function mloEntityTable(resource) {
   };
   const root = blocks[rootBlockIndex - 1];
   if (!root) throw new Error("Типы интерьера не читаются: файл игры повреждён.");
+  return { view, pointers, setsOf, archetypes: () => pointers(root.dataAt + 24) };
+}
+
+function mloEntityTable(resource) {
+  const { view, pointers, setsOf, archetypes } = typesMeta(resource);
   const table = new Map();
-  for (const item of pointers(root.dataAt + 24))
-    if (item.structure === MLO_ARCHETYPE) table.set(view.getUint32(item.at + 88, true) >>> 0, pointers(item.at + 152).map((entity) => entity.at));
+  for (const item of archetypes())
+    if (item.structure === MLO_ARCHETYPE)
+      table.set(view.getUint32(item.at + 88, true) >>> 0, { own: pointers(item.at + 152).map((entity) => entity.at), sets: setsOf(item.at + 200) });
   return table;
 }
 
@@ -117,10 +131,10 @@ export function readMloEntities(bytes) {
   const view = resource.view;
   const floats = (at, count) => Array.from({ length: count }, (_, axis) => view.getFloat32(at + axis * 4, true));
   const out = new Map();
-  for (const [hash, entities] of mloEntityTable(resource))
+  for (const [hash, { own }] of mloEntityTable(resource))
     out.set(
       hash,
-      entities.map((at) => ({
+      own.map((at) => ({
         archetype: view.getUint32(at + 8, true) >>> 0,
         lodDist: view.getFloat32(at + 76, true),
         z: view.getFloat32(at + 40, true),
@@ -132,6 +146,49 @@ export function readMloEntities(bytes) {
   return out;
 }
 
+/* Ресурс типов обратно в файл: данные сжимаются заново, заголовок прежний. */
+function repacked(raw, resource) {
+  const compressed = deflateRaw(resource.data, { level: zlib.constants.Z_BEST_COMPRESSION });
+  const out = Buffer.alloc(RSC7_HEADER_BYTES + compressed.length);
+  Buffer.from(raw.buffer, raw.byteOffset, RSC7_HEADER_BYTES).copy(out, 0);
+  Buffer.from(compressed).copy(out, RSC7_HEADER_BYTES);
+  return out;
+}
+
+/* Поля `CBaseArchetypeDef`, что переезжают на копию вещи от архетипа оригинала: смещение и вид числа. */
+const ARCHETYPE_FIELDS = Object.freeze({
+  lodDist: [8, "float"],
+  flags: [12, "uint"],
+  specialAttribute: [16, "uint"],
+  hdTextureDist: [84, "float"],
+  clipDictionary: [96, "uint"],
+  physicsDictionary: [104, "uint"],
+});
+
+/**
+ * Поля архетипов файла типов на месте: `changes` — `Map(хеш имени архетипа → { lodDist?, flags?, specialAttribute?, hdTextureDist?,
+ * clipDictionary?, physicsDictionary? })`. Каждый названный архетип обязан быть в файле. Длина данных — прежняя.
+ */
+export function patchArchetypeFields(bytes, changes) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const resource = openResourceWith(raw, inflateRaw);
+  const { view, archetypes } = typesMeta(resource);
+  const left = new Set([...changes.keys()].map((hash) => hash >>> 0));
+  for (const item of archetypes()) {
+    const hash = view.getUint32(item.at + 88, true) >>> 0;
+    const fields = changes.get(hash);
+    if (!fields) continue;
+    for (const [field, value] of Object.entries(fields)) {
+      const [offset, kind] = ARCHETYPE_FIELDS[field];
+      if (kind === "float") view.setFloat32(item.at + offset, value, true);
+      else view.setUint32(item.at + offset, value >>> 0, true);
+    }
+    left.delete(hash);
+  }
+  if (left.size) throw new Error("В файле типов нет архетипа копии.");
+  return repacked(raw, resource);
+}
+
 /**
  * Правка сущностей интерьеров файла типов на месте: `edits` — `[{ mlo
  * (хеш имени), count (сколько сущностей в описи), entities: [{ index,
@@ -139,8 +196,9 @@ export function readMloEntities(bytes) {
  * (убрать вещь), другая модель (заменить вещь — второй заход) и её место:
  * `fit` — сдвиг и доворот проверенной пары (`shopSwapPlace`, та же
  * арифметика, что у кадра: задача 4 ТЗ 11.10.2026, ночь), `lift` — подъём
- * по высоте. Ресурс сжимается заново с прежним заголовком; раскладка и
- * длина данных — прежние.
+ * по высоте. Вещь набора сущностей называется номером набора в типах
+ * (`set`) и местом в нём (`index`). Ресурс сжимается заново с прежним
+ * заголовком; раскладка и длина данных — прежние.
  */
 export function patchMloEntities(bytes, edits) {
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -148,12 +206,14 @@ export function patchMloEntities(bytes, edits) {
   const view = resource.view;
   const table = mloEntityTable(resource);
   for (const edit of edits) {
-    const entities = table.get(edit.mlo >>> 0);
-    if (!entities) throw new Error("В типах помещения нет интерьера: файл игры другой версии.");
-    if (edit.count !== undefined && entities.length !== edit.count)
-      throw new Error(`В помещении ${entities.length} сущностей, а в описи Astral ${edit.count}: файл игры другой версии — обновите Astral.`);
+    const found = table.get(edit.mlo >>> 0);
+    if (!found) throw new Error("В типах помещения нет интерьера: файл игры другой версии.");
+    if (edit.count !== undefined && found.own.length !== edit.count)
+      throw new Error(`В помещении ${found.own.length} сущностей, а в описи Astral ${edit.count}: файл игры другой версии — обновите Astral.`);
     for (const entity of edit.entities) {
-      const at = entities[entity.index];
+      const list = entity.set === undefined || entity.set === null ? found.own : found.sets[entity.set];
+      if (!list) throw new Error(`В помещении нет набора сущностей ${entity.set}.`);
+      const at = list[entity.index];
       if (at === undefined) throw new Error(`В помещении нет сущности ${entity.index}.`);
       if (entity.expect !== undefined && view.getUint32(at + 8, true) >>> 0 !== entity.expect >>> 0)
         throw new Error(`Сущность ${entity.index} помещения — не та модель: файл игры другой версии.`);
@@ -167,13 +227,12 @@ export function patchMloEntities(bytes, edits) {
         place.slice(3, 7).forEach((value, axis) => view.setFloat32(at + 48 + axis * 4, value, true));
       }
       if (entity.lift) view.setFloat32(at + 40, view.getFloat32(at + 40, true) + entity.lift, true);
+      /* Абсолютное место и поворот (слой «добавлено Astral» интерьеров серверов, 27.11.2026): оси MLO, поворот — кватернион x, y, z, w как в типах. */
+      if (entity.position) entity.position.forEach((value, axis) => view.setFloat32(at + 32 + axis * 4, value, true));
+      if (entity.rotation) entity.rotation.forEach((value, axis) => view.setFloat32(at + 48 + axis * 4, value, true));
     }
   }
-  const compressed = deflateRaw(resource.data, { level: zlib.constants.Z_BEST_COMPRESSION });
-  const out = Buffer.alloc(RSC7_HEADER_BYTES + compressed.length);
-  Buffer.from(raw.buffer, raw.byteOffset, RSC7_HEADER_BYTES).copy(out, 0);
-  Buffer.from(compressed).copy(out, RSC7_HEADER_BYTES);
-  return out;
+  return repacked(raw, resource);
 }
 
 /**

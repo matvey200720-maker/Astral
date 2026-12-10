@@ -1,0 +1,22 @@
+/* Карточка падения над панелью редактора интерьеров серверов (`ServerInteriorCrashBanner.jsx`). */
+.server-interiors-crash {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--astral-line);
+  border-radius: var(--astral-radius-sm);
+  background: var(--astral-warning-soft);
+}
+
+.server-interiors-crash-text {
+  margin: 0;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-small);
+  line-height: 1.5;
+}
+
+.server-interiors-crash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

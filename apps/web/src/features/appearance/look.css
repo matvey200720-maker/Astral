@@ -43,6 +43,13 @@
   --astral-accent-rgb: 169, 203, 161;
 }
 
+/* Свой акцент: цвет, уже зажатый по светлоте, `look.js` кладёт переменными на <html> (`--look-own`, `-hover`, `-rgb`). */
+:root[data-accent="custom"] :is(.desktop-app, .product-onboarding, .astral-first-run) {
+  --astral-accent: var(--look-own);
+  --astral-accent-hover: var(--look-own-hover);
+  --astral-accent-rgb: var(--look-own-rgb);
+}
+
 /* Плашка выбранного в рейке — тенью акцента, если он не белый. */
 :root[data-accent]:not([data-accent="white"]) .desktop-app {
   --rail-pill: rgba(var(--astral-accent-rgb), 0.16);
@@ -635,6 +642,18 @@
   outline-offset: 3px;
 }
 
+/* Своя плитка в ряду акцентов — тот же размер и обводка выбранного, что у готовых; цвет под ней — зажатый по светлоте акцент */
+.desktop-app .look-swatches > .ui-color-swatch.is-custom {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+}
+
+.desktop-app .look-swatches > .ui-color-swatch.is-custom.is-active {
+  outline: 1.5px solid var(--astral-accent);
+  outline-offset: 3px;
+}
+
 .desktop-app .look-swatch:focus-visible {
   outline: 2px solid var(--astral-line-focus);
   outline-offset: 4px;
@@ -711,6 +730,92 @@
 
 .desktop-app .look-icon-colours {
   justify-content: flex-end;
+}
+
+/*
+ * Подпись строки не сжимается уже самого длинного слова («Sternfarbe», «Symbolhintergrund»): ряд образцов и переключатель в строке не сжимаются, а
+ * карточка с превью слева узкая — подпись на немецком наезжала на них и обрезалась. Не помещается рядом — образцы или переключатель уходят
+ * строкой под подпись; помещается (ru, uk, en) — строка выглядит как прежде.
+ */
+.desktop-app .look-icon-rows .settings-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.desktop-app .look-icon-rows .settings-row-copy {
+  flex: 1 1 min-content;
+  min-inline-size: min-content;
+}
+
+/* Ряд «Зимние значки»: во всю ширину карточки под настройками звезды. */
+.desktop-app .look-icon-winter {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  border-block-start: 1px solid var(--prefs-edge, var(--astral-line));
+}
+
+.desktop-app .look-icon-winter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.desktop-app .look-icon-winter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 8px;
+}
+
+.desktop-app .look-icon-tile {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  border-radius: var(--astral-radius);
+  box-shadow: inset 0 0 0 1px var(--astral-line);
+  cursor: pointer;
+}
+
+.desktop-app .look-icon-tile:hover {
+  background: var(--astral-surface-sunken);
+}
+
+.desktop-app .look-icon-tile.is-on {
+  box-shadow: inset 0 0 0 2px var(--astral-ink);
+}
+
+.desktop-app .look-icon-tile:focus-within {
+  outline: 2px solid var(--astral-ink);
+  outline-offset: 2px;
+}
+
+.desktop-app .look-icon-tile input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.desktop-app .look-icon-tile img {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.desktop-app .look-icon-tile span {
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.desktop-app .look-icon-tile.is-on span {
+  color: var(--astral-ink);
 }
 
 .desktop-app .look-icon-note {

@@ -22,7 +22,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Cube, Eye, EyeSlash, ImageSquare, TextT, Trash, X } from "../../../../ui/icons.jsx";
+import { Copy, Cube, Eye, EyeSlash, ImageSquare, TextT, Trash, X } from "../../../../ui/icons.jsx";
 import {
   DECORATION_KINDS,
   DECORATION_SETS,
@@ -52,6 +52,7 @@ import DecorationGlyph from "../DecorationGlyph.jsx";
 import { TEXT_FONTS } from "../gun-canvas.js";
 import SectionHeading from "../../../../../features/workshop/section-help.jsx";
 import LayerList from "../../../../ui/LayerList.jsx";
+import GunModelPoseControls from "./GunModelPoseControls.jsx";
 import { tr, useTr } from "../../../../../locales/ui.js";
 import { ctx, fill, tl, trKey, weaponNoun } from "../gun-copy.js";
 
@@ -312,6 +313,11 @@ export default function GunDecorationPanel({
   onSelect,
   onPatch,
   onRemove,
+  /* «Копировать» (Ctrl+D): копия выбранного рядом с ним. */
+  onDuplicate,
+  /* Ручки своей модели в кадре: `translate` | `rotate` | `scale`. */
+  gizmoMode = "translate",
+  onGizmoMode,
   onClear,
   onApplySet,
   /* Едут ли украшения в игру с этой моделью: `{ ok, note }`. */
@@ -428,9 +434,18 @@ export default function GunDecorationPanel({
                 ? fill(tr("Тащи лозу по {dat}, чтобы она прошла через другую точку. Q и E — сдвинуть витки, Delete — снять."), noun)
                 : selected.kind === "garland"
                   ? fill(tr("Тащи гирлянду по {dat}, чтобы она прошла через другую точку. Q и E — сдвинуть витки, Delete — снять."), noun)
-                  : fill(tr("Тащи украшение по {dat}, чтобы переставить. Q и E — повернуть, Delete — снять."), noun)
+                  : selected.kind === "model"
+                    ? fill(tr("Тащи модель по {dat} или стрелками в кадре. Q и E — повернуть, Ctrl+D — копия, Delete — снять."), noun)
+                    : fill(tr("Тащи украшение по {dat}, чтобы переставить. Q и E — повернуть, Delete — снять."), noun)
             }
           />
+          {onDuplicate && (
+            <div className="gun-row">
+              <Button variant="secondary" size="sm" icon={<Copy />} title={tr("Копия рядом — Ctrl+D")} disabled={decorations.length >= limit} onClick={() => onDuplicate(selected.id)}>
+                {tr("Копировать")}
+              </Button>
+            </div>
+          )}
           {selectedKind.variants.length > 1 &&
             (() => {
               const changeVariant = (variant) => {
@@ -478,6 +493,7 @@ export default function GunDecorationPanel({
                 editable
                 onChange={(rotation) => onPatch?.(selected.id, { rotation })}
               />
+              {selected.kind === "model" && <GunModelPoseControls selected={selected} gizmoMode={gizmoMode} onGizmoMode={onGizmoMode} onPatch={onPatch} />}
             </>
           )}
           {!isWrapKind(selected.kind) && onAttachPoint && (

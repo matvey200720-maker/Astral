@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
+import { readPsoField } from "@modovik/optimizer/pso.js";
 import { openRpf } from "@modovik/rpf7";
 import { inflateRawNode } from "@modovik/rpf7/node";
 
@@ -88,6 +89,50 @@ class Layers {
 
   result() {
     return [...new Map([...this.packed, ...this.overlay]).values()];
+  }
+}
+
+const SETTINGS_KIND = "settings";
+const SETTINGS_FILE = "minimap.ymt";
+
+const isFinitePso = (value) => typeof value === "number" && Number.isFinite(value);
+
+/* Первое значение поля PSO: файл автора, где поля нет или тип не число, — без числа. */
+function firstPsoNumber(bytes, name) {
+  const value = readPsoField(bytes, name)[0];
+  return isFinitePso(value) ? value : null;
+}
+
+/**
+ * Настройки радара карты автора из записи ссылки (`kind: "settings"`, файл `minimap.ymt`): `fExteriorFootZoom` (число приближения пешком — по нему окно
+ * считает охват) и `fExteriorFootTilt` (наклон: не рисуется, пишется в журнал). Число приближения берётся только положительным. Записи нет, файла нет,
+ * хэш не сошёлся, PSO не читается или в нём нет ни одного поля — `null`: обложка рисуется со штатным охватом. Никогда не бросает.
+ * @returns {Promise<{ zoom?: number, tilt?: number }|null>}
+ */
+export async function radarSettingsOf(link, { directoryOf } = {}) {
+  try {
+    if (!hasEntries(link)) return null;
+    const folder = directoryOf ? directoryOf(link.from) : null;
+    if (!folder) return null;
+    const root = resolve(folder);
+    for (const entry of link.entries) {
+      const route = String(entry?.path || "").replace(/\\/g, "/");
+      if (entry?.kind !== SETTINGS_KIND || leafOf(route).toLowerCase() !== SETTINGS_FILE) continue;
+      const file = resolve(root, String(entry.source || ""));
+      if (!isInside(root, file)) continue;
+      const bytes = await readFile(file).catch(() => null);
+      if (bytes === null || bytes.length === 0 || !matchesDigest(entry, bytes)) continue;
+      const data = new Uint8Array(bytes);
+      const zoom = firstPsoNumber(data, "fExteriorFootZoom");
+      const tilt = firstPsoNumber(data, "fExteriorFootTilt");
+      const found = {};
+      if (zoom !== null && zoom > 0) found.zoom = zoom;
+      if (tilt !== null) found.tilt = tilt;
+      if (Object.keys(found).length > 0) return found;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 

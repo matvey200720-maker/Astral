@@ -21,6 +21,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import unzipper from "unzipper";
 import { nameSegmentProblem } from "@modovik/pack-intake/entry-path";
 
@@ -97,7 +100,39 @@ async function pruneExtracted(root, keep = KEEP_EXTRACTED) {
     await fs.rm(stale.full, { recursive: true, force: true }).catch(() => {});
 }
 
-async function extractArchive(archivePath, stateDir) {
+/* Запись пишется потоком, а байты считаются настоящие, не из оглавления:
+   оглавление архива может заявить одно, а разжаться запись в куда большее.
+   Перебор над заявленным размером записи или над общим остатком обрывает
+   разжатие сразу. */
+async function writeEntryCapped(entry, target, declared, room) {
+  const limit = Math.min(declared, room);
+  let seen = 0;
+  const counter = new Transform({
+    transform(chunk, _encoding, done) {
+      seen += chunk.length;
+      if (seen > limit)
+        done(
+          refusal(
+            "PACK_ARCHIVE_TOO_BIG",
+            "Распакованный архив больше допустимого размера.",
+          ),
+        );
+      else done(null, chunk);
+    },
+  });
+  await pipeline(
+    entry.stream(),
+    counter,
+    createWriteStream(target, { flags: "wx" }),
+  );
+  return seen;
+}
+
+export async function extractArchive(
+  archivePath,
+  stateDir,
+  { maxUnpackedBytes = MAX_UNPACKED_BYTES } = {},
+) {
   const stat = await fs.stat(archivePath);
   if (stat.size > MAX_ARCHIVE_BYTES)
     throw refusal("PACK_ARCHIVE_TOO_BIG", "Архив больше допустимого размера.");
@@ -122,15 +157,20 @@ async function extractArchive(archivePath, stateDir) {
     for (const entry of files) {
       const relative = safeArchiveEntry(entry.path);
       if (!relative) continue;
-      unpacked += Number(entry.uncompressedSize) || 0;
-      if (unpacked > MAX_UNPACKED_BYTES)
+      const declared = Number(entry.uncompressedSize) || 0;
+      if (unpacked + declared > maxUnpackedBytes)
         throw refusal(
           "PACK_ARCHIVE_TOO_BIG",
           "Распакованный архив больше допустимого размера.",
         );
       const target = path.join(staging, ...relative.split("/"));
       await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, await entry.buffer(), { flag: "wx" });
+      unpacked += await writeEntryCapped(
+        entry,
+        target,
+        declared,
+        maxUnpackedBytes - unpacked,
+      );
       written += 1;
     }
     if (!written)

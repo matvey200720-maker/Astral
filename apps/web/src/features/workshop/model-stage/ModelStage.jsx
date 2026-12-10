@@ -18,7 +18,7 @@
  * радуги под моделью, как и у превью остальных вкладок.
  */
 
-import { forwardRef, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { watchFrameGate } from "../../../attention.js";
 import { FollowStageContext, LiveStageContext } from "../finish/live-finish.js";
 import { humanFailure } from "../../../utils/installFailure.js";
@@ -116,21 +116,34 @@ const SHOWN_SCENES = 3;
  * (шаблон, крыша маппинга, тип зоны): после первого показа прежний кадр стоит, как у `holdScene`, а вместо карточки загрузки
  * сверху идёт тонкая полоса (`StageStrip`). Смена места у такого кадра без `edgeFade` (маппинг, вода, интерьеры Majestic) тоже идёт на прежнем кадре: пришла сцена нового места — её листы просятся до подмены
  * (`stage.holdSheets`), прежняя сцена стоит, пока они не ответили (тишина читателя — `READER_STALL_MS`), и новая встаёт сразу целиком, с листами; у куска карты с краем (`edgeFade`) то же делает `settling`.
+ *
+ * `onMissingSheets(missing, info)` — необязательный отчёт о листах сцены, которых кадру не досталось: для тех, кому честнее отказать, чем показать кадр с заливкой цветом на месте текстуры (редакторы его не берут и рисуют запасной цвет, как всегда).
+ * Зовётся один раз на каждую сцену кадра (`asset`), когда закончилась её первая загрузка листов, — в тот же миг, когда заставка отпускает холст (`use-sheets-progress.js: onDone`); волны листов после «готово» не сообщаются, а сцена, что сменилась
+ * раньше конца загрузки, не сообщается вовсе. `missing` — имена листов (`scene-textures.js: sheetName`: без размера, у карт нормалей и блеска пометка `|normal` / `|specular`), на которые читатель ответил без картинки и ждать нечего (в игре нет,
+ * свой источник ничего не дал, картинку не раскодировать): на их месте в кадре запасной цвет. `info.unavailable` — ответили без картинки, но лист ещё может приехать (игру не нашли, читатель отказал; в `missing` не входят);
+ * `info.pending` — читатель не ответил к концу ожидания (молчит дольше потолка заставки); `info.scene` — адрес сцены, о которой отчёт. Пустые все три списка — все листы на месте. Отчёт только читает таблицу листов кадра
+ * (`orbit-stage.js: missingSheets`): ничего не просит у читателя, не заказывает кадров и не читает пикселей. Без пропа ничего из этого не вызывается.
  */
 function ModelStage(
   {
     scene,
     look,
     meshRooms = null,
+    /* Многоугольники порталов наружу — подложка за ними (`portal-backdrop.js`). */
+    portalBackdrop = null,
+    /* Небо за порталами: функция с обещанием рисовальщика куба (`portal-sky.js`) или `null`. */
+    portalSky = null,
     loadTitle = "",
     /* Набор подписей карточки загрузки этого редактора (`stage-loader/loader-kits.js`); по умолчанию — зал арены. */
     loadKit = "hall",
     parts = null,
     hiddenEntities = null,
+    entityLooks = null,
     frame,
     frameKey = "",
     label = "",
     onScene = null,
+    onMissingSheets = null,
     prepare = null,
     reduce = null,
     reduceKey = "",
@@ -173,6 +186,11 @@ function ModelStage(
     /* Мелкие правки без карточки: после первого показа прежний кадр стоит (как `holdScene`), а загрузку показывает тонкая
        полоса сверху (П6.2, 22.10.2026). Карточка — только при открытии редактора и при ошибке. */
     softLoad = false,
+    /* Строгая первая загрузка (28.11.2026), для сцен, что читаются минуту и больше: кадр не «показывал сцену» (`softLoad`, `holdScene` по нему), пока первая загрузка листов не кончилась,
+       и холст не открывается, пока на сцену не наложен облик. Без пропа — всё как было. */
+    strictFirstLoad = false,
+    /* Сколько карточка ждёт, пока читается сама сцена. */
+    readMaxMs = MAX_SHOWN_MS,
     /* Адреса сцены ещё нет, а редактор уже её готовит (читает каталог и собирает помещение вне окна): карточка загрузки стоит
        на этом этапе (`read`, ключ шага из `LOADER_STAGES`), а не пустой кадр с подписью. Пришёл адрес — карточка та же, процент не
        откатывается: загрузка сцены идёт этапом «собираю», листы — по счёту. */
@@ -264,8 +282,11 @@ function ModelStage(
   const edgeSent = useRef(null);
   /* Сцена, рамка и сетка, под которые камера встала в последний раз: с неё она и запоминается, когда кадр уходит. */
   const framed = useRef(null);
+  /* Кончилась ли первая загрузка листов кадра (нужно только `strictFirstLoad`). */
+  const [firstLoaded, setFirstLoaded] = useState(false);
+  const showedBefore = () => Boolean(loadedScene.current) && (!strictFirstLoad || firstLoaded);
   /* Прежний кадр стоит, пока грузится новый: у `holdScene` всегда, у `softLoad` — после первого показа. */
-  const hold = holdScene || (softLoad && Boolean(loadedScene.current));
+  const hold = holdScene || (softLoad && showedBefore());
   const sceneReady = () => !hold || loadedScene.current === scene;
 
   pickRef.current = onPick;
@@ -298,6 +319,8 @@ function ModelStage(
       repaint: () => stageRef.current?.repaint?.(),
       orbitOnce: () => stageRef.current?.orbitOnce(),
       toggleFly: () => stageRef.current?.toggleFly(),
+      /* «Сквозь стены» в полёте изнутри (`orbit-stage.js`): выключение выводит глаз из стены. */
+      setWallsThrough: (on) => stageRef.current?.setWallsThrough?.(on) ?? null,
       pick: (x, y) => stageRef.current?.pick(x, y) || null,
       project: (point, size) => stageRef.current?.project?.(point, size) || null,
       seenAt: (point) => stageRef.current?.seenAt?.(point) || null,
@@ -321,6 +344,7 @@ function ModelStage(
       setLoading(true);
       if (!holdScene) {
         loadedScene.current = null;
+        setFirstLoaded(false);
         setAsset(null);
       }
       return undefined;
@@ -332,7 +356,12 @@ function ModelStage(
      * с листами на виду (находка 1 ревью, вторая половина). Первый показ (сцены ещё не было) идёт закрытием холста, как прежде. Сцена, что кадр держит построенной (`hasScene`), встаёт из кэша сразу.
      */
     const holdOld = softLoad && !edgeOf(null) && Boolean(loadedScene.current) && loadedScene.current !== scene;
+    /* Строгая первая загрузка: пока она не кончилась, прежней сцены, что стояла бы, нет. */
+    const holdPrevious = holdOld && showedBefore();
     const builtAlready = () => Boolean(again && stageRef.current?.hasScene?.(`${scene}|${reduceKeyRef.current}`));
+    /* Прежнюю сцену держать нельзя (мягкий край мира, «Снаружи»): у строгого кадра это снова первая загрузка — карточка и закрытый холст, а не пустой открытый. */
+    const startsOver = strictFirstLoad && Boolean(edgeOf(null)) && Boolean(loadedScene.current) && loadedScene.current !== scene && !builtAlready();
+    if (startsOver) setFirstLoaded(false);
     let inHand = null;
     let swapped = false;
     /* Загрузка стартует сразу, в слое эффектов — до создания кадра, что стоит ниже и занимает главный поток на полсекунды (15.11.2026, шаг 2 плана входа): чтение и разбор сцены в потоке от него
@@ -343,8 +372,9 @@ function ModelStage(
     const ahead = stageExperiments().has("ahead");
     if (!again) {
       setLoading(true);
-      if (!(holdScene || (softLoad && loadedScene.current))) setAsset(null);
-    } else if (holdOld && !builtAlready()) setLoading(true);
+      /* `startsOver`: прежняя сцена из состояния уходит, иначе карточка считала бы её листы, пока читается новая. */
+      if (!holdScene && (startsOver || !(softLoad && showedBefore()))) setAsset(null);
+    } else if (startsOver || (holdPrevious && !builtAlready())) setLoading(true);
     /* Поле контура мягкого края — заодно в потоке разбора, а не в окне при первом кадре. */
     /* Сцена уже разобрана и лежит в кэше загрузчика (повторный вход): читать нечего, карточка по короткому сроку в 140 мс не нужна — решает правило длинного срока (`warmSceneRef`, `use-stage-load.js`). Ответ кэша — в самом вызове, до таймера карточки. */
     const requested = again ? null : early ? startLoad() : null;
@@ -362,7 +392,7 @@ function ModelStage(
         /* Сцена пришла: листы просятся сразу, не дожидаясь `setScene` → `setLook`; тот же состав и ключи, что у кадра (`sheet-wants.js`). Закрыли редактор — `cancelled`, просьбы нет. */
         if (!again && ahead) stageRef.current?.requestSheetsAhead?.(reducedOf(), lookRef.current);
         /* Листы нового места просятся до подмены, прежняя сцена на кадре стоит: ожидание — по правилу тишины читателя (`READER_STALL_MS`, как у `sceneSheetsSettled`), пока оно идёт, `loading` держит полоску. */
-        if (holdOld && !builtAlready()) {
+        if (holdPrevious && !builtAlready()) {
           inHand = stageRef.current?.holdSheets?.(reducedOf(), lookRef.current) || null;
           if (inHand) {
             heldSheets.current = { hold: inHand, prepared };
@@ -592,6 +622,19 @@ function ModelStage(
     if (asset) stageRef.current?.setHiddenEntities?.(hiddenEntities);
   }, [asset, hiddenEntities]);
 
+  /* Облик вещей по сущностям (`entityLooks`: `{ номер: { colour, gloss } }`): без пропа эффект не делает ничего (1б шаг 1). Ссылка должна быть стабильной, пока облик тот же. */
+  const entityLooked = useRef(false);
+  useEffect(() => {
+    if (!asset) return;
+    if (entityLooks) {
+      entityLooked.current = true;
+      stageRef.current?.setEntityLooks?.(entityLooks);
+    } else if (entityLooked.current) {
+      entityLooked.current = false;
+      stageRef.current?.setEntityLooks?.(null);
+    }
+  }, [asset, entityLooks]);
+
   /* Правка облика (ползунок, цвет) ставит облик только материалам, чей облик сменился (`diff`, `look-memo.js`): не всей сцене на каждый тик. */
   useEffect(() => {
     if (asset && look) stageRef.current?.setLook(look, { diff: true });
@@ -601,6 +644,41 @@ function ModelStage(
   useEffect(() => {
     if (asset) stageRef.current?.setMeshRooms?.(meshRooms);
   }, [asset, meshRooms]);
+
+  /* Подложка за порталами наружу (интерьеры серверов): ставится вместе со сценой и снимается с ней. Берётся та, что пришла к приходу сцены:
+     пока читается следующее помещение, на кадре ещё прежнее — чужие проёмы на него не ставятся. */
+  const portalBackdropRef = useRef(portalBackdrop);
+  portalBackdropRef.current = portalBackdrop;
+  useEffect(() => {
+    stageRef.current?.setPortalBackdrop?.(asset ? portalBackdropRef.current : null);
+  }, [asset]);
+
+  /* Небо — после кадра входа: куб считается в простое, до тех пор в проёмах запасной цвет. Признак на кадре (`data-portal-sky`) говорит
+     съёмщику обложек, ждать ли неба: `pending`, `drawn` или `none` (нет игры, куб не вышел); без порталов признака нет. */
+  const portalSkyRef = useRef(portalSky);
+  portalSkyRef.current = portalSky;
+  useEffect(() => {
+    const node = hostRef.current;
+    if (!asset || !portalBackdropRef.current || !portalSkyRef.current) {
+      node?.removeAttribute("data-portal-sky");
+      return undefined;
+    }
+    let alive = true;
+    const say = (value) => {
+      if (alive) node?.setAttribute("data-portal-sky", value);
+    };
+    say("pending");
+    portalSkyRef
+      .current()
+      .then((draw) => (alive && draw ? stageRef.current?.showPortalSky?.(draw) : false))
+      .then(
+        (drawn) => say(drawn ? "drawn" : "none"),
+        () => say("none"),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [asset]);
 
   useEffect(() => {
     stageRef.current?.setAutoRotate(autoRotate);
@@ -639,8 +717,11 @@ function ModelStage(
     }
     let cancelled = false;
     setSettling(true);
-    const done = () => {
-      if (!cancelled) setSettling(false);
+    /* Метка `settled` (замер, `stage-marks.js`): холст куска карты открылся — `ok` (листы ответили), `silence` (читатель молчал) или `-`. */
+    const done = (ok) => {
+      if (cancelled) return;
+      if (stageMarksOn()) stageMark("settled", ok === true ? "ok" : ok === false ? "silence" : "-");
+      setSettling(false);
     };
     /* Облик ложится теми же эффектами и просит листы — спрашиваем, что едет, уже после них. */
     const timer = setTimeout(() => {
@@ -747,10 +828,10 @@ function ModelStage(
   useEffect(() => {
     stageRef.current?.setModels?.(models || []);
   }, [models]);
-  const selectionKey = modelSelection ? `${modelSelection.id}|${modelSelection.canEdit}|${modelSelection.mode}|${modelSelection.placing ? 1 : 0}` : "";
+  const selectionKey = modelSelection ? `${modelSelection.id}|${modelSelection.canEdit}|${modelSelection.mode}|${modelSelection.placing ? 1 : 0}|${modelSelection.fixedSize ? 1 : 0}` : "";
   useEffect(() => {
     if (!modelSelection && !models?.length) return;
-    stageRef.current?.setModelSelection?.(modelSelection?.id || "", { canEdit: modelSelection?.canEdit, mode: modelSelection?.mode, ...(modelSelection?.placing ? { placing: true } : {}) });
+    stageRef.current?.setModelSelection?.(modelSelection?.id || "", { canEdit: modelSelection?.canEdit, mode: modelSelection?.mode, ...(modelSelection?.placing ? { placing: true } : {}), ...(modelSelection?.fixedSize ? { fixedSize: true } : {}) });
     // Выбор меняется ключом, а не новым объектом с теми же полями.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey, models]);
@@ -779,12 +860,31 @@ function ModelStage(
      в этот промежуток не открывается (`holdForLook`): иначе при сцене из кэша окна (повторный вход, заставка ещё не показалась) холст открывался на один кадр экрана — с листами в пути, а
      потом закрывался снова. Открытый кадр (правка выбора `reduce` на показанной сцене) этим не закрывается. */
   const [seenAsset, setSeenAsset] = useState(null);
-  const sheets = useSheetsProgress(stageRef, asset, setSeenAsset);
+  /* Отчёт о ненайденных листах (`onMissingSheets`): обработчик один и тот же весь срок кадра, а без пропа сразу выходит — хук опроса и кадр работают как прежде, кадр не спрашивается. */
+  const missingRef = useRef(onMissingSheets);
+  missingRef.current = onMissingSheets;
+  const reportSheets = useMemo(
+    () => () => {
+      const report = missingRef.current;
+      if (!report) return;
+      const found = stageRef.current?.missingSheets?.();
+      if (found) report(found.missing, { unavailable: found.unavailable, pending: found.pending, scene: loadedScene.current });
+    },
+    [],
+  );
+  const onFirstSheets = useCallback(
+    (info) => {
+      reportSheets(info);
+      setFirstLoaded(true);
+    },
+    [reportSheets],
+  );
+  const sheets = useSheetsProgress(stageRef, asset, setSeenAsset, strictFirstLoad ? onFirstSheets : reportSheets, strictFirstLoad);
   const sceneBusy = (loading && !(hold && asset)) || settling;
   /* Для таймера карточки: идёт ли чтение самой сцены в миг срабатывания (а не на последней отрисовке React) и не из кэша ли она. */
   sceneBusyRef.current = sceneBusy;
   /* Мелкая правка (`softLoad`, кадр уже показывал сцену) — полоса вместо карточки. */
-  const soft = softLoad && Boolean(loadedScene.current);
+  const soft = softLoad && showedBefore();
   const holdForLook = !failure && !soft && Boolean(asset) && seenAsset !== asset && frameCovered.current;
   /* Комнату держит первая отрисовка сцены (выше), а не листы: модель с карточкой «грузится» под открытой комнатой —
      как задумано (ТЗ 42В), занавес уходит, когда кадр уже показал сцену. */
@@ -812,9 +912,10 @@ function ModelStage(
     return { keep: true, longAfterMs: exp.value("card-from-cover", LONG_SHOW_AFTER_MS) };
   }, []);
   const cardKeep = cardRule.keep && holdForLook;
-  const load = useStageLoad(!failure && !soft && (sceneBusy || (sheets.pending && !sheetWave) || (holdForLook && cardUp.current)), { holdRoom: false, maxMs: sceneBusy ? MAX_SHOWN_MS : LIMIT_MS + 5000, keep: cardKeep, showAfterMs: SHOW_AFTER_MS, longAfterMs: cardRule.longAfterMs, reading: () => sceneBusyRef.current && !warmSceneRef.current });
+  const load = useStageLoad(!failure && !soft && (sceneBusy || (sheets.pending && !sheetWave) || (holdForLook && cardUp.current)), { holdRoom: false, maxMs: sceneBusy ? readMaxMs : LIMIT_MS + 5000, keep: cardKeep, showAfterMs: SHOW_AFTER_MS, longAfterMs: cardRule.longAfterMs, reading: () => sceneBusyRef.current && !warmSceneRef.current });
   cardUp.current = load.shown && load.phase === "in";
-  const strip = useStageLoad(!failure && (soft ? loading || settling || sheets.pending : sheetWave && !sceneBusy), { holdRoom: false });
+  /* У строгого кадра листы долгой сцены едут дольше тридцати секунд: полоса стоит, пока они идут, с тем же потолком, что у листов под карточкой. */
+  const strip = useStageLoad(!failure && (soft ? loading || settling || sheets.pending : sheetWave && !sceneBusy), { holdRoom: false, maxMs: strictFirstLoad ? LIMIT_MS + 5000 : MAX_SHOWN_MS });
   /* Кадр знает, что холст закрыт, — и не рисует сцену на каждую пачку листов под заставкой (`cover-gate.js`). Слой эффектов идёт после того, как React поставил или снял класс
      `is-covered`: открытие не обгоняет отрисовку (кадр рисуется в следующем кадре экрана, а холст и так уже нарисован итогом). */
   /* Холст закрыт, пока заставка ждёт (`load.waiting`) и пока сцена не взглянула на свои листы (`holdForLook`). Удержание — только холст: в `busy` заставки оно не входит, таймер карточки (`SHOW_AFTER_MS`)

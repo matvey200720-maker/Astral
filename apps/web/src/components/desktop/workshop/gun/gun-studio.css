@@ -414,6 +414,13 @@
   & .ui-stage-bar {
     max-width: calc(100% - var(--gsh-corner));
   }
+
+  /* «Обновляю…» (`StageBusy`) встаёт в тот же левый верхний угол, что и карточка «Ствол», и при долгой смене модели
+     читалось поверх её названия (07.12.2026, `__astralAudit`: text-overlap). Подпись — под карточкой: её отступ 12 px,
+     высота 46 px, зазор 8 px. */
+  & .gun-stage .ui-stage-busy {
+    top: calc(12px + 46px + 8px);
+  }
 }
 
 /* ── стеклянные плашки поверх кадра ─────────────────────────────────────────── */
@@ -726,9 +733,16 @@
     min-inline-size: 0;
   }
 
-  > .ui-button {
+  > .gun-model-upload {
+    display: flex;
     flex: none;
   }
+}
+
+/* «Выбрать из другого ганпака» — под строкой поиска на всю ширину (`GunViewPanel.jsx`). */
+.gun-model-donor {
+  inline-size: 100%;
+  justify-content: center;
 }
 
 .gun-model-blank,
@@ -771,6 +785,53 @@
       -webkit-box-orient: vertical;
     }
   }
+}
+
+/* ── «Выбрать из другого ганпака» в сетке «Моделей» (`panels/GunDonorBrowse.jsx`): над сеткой — «← Модели» / «← Все ганпаки» и где ты ── */
+.gun-donor-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+
+  > .ui-button {
+    flex: none;
+  }
+}
+
+.gun-donor-where {
+  display: grid;
+  min-inline-size: 0;
+
+  & b,
+  & small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & b {
+    font-weight: 600;
+  }
+
+  & small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+}
+
+/* Вторая группа стволов пака — другого рода, чем ствол мастерской (у карабина — «Ближний бой и метательное»): в конце, под своим заголовком. */
+.gun-donor-group {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gun-donor-group-title {
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  font-weight: 600;
 }
 
 /* ── своя модель: приговор ──────────────────────────────────────────────────── */

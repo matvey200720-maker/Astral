@@ -20,25 +20,23 @@
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import path from "node:path";
-import {
-  catalogV1FromPages,
-  fetchCatalogV1,
-} from "@modovik/contracts/catalog-v1";
-import {
-  CatalogV2Error,
-  CatalogV2Unavailable,
-  catalogV2FromPages,
-  fetchCatalogV2,
-} from "@modovik/contracts/catalog-v2";
 import {
   AUDIO_ORIGINS,
   MEDIA_ORIGINS,
   normalizeAttribution,
   normalizeWork,
-} from "@modovik/publishing";
+} from "./closed-part/part-05.js";
+import { writeFileAtomic } from "./atomic-file.js";
+
+/* Каталог v1 (сервер без v2, файл прежних версий) и загрузка без потока — по вызову, не на старте главного процесса (потолок исходников старта, `tests/main-startup-imports.test.js`). */
+const catalogV1 = () => import("@modovik/contracts/catalog-v1");
+const catalogV2 = () => import("@modovik/contracts/catalog-v2");
+const catalogDeltas = () => import("@modovik/contracts/catalog-delta");
+const catalogJob = () => import("./cloud-catalog-job.js");
 
 export const REMEMBERED_CATALOG_FILE = "cloud-catalog.json";
+/* Запасная копия «Моих подарков» — рядом с запомненным каталогом (`advent-gifts.js`). */
+export const REMEMBERED_GIFTS_FILE = "cloud-gifts.json";
 const FORMAT = 1;
 /* Страницы весят около 3,4 КБ на мод (2818 модов — 9,4 МБ, 29.10): каталог на 25 000 модов (предел клиента, `catalogV2Limits`) — около 85 МБ. */
 const MAX_REMEMBERED_BYTES = 128 * 1024 * 1024;
@@ -49,6 +47,13 @@ export const PARTIAL_EVERY_MS = 1500;
 /* Запомненный каталог не старше этого свежим не спрашивается: каждый запуск скачивал все страницы заново (на 2800 модах — 57 запросов и 9 МБ), хотя через минуту после
    прошлого запуска в каталоге ничего нового нет. «Повторить» и вход перекачивают всегда (30.10.2026). */
 export const FRESH_FOR_MS = 3 * 60_000;
+/* Запомненный каталог моложе этого не перекачивается целиком: на старте спрашивается одна страница на один мод (верх каталога), и только новые моды сверху догружаются
+   (`cloud-catalog-job.js`, «top-up»). Правки и снятые моды ниже верха так не видны — раз в час каталог скачивается целиком, фоном, в своём потоке; «Повторить» и вход
+   перекачивают всегда (catalog-0812: 13 000 модов — 263 страницы и две минуты сети на каждом запуске). Час, а не больше: полный каталог фоном в потоке на стенде не дал
+   главному процессу ни одного замирания после первой карточки и окну — одно событие с изменившимися модами, а снятый мод или новая обложка не должны ждать полдня. */
+export const FULL_REFRESH_EVERY_MS = 60 * 60_000;
+/* Первые страницы окно видит сразу, дальше — новыми модами всё реже: 1,5 → 3 → 6 → 12 с. */
+export const PARTIAL_EVERY_MAX_MS = 12_000;
 /* Одна страница каталога: потолок на запрос и тело, повторы по тому же курсору при обрыве связи и «не сейчас» сервера (`fetchCatalogV2`). Страница — до 250 КБ, на плохом
    Wi-Fi это секунды, а не минуты; зависший запрос без потолка держал всю цепочку страниц, пока не оборвётся сам. */
 export const PAGE_TIMEOUT_MS = 20_000;
@@ -89,11 +94,17 @@ export async function readRememberedCatalogFile({ file, origin, mediaOrigin = ""
     const account = typeof value.account === "string" ? value.account : "";
     /* Когда скачан: от этого зависит, спрашивать ли свежий каталог на старте (`FRESH_FOR_MS`). */
     const savedAt = Date.parse(value.savedAt) || 0;
+    /* Когда скачан целиком (догрузка верха его не меняет): файл прежней версии — когда сохранён. */
+    const fullAt = Date.parse(value.fullAt) || savedAt;
     if (value.contract === "v2") {
       if (!mediaOrigin || value.mediaOrigin !== mediaOrigin) return { catalog: null, drop: null };
-      return { catalog: catalogV2FromPages(value.pages, { mediaOrigin, dictionaries }), account, savedAt, drop: null };
+      const { catalogV2FromPages } = await catalogV2();
+      const catalog = catalogV2FromPages(value.pages, { mediaOrigin, dictionaries });
+      /* Отпечатки модов: по ним загрузка в потоке отдаёт только изменившиеся моды (`cloud-catalog-job.js`). */
+      const { printsOfPages } = await catalogJob();
+      return { catalog, account, savedAt, fullAt, contract: "v2", prints: printsOfPages(value.pages, catalog.mods.length), drop: null };
     }
-    if (value.contract === "v1") return { catalog: catalogV1FromPages(value.pages), account, savedAt, drop: null };
+    if (value.contract === "v1") return { catalog: (await catalogV1()).catalogV1FromPages(value.pages), account, savedAt, fullAt, contract: "v1", prints: null, drop: null };
     throw new Error("неизвестный контракт каталога");
   } catch (error) {
     return { catalog: null, drop: `Astral: запомненный каталог отброшен: ${error.message}` };
@@ -161,7 +172,14 @@ export function rememberedCatalog({
       console.warn(outcome.drop);
       await forget();
     }
-    return { catalog: outcome.catalog, account: outcome.account || "", savedAt: outcome.savedAt || 0 };
+    return {
+      catalog: outcome.catalog,
+      account: outcome.account || "",
+      savedAt: outcome.savedAt || 0,
+      fullAt: outcome.fullAt || outcome.savedAt || 0,
+      contract: outcome.contract || "",
+      prints: Array.isArray(outcome.prints) ? outcome.prints : null,
+    };
   }
 
   async function read() {
@@ -184,17 +202,13 @@ export function rememberedCatalog({
       await forget();
       return false;
     }
-    await fs.mkdir(path.dirname(file), { recursive: true });
     /* Через временный файл: оборванная запись не оставляет полкаталога. Имя
-       своё у каждой записи: две записи одного процесса не должны делить файл. */
-    const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temporary, body.chunks);
-      await fs.rename(temporary, file);
-    } catch (error) {
-      await fs.rm(temporary, { force: true }).catch(() => {});
-      throw error;
-    }
+       своё у каждой записи: две записи одного процесса не должны делить файл.
+       Запись и переименование терпят занятый файл (антивирус, индексатор на
+       Windows): повторы и уборку временного файла делает общий помощник. */
+    await writeFileAtomic(file, body.chunks, {
+      temporary: `${file}.${process.pid}.${randomUUID()}.tmp`,
+    });
     return true;
   }
 
@@ -217,11 +231,16 @@ export function createCloudCatalog({
   onUpdate = null,
   now = () => Date.now(),
   partialEveryMs = PARTIAL_EVERY_MS,
+  partialEveryMaxMs = PARTIAL_EVERY_MAX_MS,
   offThread = null,
+  /* Загрузка v2 в своём потоке: `(input, { onChunk, account, log })` (`cloud-catalog-thread.js`). Нет — та же загрузка на главном процессе (тесты, запасной путь). */
+  runJob = null,
   /* Чей каталог скачивается: `() => id аккаунта` (локально, без сети; пусто — гость). Метка ложится в запомненный файл (`remembered`). */
   accountOf = null,
   /* Сколько запомненный каталог считается свежим; 0 — всегда спрашивать сеть. */
   freshForMs = FRESH_FOR_MS,
+  /* Как часто каталог скачивается целиком, а не догрузкой верха; 0 — всегда целиком. */
+  fullEveryMs = FULL_REFRESH_EVERY_MS,
   pageTimeoutMs = PAGE_TIMEOUT_MS,
   pageRetries = PAGE_RETRIES,
   retryDelays,
@@ -238,16 +257,28 @@ export function createCloudCatalog({
   let latestAccount = "";
   /* Когда скачан `latest` (мс): запомненный — по файлу, свежий — по часам процесса. */
   let latestAt = 0;
+  /* Когда `latest` скачан целиком, а не догрузкой верха (мс). */
+  let latestFullAt = 0;
+  /* Отпечатки модов `latest` по порядку (только v2): основа разницы для загрузки в потоке. */
+  let latestPrints = null;
+  /* `media` каталога одной строкой: та же строка — тот же список, и он не меняется. */
+  let latestMedia = null;
   let memoryRead = null;
   let fresh = null;
   /* Сколько модов окно уже видело первыми страницами: повтор после обрыва
      начинает с первой страницы, и каталог в окне не должен съёживаться. */
   let shownPartially = 0;
 
-  /* Каталог v2 — витрина целиком (docs/superpowers/specs/
-     2026-09-29-cloud-catalog-v2-design.md). Без медиа-хоста в настройках
-     (ASTRAL_MEDIA_ORIGIN) v2 не спрашивается: его картинки некому отдать.
-     Сервер на v1 (404), битая страница v2 — тот же каталог, но по v1. */
+  function adopt(catalog, { account, at, fullAt, prints }) {
+    latest = catalog;
+    latestAccount = account;
+    latestAt = at;
+    latestFullAt = fullAt;
+    latestPrints = prints;
+    latestMedia = null;
+  }
+
+  /* Каталог v1 и v2 без потока — как до catalog-0812: страницы на главном процессе. Остаётся для сервера без v2 и без медиа-хоста. */
   async function fetchPages({ progressive }) {
     const pages = [];
     let shownAt = -Infinity;
@@ -262,34 +293,133 @@ export function createCloudCatalog({
       shownPartially = partial.mods.length;
       onUpdate(partial, { partial: true });
     };
-    if (mediaOrigin) {
-      try {
-        const catalog = await fetchCatalogV2({
-          origin,
-          mediaOrigin,
-          dictionaries,
-          fetchImpl,
-          onPage,
-          pageTimeoutMs,
-          pageRetries,
-          ...(retryDelays && { retryDelays }),
-          ...(pause && { pause }),
-          /* Не дотянулись до облака на этапе входа (обновление токена уже отстояло свой потолок): повтор страницы через секунду ждал бы тот же потолок заново. Повторяется сама страница. */
-          isRetryable: (error) => error?.kind !== "unreachable" && error?.kind !== "rejected",
-          onRetry: ({ page, attempt, error }) =>
-            log?.("warn", `каталог: страница ${page} не пришла (${error?.name === "TimeoutError" ? "потолок" : error?.message || error}) — повтор ${attempt}`),
-        });
-        return { catalog, contract: "v2", pages };
-      } catch (error) {
-        /* v1 — только когда v2 «не здесь» или его данные негодны: сервер старше v2, битая страница. Обрыв связи и потолок v1 не лечит — тот же путь, те же страницы:
-           раньше любой сбой на любой странице (в том числе потолок запроса) скидывал каталог на v1 и качал всё с первой страницы второй раз. */
-        if (!(error instanceof CatalogV2Unavailable) && !(error instanceof CatalogV2Error)) throw error;
-        log?.("warn", `каталог: v2 не вышел (${error.message}) — спрашиваем v1`);
-        pages.length = 0;
-      }
-    }
+    const { fetchCatalogV1 } = await catalogV1();
     const catalog = await fetchCatalogV1({ origin, fetchImpl, onPage });
     return { catalog, contract: "v1", pages };
+  }
+
+  async function legacyRefresh({ announce, started }) {
+    const { catalog, contract, pages } = await fetchPages({ progressive: !announce });
+    log?.("info", `каталог: ${catalog.mods.length} модов, ${pages.length} страниц, ${contract}, за ${((now() - started) / 1000).toFixed(1)} с`);
+    const account = await currentAccount();
+    adopt(catalog, { account, at: now(), fullAt: now(), prints: null });
+    await memory?.write({ contract, pages, account }).catch((error) => {
+      console.warn(`Astral: каталог не запомнен: ${error.message}`);
+    });
+    if (announce) onUpdate?.(catalog, { partial: false });
+    return catalog;
+  }
+
+  /* Загрузка v2: в потоке, а если он не поднялся — здесь же. `onRestart` — перед повтором на главном процессе: его страницы идут с первой. */
+  async function runV2(input, onChunk, onRestart) {
+    const hooks = { onChunk, account: currentAccount, log: (level, message) => log?.(level, message) };
+    if (runJob) {
+      try {
+        return await runJob(input, hooks);
+      } catch (error) {
+        if (!error?.workerFailed) throw error;
+        log?.("warn", `каталог: поток не поднялся (${error.message}) — загрузка на главном процессе`);
+        onRestart?.();
+      }
+    }
+    const { runCatalogJob } = await catalogJob();
+    return runCatalogJob(input, {
+      dictionaries,
+      fetchImpl,
+      emit: onChunk,
+      account: currentAccount,
+      log: hooks.log,
+      stringify: (head, pages) => stringifyRemembered(head, pages),
+      now,
+      ...(pause && { pause }),
+    });
+  }
+
+  function mediaOf(text) {
+    if (latest && latestMedia === null) latestMedia = (latest.media || []).join("\n");
+    return latest && text === latestMedia ? latest.media : text ? text.split("\n") : [];
+  }
+
+  /* Маленькие поля каталога: те же по содержанию — те же объекты, чтобы окно не видело изменений, которых нет. */
+  function fieldsOf(fields) {
+    const result = {};
+    for (const [key, value] of Object.entries(fields || {})) {
+      const old = latest?.[key];
+      result[key] = old !== undefined && JSON.stringify(old) === JSON.stringify(value) ? old : value;
+    }
+    return result;
+  }
+
+  async function refreshV2({ announce, forceFull, always = false, noBase = false, started }) {
+    const accountNow = await currentAccount();
+    const usable = !noBase && Boolean(latest && latestPrints && latestPrints.length === latest.mods.length);
+    /* Возраст из будущего (часы ПК перевели назад) — не «свежий», а неизвестный: качаем целиком. */
+    const fullAge = now() - latestFullAt;
+    const topUp = usable && !forceFull && fullEveryMs > 0 && latestAccount === accountNow && latestFullAt > 0 && fullAge >= 0 && fullAge < fullEveryMs;
+    const progressive = !announce && Boolean(onUpdate);
+    let shown = [];
+    const onChunk = ({ mods, fields }) => {
+      if (!progressive) return;
+      shown = shown.concat(mods);
+      if (shown.length <= shownPartially) return;
+      shownPartially = shown.length;
+      onUpdate({ ...fieldsOf(fields), mods: shown }, { partial: true });
+    };
+    const input = {
+      mode: topUp ? "top-up" : "full",
+      progressive,
+      origin,
+      mediaOrigin,
+      file,
+      base: usable ? { ids: latest.mods.map((mod) => mod.id), prints: latestPrints, fullAt: latestFullAt } : null,
+      pageTimeoutMs,
+      pageRetries,
+      ...(retryDelays && { retryDelays }),
+      chunkEveryMs: partialEveryMs,
+      chunkEveryMaxMs: partialEveryMaxMs,
+    };
+    /* Поток упал на середине: повтор шлёт страницы с первой, и уже показанные не должны прийти второй раз. */
+    const result = await runV2(input, onChunk, () => {
+      shown = [];
+    });
+    const took = `${((now() - started) / 1000).toFixed(1)} с`;
+    if (result.kind === "v1") {
+      log?.("warn", `каталог: v2 не вышел (${result.reason}) — спрашиваем v1`);
+      return legacyRefresh({ announce, started });
+    }
+    if (result.kind === "unchanged") {
+      latestAt = now();
+      log?.("info", `каталог: ${latest.mods.length} модов, верх тот же — не качаю, за ${took}`);
+      return latest;
+    }
+    const how = result.mode === "top-up" ? `догрузка верха: ${result.topPages} страниц` : `${result.pages} страниц`;
+    const fields = fieldsOf(result.fields);
+    const media = mediaOf(result.media);
+    let catalog = null;
+    let changed = true;
+    if (result.kind === "delta") {
+      const { applyCatalogDelta } = await catalogDeltas();
+      const merged = applyCatalogDelta(latest, { delta: true, upserts: result.upserts, removed: result.removed, order: result.order, count: result.count });
+      if (merged) {
+        const sameFields = Object.keys(fields).every((key) => fields[key] === latest[key]) && Object.keys(latest).every((key) => key === "mods" || key === "media" || key in fields);
+        changed = result.upserts.length > 0 || result.removed.length > 0 || media !== latest.media || !sameFields;
+        catalog = changed ? { ...fields, media, mods: merged.mods } : latest;
+        log?.("info", `каталог: ${result.count} модов, ${how}, v2, изменилось ${result.upserts.length}, снято ${result.removed.length}, за ${took}`);
+      } else {
+        log?.("warn", "каталог: разница не легла на прежний — беру целиком");
+        return refreshV2({ announce, forceFull: true, always, noBase: true, started });
+      }
+    } else {
+      catalog = { ...fields, media, mods: shown.length ? shown.concat(result.tail) : result.tail };
+      log?.("info", `каталог: ${catalog.mods.length} модов, ${how}, v2, за ${took}`);
+    }
+    /* Предел клиента: каталог обрезан, а не отброшен (до 03.11.2026 переросший предел каталог падал целиком). */
+    if (catalog.truncated) log?.("warn", `каталог: дошли до предела клиента (${catalog.mods.length} модов) — остальные страницы не спрошены`);
+    adopt(catalog, { account: result.account || "", at: now(), fullAt: result.fullAt || now(), prints: result.prints });
+    latestMedia = result.media;
+    /* Окно получает событие, только если каталог изменился (или его перекачали по просьбе: вход, «Повторить»). */
+    if (announce && (changed || always)) onUpdate?.(catalog, { partial: false });
+    return catalog;
   }
 
   function refresh({ forceAnnounce = false } = {}) {
@@ -298,23 +428,9 @@ export function createCloudCatalog({
        ждёт этот запрос и видит первые страницы, пока идут остальные. */
     const announce = forceAnnounce || Boolean(latest);
     const started = now();
-    fresh = fetchPages({ progressive: !announce })
-      .then(async ({ catalog, contract, pages }) => {
-        latest = catalog;
-        latestAt = now();
-        log?.("info", `каталог: ${catalog.mods.length} модов, ${pages.length} страниц, ${contract}, за ${((now() - started) / 1000).toFixed(1)} с`);
-        /* Предел клиента: каталог обрезан, а не отброшен (до 03.11.2026 переросший предел каталог падал целиком). */
-        if (catalog.truncated) log?.("warn", `каталог: дошли до предела клиента (${catalog.mods.length} модов) — остальные страницы не спрошены`);
-        latestAccount = await currentAccount();
-        await memory?.write({ contract, pages, account: latestAccount }).catch((error) => {
-          console.warn(`Astral: каталог не запомнен: ${error.message}`);
-        });
-        if (announce) onUpdate?.(catalog, { partial: false });
-        return catalog;
-      })
-      .finally(() => {
-        fresh = null;
-      });
+    fresh = (mediaOrigin ? refreshV2({ announce, forceFull: forceAnnounce, always: forceAnnounce, started }) : legacyRefresh({ announce, started })).finally(() => {
+      fresh = null;
+    });
     return fresh;
   }
 
@@ -328,13 +444,13 @@ export function createCloudCatalog({
 
   /* Запомненный файл читается один раз за жизнь процесса: общий и для `load`, и для `remembered`. */
   function readMemory() {
-    memoryRead ||= Promise.resolve(memory?.readWithAccount() ?? { catalog: null, account: "", savedAt: 0 }).then(({ catalog, account, savedAt }) => {
-      if (!latest && catalog) {
-        latest = catalog;
-        latestAccount = account;
-        latestAt = savedAt;
-      }
-    });
+    memoryRead ||= Promise.resolve(memory?.readWithAccount() ?? { catalog: null, account: "", savedAt: 0 }).then(
+      ({ catalog, account, savedAt, fullAt, contract, prints }) => {
+        if (!latest && catalog) {
+          adopt(catalog, { account, at: savedAt, fullAt: fullAt || savedAt, prints: contract === "v2" ? prints : null });
+        }
+      },
+    );
     return memoryRead;
   }
 
@@ -361,7 +477,7 @@ export function createCloudCatalog({
     await readMemory();
     if (!latest) return refresh();
     /* Скачан только что — спрашивать нечего: страницы те же. */
-    if (freshForMs > 0 && latestAt && now() - latestAt < freshForMs) return latest;
+    if (freshForMs > 0 && latestAt && now() - latestAt >= 0 && now() - latestAt < freshForMs) return latest;
     refresh().catch((error) => {
       console.warn(`Astral: каталог не обновился: ${error.message}`);
     });

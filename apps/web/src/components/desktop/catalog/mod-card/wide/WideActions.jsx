@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from "react";
 import {
   DownloadSimple,
   Heart,
+  Lock,
   PaintBrushBroad,
   PencilSimpleLine,
   Trash,
@@ -21,6 +22,7 @@ import { useBundleActions } from "../../../../../features/catalog/bundles/Bundle
 import { isGunpackPack, packProgress } from "../../../../../features/library/gunpack-state.js";
 import { tr } from "../../../../../locales/ui.js";
 import { WIDE_GUN, WIDE_REDUX, WIDE_SOUND } from "./wide-model.js";
+import { useWeeklyInfo } from "../../../../../features/weekly/weekly-store.js";
 
 /*
  * Действия карточки мода (страница-галерея, 21.11.2026; до этого — ряд «Пульта» в правой панели). Логика установки не тронута: те же `useModInstall`, `useBundleInstall` и
@@ -234,19 +236,55 @@ function OpenWork({ open }) {
   );
 }
 
+/**
+ * Карта «Витрины недели», чей буст или поддержка закончились (05.12.2026): мод остаётся в каталоге, но не ставится, пока статус не
+ * вернётся. Главная кнопка — закрытая «Недоступно» с замком, корзины нет. Стоящий мод удаляется как обычно, идущая установка
+ * доигрывает. Остальным модам ряд не меняется.
+ */
+function WeeklyGate({ view, children }) {
+  const act = useActions();
+  const weekly = useWeeklyInfo(view.mod.weeklyPick ? view.mod.id : null);
+  const main = act?.main;
+  const locked =
+    weekly &&
+    !weekly.available &&
+    !(main && (main.busy || main.className?.includes("is-ready")));
+  if (!locked) return children;
+  const model = {
+    ...act,
+    main: {
+      button: {
+        variant: "secondary",
+        icon: <Lock />,
+        disabled: true,
+        children: tr("Недоступно"),
+      },
+      onClick: () => {},
+      busy: false,
+      className: "is-locked",
+    },
+    open: null,
+    cart: null,
+  };
+  return (
+    <ActionsContext.Provider value={model}>{children}</ActionsContext.Provider>
+  );
+}
+
 /** Одна на страницу: считает действия по виду мода и раздаёт их рядам (`ActionRow`, `ActionNotes`). */
 export function ActionsProvider({ view, kind, selection = null, children }) {
+  const gated = <WeeklyGate view={view}>{children}</WeeklyGate>;
   if (kind === WIDE_REDUX || isCatalogBundle(view.mod))
-    return <BundleModel view={view}>{children}</BundleModel>;
+    return <BundleModel view={view}>{gated}</BundleModel>;
   if (isCatalogWork(view.mod))
-    return <WorkModel view={view}>{children}</WorkModel>;
+    return <WorkModel view={view}>{gated}</WorkModel>;
   return (
     <SingleModel
       view={view}
       kind={kind}
       selection={kind === WIDE_GUN || kind === WIDE_SOUND ? selection : null}
     >
-      {children}
+      {gated}
     </SingleModel>
   );
 }
@@ -312,7 +350,8 @@ export function ActionRow({
           onClick={remove.onClick}
         />
       )}
-      {lead}
+      {/* Закрытая карта витрины (`WeeklyGate`): карандаш — тоже путь к установке, его нет. */}
+      {main?.className === "is-locked" ? null : lead}
       {like && (
         <Button
           variant="secondary"

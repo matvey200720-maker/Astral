@@ -71,6 +71,11 @@ import { normalizeMinimapDistance } from "./distance.js";
 import { normalizeMinimapVitalPlate } from "./vital-plate.js";
 import { normalizeMinimapBigScreen } from "./big-screen.js";
 import {
+  minimapContourActive,
+  normalizeMinimapContour,
+  normalizeMinimapRounding,
+} from "./contour.js";
+import {
   GAME_SCREEN_FORMS,
   MINIMAP_GAME_SAFE_INSET,
   normalizeScreenResolution,
@@ -83,6 +88,7 @@ export * from "./distance.js";
 export * from "./vital-plate.js";
 export * from "./big-screen.js";
 export * from "./game-screen.js";
+export * from "./contour.js";
 
 export const MINIMAP_SCHEMA_VERSION = 8;
 
@@ -1305,6 +1311,10 @@ export function normalizeMinimapFrame(input = {}) {
         MINIMAP_FRAME_SIDES.map((side) => [side, outline[side] !== false]),
       ),
     },
+    /* Форма карты (07.12.2026, `contour.js`): скругление 0…100, на 100 — круг. Ключ есть, только когда карта не прямоугольник. */
+    ...(normalizeMinimapRounding(source.rounding) > 0
+      ? { rounding: normalizeMinimapRounding(source.rounding) }
+      : {}),
   };
 }
 
@@ -1390,6 +1400,8 @@ export const MINIMAP_SCREEN_ASPECTS = Object.freeze(
 
 export const MINIMAP_VITALS_LAYOUT_IDS = Object.freeze([
   "independent",
+  /* Полосы по контуру формы карты (07.12.2026, `contour.js`). */
+  "contour",
   "under-map",
   "bottom-row",
   "top-row",
@@ -2458,6 +2470,10 @@ export function normalizeMinimapLayout(config = {}) {
       ...bigPlacesField(storedLayout.bigPlaces),
       /* Индикатор HP на увеличенном радаре (21.11.2026): свои места в долях экрана; без них — как в обычной мини-карте. Ключ есть всегда: пустой — «как в стандартной». */
       bigScreen: normalizeMinimapBigScreen(storedLayout.bigScreen),
+      /* Полосы по контуру карты (07.12.2026): вид, охват, зазоры. Ключ есть у структуры «По контуру» и у проекта, где её уже настраивали. */
+      ...(vitalsLayout === "contour" || storedLayout.contour
+        ? { contour: normalizeMinimapContour(storedLayout.contour) }
+        : {}),
     },
     frame: normalizeMinimapFrame(source.frame),
     zoom: normalizeMinimapZoom(source.zoom),
@@ -3319,6 +3335,8 @@ export function minimapNeedsIconImages(config) {
 export function minimapBarsUseStockStrip(config) {
   const { layout, effects } = config;
   if (effects.trackMode === "custom") return false;
+  /* Полосы по контуру карты (07.12.2026): ленты штатной ленты под радаром нет. */
+  if (minimapContourActive(config)) return false;
   const top = (MINIMAP_STRIP.top - MINIMAP_RADAR.y) / MINIMAP_RADAR.height;
   const bottom =
     (MINIMAP_STRIP.bottom - MINIMAP_RADAR.y) / MINIMAP_RADAR.height;

@@ -32,6 +32,7 @@ import { keysFromDirectory } from "@modovik/rpf7/node";
 import { archiveKeysDirectory, provisionArchiveSupport } from "../loader-provisioner.js";
 import { listFetched } from "./cdn.js";
 import { folderSource, folderStamp } from "./file-source.js";
+import { gameInteriorPlaces } from "./game-places.js";
 import { openGameNames } from "./game-names.js";
 import { SCAN_VERSION, publicUnit, scanSource } from "./scan.js";
 import { PROJECT_IDS, readSources } from "./store.js";
@@ -125,12 +126,16 @@ export async function readCatalog(input, stateDir, tools = {}) {
     parts.push({ source, key: partKey, file: partFile(stateDir, project, `source|${source.id}`), wanted: true });
   });
 
+  /* Места интерьеров, что подменяют штатные, — из карт игры, с кэшем по отпечатку игры. */
+  const gamePlaces = game
+    ? (hashes) => gameInteriorPlaces({ gameRoot, keys, hashes, stamp: game.stamp, cacheFile: path.join(stateDir, "project-interiors", "game-places.json") })
+    : null;
   const scanPart = async (part) => {
     const { source, pack } = part;
     const label = pack ? pack.slug : source.label;
     const opened = await folderSource(pack ? pack.dir : source.path, { keys, archives: pack ? "extension" : archivesOf(source), label });
     try {
-      const scanned = await t.scan(opened, { game, installFiles: true });
+      const scanned = await t.scan(opened, { game, installFiles: true, gamePlaces });
       const units = [];
       for (const unit of scanned.units) {
         if (pack) {

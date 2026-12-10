@@ -132,7 +132,17 @@ const MODEL_EXTRAS = [
   ["backdrop", (view) => (view?.backdrop === "light" ? "light" : OMIT)],
   /* Середина кадра (у здания — середина фасада): без неё камера смотрит в середину коробки, а та смещена вперёд, на пустую полосу перед стеной. */
   ["centre", (view) => (Array.isArray(view?.centre) && view.centre.length === 3 && view.centre.every(Number.isFinite) ? view.centre : OMIT)],
+  /* Точный глаз (метки редукса в мире, 02.12.2026): печь проверила кадр этим объективом на фон — окно снимает ровно его, без своей орбиты. */
+  ["inside", insideOf],
 ];
+
+function insideOf(view) {
+  const inside = view?.inside;
+  const eye = inside?.eye;
+  if (!Array.isArray(eye) || eye.length !== 3 || !eye.every(Number.isFinite)) return OMIT;
+  if (![inside.yaw, inside.pitch, inside.fov].every(Number.isFinite)) return OMIT;
+  return { eye: [...eye], yaw: inside.yaw, pitch: inside.pitch, fov: inside.fov };
+}
 
 // коробка кадра из плана (`view.bounds`, оси сцены): у здания — его главный фасад с полосой перед ним; нет её — всё место
 const ownBounds = (view) => {
@@ -146,7 +156,8 @@ const modelsFrame =
   (asset) =>
     boundedFrame(
       asset,
-      true,
+      /* Точный глаз — кадр в мире (метки редукса): земля — само место, под ним небо игры (`marks-sky.js`), пол студии там лишний. */
+      insideOf(view) === OMIT,
       orbitOf(view),
       MODEL_EXTRAS.map(([key, pick]) => [key, pick(view)]),
       ownBounds(view),

@@ -4,6 +4,7 @@ import { createElement, Suspense } from "react";
 import { importPart } from "./part-import.js";
 import { withoutCloudChoice } from "./cloud-sky-project.js";
 import { coverWeather } from "./cover-weather.js";
+import { partSkyInput } from "./part-sky-input.js";
 import { BIG_MAP_COVER } from "@modovik/vector-map";
 import { paintWorkshopMatte, WORKSHOP_MATTE_LIGHT_BASE } from "@modovik/gfx/workshop-matte";
 import { fillCoverWith, pngBytes, rasterizeLayout } from "./rasterize-cover.js";
@@ -20,6 +21,8 @@ const SHOT_H = PART_SHOT.height;
 const WAIT = Object.freeze({ tries: 50, stepMs: 100, afterLayoutMs: 300 });
 const MARGIN = Object.freeze({ minimap: 0.17, work: 0.06 });
 const RADAR_FILE = "radar.apg1";
+/* Библиотека шрифтов игры в заявке мини-карты: из неё берутся контуры цифр (`minimap-digit-glyphs.js`). */
+const DIGIT_FONT_FILE = "font_lib_efigs_pc.gfx";
 const TRACER_CODE = "tracer-work.code";
 const RICH_FRAME = 2;
 const MARK_SPAN = 14;
@@ -42,9 +45,14 @@ const SAY = Object.freeze({
   tracerNoProfile: "в коде работы нет профиля трассера",
   coreNoCard: "в файлах карточки нет правки ядра",
   skyNoProject: "в коде нет проекта неба: ",
+  skyLoopNoGame: "ролик суток неба не снять: печь запущена без игры (нужны --game и --keys)",
   blank: "пусто",
   noEncoder: "окно не умеет кодировать видео",
   loopCrash: "сбой петли: ",
+  radarNone: "под рамкой мини-карты нет радара (ни карты автора, ни игры): кадр не снимается, образец не подставляется",
+  radarSparse: "плитки радара закрывают кадр меньше чем на 60 %: кадр не снимается, образец не подставляется",
+  hitNone: "в minimap.gfx нет вспышки урона (healthHitMC): кадр попадания не снимается",
+  hitTexture: (name) => `в словаре текстур мини-карты нет картинки ${name} вспышки урона: кадр попадания не снимается`,
   nothing: "nothing",
   imageLost: "Кадр неба не прочитался.",
 });
@@ -95,11 +103,16 @@ const NEIGHBOURS = {
   impact: () => import("../../workshop/covers/ImpactCover.jsx"),
   minimapCover: () => import("../../workshop/covers/MinimapCover.jsx"),
   radarField: () => import("./minimap-radar-field.js"),
+  digitGlyphs: () => import("./minimap-digit-glyphs.js"),
+  partAssets: () => import("./part-assets.js"),
   minimapClip: () => import("./minimap-clip.js"),
   minimapScreen: () => import("./minimap-screen-cover.js"),
   mslZones: () => import("./msl-zones-cover.js"),
   skyClip: () => import("./sky-clip.js"),
+  skyLoop: () => import("./sky-loop-prepare.js"),
+  reticleLoop: () => import("./reticle-loop-clip.js"),
   skyQuarter: () => import("./sky-quarter-cover.js"),
+  marksCompositor: () => import("./marks-compositor.js"),
   workTransfer: () => import("../../workshop/works/work-transfer.js"),
   work: () => import("./part-work.js"),
   oven: () => import("../../workshop/covers/cover-oven.jsx"),
@@ -328,13 +341,22 @@ const seaShot = (sea, stateText) =>
 
 // ---------- кадры и ролики эффектов ----------
 
-const killPaint = (painter, frameAt) => (args) =>
+/*
+ * Плёночное зерно автора (`postfx_noise`, `postfx_noise_size` килл-модификатора) на обложке килла. До 03.12.2026 кадр шёл с `grain: false`: выключатель
+ * пришёл от плиток шаблонов мастерской («зерно на плитке неразличимо»), и эффект автора с шумом выходил на обложке без шума. Зерно кладёт тот же рисовальщик,
+ * что и большой кадр редактора, по тем же числам автора, но с семенем: одна часть — один кадр до байта. У эффекта без шума зерна в кадре нет вовсе, кадр прежний.
+ * Ролик пока без зерна, как раньше: как бегущий шум ляжет в поток ролика (`FX_CLIP.bitrate`), в печи не проверено.
+ */
+export const KILL_GRAIN_SEED = 70;
+
+const killPaint = (painter, frameAt, grainSeed = null) => (args) =>
   painter.paintKillEffect({
     context: args.context,
     width: args.width,
     height: args.height,
     frame: frameAt(args.elapsedMs),
-    grain: false,
+    grain: grainSeed !== null,
+    grainSeed,
     scene: args.scene,
   });
 
@@ -344,6 +366,7 @@ const KILL_VARIANT = {
     host: "fxFrames",
     entry: "fxKillCover",
     frameAt: (m, effect) => () => m.killPainter.killEffectPeakFrame(effect),
+    grainSeed: KILL_GRAIN_SEED,
   },
   clip: {
     host: "fxClips",
@@ -359,13 +382,13 @@ const HIT_VARIANT = {
 const killShot = (variant) => (cover) =>
   gather("killEffects", "killPainter", variant.host).then((m) => {
     const effect = m.killEffects.createKillEffectProject(JSON.parse(cover.state));
-    const paint = killPaint(m.killPainter, variant.frameAt(m, effect));
+    const paint = killPaint(m.killPainter, variant.frameAt(m, effect), variant.grainSeed ?? null);
     return m[variant.host][variant.entry]({ paint });
   });
 
 const hitShot = (variant) => (cover) =>
   gather("impact", variant.host).then((m) =>
-    m[variant.host][variant.entry]({ zone: m.impact.coverBodyZone(cover.state) }),
+    m[variant.host][variant.entry]({ zone: m.impact.coverBodyZone(cover.state), head: m.impact.coverHeadZone(cover.state) }),
   );
 
 const CLIP_MAKERS = new Map([
@@ -419,13 +442,27 @@ const skyQuarter = (sea, shoot) =>
       )
     : Promise.resolve(null);
 
+/* Небо части — один вход на часть (`partSkyInput`): обложка и галерея берут проект, погоду и файлы облаков из него, а не каждая по-своему; тот же вход зовёт
+   предпросмотр карточки. Собирается при первом обращении и лежит в `env.sky`; файлы облаков части — из `env.skyFiles`. */
+const skyOf = (env, project) => {
+  if (!env.sky) env.sky = partSkyInput({ project, files: env.skyFiles || [] });
+  return env.sky;
+};
+
 const skyFrame = async (cover, env) => {
   const project = JSON.parse(cover.state);
-  const frame = await skyQuarter(env?.sea, (quarter, gameRoot) => quarter.skyQuarterFrame({ gameRoot, project, size: PART_SHOT }));
+  const sky = skyOf(env, project);
+  /* Облака кадра — из файлов облаков самой части (`sky.cloudSources`), а не из игры: шапка и её свет как у игры с установленной частью. Поле `cloudSources` рядом
+     с `sky` — то же значение: запрос окна-съёмщика к кадру проверяют по нему (`sky-cover-clouds-request.test.js`), кадр берёт файлы облаков из `sky`. */
+  const frame = await skyQuarter(env?.sea, (quarter, gameRoot) => quarter.skyQuarterFrame({ gameRoot, sky, size: PART_SHOT, cloudSources: sky.cloudSources }));
   if (frame?.url) {
     const png = await pngFromDataUrl(frame.url);
-    /* Погода кадра — в ответ рядом с картинкой (`composeReply`): печь пишет её в журнал. */
-    return frame.weather ? { png, weather: frame.weather } : png;
+    /* Погода кадра и шапка облаков (имя и доля неба) — в ответ рядом с картинкой (`composeReply`): печь пишет их в журнал. */
+    const marks = {
+      ...when(frame.weather, { weather: frame.weather }),
+      ...when(typeof frame.cloudHat === "string" && frame.cloudHat, { cloudHat: frame.cloudHat, cloudHatSky: frame.cloudHatSky }),
+    };
+    return Object.keys(marks).length ? { png, ...marks } : png;
   }
   /* Игра дана, а квартал не снялся (движок не собран, секция не прочиталась): нарисованный город за кадр игры не выдаём — отказ с причиной,
      её видно в журнале печи. Без игры (плитки вне печи) — прежний кадр: день мода полосами над нарисованным городом. */
@@ -435,17 +472,32 @@ const skyFrame = async (cover, env) => {
   return pngFromDataUrl(await skyCover.skyCoverDay(withoutCloudChoice(project), PART_SHOT));
 };
 
+/* Ролик суток таймцикла: только небо, цвета автора, облака игры или автора — тот же слой, что живой показ (`sky-loop-layer.js`). Нет игры или чего-то из неба не
+   прочиталось — отказ с причиной в журнал печи, нарисованный город и эталонное небо вместо этого не ставятся. */
+const skyLoopOf = async (sky, env) => {
+  const gameRoot = env?.sea?.gameRoot;
+  if (!gameRoot) throw new Error(SAY.skyLoopNoGame);
+  const { seaBridge, skyLoop } = await gather("seaBridge", "skyLoop");
+  seaBridge.installSeaKit();
+  const clip = await skyLoop.skyLoopClip({ gameRoot, sky });
+  if (!clip?.bytes) throw new Error(clip?.reason || SAY.noEncoder);
+  return clip;
+};
+
 const skyExtras = async (state, env) => {
   const { skyClip: sky } = await gather("skyClip");
   const project = JSON.parse(state);
-  const onQuarter = await skyQuarter(env?.sea, (quarter, gameRoot) => quarter.skyQuarterStills({ gameRoot, project, size: PART_SHOT }));
+  const skyInput = skyOf(env, project);
+  const onQuarter = await skyQuarter(env?.sea, (quarter, gameRoot) => quarter.skyQuarterStills({ gameRoot, sky: skyInput, size: PART_SHOT, cloudSources: skyInput.cloudSources }));
   /* Игра дана, а кадры квартала не сняты (нет архива неба или облаков, квартал не собрался): галерея нарисованным городом не подменяется — отказ с причиной (как у обложки, `skyFrame`). */
   if (!Array.isArray(onQuarter) && env?.sea?.gameRoot) throw new Error(`кадры квартала из игры под небом части не сняты: ${onQuarter?.reason || "сбой съёмки"}`);
   /* Кадры без квартала и петля — шейдером: той же погоды, что обложка, и без выбора облаков автора (он нужен только кадру квартала). */
   const shader = withoutCloudChoice(project);
-  const weather = coverWeather(project);
+  /* Погода — та же, что у кадра квартала (`skyInput.weather`). Проект, который не разобрался, кадр квартала не снимает; шейдер без игры берёт для него погоду
+     по сырому проекту, как раньше. */
+  const weather = skyInput.projectInvalid ? coverWeather(project) : skyInput.weather;
   const stills = Array.isArray(onQuarter) ? onQuarter : await sky.skyStills(shader, PART_SHOT, undefined, weather);
-  const { clip, clipError } = await guardedClip(() => sky.skyClip(shader, { weather }), 200);
+  const { clip, clipError } = await guardedClip(() => skyLoopOf(skyInput, env), 200);
   return { stills, clip, ...when(clipError, { clipError }) };
 };
 
@@ -488,23 +540,77 @@ const skyDayShot = async ({ request }) => {
 
 const MINIMAP_SIZE = [SHOT_W * 2, SHOT_H * 2];
 
+// Вуали окна радара из вида части (`minimapLook.radarVeils`: `{ color: "#rrggbb", alpha }`) → `{ rgb, alpha }` смеси; вида нет (фильм не разобран) — undefined: штатная вуаль.
+const veilsOfState = (state) => {
+  try {
+    const project = typeof state === "string" ? JSON.parse(state) : state;
+    const list = project?.minimapLook?.radarVeils;
+    if (!Array.isArray(list)) return undefined;
+    return list.map(({ color, alpha }) => ({ rgb: [1, 3, 5].map((at) => parseInt(String(color).slice(at, at + 2), 16)), alpha }));
+  } catch {
+    return undefined;
+  }
+};
+
+// Вспышка урона из вида части (`minimapLook.hit`): `{ box, color, alpha, texture }` или null.
+const hitOfState = (state) => {
+  try {
+    const project = typeof state === "string" ? JSON.parse(state) : state;
+    return project?.minimapLook?.hit ?? null;
+  } catch {
+    return null;
+  }
+};
+
+// Картинка вспышки (`health_hit` из словаря игры), окрашенная цветом вспышки, — адрес для слоя кадра; сплошной вспышке картинка не нужна.
+const hitFlashSource = async (env, hit) => {
+  if (!hit.texture) return "";
+  const { partAssets } = await gather("partAssets");
+  const rgb = [1, 3, 5].map((at) => parseInt(String(hit.color).slice(at, at + 2), 16));
+  const png = env.hitTextures ? partAssets.hitFlashPng(env.hitTextures, hit.texture, rgb) : null;
+  if (!png) throw new Error(SAY.hitTexture(hit.texture));
+  return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+};
+
 // Снимает вёрстку мини-карты; options (необязательно) несёт measure для рамок полос петли.
 const minimapLayer = async (kit, env, state, options) => {
   const measure = typeof options === "function" ? options : options?.measure;
   const [width, height] = MINIMAP_SIZE;
-  const radarSrc =
-    (env.radar && (await kit.radarField.radarFieldUrl(env.radar.bytes, env.spot || undefined))) || "";
+  /* Строгий радар печи — вид игры: радар с долей маски игры на тёмной подложке и вуалью окна из `minimap.gfx` части (`minimap-radar-game-look.js`); остальные пути — плитки как были. */
+  const strict = env.strictRadar === true;
+  const veils = strict ? veilsOfState(state) : undefined;
+  /* Число приближения автора (`radarZoom`, его `minimap.ymt`) — только на строгом пути; охват по нему считает `minimap-radar-game-look.js: radarGameSpan`. */
+  const zoom = strict && typeof env.radarZoom === "number" ? env.radarZoom : null;
+  const radarOptions = strict ? { game: true, ...(veils ? { veils } : {}), ...(zoom !== null ? { zoom } : {}) } : { game: false };
+  /* Под рамкой карта автора (`radarAuthor`) и место не названо заявкой: место выбирается по файлам автора — больше зон, подписи целы, стрелка не на подписи
+     (`minimap-radar-spot.js`). Один раз на кадр и петлю: постер и петля не расходятся. Штатный радар игры — прежнее место. */
+  if (strict && env.radarAuthor === true && !env.spot && env.radar) env.spot = kit.radarField.authorRadarSpot(env.radar.bytes, zoom);
+  const radarSrc = (env.radar && (await kit.radarField.radarFieldUrl(env.radar.bytes, env.spot || undefined, radarOptions))) || "";
+  /* Строгий радар печи: серый образец (`MinimapPreview`: `radarSrc || MINIMAP_RADAR_FIELD`) под рамку не идёт — нет радара или он не закрывает кадр, кадра нет. */
+  if (env.strictRadar && !radarSrc) throw new Error(env.radar ? SAY.radarSparse : SAY.radarNone);
+  /* Кадр «в момент попадания» (маршрут «Цвета HUD»): вспышка из вида части поверх радара; вспышки в фильме нет — кадра нет. */
+  const hit = env.hitFlash === true ? hitOfState(state) : null;
+  if (env.hitFlash === true && !hit) {
+    radarSrc && URL.revokeObjectURL(radarSrc);
+    throw new Error(SAY.hitNone);
+  }
+  const hitSrc = hit ? await hitFlashSource(env, hit).catch((error) => (radarSrc && URL.revokeObjectURL(radarSrc), Promise.reject(error))) : "";
+  /* Цифры — контурами шрифта игры из библиотеки в заявке (`minimap-digit-glyphs.js`); библиотеки нет — цифры текстом окна, как прежде. */
+  const digitGlyphs = env.gameFont ? (await gather("digitGlyphs")).digitGlyphs.digitGlyphsOf(env.gameFont) : null;
   return withMounted(
     env.stage,
     MINIMAP_SIZE,
     undefined,
     async ({ shot, frame, root }) => {
-      root.render(createElement(kit.minimapCover.default, { state, radarSrc }));
+      root.render(createElement(kit.minimapCover.default, { state, radarSrc, ...(strict ? { gameMarks: true } : {}), ...(hit ? { hitFlash: true, hitSrc } : {}), ...(digitGlyphs ? { digitGlyphs } : {}) }));
       await settle(() => frame.querySelector(".mmc-map") && picturesLoaded(frame));
       const rects = measure ? measure(shot) : null;
       return { layer: await rasterizeLayout(shot, { width, height }), rects };
     },
-    () => radarSrc && URL.revokeObjectURL(radarSrc),
+    () => {
+      if (radarSrc) URL.revokeObjectURL(radarSrc);
+      if (hitSrc) URL.revokeObjectURL(hitSrc);
+    },
   );
 };
 
@@ -535,6 +641,21 @@ const minimapLoop = async (cover, env) => {
     layerOf: (state, options) => minimapLayer(kit, env, state, options),
   });
 };
+
+/* Петля прицела (`reticle-loop-clip.js`): сетка оружий, состояния «обычный» → «нацелен» → «попадание», рисует тот же `ReticleArt`, что редактор, по модели автора. Ответ
+   без постера: обложка части остаётся своей. Отказ — причина в `clipError`. */
+const reticleLoop = async (imported, files) => {
+  const config = imported?.work?.project?.modules?.crosshair ?? null;
+  const { reticleLoop: kit } = await gather("reticleLoop");
+  const made = await kit.reticleLoopClip({ bytes: files[0]?.bytes ?? null, config });
+  return made?.bytes ? { clip: made } : { reason: made?.reason || SAY.noEncoder };
+};
+
+const guardedReticleLoop = (imported, files) =>
+  attempt(
+    () => reticleLoop(imported, files),
+    (error) => ({ reason: SAY.loopCrash + errorText(error).slice(0, 160) }),
+  );
 
 const guardedLoop = (cover, env) =>
   attempt(
@@ -579,6 +700,7 @@ const composeReply = ({ drawn, loop, sky, work, imported }) =>
     when(drawn?.framed === true, { framed: true, note: drawn?.note }),
     when(drawn?.fxReason, { fxReason: drawn?.fxReason }),
     when(drawn?.weather, { weather: drawn?.weather }),
+    when(drawn?.cloudHat, { cloudHat: drawn?.cloudHat, cloudHatSky: drawn?.cloudHatSky }),
     sky,
     loop?.clip ? { clip: loop.clip } : when(loop?.reason, { clipError: loop?.reason }),
     work || { work: null },
@@ -588,16 +710,40 @@ const composeReply = ({ drawn, loop, sky, work, imported }) =>
 const ordinaryShot = async ({ request, files, radar, stage }) => {
   const { partKind, palette, state, fxClip, clip } = request || {};
   const name = request?.name || "";
-  const imported = await importPart(partKind, files, { name, palette, state, still: request?.still === true });
+  /* Цвета HUD части (`hudColours`): полосы мини-карты красятся ими вместо палитры игры (`minimap-script.js`). */
+  const imported = await importPart(partKind, files, { name, palette, state, still: request?.still === true, hud: request?.hudColours || null });
   const cover = imported?.cover;
   const fx = request?.fx === true;
   if (fxClip) return { ...(await effectClip(cover, fx)), work: null };
 
-  const env = { stage, radar, fx, sea: request?.sea || null, spot: request?.spot || null };
+  /* Кадр попадания («Цвета HUD»): вспышка поверх радара, её картинка — из `minimap.ytd` игры в тех же файлах заявки. */
+  const hitFlash = request?.hitFlash === true;
+  const hitTextures = hitFlash ? (files.find((file) => file.name === "minimap.ytd")?.bytes ?? null) : null;
+  /* Таймцикл: файлы облаков части едут рядом с проектом — кадр квартала читает облака из них (`partSkyInput`, `sky-quarter-cover.js`). */
+  const skyFiles = partKind === "timecycle" ? files : [];
+  const env = {
+    stage,
+    radar,
+    fx,
+    sea: request?.sea || null,
+    spot: request?.spot || null,
+    strictRadar: request?.radarStrict === true,
+    radarZoom: request?.radarZoom,
+    radarAuthor: request?.radarAuthor === true,
+    hitFlash,
+    hitTextures,
+    gameFont: files.find((file) => file.name === DIGIT_FONT_FILE)?.bytes ?? null,
+    skyFiles,
+  };
   const drawn = await paintCover(cover, env);
   const slot = cover?.slotId;
-  const loops = clip !== false;
-  const loop = loops && slot === "minimap" ? await guardedLoop(cover, env) : null;
+  const loops = clip !== false && !hitFlash;
+  const loop =
+    loops && slot === "minimap"
+      ? await guardedLoop(cover, env)
+      : loops && partKind === "crosshair"
+        ? await guardedReticleLoop(imported, files)
+        : null;
   const sky = loops && slot === "timecycle" ? await skyExtras(cover.state, env) : null;
   const { work: workPart } = await gather("work");
   const work = await workPart.partWork(partKind, files, imported, { name });
@@ -630,7 +776,13 @@ const bigMapShot = async ({ request, files }) => {
   if (!canvas) return null;
   // Обложки каталога (`request.cover`, `catalog-bigmap-covers`) остаются прозрачными: их проверяет `checkBigMapCover`.
   if (own) return encodePng(canvas);
-  // Часть «Большая карта» редукса — на том же чёрном матовом поле, что прицел и мини-карта (ТЗ 10.11.2026, Б5).
+  /* Часть редукса (`exact`) — без поля, вокруг острова прозрачно, как у растровой большой карты (`part-covers.js: tilesRoute`,
+     `cardMapPng`), мини-карты и зон с 13.11.2026 (70a6e5896c, слово владельца «у больших карт, у зон — всё убирай»). Векторная карта
+     тогда осталась на матовом поле, и окно страницы мода, не видя тёмный остров на тёмном поле, резало его сверху и снизу:
+     печь отвергала кадр (VEX, 07.12.2026: «сверху 7,9 %, снизу 1,9 %»), и в каталоге стояло превью ролика. Без поля окно меряет
+     кадр по непрозрачным точкам — по острову — и показывает его целиком. */
+  if (request.exact === true) return encodePng(canvas);
+  // Прочие части «Большая карта» — на том же чёрном матовом поле, что прицел и мини-карта (ТЗ 10.11.2026, Б5).
   const field = matteCanvas(canvas.width, canvas.height);
   field.context.drawImage(canvas, 0, 0);
   return encodePng(field.canvas);
@@ -807,7 +959,35 @@ const SCENE_DEFAULTS = () => ({
   night: null,
 });
 
-const sceneShot = async ({ files }) => {
+/* Срок на кадр меток: сцена места, листы и сборка программ компоновщика (тень каскадами) — дольше обычной плитки. */
+const MARKS_LIMIT_MS = 240_000;
+
+/*
+ * Кадр меток в мире (`view.sky` плана: место метки, `view.inside` — глаз) снимает компоновщик квартала (`marks-compositor.js`): небо, свет таймцикла, тень, экспозиция и кривая игры одним проходом.
+ * Сцену места с листами держит кадр снимков (`holdScene`), компоновщик берёт её сетки на время кадра. Нет неба, света или сцены — отказ с причиной, а не матовое поле и не подмена.
+ */
+const marksPng = async (mods, shot, plan, request) => {
+  const gameRoot = request?.sea?.gameRoot;
+  if (!gameRoot) throw new Error("кадр меток в мире не снят: печь запущена без игры (нужны --game и --keys)");
+  const { seaBridge, marksCompositor } = await gather("seaBridge", "marksCompositor");
+  /* Мост к игре в окне печи (небо, шапки, листы облаков) — тот же, что у квартала под небом (`skyQuarter`): без него чтение неба отвечает пустым. */
+  seaBridge.installSeaKit();
+  const width = stripWidth(plan.width);
+  const out = await mods.sceneSnapshot.holdScene(
+    { url: shot.url, look: shot.look, frame: shot.frame, width, height: SHOT_H },
+    (held) => {
+      /* Листы игры, что не дошли, остаются средним цветом — сказать, а не молчать (`texturesMissing`). */
+      if (!held.complete) console.warn(`кадр меток: листов игры не дошло ${held.missing}`);
+      return marksCompositor.marksCompositorFrame({ gameRoot, inside: plan.view.inside, place: plan.view.sky.place, width, height: SHOT_H, stage: held.stage, asset: held.asset, live: held.live });
+    },
+    { limitMs: MARKS_LIMIT_MS },
+  );
+  if (!out?.canvas) throw new Error(out?.reason || "кадр меток в мире не снят: сцена места не собралась (срок вышел или контекст потерян)");
+  /* Решение глаза игры на кадре и место камеры — одной строкой в журнал печи (`eyeNote`). */
+  return { png: await encodePng(out.canvas), eyeNote: marksCompositor.marksNote(out, plan.view.inside, plan.view.sky.place) };
+};
+
+const sceneShot = async ({ files, request }) => {
   const manifest = byName(files, "scene.json");
   if (!manifest) return null;
   const plan = withDefaults(SCENE_DEFAULTS(), JSON.parse(textOf(manifest.bytes)));
@@ -816,6 +996,8 @@ const sceneShot = async ({ files }) => {
   const mods = await gather("sceneShots", "sceneTextures", "sceneSnapshot");
   const fromMod = plan.scene === "mod" && built;
   if (!fromMod && !mods.sceneShots.SCENE_SHOTS[plan.scene]) return null;
+  /* Метки в мире: кадр снимает компоновщик квартала, а не окно-съёмщик (`marksPng`). */
+  const marked = Boolean(fromMod && !plan.probe && plan.view?.sky && plan.view?.inside);
 
   const asked = new Map();
   const source = sheetSource(mods.sceneTextures.sheetSourceKey, sheets, (key, entry) => {
@@ -844,13 +1026,14 @@ const sceneShot = async ({ files }) => {
       );
     return settledWith(
       async () => {
-        const bitmap = await shoot(shot.frame);
+        const bitmap = marked ? null : await shoot(shot.frame);
         if (!plan.probe) {
-          const png = await snapshotPng(bitmap, shot.light === true, shot.sky === true);
+          const marks = marked ? await marksPng(mods, shot, plan, request) : null;
+          const png = marks ? marks.png : await snapshotPng(bitmap, shot.light === true, shot.sky === true);
           /* Остальные ракурсы плана (стороны здания) — той же сценой, по одному: кадр снимков один на окно. */
           const gallery = [];
           if (png) for (const frame of shot.more || []) gallery.push(await snapshotPng(await shoot(frame), shot.light === true, shot.sky === true));
-          return gallery.length ? { png, gallery } : png;
+          return gallery.length || marks ? { png, ...when(gallery.length, { gallery }), ...when(marks, { eyeNote: marks?.eyeNote }) } : png;
         }
         bitmap?.close?.();
         return { png: null, need: Array.from(asked.values()) };
@@ -1327,8 +1510,12 @@ const replyExtras = (shot) => {
       note: String(shot.note || ""),
     }),
     when(shot.fxReason, { fxReason: String(shot.fxReason) }),
+    /* Кадр меток в мире: место камеры и решение экспозиции одной строкой — печь пишет её в журнал (`marksNote`). */
+    when(shot.eyeNote, { eyeNote: String(shot.eyeNote) }),
     /* Погода кадра неба части (`sky-quarter-cover.js`): печь пишет её в журнал; главный процесс пропускает только названия погод игры. */
     when(typeof shot.weather === "string" && shot.weather, { weather: shot.weather }),
+    /* Шапка облаков кадра и её доля неба (`chooseCoverCloudHat`): главный процесс пропускает только короткое имя и долю от 0 до 1. */
+    when(typeof shot.cloudHat === "string" && shot.cloudHat, { cloudHat: shot.cloudHat, cloudHatSky: shot.cloudHatSky }),
   );
 };
 

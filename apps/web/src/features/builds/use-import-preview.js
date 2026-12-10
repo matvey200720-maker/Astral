@@ -17,7 +17,8 @@ const NO_ENTRIES = [];
  * `null`. Запись не скачалась — повторная попытка уже здесь: кнопка не должна оставаться мёртвой, пока сервер лежал.
  */
 export function useBuildCodeText(importCode) {
-  const found = useMemo(() => findWorkCode(importCode), [importCode]);
+  /* Поле для кода: адрес без «ASTRAL-» тоже адрес (`work-code.js`). */
+  const found = useMemo(() => findWorkCode(importCode, { bare: true }), [importCode]);
   const short = found?.format === "short" ? found.code : "";
   const [read, setRead] = useState({ short: "", code: "", problem: "" });
   const [attempt, setAttempt] = useState(0);

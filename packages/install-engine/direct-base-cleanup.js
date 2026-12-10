@@ -42,7 +42,8 @@ import { ASTRAL_CONTAINER_ROOT } from "./astral-paths.js";
 import { assertAbsoluteInside } from "./engine-state.js";
 import { resolveEntryMaterializers } from "./entry-materializers.js";
 import { isUnifiedPtfxEntry } from "./ptfx-core-entry.js";
-import { sha256File } from "./manifest.js";
+import { sha256File, stripAstralContentXml, stripAstralDlcListXml } from "./manifest.js";
+import { entryContentHash } from "@modovik/rpf-inspector/baseline";
 import { composedSha256, rememberSha256 } from "./file-fingerprint.js";
 import { throwIfAborted } from "./runtime-guard.js";
 import { exists } from "./storage-state.js";
@@ -69,10 +70,57 @@ export class ShiftBaseRefused extends Error {
   }
 }
 
+/* Отмена и нехватка места — не «копия не читается»: они идут наружу как есть. */
+const passesThrough = (error) =>
+  error instanceof ShiftBaseRefused || error?.name === "AbortError" || error?.code === "ABORT_ERR" || error?.code === "ASTRAL_INSUFFICIENT_SPACE" || error?.code === "ENOSPC";
+
+/**
+ * Защищённая копия есть и снята после обновления игры, но не читается как архив (файл из нулей, битая опись кусков; находка 04.12.2026): прежний вид
+ * сдвиговой записи взять неоткуда. Раньше ошибка чтения уходила наверх голой, очистка её глотала (`cleanOrNull`, `base-recovery.js`) — и сдвиг ложился
+ * поверх уже вобранного (×2 → ×3 на копии игры владельца). Отмена и нехватка места возвращаются как были.
+ */
+export function unreadableStockCopy(entry, file, error) {
+  if (passesThrough(error)) return error;
+  return new ShiftBaseRefused(
+    `Защищённая копия update.rpf у Astral не читается (${path.basename(String(file || ""))}: ${String(error?.message || error).slice(0, 240)}), а прежний вид записи ${entry} — сдвига громкости слоя — берётся только из неё: поверх уже сдвинутой записи сдвиг копится. Основа не очищена, в игру ничего не записано (shift-base-unreadable).`,
+    { entry, reason: "stock-unreadable", cause: error },
+  );
+}
+
+/**
+ * Очистка основы не прошла, а сдвиговый слой стоит (04.12.2026): работать «как до 27.09» (основа с нашими записями) нельзя — сборка сложит сдвиг поверх
+ * вобранного. Пропавший файл основы сюда не приходит: его поднимает восстановление по живому архиву (`base-recovery.js`) со своими образцами.
+ */
+export function uncleanShiftBase(entry, error) {
+  if (passesThrough(error)) return error;
+  return new ShiftBaseRefused(
+    `Основа update.rpf не очищена от записей Astral (${String(error?.message || error).slice(0, 240)}), а запись ${entry} — сдвиг громкости слоя: собранная поверх неочищенной основы, она сдвинулась бы ещё раз. В игру ничего не записано (shift-base-unclean).`,
+    { entry, reason: "base-unclean", cause: error },
+  );
+}
+
 /** Запись — сдвиг слоя, который нельзя оставлять в основе (`SHIFT_ENTRIES`, стратегия `audio-rel-patch-v1`). */
 export function isShiftEntry(entry, layers) {
   const strategy = Array.isArray(layers) ? layers.at(-1)?.merge?.strategy : null;
   return strategy === "audio-rel-patch-v1" && SHIFT_ENTRIES.has(String(entry || "").replaceAll("\\", "/").toLowerCase());
+}
+
+/** Сдвиговые записи, которые ВООБЩЕ бывают (`SHIFT_ENTRIES`): их штатный вид — только из защищённой копии. */
+export const shiftEntryNames = () => [...SHIFT_ENTRIES];
+
+/**
+ * След сдвигового слоя Astral в цели: записи `SHIFT_ENTRIES`, где слой стоит (`archives`) или снят и ждёт возврата (`parked`). Только стоящие — `{ live: true }`:
+ * их сборка и сложила бы сдвиг ещё раз.
+ */
+export function shiftLayerEntries(target, { live = false } = {}) {
+  const found = new Set();
+  for (const [entry, record] of Object.entries(target?.archives?.[DIRECT_BASE_TARGET]?.entries || {}))
+    if (isShiftEntry(entry, record?.layers)) found.add(entry);
+  if (!live)
+    for (const item of Array.isArray(target?.parked) ? target.parked : [])
+      for (const row of item?.entries || [])
+        if (String(row?.archive || "").toLowerCase() === DIRECT_BASE_TARGET && isShiftEntry(row?.entry, row?.layers)) found.add(row.entry);
+  return [...found].sort();
 }
 
 /* Копия update.rpf, снятая при первой подготовке (`resource-composition.js`,
@@ -212,7 +260,7 @@ const samePath = (left, right) =>
  * обновления игры: каждое обновление Legacy приносит новый GTA5.exe, а
  * копия от прежней сборки вернула бы в основу устаревшие файлы.
  */
-async function takenAfterGameUpdate(file, gameRoot) {
+export async function takenAfterGameUpdate(file, gameRoot) {
   try {
     /* Кусками: время из описи, а не сборки, иначе собранная сегодня копия выглядела бы моложе обновления игры. */
     const copy = await storedFileTimes(file);
@@ -273,7 +321,7 @@ export async function directBaseReferences({
  * наличие и один раз на чтение нужного: помощник открывает двухгигабайтный
  * архив за запуск, и лишний запуск — это лишние секунды.
  */
-function archiveReader({ tools, archivePath, target, work, signal }) {
+export function archiveReader({ tools, archivePath, target, work, signal }) {
   const present = new Map();
   const files = new Map();
   const request = {
@@ -375,13 +423,19 @@ async function stockDecision({ entry, samples, liveSha256 }) {
   const stock = samples.find((sample) => sample.stock);
   if (!stock)
     throw new ShiftBaseRefused(
-      `Запись ${entry} — сдвиг громкости слоя: применённый дважды, он копится, поэтому прежний вид берётся только из защищённой копии игры, а её нет или она снята до последнего обновления игры. Основа не очищена: проверьте файлы игры и нажмите «Применить» ещё раз.`,
-      { entry },
+      `Запись ${entry} — сдвиг громкости слоя: применённый дважды, он копится, поэтому прежний вид берётся только из защищённой копии игры, а её нет или она снята до последнего обновления игры. Основа не очищена: проверьте файлы игры и нажмите «Применить» ещё раз (shift-base-stale).`,
+      { entry, reason: "stock-missing" },
     );
-  const present = await stock.reader.has([entry]);
-  if (!present.has(entry)) return { action: "remove" };
-  const prior = (await stock.reader.read([entry])).get(entry);
-  if (!prior) throw new ShiftBaseRefused(`Запись ${entry} не прочиталась из защищённой копии игры.`, { entry });
+  /* Копия «свежая» по дате, но не открывается: отказ словами, а не голая ошибка помощника, которую глотала очистка (04.12.2026). */
+  let prior = null;
+  try {
+    const present = await stock.reader.has([entry]);
+    if (!present.has(entry)) return { action: "remove" };
+    prior = (await stock.reader.read([entry])).get(entry);
+  } catch (error) {
+    throw unreadableStockCopy(entry, stock.path, error);
+  }
+  if (!prior) throw new ShiftBaseRefused(`Запись ${entry} не прочиталась из защищённой копии игры (shift-base-unreadable).`, { entry, reason: "stock-unreadable" });
   if (liveSha256 && prior.sha256 === liveSha256) return { action: "none" };
   return { action: "restore", from: stock.path, ...prior };
 }
@@ -393,12 +447,11 @@ async function stockDecision({ entry, samples, liveSha256 }) {
  * @returns {Promise<{ audited: boolean, changed: boolean, missing?: boolean, path?: string, sha256?: string, healed?: Array<{entry: string, from: string|null, to: string|null}> }>}
  *   `audited: false` — проверить не с чем (нет помощника или штатного образца): метку проверки ставить нельзя, проверка повторится
  */
-export async function healShiftEntries({ target, base, references = [], paths, targetKey, baseTools = {}, signal = null }) {
+export async function healShiftEntries({ target, base, references = [], paths, targetKey, baseTools = {}, signal = null, entries = null }) {
   const tools = resolveBaseTools(baseTools);
   if (!tools || !base?.path) return { audited: false, changed: false };
-  const owned = [];
-  for (const [entry, record] of Object.entries(target.archives?.[DIRECT_BASE_TARGET]?.entries || {}))
-    if (isShiftEntry(entry, Array.isArray(record?.layers) ? record.layers : [])) owned.push(entry);
+  /* Какие записи сверять: по умолчанию — где стоит сдвиговый слой; копию «до Astral» (`pristine-shift.js`) — все сдвиговые записи, следа в состоянии у накопления до 10.11 нет. */
+  const owned = Array.isArray(entries) ? [...entries] : shiftLayerEntries(target, { live: true });
   if (!owned.length) return { audited: true, changed: false };
   const stock = references.find((reference) => reference.stock);
   if (!stock) return { audited: false, changed: false };
@@ -413,8 +466,15 @@ export async function healShiftEntries({ target, base, references = [], paths, t
     const there = archiveReader({ tools, archivePath: stock.path, target, work, signal });
     const inBase = await here.has(owned);
     const ours = await here.read([...inBase]);
-    const inStock = await there.has(owned);
-    const theirs = await there.read([...inStock]);
+    /* Штатный образец не читается — отказ словами (`unreadableStockCopy`), а не голая ошибка помощника: «update.rpf в игре не читается» было бы неправдой. */
+    let inStock;
+    let theirs;
+    try {
+      inStock = await there.has(owned);
+      theirs = await there.read([...inStock]);
+    } catch (error) {
+      throw unreadableStockCopy(owned[0], stock.path, error);
+    }
     const operations = [];
     const healed = [];
     for (const entry of owned) {
@@ -444,6 +504,155 @@ export async function healShiftEntries({ target, base, references = [], paths, t
       else await fs.rename(stage, output);
       await rememberSha256(output, sha256).catch(() => {});
       return { audited: true, changed: true, path: output, sha256, healed };
+    } catch (error) {
+      await fs.rm(stage, { force: true }).catch(() => {});
+      throw error;
+    }
+  } finally {
+    await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/* Реестры update.rpf: строки Astral снимаются текстом, чужие строки остаются — как у основы реестра (`registry-composers.js`). */
+const ASTRAL_REGISTRIES = Object.freeze([
+  ["content.xml", stripAstralContentXml],
+  ["common/data/dlclist.xml", stripAstralDlcListXml],
+]);
+const RSC7_MAGIC = 0x37435352;
+const lowerEntry = (entry) => String(entry || "").replaceAll("\\", "/").toLowerCase();
+
+/* Тот же ли файл: sha256 байтов, а у ресурса RSC7 ещё и содержимое (`entryContentHash`) — помощник мастерской кладёт ресурс пересжатым. */
+async function sameFileAsAny(item, sources, contentOf) {
+  if (!item?.file || !sources?.length) return false;
+  if (sources.some((source) => source?.sha256 && source.sha256 === item.sha256)) return true;
+  const mine = await contentOf(item.file);
+  if (!mine) return false;
+  for (const source of sources) if (source?.file && (await contentOf(source.file)) === mine) return true;
+  return false;
+}
+
+/**
+ * Снимает с копии update.rpf то, что доказуемо положил Astral (копия «до Astral», `pristine-astral.js`):
+ *  • папку слоя `x64/astral/` (поиск помощника; без поиска — `known` и метка слоя) и `known` (`carried`: эти записи движок сам записал своими) — удаляются;
+ *    опустевший контейнер `x64/astral/*` пересборка убирает сама (`compose.rs`, `ASTRAL_LAYER`); `known` вне папки слоя — к штатному виду, если он есть;
+ *  • строки Astral в `content.xml` и `common/data/dlclist.xml` — снимаются, чужие строки остаются;
+ *  • запись, в которой лежит ровно тот файл, что Astral клал по этому пути (`sources`: слои движка, работы мастерской), — получает штатный вид из
+ *    защищённой копии игры (`stock`), а нет её там — удаляется. Запись по такому пути с другим содержимым не доказана — остаётся.
+ * Без штатного образца третьего не сделать: `needsStock` — доказанные записи, ничего не собрано (`stockUnreadable` — образец есть, но не читается).
+ *
+ * @returns {Promise<{ audited: boolean, changed: boolean, missing?: boolean, needsStock?: string[], stockUnreadable?: boolean, path?: string, sha256?: string, removed?: string[], restored?: string[], registries?: string[] }>}
+ *   `audited: false` — проверка неполная (нет помощника, поиск упёрся в предел): метку ставить нельзя
+ */
+export async function removeAstralEntries({ target, base, known = [], sources = new Map(), stock = null, paths, targetKey, baseTools = {}, signal = null }) {
+  const tools = resolveBaseTools(baseTools);
+  if (!tools || !base?.path) return { audited: false, changed: false };
+  if (!(await ensureStoredFile(base.path, { signal }))) return { audited: false, changed: false, missing: true };
+  const directory = path.join(paths.bases, targetKey, "update-rebases");
+  await fs.mkdir(directory, { recursive: true });
+  const work = path.join(directory, `.astral-${randomUUID()}`);
+  const contents = new Map();
+  const contentOf = async (file) => {
+    if (!contents.has(file))
+      contents.set(
+        file,
+        await fs.readFile(file).then(
+          (bytes) => (bytes.length >= 16 && bytes.readUInt32LE(0) === RSC7_MAGIC ? entryContentHash(bytes, { resource: true }) : null),
+          () => null,
+        ),
+      );
+    return contents.get(file);
+  };
+  try {
+    const here = archiveReader({ tools, archivePath: base.path, target, work, signal });
+    const root = `${ASTRAL_CONTAINER_ROOT}/`;
+    /* 1. Папка слоя и `known`. */
+    const remove = new Set([...(await here.has([...new Set([...known, `${root}astral_layer.json`].map(lowerEntry))]))]);
+    let audited = true;
+    if (typeof tools.entrySearch === "function") {
+      throwIfAborted(signal);
+      const found = await tools.entrySearch({ archivePath: base.path, query: root, archiveTarget: DIRECT_BASE_TARGET, edition: target.edition, gameRoot: target.gameRoot, signal });
+      if (found?.truncated) audited = false;
+      for (const entry of found || []) if (lowerEntry(entry).startsWith(root)) remove.add(lowerEntry(entry));
+    } else audited = false;
+    /* Вложенный архив целиком помощник не удаляет: контейнер папки слоя уходит, когда пустеет, прочие — к штатному виду ниже. */
+    const revert = [];
+    for (const entry of [...remove]) {
+      if (entry.startsWith(root) && !archiveLeaf(entry)) continue;
+      remove.delete(entry);
+      if (!entry.startsWith(root)) revert.push(entry);
+    }
+    /* 2. Реестры. */
+    const operations = [];
+    const registries = [];
+    const registryFiles = await here.read([...(await here.has(ASTRAL_REGISTRIES.map(([entry]) => entry)))]);
+    for (const [entry, strip] of ASTRAL_REGISTRIES) {
+      const item = registryFiles.get(entry);
+      if (!item) continue;
+      const text = await fs.readFile(item.file, "utf8");
+      const { xml } = strip(text);
+      if (xml === text) continue;
+      const file = path.join(work, `registry-${registries.length}.xml`);
+      await fs.writeFile(file, xml, "utf8");
+      registries.push(entry);
+      operations.push({ entry, action: "replace", source: file, sha256: createHash("sha256").update(xml, "utf8").digest("hex"), modId: CLEANUP_MOD_ID });
+    }
+    /* 3. Файлы Astral по своим путям. */
+    const registryNames = new Set(ASTRAL_REGISTRIES.map(([entry]) => entry));
+    const candidates = [...sources.keys()].map(lowerEntry).filter((entry) => !entry.startsWith(root) && !registryNames.has(entry) && !archiveLeaf(entry) && !revert.includes(entry));
+    const inBase = await here.has(candidates);
+    /* `known` вне папки слоя тоже читается: штатный вид кладётся, только если он другой. */
+    const ours = await here.read([...new Set([...inBase, ...revert])]);
+    const proven = [];
+    for (const entry of inBase) if (await sameFileAsAny(ours.get(entry), sources.get(entry), contentOf)) proven.push(entry);
+    revert.push(...proven.sort());
+    const removed = [...remove].sort();
+    const restored = [];
+    if (revert.length) {
+      if (!stock?.path) {
+        /* `known` вне папки слоя без штатного образца — то, что движок положил действием `import`: до него записи не было. */
+        if (proven.length) return { audited: false, changed: false, needsStock: proven };
+        removed.push(...revert);
+      } else {
+        const there = archiveReader({ tools, archivePath: stock.path, target, work, signal });
+        let inStock;
+        let theirs;
+        try {
+          inStock = await there.has(revert);
+          theirs = await there.read([...inStock]);
+        } catch (error) {
+          if (passesThrough(error) || signal?.aborted) throw error;
+          return { audited: false, changed: false, needsStock: proven.length ? proven : revert, stockUnreadable: true };
+        }
+        for (const entry of revert) {
+          const was = theirs.get(entry);
+          if (!was) removed.push(entry);
+          else if (was.sha256 !== ours.get(entry)?.sha256) {
+            restored.push(entry);
+            operations.push({ entry, action: "replace", source: was.file, sha256: was.sha256, modId: CLEANUP_MOD_ID });
+          }
+        }
+      }
+    }
+    for (const entry of removed) operations.push({ entry, action: "delete", allowDelete: true, allowMissing: true, modId: CLEANUP_MOD_ID });
+    if (!operations.length) return { audited, changed: false };
+    const stage = path.join(directory, `.astral-${randomUUID()}.stage`);
+    try {
+      const composed = await tools.rpfComposer({
+        baseArchive: base.path,
+        outputArchive: stage,
+        archiveTarget: DIRECT_BASE_TARGET,
+        edition: target.edition,
+        gameRoot: target.gameRoot,
+        operations,
+        allowDeletes: operations.some((operation) => operation.action === "delete"),
+        signal,
+      });
+      const sha256 = composedSha256(composed) || (await sha256File(stage));
+      const output = path.join(directory, `${sha256}.rpf`);
+      if (await exists(output)) await fs.rm(stage, { force: true });
+      else await fs.rename(stage, output);
+      await rememberSha256(output, sha256).catch(() => {});
+      return { audited, changed: true, path: output, sha256, removed: removed.sort(), restored, registries };
     } catch (error) {
       await fs.rm(stage, { force: true }).catch(() => {});
       throw error;

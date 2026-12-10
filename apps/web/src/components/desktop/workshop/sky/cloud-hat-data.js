@@ -14,6 +14,7 @@
 
 import { useEffect, useState } from "react";
 import { readCloudHatTexture, readCloudHats } from "../../../../api.js";
+import { decodeSkyDome } from "./sky-dome-data.js";
 
 const manifests = new Map();
 const textures = new Map();
@@ -71,8 +72,11 @@ function geometryOf(raw) {
   };
 }
 
-/** Опись → модели по имени (без регистра). Битые геометрии отбрасываются. */
-export function decodeCloudHatManifest(manifest) {
+/**
+ * Опись → модели по имени (без регистра). Битые геометрии отбрасываются. `skyDome` — словарь и модель купола из того же ответа хозяина
+ * (`{ dictionary, mesh }`): из них рисуются облака купола (`sky-dome-data.js`); нет их — `skyDome: null`, облаков купола в кадре нет.
+ */
+export function decodeCloudHatManifest(manifest, skyDome = null) {
   const drawables = new Map();
   for (const [name, drawable] of Object.entries(manifest?.drawables || {})) {
     const geometries = (drawable?.geometries || [])
@@ -83,7 +87,7 @@ export function decodeCloudHatManifest(manifest) {
   const sheets = new Set(
     Object.keys(manifest?.textures || {}).map((name) => name.toLowerCase()),
   );
-  return { drawables, sheets };
+  return { drawables, sheets, skyDome: decodeSkyDome(skyDome) };
 }
 
 const rootKey = (gameRoot) => String(gameRoot || "").toLowerCase();
@@ -93,7 +97,7 @@ export function loadCloudHats(gameRoot) {
   const key = rootKey(gameRoot);
   if (!manifests.has(key)) {
     const pending = readCloudHats({ gameRoot })
-      .then((result) => (result?.manifest ? decodeCloudHatManifest(result.manifest) : null))
+      .then((result) => (result?.manifest ? decodeCloudHatManifest(result.manifest, result.skyDome) : null))
       .catch(() => null);
     manifests.set(key, pending);
     /* Неудача не запоминается навсегда: игру могли подключить позже. */
@@ -111,8 +115,10 @@ export function loadCloudHats(gameRoot) {
 export async function loadCloudHatsOrThrow(gameRoot) {
   const result = await readCloudHats({ gameRoot });
   if (!result?.manifest) throw new Error("облачные шапки игры не прочитаны: чтение игры не ответило");
-  const hats = decodeCloudHatManifest(result.manifest);
+  const hats = decodeCloudHatManifest(result.manifest, result.skyDome);
   if (!hats?.drawables?.size) throw new Error("в архивах игры нет облачных шапок");
+  /* Без купола игры кадр печи был бы небом без облаков купола — не кадр игры. */
+  if (!hats.skyDome) throw new Error("купол неба игры (x64a.rpf: textures/skydome.ytd, models/skydome.ydd) не прочитан");
   return hats;
 }
 

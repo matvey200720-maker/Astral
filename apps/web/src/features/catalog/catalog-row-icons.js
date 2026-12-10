@@ -89,6 +89,7 @@ const FOR_REDUX_SHELVES = {
   "for-redux/mapping": Cube,
   "for-redux/water": Drop,
   "for-redux/vegetation": Tree,
+  "for-redux/trees": Leaf,
   "for-redux/arenas": Trophy,
   "for-redux/mega-mall": ShoppingBag,
   "for-redux/ashan": ShoppingCart,

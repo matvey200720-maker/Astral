@@ -10,3 +10,7 @@ export const LOCAL_VEGETATION_CONTAINER_TRUST = Symbol("local-vegetation-contain
 export const LOCAL_PLACES_CONTAINER_TRUST = Symbol("local-places-container-package");
 export const LOCAL_ROADS_CARRIER_TRUST = Symbol("local-roads-carrier-package");
 export const LOCAL_VEGETATION_CARRIER_TRUST = Symbol("local-vegetation-carrier-package");
+/* «Интерьеры серверов» (30.11.2026): тоже контейнеры слоя Astral, их строгая проверка (`server-interiors-manifest-trust.js`) нужна только при установке. */
+export const LOCAL_SERVER_INTERIORS_TRUST = Symbol("local-server-interiors-package");
+/* Правка листов мода арены каталога (`arena-mod-trust.js`, вердикт безопасности 03.12.2026): строгая проверка грузится по вызову, в стартовый граф не входит. */
+export const LOCAL_ARENA_MOD_TRUST = Symbol("local-arena-mod-overlay");

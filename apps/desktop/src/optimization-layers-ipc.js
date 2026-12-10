@@ -10,21 +10,17 @@
 import { legacyRuntimeGuard } from "./legacy-runtime-guard.js";
 import { createOptimizationService } from "./optimization-layers.js";
 import { registerLayerRebuilder } from "./layer-works.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 export function registerOptimizationLayersIpc({ IPC, handleIpc, trusted, safeInput, installOptions, nativeContext = () => ({}), operations = null }) {
   if (!IPC.WORKSHOP_PLAN_OPTIMIZATION_LAYER || !IPC.WORKSHOP_APPLY_OPTIMIZATION_LAYER) return;
-  let servicePromise;
-  const service = () => {
-    if (!servicePromise)
-      servicePromise = installOptions().then(({ stateDir }) =>
-        createOptimizationService({
-          stateDir,
-          nativeContext,
-          onProgress: (status) => operations?.report(status),
-        }),
-      );
-    return servicePromise;
-  };
+  const service = serviceForStateDir(installOptions, ({ stateDir }) =>
+    createOptimizationService({
+      stateDir,
+      nativeContext,
+      onProgress: (status) => operations?.report(status),
+    }),
+  );
   const guard = legacyRuntimeGuard("слоя оптимизации", "Оптимизация");
   /* Ступень «Ухудшения текстур» собирается заново поверх сменившихся
      словарей прямо в операции работы снизу (задача 3 ТЗ 10.10.2026). */

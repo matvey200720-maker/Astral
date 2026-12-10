@@ -1,5 +1,3 @@
-import { desktopClothingShooter } from "./clothing-shooter.js";
-
 // Служба «по первой заявке»: модуль хозяина (`load`) грузится и хозяин создаётся при первом `render`, а не на старте главного процесса —
 // исходники съёмщика и всего, что он тянет, в потолок старта не входят (`tests/main-startup-imports.test.js`).
 function shooterOnCall(load) {
@@ -19,11 +17,13 @@ function shooterOnCall(load) {
 // Съёмщик частей редукса (`part-shooter.js` с белыми списками полей заявки) грузится по первой заявке печи, а не на старте.
 const desktopPartShooterOnCall = shooterOnCall(() => import("./part-shooter.js").then((module) => module.desktopPartShooter));
 // Съёмщик ганпаков (26.11.2026): `gunpack-shooter.js` тянет сборку модели ствола (`gunpack-glb.js`, `packages/gunpack/*`, ~150 КБ исходников) — тоже по первой заявке.
-const desktopGunpackShooterOnCall = shooterOnCall(() => import("./gunpack-shooter.js").then((module) => module.desktopGunpackShooter));
+const desktopGunpackShooterOnCall = shooterOnCall(() => import("./closed-part/part-02.js").then((module) => module.desktopGunpackShooter));
+// Съёмщик одежды (04.12.2026): `clothing-shooter.js` тянет разбор заявки и чтение моделей (`packages/clothing/shot-request`, `packages/rage-drawable`, ~115 КБ исходников) — тоже по первой заявке.
+const desktopClothingShooterOnCall = shooterOnCall(() => import("./clothing-shooter.js").then((module) => module.desktopClothingShooter));
 
 // Службы в порядке создания и закрытия.
 const SERVICE_FACTORIES = [
-  ["clothing", desktopClothingShooter],
+  ["clothing", desktopClothingShooterOnCall],
   ["gunpack", desktopGunpackShooterOnCall],
   ["part", desktopPartShooterOnCall],
 ];

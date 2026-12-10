@@ -129,6 +129,36 @@ const MAX_PAUSE_BYTES = 2 * 1024 * 1024;
 /* Штатный контейнер векторных плиток — полтора мегабайта. */
 const MAX_RADAR_TILES_BYTES = 32 * 1024 * 1024;
 
+/*
+ * Где в update.rpf пишет функция карты — ровно то, что пускает этот траст (04.12.2026, остаток после «Вернуть GTA V без модов»,
+ * `restore-residual.js`): плитки карты и радара в `scaleform_generic.rpf`, контейнер радара `minimap.rpf`, фильмы паузы и острова,
+ * настройки радара, маски и размытие паузы. Группа — для слов окна: `map` — большая карта, `minimap` — мини-карта, `island` — остров.
+ */
+const WORLD_MAP_FILE_GROUPS = new Map([
+  [WORLD_MAP_ZOOM_ENTRY, "map"],
+  [WORLD_MAP_PAUSE_ENTRY, "map"],
+  [WORLD_MAP_PAUSE_BLUR_ENTRY, "map"],
+  [WORLD_MAP_ISLAND_ENTRY, "island"],
+  [WORLD_MAP_RADAR_TUNABLES_ENTRY, "minimap"],
+  [WORLD_MAP_RADAR_MASK_ENTRY, "minimap"],
+]);
+/** Отдельные файлы функции карты (не плитки). */
+export const WORLD_MAP_FILE_ENTRIES = Object.freeze([...WORLD_MAP_FILE_GROUPS.keys()]);
+/** Папки, где плиток может быть сколько угодно: их записи ищутся по началу пути. */
+export const WORLD_MAP_SEARCH_PREFIXES = Object.freeze([
+  `${WORLD_MAP_RADAR_OVERLAY_ARCHIVE}/`,
+  `${WORLD_MAP_RADAR_TILES_ENTRY}/`,
+]);
+
+/** Группа записи update.rpf, куда пишет функция карты (`map`, `minimap`, `island`); чужой путь — `null`. */
+export function worldMapEntryGroup(entry) {
+  const key = String(entry || "").replaceAll("\\", "/").toLowerCase();
+  if (TILE_ENTRY.test(key)) return "map";
+  if (RADAR_OVERLAY_ENTRY.test(key)) return "minimap";
+  if (key.startsWith(`${WORLD_MAP_RADAR_TILES_ENTRY}/`)) return "minimap";
+  return WORLD_MAP_FILE_GROUPS.get(key) || null;
+}
+
 const MANIFEST_KEYS = Object.freeze([
   "id",
   "version",

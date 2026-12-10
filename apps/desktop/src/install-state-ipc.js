@@ -34,7 +34,6 @@ import {
 } from "./library-removal-ipc.js";
 import { registerInstalledIpc } from "./installed-ipc.js";
 import { recoverArchiveSwaps } from "./archive-swap-recovery.js";
-import { guardCarriersOnStartup } from "./carriers-start-guard.js";
 import { rpModeSettled } from "./rp-mode-channel.js";
 import { discoverGames } from "@modovik/game-discovery";
 import { WORKSHOP_BUSY_MESSAGE } from "./workshop-operations.js";
@@ -139,7 +138,26 @@ export { windowInstallRecord };
  * Живые зависимости (состояние, поиск игры) знает регистрация каналов; она кладёт сюда запуск сторожа, остальные его зовут. Не зарегистрирована (тесты) — ничего не делается.
  */
 let carrierGuardRun = null;
-export const guardCarriersAllGames = async () => (carrierGuardRun ? carrierGuardRun(null) : []);
+let carrierGuardChanged = null;
+/*
+ * 08.12.2026 (журнал ноутбука: сторож дважды подряд на старте и потом раз в 2–4 минуты весь сеанс): первый проход — из цепочки старта; фокус окна ждёт его и дальше
+ * зовёт сторожа, только если файлы игры сменились (`carrierGuardStale`); идущий проход не запускается второй раз, а ждётся.
+ */
+let startupGuardDone = false;
+let guardInFlight = null;
+const singleGuard = (work) => (guardInFlight ||= work().finally(() => (guardInFlight = null)));
+/** Старт Astral: первый проход по всем играм. */
+export const guardCarriersOnAppStart = async () => {
+  try {
+    return carrierGuardRun ? await singleGuard(() => carrierGuardRun(null)) : [];
+  } finally {
+    startupGuardDone = true;
+  }
+};
+/** Фокус окна: после стартового прохода; без перемен в файлах игры проход пропускается. */
+export const guardCarriersAllGames = async () => (carrierGuardRun && startupGuardDone ? singleGuard(() => carrierGuardRun(null)) : []);
+/** Сменились ли файлы игры с последнего чистого прохода (до стартового прохода — нет: его ждёт цепочка старта). */
+export const carrierGuardFilesChanged = async () => (carrierGuardChanged && startupGuardDone ? carrierGuardChanged() : false);
 /** Перед запуском игры из Astral: сторож только для этой игры; сбой не останавливает запуск. */
 export const guardCarriersBeforeLaunch = async (game) => (carrierGuardRun ? carrierGuardRun(game).catch(() => []) : []);
 
@@ -190,10 +208,21 @@ export function registerInstallStateIpc({
    */
   quiet = null,
 }) {
-  carrierGuardRun = (only) =>
-    guardCarriersOnStartup({
+  /* Сторож грузится по вызову (25.11.2026, потолок исходников старта): все его вызовы и так асинхронны.
+     08.12.2026: отпечаток файлов прошлого чистого прохода (`carrierGuardMemo`) и чтение архивов в потоке (`runOffThread`): оглавления хозяев, подпакетов и
+     `update2.rpf` расшифровываются не в главном потоке. */
+  const carrierGuardMemo = new Map();
+  const guardModule = new URL("./carriers-start-guard.js", import.meta.url);
+  const offThread = async (name, input) => (await import("./off-thread.js")).runOffThread(guardModule, name, [input]);
+  const stateDirOf = async () => (await withInstallState()).stateDir;
+  carrierGuardRun = async (only) =>
+    (await import("./carriers-start-guard.js")).guardCarriersOnStartup({
       discover: only ? async () => [only] : discoverGames,
-      stateDirOf: async () => (await withInstallState()).stateDir,
+      stateDirOf,
+      memo: carrierGuardMemo,
+      readSubpackStates: (input) => offThread("readSubpackHostStates", input),
+      readSubpackState: (input) => offThread("readSubpackHostState", input),
+      readPresence: (input) => offThread("readCarrierPresence", input),
       provision: async (input) =>
         (await import("./astral-layer-provisioner.js")).provisionAstralLayer({
           ...input,
@@ -201,6 +230,7 @@ export function registerInstallStateIpc({
         }),
       log: (entry) => appLog.record(entry),
     });
+  carrierGuardChanged = async () => (await import("./carriers-start-guard.js")).carrierGuardStale({ discover: discoverGames, stateDirOf, memo: carrierGuardMemo });
   /* Переезд точек отката (`restore-points-move.js`) для уборки — та же запись. */
   const workshopBusy = () => Boolean(operations?.isBusy()) || restorePointsMoving();
   /*
@@ -314,12 +344,17 @@ export function registerInstallStateIpc({
       const delivery = rockstarDelivery
         ? await rockstarDelivery.modeOf(gameRoot).catch(() => "direct")
         : "direct";
-      const status = await libraryInstallStatus({
-        gameRoot,
-        target: state?.targets?.[game.id] || null,
-        restorePointsRoot: nativeRestorePointsRoot(),
-        ...(parked ? { archivePath: parked } : {}),
-      });
+      const ask = (archivePath) =>
+        libraryInstallStatus({
+          gameRoot,
+          target: state?.targets?.[game.id] || null,
+          restorePointsRoot: nativeRestorePointsRoot(),
+          ...(archivePath ? { archivePath } : {}),
+        });
+      let status = await ask(parked);
+      /* Архив с парковки ушёл в игру, пока шла сверка (запись Astral в игру
+         ставит моды на место, 04.12.2026): сверяется живой файл игры. */
+      if (parked && status.reason === "archive-missing") status = await ask(null);
       /* Копия из Rockstar Games Launcher откатывает update.rpf при запуске
          (Т-98): «Библиотека» называет виновника своими словами. */
       return {
@@ -512,14 +547,20 @@ export function registerInstallStateIpc({
           /* Носитель update2.rpf (RP): регистрации без контейнеров в нём снимаются до игры (`carriers-start-guard.js`); без выключателя ASTRAL_CARRIERS ничего не читается. */
           /* Режим RP включает носитель сам, но ищет клиент RAGE MP по реестру: сторож ждёт, пока окружение готово. */
           await rpModeSettled();
-          await guardCarriersAllGames().catch((error) => console.error("Astral carrier guard failed", error));
+          await guardCarriersOnAppStart().catch((error) => console.error("Astral carrier guard failed", error));
+          /* Что стоит в astral_weapons — rp-mode-majestic.js. */
+          void import("./rp-mode-majestic.js").then((m) => m.noteWeaponPackStanding({ withInstallState })).catch(() => {});
           return result?.recovered || null;
         })
         .catch((error) => {
           console.error("Astral library removal recovery failed", error);
           return "failed";
         })
-        .finally(() => housekeeping.schedule());
+        .finally(() => {
+          /* Цепочка оборвалась до сторожа — фокус окна всё равно его зовёт (как до 08.12). */
+          startupGuardDone = true;
+          housekeeping.schedule();
+        });
     },
   };
 }

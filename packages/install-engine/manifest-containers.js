@@ -127,7 +127,7 @@ export function catalogMapsContainer(modId) {
 /* Контейнеры автора арены: манифест называет их по порядку (`astral_m_part_<k>.rpf`, `spec.js: partContainer`). */
 const PART_CONTAINER = /^x64\/astral\/astral_m_part_([1-9])\.rpf\//i;
 
-/** Свой контейнер k-й части мода каталога: `x64/astral/astral_m_<12 знаков sha256 id>_<k>.rpf`. Номер — в имени всегда: по имени контейнеры ложатся в content.xml. */
+/** Свой контейнер k-й части мода каталога: `x64/astral/astral_m_<12 знаков sha256 id>_<k>.rpf`. Номер — в имени всегда: по имени контейнеры одной установки ложатся в content.xml. */
 export function catalogPartContainer(modId, part) {
   return catalogMapsContainer(modId).replace(/\.rpf$/, `_${part}.rpf`);
 }
@@ -141,8 +141,9 @@ const ORDERED_CONTAINER = /^x64\/astral\/astral_r(\d{3})_part_(\d{2})\.rpf\//i;
 
 /**
  * Свой контейнер компонента редукса: `x64/astral/astral_r<NNN>_<12 знаков sha256 id>_<kk>.rpf`.
- * Реестр `content.xml` пишет контейнеры по имени, три цифры `NNN` стоят первыми — строки встают в порядке автора;
- * у разных модов имена разные (хэш id), одноимённые файлы разных компонентов не склеиваются.
+ * Внутри одной установки реестр `content.xml` пишет контейнеры по имени, три цифры `NNN` стоят первыми — строки встают в порядке
+ * автора; между установками порядок задаёт время (`container-order.js`, «что поставил позже, то главнее», слово владельца 27.11.2026).
+ * У разных модов имена разные (хэш id), одноимённые файлы разных компонентов не склеиваются.
  */
 export function catalogOrderedContainer(modId, order, part) {
   return `x64/astral/astral_r${order}_${modHash(modId)}_${part}.rpf`;

@@ -90,6 +90,8 @@ import {
   rustServeEnabled,
 } from "./rust-engine-service.js";
 import { onHibernate } from "./hibernation-hooks.js";
+import { hostCallOrigin, hostCallScope } from "./host-call-scope.js";
+import { awayFromUserCache } from "./test-cache-guard.js";
 
 const execFileAsync = promisify(execFile);
 const commands = new Set([
@@ -181,6 +183,8 @@ const commands = new Set([
   "restyle-model",
   /* Фонари: столб — краска, прозрачность и украшения в модели. */
   "lamp-pole",
+  /* Деревья: гирлянда в модели дерева (только движок на Rust). */
+  "tree-garland",
   "compile-timecycle-box",
   "compile-manifest",
   /* Свои модели мест внутри помещения игры (ТЗ 11.10.2026, вечер, задача 1). */
@@ -447,7 +451,7 @@ export function nativeArguments(command, raw = {}) {
   /* Эмблема в мире (завод): плашки, их типы, место и манифест. Пересадка
      частей модели (лампы штатных ферм в ангар мода): запрос и файл вывода.
      Модели надписи на холме («Вайнвуд»): запрос и папка вывода. */
-  if (["compile-emblem-plates", "compile-star-model", "compile-sky-flyer", "compile-sign-models", "graft-drawable", "skin-from-body", "decorate-drawable", "patch-animal-model", "restyle-drawable", "restyle-model", "lamp-pole", "compile-timecycle-box", "compile-manifest", "compile-mlo-models", "compile-place-types", "compile-placements", "downscale-textures", "pack-textures"].includes(command)) {
+  if (["compile-emblem-plates", "compile-star-model", "compile-sky-flyer", "compile-sign-models", "graft-drawable", "skin-from-body", "decorate-drawable", "patch-animal-model", "restyle-drawable", "restyle-model", "lamp-pole", "tree-garland", "compile-timecycle-box", "compile-manifest", "compile-mlo-models", "compile-place-types", "compile-placements", "downscale-textures", "pack-textures"].includes(command)) {
     add("input", input.input);
     add("output", input.output);
     return args;
@@ -1285,6 +1289,7 @@ const HOST_LOG_TAIL = 40;
  * ждут отказа; на этом ПК за один `test:core` в настоящий `native-host.log` легло 343 записи (probe-rpf на «неверный идентификатор», read-ypt на «короче заголовка RSC7»),
  * и в выгрузку «Логи» человека (журнал хоста — её источник) шёл шум тестов вперемешку с настоящими отказами. Переменная действует, пока `LOCALAPPDATA` тот, с каким процесс
  * запущен: тест, что подменил `LOCALAPPDATA` на свою папку и читает журнал оттуда, получает его там же, как и прежде. В приложении переменной нет.
+ * Без переменной под `node --test` журнал в настоящем кэше уходит во временную папку процесса (`test-cache-guard.js`, 04.12.2026).
  */
 const STARTUP_LOCAL_APP_DATA = process.env.LOCALAPPDATA;
 
@@ -1292,7 +1297,7 @@ function hostLogFile() {
   const root = process.env.LOCALAPPDATA;
   const own = process.env.ASTRAL_HOST_LOG;
   if (own && root === STARTUP_LOCAL_APP_DATA) return own;
-  return root ? path.join(root, "Astral", "cache", "logs", "native-host.log") : null;
+  return root ? awayFromUserCache(path.join(root, "Astral", "cache", "logs", "native-host.log")) : null;
 }
 
 /*
@@ -1333,6 +1338,36 @@ export function isExpectedEngineAnswer(command, failure) {
 }
 
 /*
+ * Тоже ответ, а не срыв, но только для журнала (журнал тестера 27.11.2026): чтение записи из папки, которой в архиве нет
+ * («RPF directory not found: scaleform_minimap.rpf», «…: audio») — урезанная сборка игры выбросила её из update.rpf. Каждый
+ * запуск и каждое действие студии звука давали `[error] [native-host]`, хотя это файлы игры. Что сказать человеку, решает
+ * вызывающий (`game-trimmed.js`: отказ кодом и словами). В `isExpectedEngineAnswer` не входит нарочно: тот решает ещё и
+ * маршрут «отдать запрос помощнику», а нет папки — ответ, который помощник не изменит.
+ */
+export function isMissingFolderAnswer(command, failure) {
+  if (command !== "extract-rpf" && command !== "extract-many-rpf") return false;
+  return /^RPF directory not found:/u.test(String(failure?.message ?? failure ?? ""));
+}
+
+/*
+ * Ещё два ответа только для журнала и отчётов (автоотчёты после 1.0.15, 03.12.2026); в `isExpectedEngineAnswer` не входят по той
+ * же причине, что и папка выше: маршрут «отдать запрос помощнику» они не меняют.
+ *  • Записи нет в партии (`extract-many-rpf`: «RPF entry not found», у помощника ещё «Nested RPF not found»), а вызвавший
+ *    сказал, что отсутствие разбирает сам (`host-call-scope.js`: `absentEntryHandled`, его ставит `rpf-batch-tolerant.js`).
+ *    Без этого слова отказ партии — по-прежнему срыв с отчётом: по нему и находятся партии, что ещё падают целиком.
+ *  • Проверка перед установкой не сошлась (`probe-rpf`: «RPF preflight failed: <запись>»): это и есть ответ проверки, человеку
+ *    отказ уже сказан словами (`preflight-refusal.js`), а отчёт об «ошибке» с десяти установок был шумом.
+ */
+export function isHandledAbsentEntry(command, failure, scope = hostCallScope()) {
+  if (command !== "extract-many-rpf" || scope?.absentEntryHandled !== true) return false;
+  return /^(?:RPF entry not found|Nested RPF not found):/u.test(String(failure?.message ?? failure ?? ""));
+}
+
+export function isPreflightAnswer(command, failure) {
+  return command === "probe-rpf" && /^RPF preflight failed:/u.test(String(failure?.message ?? failure ?? ""));
+}
+
+/*
  * Как отказ Rust-движка попадает в сводку маршрутов. «Пока на хосте» — не сбой: движок сам отдаёт запрос помощнику (опись фонарей
  * `lamp-studio-inspect`, журнал beta.103), и в сводке это откат, а не «ошибка движка». Настоящий отказ остаётся ошибкой с причиной.
  */
@@ -1343,10 +1378,11 @@ export function engineRefusalRoute(command, failure) {
 }
 
 /* Отчёт о срыве хоста — журналу приложения и «авто-ошибкам»; отчёт — побочное дело, его сбой установку не трогает. */
-function notifyHostFailure(command, message, tail) {
+function notifyHostFailure(command, message, tail, origin = hostCallOrigin()) {
   for (const listener of [hostFailureListener, ...hostFailureWatchers]) {
     try {
-      listener?.({ command, message, tail });
+      /* `origin` — кто просил (`host-call-scope.js`); вне области вызова поля нет, как прежде. */
+      listener?.(origin ? { command, message, tail, origin } : { command, message, tail });
     } catch {
       /* Отчёт — побочное дело: журнал хоста пишется в любом случае. */
     }
@@ -1368,7 +1404,12 @@ export function watchEngineRetries(listener) {
 }
 
 async function recordHostFailure(command, args, stdout, failure, stderrLines = []) {
-  const expected = isExpectedEngineAnswer(command, failure);
+  const expected =
+    isExpectedEngineAnswer(command, failure) ||
+    isMissingFolderAnswer(command, failure) ||
+    isHandledAbsentEntry(command, failure) ||
+    isPreflightAnswer(command, failure);
+  const origin = hostCallOrigin();
   const tail = [
     ...String(stdout || "")
       .split(/\r?\n/)
@@ -1387,10 +1428,11 @@ async function recordHostFailure(command, args, stdout, failure, stderrLines = [
       /* Замороженная ошибка: хвост останется только в журнале хоста. */
     }
   }
-  if (!expected && !deferred) notifyHostFailure(command, String(failure?.message || failure), tail);
+  if (!expected && !deferred) notifyHostFailure(command, String(failure?.message || failure), tail, origin);
   await appendHostLog(
     [
       `--- ${new Date().toISOString()} ${command}`,
+      ...(origin ? [`from: ${origin}`] : []),
       `args: ${args.join(" ")}`,
       `${expected ? "answer" : "error"}: ${String(failure?.message || failure)}`,
       ...(failure?.engineCode ? [`code: ${failure.engineCode}`] : []),
@@ -1450,13 +1492,15 @@ function killTree(child) {
   else child.kill("SIGKILL");
 }
 
-function runNativeHostStreaming(executable, args, command, onProgress, signal = null) {
+function runNativeHostStreaming(executable, args, command, onProgress, signal = null, onSpawn = null) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortedError(signal));
     const child = spawn(executable, args, {
       windowsHide: true,
       env: writerEnvironment(command, hostEnvironment()),
     });
+    /* Номер процесса — тому, кто за ним следит (`context.onSpawn`). */
+    if (child.pid) onSpawn?.(child.pid);
     /* Запись и сборка архивов — фон: процессор уступается игре и браузеру (`child-priority.js`). */
     if (staysInBackground(command)) lowerBackgroundPriority(child);
     child.stdin?.on("error", () => {});
@@ -1563,10 +1607,10 @@ export async function executeNativeHost(
   executable,
   args,
   command,
-  { onProgress = null, signal = null } = {},
+  { onProgress = null, signal = null, onSpawn = null } = {},
 ) {
   if (typeof onProgress === "function" && PROGRESS_COMMANDS.has(command))
-    return runNativeHostStreaming(executable, args, command, onProgress, signal);
+    return runNativeHostStreaming(executable, args, command, onProgress, signal, onSpawn);
   if (signal?.aborted) throw abortedError(signal);
   let stdout = "";
   let stderr = "";
@@ -1581,6 +1625,7 @@ export async function executeNativeHost(
       signal: signal || undefined,
     });
     /* Запись и сборка архивов — фон: процессор уступается игре и браузеру (`child-priority.js`). */
+    if (run.child?.pid) onSpawn?.(run.child.pid);
     if (staysInBackground(command)) lowerBackgroundPriority(run.child);
     trackRunningSingle(run.child, command);
     ({ stdout } = await run);
@@ -1891,7 +1936,7 @@ export function createNativeEngine({
             signal: context?.signal ?? null,
             graceMs: installCancelGraceMs,
           });
-        return execute(executable, args, command, { onProgress, signal: context?.signal ?? null });
+        return execute(executable, args, command, { onProgress, signal: context?.signal ?? null, ...(context?.onSpawn ? { onSpawn: context.onSpawn } : {}) });
       });
     /* Движок отказал словами «пока на хосте» (декорация с частями, своя модель или модель без скина) — такой
        запрос повторяет хост: движок его не берёт, а не ломается. Только для украшений. */

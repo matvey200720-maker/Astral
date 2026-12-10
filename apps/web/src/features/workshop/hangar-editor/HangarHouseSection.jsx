@@ -10,12 +10,12 @@ import ColourRow from "../../../components/ui/ColourRow.jsx";
 import ListGroup from "../../../components/ui/ListGroup.jsx";
 import SectionHeading from "../section-help.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
-import { HANGAR_HOUSE_WALLS_SWATCHES, HANGAR_HOUSE_WINDOWS_SWATCHES } from "./hangar-house-look.js";
+import { HANGAR_HOUSE_ROOF_SWATCHES, HANGAR_HOUSE_WALLS_SWATCHES, HANGAR_HOUSE_WINDOWS_SWATCHES } from "./hangar-house-look.js";
 
-/* Названия поверхностей и шаги истории — в месте отрисовки (до смены языка модульные строки ещё русские). */
-const surfaceTitle = (surface) => ({ walls: tr("Стены"), windows: tr("Окна") })[surface];
-const SWATCHES = Object.freeze({ walls: HANGAR_HOUSE_WALLS_SWATCHES, windows: HANGAR_HOUSE_WINDOWS_SWATCHES });
-const STEP = Object.freeze({ walls: "Дом: стены", windows: "Дом: окна" });
+/* Названия поверхностей и шаги истории — в месте отрисовки (до смены языка модульные строки ещё русские). «Крыша» (25.11.2026) — шесть треугольников гофры над домиком: своя копия листа, `hangar-house.js`. */
+const surfaceTitle = (surface) => ({ walls: tr("Стены"), windows: tr("Окна"), roof: tr("Крыша") })[surface];
+const SWATCHES = Object.freeze({ walls: HANGAR_HOUSE_WALLS_SWATCHES, windows: HANGAR_HOUSE_WINDOWS_SWATCHES, roof: HANGAR_HOUSE_ROOF_SWATCHES });
+const STEP = Object.freeze({ walls: "Дом: стены", windows: "Дом: окна", roof: "Дом: крыша" });
 
 export default function HangarHouseSection({ project, onStructure }) {
   useTr();

@@ -2,7 +2,7 @@
  * Режим «RP» (20.11.2026, `docs/RP-MODE-ALPHA.md`; в альфе, бете и релизе с 22.11.2026, слово владельца: «в релиз всем»): оружие, одежда, дороги, растительность, места и наложения тела (тату, бороды) ставятся через контейнер `x64/astral/*.rpf` в `update.rpf`.
  * Включается само: канал alpha, beta или release, найден RAGE MP (Majestic рядом или нет — решает `RP_BOTH_CLIENTS_DEFAULT`: слово владельца 23.11.2026 «да, так» — при двух клиентах и без выбора человека режим включается сам),
  * `ASTRAL_RP_MODE=on` включает при любом наборе (в тех же каналах; запуск вне канала, dev-сборка — выключено), `off`/`0`/`false`/`no` — не ставить ничего.
- * Выбор человека «Где играю» (`rp-place.js`, настройки → GTA V): `rp` включает без поиска клиентов, `majestic` и `story` не включают; без выбора — по найденным клиентам.
+ * Выбор человека «Где играю» (`rp-place.js`, настройки → GTA V): `rp` включает без поиска клиентов, `story` не включает, `majestic` и один Majestic — только `RP_MODE_MAJESTIC_KINDS`; без выбора — по найденным клиентам.
  * Выключатель вида в окружении (в том числе `0`) сильнее умолчания. Что поставил режим сам — в `ASTRAL_RP_MODE_AUTO`:
  * дороги и растительность на стоящих пакетах тогда идут прежним путём со строкой в журнале (`viaContainerOrOld`), явное значение отказывает, как раньше.
  * Имена и слова записаны здесь без импорта пакета установки (его при старте грузить нельзя, `tests/main-startup-imports.test.js`); равенство держит `tests/rp-mode-channel.test.js`.
@@ -43,6 +43,27 @@ export const RP_PLACES = Object.freeze(["rp", "majestic", "story"]);
  * `"wait"` — режим не включается и ждёт выбора (поведение 20–23.11.2026, строка `warn` в журнале). Одна константа: вариант А ↔ Б меняется здесь.
  */
 export const RP_BOTH_CLIENTS_DEFAULT = "on";
+
+/**
+ * Виды на Majestic (04.12, rp-mode-majestic.js); пусто — выкл. С 05.12.2026 по слову владельца («всё должно отображаться») — все виды, кроме
+ * одежды: места, дороги, растительность и тату своим пакетом на Majestic не видны (журнал игрока 05.12: остановки, ангар, билборды, арена
+ * «установлены», в игре штатное), а контейнер в `update.rpf` Majestic читает. Одежда на Majestic и так встаёт на месте в штатный пак
+ * (`clothing-pack-place.js`, видна 20.11 и у того же игрока 05.12) — её путь не меняем. Дороги и растительность — контейнером, без носителей.
+ */
+export const RP_MODE_MAJESTIC_KINDS = Object.freeze(["weapons", "roads", "vegetation", "places", "overlays"]);
+
+/**
+ * Носитель сетевой карты Majestic (05.12.2026, ведущая по слову владельца: ангар и всё невидимое на Majestic; `packages/install-engine/places-map-carrier.js`): снятое с контейнера мест
+ * (перекрытия, вещи по одной, вид издали, файлы сетевой карты) кладётся в свои архивы штатного пакета mpairraces, которые игра включает набором `GROUP_MAP`. ТОЛЬКО канал alpha и ТОЛЬКО
+ * режим Majestic (выбор «Majestic» или найден один Majestic): в бету и релиз не идёт, пока владелец не проверит на Majestic. Ставится, как прочие умолчания режима, в `ASTRAL_RP_MODE_AUTO`
+ * (смена «Где играю» его снимает); слово человека в окружении сильнее. Имена записаны здесь без импорта пакета установки; равенство держит `tests/places-map-carrier.test.js`.
+ */
+export const PLACES_MAP_CARRIER_ENV = "ASTRAL_PLACES_MAP_CARRIER";
+export const PLACES_MAP_CARRIER_WORD = "mpairraces";
+export const PLACES_MAP_CARRIER_CHANNEL = "alpha";
+
+/** Сервер, для которого режим включён (`majestic` — режим Majestic): по нему окно называет сервер в словах «видно / не видно» (`rp-words.js`). Пусто — GTA 5 RP. */
+export const RP_SERVER_ENV = "ASTRAL_RP_SERVER";
 
 /** Каналы, где режим «RP» включается сам (имена каналов — `channels/branches.js`, `BRANCHES`): альфа, бета и релиз. Запуск вне канала (dev-сборка, `ownChannel` пуст) в список не входит: режим выключен. */
 export const RP_MODE_CHANNELS = Object.freeze(["alpha", "beta", "release"]);
@@ -102,7 +123,7 @@ export function isRpModeAuto(name, env = process.env) {
  * Ставит умолчания видов в окружение. Ответ: `{ state: "on" | "off", set: [имена] }`; `off` — окружение не менялось.
  * `detect` — поиск RAGE MP, `detectMajestic` — поиск Majestic, `note(строка, уровень)` — журнал (уровень `info`; без него — `warn`).
  * `subpackLanes` — сборочный флаг `RP_MODE_SUBPACK_LANES` (тесты подают свой). `place` — выбор человека `RP_PLACES` (`""` — не выбирал), `bothClients` — умолчание при двух клиентах (`RP_BOTH_CLIENTS_DEFAULT`).
- * @param {{ channel?: string|null, env?: object, detect?: () => Promise<unknown>, detectMajestic?: () => Promise<unknown>, note?: (line: string, level?: string) => void, subpackLanes?: boolean, place?: string, bothClients?: "on"|"wait" }} [options]
+ * @param {{ channel?: string|null, env?: object, detect?: () => Promise<unknown>, detectMajestic?: () => Promise<unknown>, note?: (line: string, level?: string) => void, subpackLanes?: boolean, place?: string, bothClients?: "on"|"wait", majesticKinds?: readonly string[] }} [options]
  */
 export function applyRpModeDefault(options = {}) {
   const run = applyRpModeDefaultNow(options);
@@ -129,25 +150,47 @@ export function resetRpModeAuto(env = process.env) {
   return names;
 }
 
-async function applyRpModeDefaultNow({ channel, env = process.env, detect = findRageMp, detectMajestic = findMajestic, note = () => {}, subpackLanes = RP_MODE_SUBPACK_LANES, place = "", bothClients = RP_BOTH_CLIENTS_DEFAULT } = {}) {
+async function applyRpModeDefaultNow({
+  channel,
+  env = process.env,
+  detect = findRageMp,
+  detectMajestic = findMajestic,
+  note = () => {},
+  subpackLanes = RP_MODE_SUBPACK_LANES,
+  place = "",
+  bothClients = RP_BOTH_CLIENTS_DEFAULT,
+  majesticKinds = RP_MODE_MAJESTIC_KINDS,
+} = {}) {
   const none = { state: "off", set: [] };
   if (!RP_MODE_CHANNELS.includes(channel)) return none;
   const word = String(env[RP_MODE_ENV] ?? "").trim().toLowerCase();
   if (OFF_WORDS.has(word)) return none;
   const chosen = RP_PLACES.includes(place) ? place : "";
-  /* Выбор человека сильнее поиска клиентов (реестр не читается): «Majestic» и «Только сюжет» — не включать, «GTA 5 RP» — включить, как `ASTRAL_RP_MODE=on`. `off` в окружении (выше) главнее и выбора. */
-  if (word !== "on" && (chosen === "majestic" || chosen === "story")) {
+  /* Выбор человека сильнее поиска клиентов (реестр не читается): «Только сюжет» — не включать, «Majestic» — виды Majestic, «GTA 5 RP» — как `on`. `off` (выше) главнее. */
+  let only = null;
+  const majesticNote = async (why) => {
+    only = majesticKinds;
+    note(
+      await import("./rp-mode-majestic.js").then(
+        (words) => words.majesticLine(why, only),
+        () => why,
+      ),
+      "info",
+    );
+  };
+  if (word !== "on" && chosen === "majestic" && majesticKinds.length)
+    await majesticNote("в настройках выбрано «Majestic»");
+  else if (word !== "on" && (chosen === "majestic" || chosen === "story")) {
     note(PLACE_OFF_LINE(chosen), "info");
     return none;
-  }
-  if (word !== "on" && chosen !== "rp") {
+  } else if (word !== "on" && chosen !== "rp") {
     let rage = false;
     try {
       rage = Boolean(await detect());
     } catch {
       /* реестра нет или нет доступа — RAGE MP считаем не найденным */
     }
-    if (!rage) return none;
+    if (!rage && !majesticKinds.length) return none;
     let majestic = false;
     try {
       majestic = Boolean(await detectMajestic());
@@ -155,7 +198,10 @@ async function applyRpModeDefaultNow({ channel, env = process.env, detect = find
       /* поиск Majestic упал — считаем «не найден» и ведём себя как при одном RAGE MP, но пишем в журнал */
       note(`поиск Majestic не удался (${error?.message || error}): считаем, что Majestic не найден`);
     }
-    if (majestic) {
+    if (!rage) {
+      if (!majestic) return none;
+      await majesticNote("найден только Majestic");
+    } else if (majestic) {
       /* Два клиента, выбора нет: по слову владельца 23.11.2026 режим включается сам; `"wait"` возвращает прежнее «не включать, пока не скажут». */
       if (bothClients !== "on") {
         note(BOTH_LINE);
@@ -166,9 +212,11 @@ async function applyRpModeDefaultNow({ channel, env = process.env, detect = find
   }
   const set = [];
   for (const { kind, env: name, word } of RP_MODE_KINDS) {
-    if (String(env[name] ?? "").trim() !== "") continue;
+    if ((only && !only.includes(kind)) || String(env[name] ?? "").trim() !== "")
+      continue;
     let value = word;
-    if (CARRIER_KINDS.includes(kind)) {
+    if (only && CARRIER_KINDS.includes(kind)) value = "container";
+    else if (CARRIER_KINDS.includes(kind)) {
       /* Дороги и растительность (трава, живые изгороди) идут через носитель `update2.rpf` (`carrier` + `ASTRAL_CARRIERS=update2`). Человек уже поставил `ASTRAL_CARRIERS`: без слова `update2` его не трогаем, а виду ставим `container`. */
       const carriers = String(env[CARRIERS_ENV] ?? "").trim();
       if (carriers === "") {
@@ -179,6 +227,17 @@ async function applyRpModeDefaultNow({ channel, env = process.env, detect = find
     }
     env[name] = value;
     set.push(name);
+  }
+  /* Режим Majestic: имя сервера для слов окна (все каналы) и носитель сетевой карты мест (только альфа). Слово человека сильнее. */
+  if (only) {
+    if (String(env[RP_SERVER_ENV] ?? "").trim() === "") {
+      env[RP_SERVER_ENV] = "majestic";
+      set.push(RP_SERVER_ENV);
+    }
+    if (channel === PLACES_MAP_CARRIER_CHANNEL && only.includes("places") && String(env[PLACES_MAP_CARRIER_ENV] ?? "").trim() === "") {
+      env[PLACES_MAP_CARRIER_ENV] = PLACES_MAP_CARRIER_WORD;
+      set.push(PLACES_MAP_CARRIER_ENV);
+    }
   }
   if (set.length) env[RP_MODE_AUTO_ENV] = [...new Set([...String(env[RP_MODE_AUTO_ENV] ?? "").split(",").map((item) => item.trim()).filter(Boolean), ...set])].join(",");
   return { state: "on", set };

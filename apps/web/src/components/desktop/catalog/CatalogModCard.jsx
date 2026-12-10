@@ -1,6 +1,6 @@
 import { createElement, lazy, memo, Suspense } from "react";
 import { tr } from "../../../locales/ui.js";
-import { ArrowsLeftRight, Pause, Play } from "../../ui/icons.jsx";
+import { ArrowsLeftRight, Gift } from "../../ui/icons.jsx";
 import SpriteIcon from "../../ui/SpriteIcon.jsx";
 import MediaCard from "../../ui/MediaCard.jsx";
 import { PhotoSkeleton } from "../../ui/Skeleton.jsx";
@@ -9,7 +9,8 @@ import { useVirtualScrolled } from "../../ui/virtual-scrolled.js";
 import ModName from "./ModName.jsx";
 import StockCoverNote from "./StockCoverNote.jsx";
 import CartButton from "../../../features/cart/CartButton.jsx";
-import { useSoundPlayer } from "../../../hooks/useSoundPlayer.js";
+import CardSound from "./CardSound.jsx";
+import WeeklyTileCart from "../../../features/weekly/WeeklyTileCart.jsx";
 import { catalogDownloadCount } from "../../../catalog-utils.js";
 import { coverThumbUrl, useCoverThumbWidth } from "../../../utils/cover-thumb.js";
 import { modPhotosAhead } from "../../../utils/photo-ahead.js";
@@ -19,13 +20,17 @@ import { localPartName } from "../../../features/catalog/part-name.js";
 import { partNamePrefixes } from "../../../features/catalog/pack-contents.js";
 import { packBrowseCopy } from "../../../features/catalog/pack-browse-copy.js";
 import { packContentsCopy } from "../../../features/catalog/pack-contents-copy.js";
-import { burstPlanOfWeapons } from "../../../features/catalog/sound-burst.js";
+import { cardSoundOf } from "../../../features/catalog/card-sound.js";
 import { soundPackMembers, soundPackName, soundRow } from "../../../features/catalog/sound-packs.js";
 import { mappingSetsOf, mappingSetWords } from "../../../features/catalog/mapping-sets.js";
 import { loopOf } from "../../../features/catalog/hover-loop.js";
 import { modAuthor } from "../../../features/catalog/catalog-authors.js";
 import { weaponsLabel } from "../../../features/catalog/selective/selective-copy.js";
+import { isGrantedMod, isPrizeGunpack, prizeGunCount } from "../../../features/catalog/prize-pack.js";
 import { isGunpackMod } from "./catalogSections.js";
+import { PartSign } from "./mod-card/part-face.jsx";
+import { optimizationPart } from "../../../features/catalog/optimization-part.js";
+import { isReduxBase } from "../../../features/catalog/bundles/component-groups.js";
 
 /* Петля при наведении (10.11.2026): код и лист едут, только когда у плитки есть петля; без наведения в плитке нет ни одного видео. */
 const HoverLoop = lazy(() => import("./HoverLoop.jsx"));
@@ -47,8 +52,6 @@ export function warmCatalogCardArt(mod, cover = "") {
   if (!skipped && artLook(mod, cover).isRender) warmFrameCrop(renderUrl(mod, cover));
 }
 
-const TOGGLE_KEYS = new Set(["Enter", " "]);
-
 // Названия стволов звука на языке окна; нет перевода — название из каталога.
 const weaponNames = (row) => row.weapons.map(({ name, catalog }) => tr(name) || catalog).join(", ");
 
@@ -60,32 +63,24 @@ const NAME_RULES = {
   plain: ({ mod }) => mod.name,
 };
 
-// Значок-кнопка «послушать»: клик и Enter/пробел включают запись, всплытие до карточки гасится.
-function ListenButton({ packId, url, names, browse, burst }) {
-  const player = useSoundPlayer(`catalog-hit:${packId}`);
-  const sounding = player.playing === url;
-  const caption = browse[sounding ? "stop" : "listen"](names);
-  /* Найденный звук — выстрел названных стволов: очередь в темпе первого из них (`burst`), у звука без плана — один выстрел. */
-  const toggle = () => {
-    player.play(url, url, { burst }).catch(() => {});
-  };
-  const swallow = (event) => {
-    event.stopPropagation();
-  };
-  const handlers = {
-    onPointerDown: swallow,
-    onClick: (event) => {
-      swallow(event);
-      toggle();
-    },
-    onKeyDown: (event) => {
-      if (!TOGGLE_KEYS.has(event.key)) return;
-      event.preventDefault();
-      swallow(event);
-      toggle();
-    },
-  };
-  return createElement("span", { className: "sound-pack-play", role: "button", tabIndex: 0, "aria-label": caption, "aria-pressed": sounding, title: caption, ...handlers }, createElement(sounding ? Pause : Play, { weight: "fill" }));
+// Звук на карточке — полоска голоса на месте обложки (05.12.2026): найденный поиском звук пака, иначе первый звук; нажатие на волну
+// играет его тут же и до карточки не доходит. Нажатие гасится уже на «вниз», иначе сетка приняла бы его за начало перетаскивания.
+function SoundFrame({ sound }) {
+  return createElement(
+    "span",
+    { className: "ui-media-card-frame astral-store-art is-voice", onPointerDown: (event) => event.stopPropagation() },
+    <CardSound sound={sound} />,
+  );
+}
+
+/*
+ * «Основа» и оптимизация без своей обложки (владелец 07.12.2026 «ок» на образец BUBLIK, 08.12.2026 — сетка с плашкой «Без кадра»): на плитке тот же значок
+ * программы, что в «Составе» редукса (`PartSign`: картинка редактора слота или значок вида), а не фон Astral с плашкой.
+ */
+const signFace = (mod) => !hasOwnCover(mod) && (Boolean(optimizationPart(mod)) || isReduxBase(mod));
+
+function SignFrame({ mod }) {
+  return createElement("span", { className: "ui-media-card-frame astral-store-art is-part-sign", "aria-hidden": "true" }, <PartSign part={mod} />);
 }
 
 function Fact({ kind, icon, extra, children }) {
@@ -130,6 +125,8 @@ function classify(mod, mods, redux) {
 function cornerOf({ mod, mods, words, language, found }) {
   const { kind, members, pieces } = found;
   const facts = [];
+  // Пак из подарка календаря виден только получившему (`adventGift` ставит главный процесс, `advent-gifts.js`).
+  if (mod.adventGift) facts.push(<span key="gift" className="poster-fact" data-fact="gift"><Gift weight="fill" />{tr("Подарок")}</span>);
   const downloads = catalogDownloadCount(mod);
   if (downloads > 0) facts.push(<Fact key="downloads" kind="downloads" icon="download">{downloads.toLocaleString(words.locale)}</Fact>);
   if (kind === "pack") return [...facts, <Fact key="contents" kind="contents" icon="speaker">{packBrowseCopy(language).sounds(members.length)}</Fact>];
@@ -141,6 +138,9 @@ function cornerOf({ mod, mods, words, language, found }) {
 
 // Строка под именем плитки сетки (доска Cat): «18 стволов · @автор» — сколько внутри и чьё. Без автора и без «внутри» строки нет.
 const handle = (name) => (/\s/.test(name) ? name : `@${name}`);
+// У призового пака число — из данных самого пака: частей состава каталог не отдаёт (`prize-pack.js`).
+const gunsInside = (mod) =>
+  isPrizeGunpack(mod) ? prizeGunCount(mod) : isGunpackMod(mod) ? mod.includedModIds?.length || 0 : 0;
 function tileMeta({ mod, found, language }) {
   const { kind, members, pieces } = found;
   const inside =
@@ -148,8 +148,8 @@ function tileMeta({ mod, found, language }) {
       ? packBrowseCopy(language).sounds(members.length)
       : kind === "set"
         ? packContentsCopy(language).parts(pieces.length)
-        : isGunpackMod(mod) && mod.includedModIds?.length
-          ? weaponsLabel(mod.includedModIds.length, language)
+        : gunsInside(mod)
+          ? weaponsLabel(gunsInside(mod), language)
           : "";
   /* У части редукса автор — автор всего редукса, а имя уже называет редукс («<редукс> <вид>», 28.10.2026): строка автора у неё пустая. */
   const author = kind === "part" ? "" : modAuthor(mod);
@@ -173,8 +173,16 @@ const CatalogModCard = (props) => {
   const names = row ? weaponNames(row) : "";
   const browse = hit ? packBrowseCopy(language) : null;
   const corner = cornerOf({ mod, mods, words, language, found });
+  const sound = cardSoundOf(mod, mods, hit?.id);
 
-  const picture = look.isRender ? { media: <RenderFrame src={src} art={fill} scrolled={scrolled} /> } : { mediaStyle: look.style };
+  const sign = !sound && signFace(mod);
+  const picture = sound
+    ? { media: <SoundFrame sound={sound} /> }
+    : sign
+      ? { media: <SignFrame mod={mod} /> }
+      : look.isRender
+      ? { media: <RenderFrame src={src} art={fill} scrolled={scrolled} /> }
+      : { mediaStyle: look.style };
   const named = <ModName name={shownName} />;
   const cardProps = {
     className: [kind === "pack" ? `${look.className} sound-pack-card` : look.className, picking === "off" && "is-pick-off"].filter(Boolean).join(" "),
@@ -188,7 +196,8 @@ const CatalogModCard = (props) => {
     trailing: corner.length ? corner : null,
     liked,
     favoriteLabel: liked ? words.favoriteRemove(favoriteName) : words.favoriteAdd(favoriteName),
-    onFavorite: picking
+    // у подарка календаря и карты витрины сердечка нет: они и так в «Уникальных», а скрытый мод в «Избранное» сервер может не принять
+    onFavorite: picking || isGrantedMod(mod)
       ? null
       : () => {
           onFavorite(mod.id);
@@ -202,7 +211,6 @@ const CatalogModCard = (props) => {
     "data-pick": picking || undefined,
     "aria-disabled": picking === "off" ? "true" : undefined,
   };
-  const listen = row?.sound ? <ListenButton packId={mod.id} url={row.sound.url} names={names} browse={browse} burst={burstPlanOfWeapons(row.weapons)} /> : null;
   const loop = loopOf(mod);
   const alive = loop ? (
     <Suspense fallback={null}>
@@ -217,7 +225,7 @@ const CatalogModCard = (props) => {
         {tr("Поставить вместо части")}
       </span>
     ) : null;
-  return createElement(MediaCard, cardProps, hasOwnCover(mod) ? null : <StockCoverNote language={language} />, listen, picking ? null : <CartButton mod={mod} compact />, alive, put);
+  return createElement(MediaCard, cardProps, sound || sign || hasOwnCover(mod) ? null : <StockCoverNote language={language} />, picking ? null : mod.weeklyPick ? <WeeklyTileCart mod={mod} /> : <CartButton mod={mod} compact />, alive, put);
 };
 
 export default memo(CatalogModCard);

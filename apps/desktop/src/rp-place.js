@@ -5,7 +5,7 @@ import { RP_BOTH_CLIENTS_DEFAULT, RP_MODE_CHANNELS, RP_PLACES, applyRpModeDefaul
 
 /*
  * «Где играю» (23.11.2026, слово владельца «да, так»): один выбор в настройках → GTA V — GTA 5 RP, Majestic или только сюжет (`RP_PLACES`). Он решает, включать ли режим RP (`rp-mode-channel.js`):
- * `rp` — включить, `majestic` и `story` — нет, пока не выбрано — по найденным клиентам (при двух клиентах режим включается сам, `RP_BOTH_CLIENTS_DEFAULT`).
+ * `rp` — включить, `majestic` — виды Majestic, `story` — нет, пока не выбрано — по найденным клиентам (при двух клиентах режим включается сам, `RP_BOTH_CLIENTS_DEFAULT`).
  *
  * Выбор лежит в своём файле `rp-place.json` рядом с остальными настройками (`userData`), а не в `app-preferences.json`: тот держит копию в памяти (`PreferencesFile`, `app-presence.js`) и затёр бы чужую запись.
  * Читается при старте до режима (`channels/index.js`), синхронно и без импортов, кроме `node:fs` и модуля режима: оба уже в стартовом графе (`tests/main-startup-imports.test.js`).

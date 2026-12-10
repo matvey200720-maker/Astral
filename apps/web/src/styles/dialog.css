@@ -168,6 +168,11 @@ body.ui-dialog-open,
       content-visibility: visible;
     }
 
+    /* Растр впрок (`settings/SettingsPrewarm.jsx`, 09.12.2026): окно один раз рисуется почти прозрачным — видеокарта собирает шейдеры в простое, а не в открытии. */
+    &[data-warming][data-paint-warm] {
+      opacity: 0.004;
+    }
+
     & > .ui-dialog {
       animation: none;
     }

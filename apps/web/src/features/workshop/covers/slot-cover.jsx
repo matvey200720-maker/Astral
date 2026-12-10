@@ -1,6 +1,16 @@
 import { useMemo } from "react";
+import ServerInteriorsProjectCover, {
+  ServerInteriorsLibraryCover,
+  libraryCovers,
+  projectCovers,
+} from "../server-interiors/ServerInteriorsProjectCover.jsx";
 import EditorCover from "./EditorCover.jsx";
-import { editorCoverKind, hasEditorCover } from "./editor-covers.js";
+import {
+  editorCoverKind,
+  hasEditorCover,
+  libraryCoverIsBare,
+  libraryCoverSlot,
+} from "./editor-covers.js";
 import { installedEditorState } from "../works/workshop-works.js";
 import { workCoverKeys } from "../works/work-cover-keys.js";
 import WorkSnapshotCover from "../works/WorkSnapshotCover.jsx";
@@ -34,6 +44,13 @@ export function slotCoverSpec(slotId, installUnits = []) {
 
 /** Плитка слота на полке мастерской: всегда штатная картинка вида. */
 export function renderStockCover(slotId) {
+  /* «Интерьеры серверов»: обложка плитки проекта — коллаж из обложек готовых интерьеров (`ServerInteriorsProjectCover`). */
+  if (String(slotId).startsWith("server-interiors-")) {
+    const project = String(slotId).slice("server-interiors-".length);
+    return projectCovers(project).length ? (
+      <ServerInteriorsProjectCover project={project} />
+    ) : null;
+  }
   if (!hasEditorCover(slotId)) return null;
   return <EditorCover key={`${slotId}:stock`} slotId={slotId} />;
 }
@@ -48,13 +65,30 @@ function InstalledCover({ slotId, projectId, state, installed }) {
   return (
     <WorkSnapshotCover
       coverKeys={coverKeys}
-      fallback={<EditorCover slotId={slotId} projectId={projectId} state={state} />}
+      fallback={
+        <EditorCover slotId={slotId} projectId={projectId} state={state} />
+      }
     />
   );
 }
 
 /** Обложка слота в библиотеке: снимок работы, что стоит в игре, а без снимка — запасной вид. */
 export function renderSlotCover(slotId, installUnits = []) {
+  /* Работы без плитки на полке (`library-work-slots.js`): штатная картинка слота, чей редактор их правит, коллаж интерьеров серверов или пустая плита — не случайный кадр по номеру строки. */
+  const stockSlot = libraryCoverSlot(slotId);
+  if (stockSlot)
+    return <EditorCover key={`${slotId}:library`} slotId={stockSlot} />;
+  if (slotId === "server-interiors") {
+    return libraryCovers().length ? (
+      <ServerInteriorsLibraryCover key={`${slotId}:library`} />
+    ) : (
+      <span className="workshop-cover" data-cover="none" aria-hidden="true" />
+    );
+  }
+  if (libraryCoverIsBare(slotId))
+    return (
+      <span className="workshop-cover" data-cover="none" aria-hidden="true" />
+    );
   const spec = slotCoverSpec(slotId, installUnits);
   if (!spec) return null;
   const { projectId, state, unit } = spec;

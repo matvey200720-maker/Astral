@@ -658,6 +658,8 @@ export function enqueueWorkshopInstall(spec) {
     onHeld: spec.onHeld || null,
     waitForGame: Boolean(spec.waitForGame),
     waitOnRefusal: Boolean(spec.waitOnRefusal),
+    /* Работа, которую можно остановить и посреди записи. */
+    stop: typeof spec.stop === "function" ? spec.stop : null,
     doneHoldMs: Number(spec.doneHoldMs) || WORKSHOP_INSTALL_DONE_MS,
     status: "queued",
     phase: steps[0].id,
@@ -713,6 +715,7 @@ const dismiss = dismissWorkshopInstall;
 /** Можно ли крестиком остановить эту работу сейчас. */
 export const workshopInstallCancellable = (job) =>
   job?.status !== "running" ||
+  Boolean(job.stop) ||
   (!job.wrote && job.operation !== "remove");
 
 /**
@@ -728,6 +731,15 @@ export function cancelWorkshopInstall(id) {
   if (job.status !== "running") return dismissWorkshopInstall(id);
   if (!workshopInstallCancellable(job)) return false;
   if (job.cancelling) return true;
+  if (job.stop) {
+    /* Своя остановка работы: затвор не нужен — работа сама не начнёт следующее; идущее она доводит до целого. */
+    runControllers.get(id)?.abort();
+    patch(id, { cancelling: true });
+    void Promise.resolve()
+      .then(() => job.stop())
+      .catch(() => {});
+    return true;
+  }
   closeWorkshopWrites();
   /* Подготовка (план) прерывается сразу; запись в игру не прерывается — у неё нет сигнала. */
   runControllers.get(id)?.abort();

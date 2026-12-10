@@ -1,5 +1,6 @@
 /*
- * Каналы эффектов попадания, килл-эффекта и следа на экране.
+ * Каналы эффектов попадания, килл-эффекта и следа на экране. База эффектов из игры
+ * (`WORKSHOP_READ_PTFX`) — в `ptfx-read-ipc.js`: ей сборщики не нужны.
  *
  * Отдельный модуль по той же причине, что у неба и большой карты: `main.js`
  * отвечает за жизненный цикл окна, а не за состав частиц. Оба редактора —
@@ -13,9 +14,6 @@ import {
   applyPtfxCustomization,
   planPtfxCustomization,
 } from "./ptfx-customizer.js";
-import { createPtfxBaseCache } from "./ptfx-base-cache.js";
-import { createEffectsReader } from "./game-read-host.js";
-import { resolveRpfHelperExecutable } from "./rpf-composer.js";
 import {
   applyKillEffectCustomization,
   planKillEffectCustomization,
@@ -33,23 +31,8 @@ export function registerPtfxIpc({
   ptfxGuard,
   killEffectGuard,
   screenHitsGuard = killEffectGuard,
-  /* Кэш базы — параметром, чтобы тест регистрации не поднимал помощника. */
-  ptfxBaseCache = createPtfxBaseCache({
-    helperExecutable: () => resolveRpfHelperExecutable(),
-  }),
 }) {
-  /* База из игры — в своём потоке с пределом памяти: редукс роняет поток, а не Astral (18.10). */
-  const readBaseOffThread = createEffectsReader(new URL("./ptfx-customizer.js", import.meta.url).href, "readPtfxBase", nativeContext);
-  /* База эффектов читается из игры один раз на её состояние
-     (`ptfx-base-cache.js`): повторный вход в редактор — без ожидания. */
-  handleIpc(IPC.WORKSHOP_READ_PTFX, (event, input) =>
-    trusted(event, async () => {
-      const storage = await installOptions();
-      return ptfxBaseCache.get(safeInput(input), storage.stateDir, (request) =>
-        readBaseOffThread(request, storage.stateDir),
-      );
-    }),
-  );
+  /* База эффектов из игры (`WORKSHOP_READ_PTFX`) — свой ленивый модуль `ptfx-read-ipc.js`. */
 
   handleIpc(IPC.WORKSHOP_PLAN_PTFX, (event, input) =>
     trusted(event, async () => {

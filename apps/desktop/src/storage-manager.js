@@ -679,6 +679,11 @@ async function moveEntry(from, to, isFolder, linkFile) {
 
 // ---------- подготовка корня кэша: шаги по порядку ----------
 
+/* Записи, которые держит другой процесс: перенос такой записи пропускается (`collectStrays`). */
+const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+/* Что Chromium кладёт в свою папку данных и в `Cache\` (проверено по `storage-census.js: CHROMIUM_CACHE_DIRS` и по образцу `Cache\Cache_Data\{index, data_0…3, f_…}`; `index-dir` — простой кэш): в корне кэша это чужое, но не мусор — не переносится. */
+const CHROMIUM_NAMES = /^(?:cache|cache_data|no_vary_search|code cache|gpucache|dawncache|dawngraphitecache|dawnwebgpucache|grshadercache|shadercache|index|index-dir|data_\d+|f_[0-9a-f]+)$/i;
+
 const PREPARE_STEPS = ["makeFolders", "collectStrays", "returnOwnFiles", "stampMarker", "absorbLegacy"];
 
 class RootPreparer {
@@ -714,18 +719,40 @@ class RootPreparer {
     for (const folder of [root, downloads, backups]) await fs.mkdir(folder, { recursive: true });
   }
 
+  /*
+   * Чужое в корне кэша уходит в `downloads` — по одной записи (27.11.2026). Занятая запись (`EPERM`, `EBUSY`, `EACCES`: её держит другой процесс) остаётся на месте, в журнал — одна строка
+   * на запись за запуск, подготовка идёт дальше. Раньше первая занятая запись (HTTP-кэш Chromium `Cache_Data` в корне стенда) роняла `installOptions()` на каждом вызове.
+   * Папки и файлы самого Chromium (`CHROMIUM_NAMES`) не трогаются вовсе: они чужие, но не мусор.
+   */
   async collectStrays({ root, downloads }) {
     const { linkFile } = this.env;
+    const move = this.env.moveStray ?? moveEntry;
     const listing = await fs.readdir(root, { withFileTypes: true });
     const strays = listing.filter((entry) => {
       const ours = OWN_NAMES.includes(entry.name.toLowerCase()) || WORK_FOLDER.test(entry.name);
-      return !ours && !entry.isSymbolicLink();
+      return !ours && !entry.isSymbolicLink() && !CHROMIUM_NAMES.test(entry.name);
     });
     for (const entry of strays) {
       const target = path.join(downloads, entry.name);
-      if (!(await entryExists(target))) {
-        await moveEntry(path.join(root, entry.name), target, entry.isDirectory(), linkFile);
+      if (await entryExists(target)) continue;
+      try {
+        await move(path.join(root, entry.name), target, entry.isDirectory(), linkFile);
+      } catch (error) {
+        if (!BUSY_CODES.has(error?.code)) throw error;
+        this.noteBusy(root, entry.name, error);
       }
+    }
+  }
+
+  noteBusy(root, name, error) {
+    const key = `${root}\0${name}`.toLowerCase();
+    this.warned ??= new Set();
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    try {
+      this.env.log?.({ level: "warn", source: "storage", message: `в корне кэша занята чужая запись «${name}» (${error.code}), оставлена на месте` });
+    } catch {
+      /* журнал недоступен — подготовке это не мешает */
     }
   }
 
@@ -1372,7 +1399,10 @@ export function createStorageManager({
   probeDelayMs = 30000,
   /* Событие «Быстрой установки» всем окнам: плашка первой установки и смена режима. */
   announceFastInstall = () => {},
-  census = (input) => runOffThread(new URL("./storage-census.js", import.meta.url), "censusAstral", [input]),
+  /* Журнал приложения (`{ level, source, message }`) и подмена переноса чужой записи — для проверок. */
+  log = () => {},
+  moveStray = undefined,
+  census =(input) => runOffThread(new URL("./storage-census.js", import.meta.url), "censusAstral", [input]),
 }) {
   const settingsDir = path.resolve(configRoot);
   const defaultRoot = path.resolve(defaultCacheRoot);
@@ -1415,6 +1445,8 @@ export function createStorageManager({
     announcePoints,
     forget: forgetSizes,
     status: () => status(),
+    log,
+    moveStray,
     relocatePaths: (root, settings, waitMs) => relocatePaths(root, settings, waitMs),
     preparer: null,
   };

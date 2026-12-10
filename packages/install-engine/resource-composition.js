@@ -30,21 +30,26 @@ import {
 import { materializeDecorationOverlayComposite } from "./decoration-overlay-merge.js";
 import { resolveEntryMaterializers } from "./entry-materializers.js";
 import { composePackOverlayRegistry } from "./pack-overlay.js";
+import { composeMapCarrierRegistry } from "./places-map-carrier.js";
 import { composePackCarrierRegistry } from "./pack-carrier-registry.js";
 import { composePackSubpackSetup } from "./pack-subpack-setup.js";
 import { SEED_METHOD, composeSubpackInTwoSteps, largestContainerBytes } from "./subpack-two-step.js";
 import { isUnifiedPtfxEntry } from "./ptfx-core-entry.js";
+import { composableLayers } from "./merge-compatibility.js";
 import { dropDependentMods } from "./dependents.js";
 import { isEffectsCoreEntry } from "./effect-rules.js";
 import { assertRuntimeSafe, throwIfAborted } from "./runtime-guard.js";
 import { assertAbsoluteInside } from "./engine-state.js";
 import { fingerprintSha256, rememberSha256 } from "./file-fingerprint.js";
 import { dropLostLayers, ensureBaseFile } from "./base-recovery.js";
+import { markCarrierOrphans, orphanContainers } from "./carrier-orphans.js";
+import { noteReconcile } from "./reconcile-report.js";
 import { actionOverStockAbsent, isAstralOwnEntry } from "./astral-paths.js";
 import { installTraceActive, megabytes, traceNote, tracedStep } from "./install-trace.js";
 import { packedManifestPath } from "./chunk-store.js";
 import { compositePlace } from "./composite-home.js";
 import { recipeFile, registerDeferredBuild } from "./ops-build.js";
+import { collapseSameEntryOperations, collapsedOperationsLine, explainStagedRefusal } from "./compose-ops-collapse.js";
 
 /* Версия формы собранного архива: меняется, когда helper начинает писать
    иначе при тех же операциях. 2 — имена строчными (26.09.2026). 3 — записи
@@ -376,6 +381,13 @@ async function composeArchiveResourceOnce({
   const fromScratch = !compositionBase?.exists && isSubpackCarrier(carrierOfTarget(archiveTarget));
   if ((!compositionBase?.exists && !fromScratch) || !archive)
     throw new Error(`Состояние RPF-архива повреждено: ${archiveTarget}`);
+  /* Носитель `update2.rpf`: наши файлы в основе, которых не числит состояние, — сироты (состояние старше файлов игры, журнал тестера 27.11.2026). Основа
+     помечает их прежними своими (`carried`), сборка снимает; человеку — строка «Что Astral исправил сам» (`carrier-orphans.js`). */
+  const orphans = await markCarrierOrphans({ archiveTarget, compositionBase, archive, gameRoot, edition, signal });
+  if (orphans.length) {
+    noteReconcile(target, { kind: "astral-traces-removed", archive: archiveTarget, containers: orphanContainers(orphans), dlcs: [] });
+    if (installTraceActive()) traceNote(`сироты ${archiveTarget}`, `${orphans.length} файлов в ${orphanContainers(orphans).join(", ")}: сняты`);
+  }
   /* Свой overlay-RPF в штатном паке: строки в его `content.xml` — пока в нём что-то стоит (`pack-overlay.js`). */
   await composePackOverlayRegistry({
     target,
@@ -399,6 +411,18 @@ async function composeArchiveResourceOnce({
     compositionBase,
     reader: packContentMaterializer,
     presence: subpackPresence,
+    signal,
+  });
+  /* Носитель сетевой карты Majestic (`places-map-carrier.js`): свои архивы мест в mpairraces включаются его набором `GROUP_MAP`, пока в них что-то стоит. */
+  await composeMapCarrierRegistry({
+    target,
+    archiveTarget,
+    targetKey,
+    gameRoot,
+    edition,
+    paths,
+    compositionBase,
+    reader: packContentMaterializer,
     signal,
   });
   /* Число подпакетов в `setup2.xml` хозяина (`pack-subpack-setup.js`): штатное плюс занятые нашими контейнерами подпакеты; рядом с регистрацией, из того же состояния. */
@@ -443,7 +467,7 @@ async function composeArchiveResourceOnce({
   /* Ядро эффектов собирается раньше остального: кровь сверяет правила с ним (`composedCore`), и порядок пакетов в пачке этого не решает. */
   const coreFirst = [...Object.entries(archive.entries || {})].sort(([left], [right]) => Number(isEffectsCoreEntry(right)) - Number(isEffectsCoreEntry(left)));
   for (const [entry, entryState] of coreFirst) {
-    const layers = entryState.layers || [];
+    const layers = composableLayers(entryState.layers);
     const top = layers.at(-1);
     if (!top) continue;
     if (carried.has(entry) && top.action === "delete") continue;
@@ -814,6 +838,13 @@ async function composeArchiveResourceOnce({
     else delete compositionBase.workOver;
   }
   operations.sort((a, b) => a.entry.localeCompare(b.entry));
+  /* Один путь — одна операция (журнал игрока 05.12.2026, `compose-ops-collapse.js`): запись и удаление одной записи в одном запросе помощник
+     собирает, а проверка собранного отказывает «RPF staged validation failed». */
+  const merged = collapseSameEntryOperations(operations);
+  if (merged.collapsed.length) {
+    operations.splice(0, operations.length, ...merged.operations);
+    traceNote("сведены операции", collapsedOperationsLine(merged.collapsed));
+  }
   if (!operations.length) {
     resource.layers = [];
     return activeBaselinePath(target, resource);
@@ -926,7 +957,7 @@ async function composeArchiveResourceOnce({
     } catch (error) {
       await fs.rm(stage, { force: true }).catch(() => {});
       await fs.rm(stagingDirectory, { recursive: true, force: true }).catch(() => {});
-      throw error;
+      throw explainStagedRefusal(error, operations, { base: path.basename(String(compositionBase.path || "")) });
     }
   };
   if (!cached && deferBuild === true) {

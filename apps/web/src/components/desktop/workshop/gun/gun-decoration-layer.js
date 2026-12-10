@@ -39,6 +39,10 @@ const shapeKey = (item) =>
     item.normal,
     item.size,
     item.rotation,
+    item.tilt,
+    item.roll,
+    item.stick,
+    item.offset,
     item.zone,
     item.turns,
     item.thickness,
@@ -184,6 +188,7 @@ export function createDecorationLayer({ requestRender = () => {} } = {}) {
   const sheets = new Map();
   let selectedId = "";
   let outline = null;
+  let outlineHidden = false;
   let ghost = null;
 
   function textureFor(decoration, image) {
@@ -245,7 +250,7 @@ export function createDecorationLayer({ requestRender = () => {} } = {}) {
     }
     const entry = entries.get(selectedId);
     const sphere = entry?.mesh.geometry.boundingSphere;
-    if (!sphere) return;
+    if (!sphere || outlineHidden) return;
     /* Кольцо в плоскости под украшением, толщиной в долю своего радиуса —
        видно при любом приближении. */
     const radius = Math.max(sphere.radius * 1.12, 0.002);
@@ -286,6 +291,9 @@ export function createDecorationLayer({ requestRender = () => {} } = {}) {
         }
         entry.mesh.geometry.dispose();
         entry.mesh.geometry = geometry;
+        /* Ручки кадра (`gun-decoration-gizmo.js`) двигали сетку матрицей до пересборки: новая сетка уже в новой позе. */
+        entry.mesh.matrixAutoUpdate = true;
+        entry.mesh.matrix.identity();
         entry.shape = shape;
         entry.axis = outlineAxis(decoration);
         continue;
@@ -353,6 +361,14 @@ export function createDecorationLayer({ requestRender = () => {} } = {}) {
     preview,
     select,
     pick,
+    /* Сетка украшения в кадре (для ручек своей модели) или null. */
+    meshOf: (id) => entries.get(id)?.mesh || null,
+    /* Кольцо выбранного прячется, пока модель тянут ручками: оно стоит на старом месте. */
+    setOutlineVisible(visible) {
+      outlineHidden = !visible;
+      drawOutline();
+      requestRender();
+    },
     dispose() {
       preview(null);
       for (const id of [...entries.keys()]) dropEntry(id);

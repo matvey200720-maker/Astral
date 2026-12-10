@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getWorkshopAsset } from "../workshop-assets.js";
 import { desktopHost, sanitizeDesktopErrorMessage } from "../../../../api.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 import { tr } from "../../../../locales/ui.js";
 import { base64ToBuffer, renderAssignment, settingsKey } from "./sound-model.js";
 import { audioBufferBytes, createSoundCache, renderBytes } from "./sound-cache.js";
@@ -30,11 +31,10 @@ const RESULT_ORDER = [
 
 export const soundAssetKey = (hash) => `sound-studio/${hash}`;
 
+/* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
 export async function gameRootOf(host) {
-  const games = await host.detectGames();
-  const isLegacy = (game) => String(game.edition || "").toLowerCase() === "legacy";
-  const legacy = (games || []).find(isLegacy);
-  if (legacy === undefined) throw new Error(tr("Установка GTA V Legacy не найдена."));
+  const legacy = pickLegacy((await host.detectGames()) || []);
+  if (!legacy) throw new Error(tr("Установка GTA V Legacy не найдена."));
   return legacy.path;
 }
 

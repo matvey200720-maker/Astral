@@ -15,14 +15,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { RETURN_BLOCKER_NAMES } from "@modovik/install-engine/rockstar-mode/environment.js";
 import { createModeLog, modeLogFile } from "@modovik/install-engine/rockstar-mode/log.js";
-import { addCustomInstallation, discoverGames, removeCustomInstallation } from "@modovik/game-discovery";
+import { addCustomInstallation, discoverGames, removeCustomInstallation, setLinkedCopyWarningSink } from "@modovik/game-discovery";
 import { broadcastRockstarCopyProgress, broadcastRockstarDelivery } from "./broadcast.js";
 import { runningProcessNames, runningProcesses } from "./game-processes.js";
+import { appLog } from "./app-log.js";
 import { runningElevated } from "./elevation.js";
 import { createAgentManager } from "./rockstar-mode/agent-manager.js";
 import { listAllProcesses, killProcessesByName } from "./rockstar-mode/process-tools.js";
 import { GAME_PROCESS_NAMES } from "./rockstar-mode/process-watch.js";
 import { agentCommand, createAgentStartup } from "./rockstar-mode/scheduler.js";
+import { rockstarModeLogSource, rockstarModeStateSource } from "./rockstar-mode-log-source.js";
 import { resolveNativeExecutable } from "./native-engine.js";
 import { ROCKSTAR_WRITE_CHANNEL_KEYS, createRockstarDelivery } from "./rockstar-delivery.js";
 import { registerRockstarDeliveryIpc } from "./rockstar-delivery-ipc.js";
@@ -60,6 +62,8 @@ export function createDesktopRockstarDelivery({ app, IPC, findGame, handleIpc, p
       return false;
     }
   };
+  /* Метка второй папки «на себя» в папке игры: не учитывается, в журнал — одно предупреждение. */
+  setLinkedCopyWarningSink((info) => appLog.record({ level: "warn", source: "rockstar-copy", message: info.message }));
   const delivery = createRockstarDelivery({
     stateDir: async () => (await installOptions()).stateDir,
     findGame,
@@ -79,7 +83,19 @@ export function createDesktopRockstarDelivery({ app, IPC, findGame, handleIpc, p
     killProcesses: () => killProcessesByName(RETURN_BLOCKER_NAMES),
     canWriteWithoutAdmin,
     silentRegistration: () => runningElevated(),
+    /* Итог переключения путей в лаунчерах — в журнал приложения (источник `launchers`). */
+    record: (entry) => appLog.record({ ...entry, source: "launchers" }),
+    /* Путь запущенной игры (какая папка): PowerShell зовётся по вызову, модуль грузится лениво. */
+    readProcessFacts: async (pids) => (await import("./game-process-facts.js")).readProcessFacts(pids),
   });
+  /* Состояние и журнал режима — в выгрузку «Настройки → Логи» (28.11.2026): только чтение. */
+  appLog.registerSource?.(
+    rockstarModeStateSource({
+      stateDir: async () => (await installOptions()).stateDir,
+      agentState: () => agent.state(),
+    }),
+  );
+  appLog.registerSource?.(rockstarModeLogSource({ file: modeLogFile() }));
   const wrapped = delivery.wrapHandle(
     handleIpc,
     [...ROCKSTAR_WRITE_CHANNEL_KEYS, ...Object.keys(GAME_WRITING_CHANNELS)].map((key) => IPC[key]),

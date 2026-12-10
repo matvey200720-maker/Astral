@@ -243,6 +243,17 @@
   transform: translateY(-50%);
   pointer-events: none;
 }
+/* Цифры глифами шрифта игры: один слой на всю сцену, точки сцены — единицы вида. */
+.mmc-authored-glyphs {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px var(--mmc-game-shadow));
+  pointer-events: none;
+}
 .mmc-authored-digit.is-font-cond {
   font-stretch: 75%;
   letter-spacing: -0.02em;
@@ -258,6 +269,19 @@
   position: absolute;
   z-index: 2;
   display: block;
+  pointer-events: none;
+}
+/* Форма карты и полосы по её контуру (07.12.2026): слои во всю сцену 191×136 в её точках — те же многоугольники, что
+   уходят в minimap.gfx. Обводка формы — как прямая обводка; ленты — над ней, под значками и цифрами (у них z 6…11). */
+.mmc-shape-outline,
+.mmc-contour {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
   pointer-events: none;
 }
 .mmc-player-marker {
@@ -623,6 +647,29 @@ button.mmc-overlay:active {
   position: absolute;
   inset: 0;
 }
+/*
+ * «1:1 в игре» (09.12.2026): экран игры лежит в настоящем размере — один пиксель игры на пиксель экрана, поэтому он больше кадра редактора и
+ * прокручивается. Сетка по центру кадра здесь вредна (выпирающее за край не достать прокруткой), поэтому блок; поля вокруг экрана — в
+ * прокручиваемом слое, чтобы верх остался под органами кадра (`REAL_VIEW_PAD` в `minimap-tools/real-size.js` держит те же числа).
+ */
+.mmc-position-stage.is-real {
+  display: block;
+  padding: 0;
+}
+.mmc-real-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mmc-real-pad {
+  box-sizing: content-box;
+  width: max-content;
+  padding: 64px 24px 24px;
+}
+.mmc-real-pad > .mmc-screen-fit {
+  flex: none;
+}
 .mmc-positioned-map {
   position: absolute;
   cursor: grab;
@@ -977,11 +1024,6 @@ button.mmc-overlay:active {
     animation: none;
   }
 }
-.mmc-vital-preset {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-}
 /* Вспышка как у игры: пик силы, задержка 0,2 с из 1,7 (12 %), затем гаснет
    до нуля. */
 @keyframes mmc-flash {
@@ -1294,6 +1336,10 @@ button.mmc-overlay:active {
 }
 .mmc-structure-strip {
   fill: rgba(0, 0, 0, 0.55);
+}
+/* Плитка «По контуру карты»: подложка ленты — общий тон плитки, ленты — цветами работы. */
+.mmc-structure-track {
+  fill: rgba(255, 255, 255, 0.12);
 }
 /* Плитка без картинки — текст не уходит под галочку выбранной. */
 .mmc-structures > .ui-choice .ui-choice-copy {
@@ -1613,6 +1659,9 @@ button.mmc-overlay:active {
   gap: 8px;
 }
 .mmc-resolution-own-summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
   cursor: pointer;
   color: var(--astral-ink-faint);
   font-size: var(--astral-text-small);

@@ -3,6 +3,7 @@ import { tr, useTr } from "../../locales/ui.js";
 import ColorInput from "./ColorInput.jsx";
 import { rememberColor } from "./ColorPicker.jsx";
 import { useFrameCoalescedChange } from "./color-coalesce.js";
+import { Palette } from "./icons.jsx";
 
 export { useFrameCoalescedChange } from "./color-coalesce.js";
 
@@ -108,6 +109,8 @@ export default function ColorField(props) {
     { className: joinClasses("ui-field ui-color", className) },
     h("span", { className: "ui-color-copy" }, label, hint && h("small", { title: typeof hint === "string" ? hint : undefined }, hint)),
     picker,
+    /* Значок палитры на образце: квадрат с кодом рядом не читался палитрой (слово владельца 09.12.2026); щелчок идёт сквозь значок в поле. */
+    editable && h("span", { className: "ui-color-mark", "aria-hidden": "true" }, h(Palette, { weight: "bold", "aria-hidden": "true" })),
     readout,
   );
 }

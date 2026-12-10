@@ -177,12 +177,21 @@ export function serverVariants(variants, projectsOf) {
 
 /* ---------- кадры и предпросмотр ---------- */
 
-/** Какие виды частей умеют открываться в «Предпросмотре» (проверка: `partWorkshopKind` части); порядок — какой берётся первым у редукса, если на кадре не часть. */
+/** Какие виды частей умеют открываться в «Предпросмотре» (проверка: `partWorkshopKind` части); порядок — какой берётся первым у редукса, если на кадре не часть.
+ *  Арена последняя: её зал Astral Desktop собирает минуты, и обложка редукса с мини-картой или небом открывает их, а не её. Места (штатная сцена мастерской с листами автора,
+ *  WP5) — после неё: это самый поздний вид, и обложка редукса открывает его, только когда ничего другого у частей нет. */
 export const PREVIEW_PRIORITY = Object.freeze([
   "minimap",
   "timecycle",
   "crosshair",
+  "arenas",
+  "places",
 ]);
+
+/** Живые петли из игры с эффектом автора (`features/live-loop`): трассер, попадания, килл. Идут после всех видов выше; вид у части есть, только когда у режима записана петля
+ *  (`previewKindOfMod`), поэтому без петель очередь та же, что была. */
+export const LOOP_PREVIEW_PRIORITY = Object.freeze(["tracer", "hit", "kill"]);
+const OPENABLE_KINDS = Object.freeze([...PREVIEW_PRIORITY, ...LOOP_PREVIEW_PRIORITY]);
 
 /** Номер кадра сцены, на котором стоит компонент строки (кадр части редукса или ствола), либо -1. */
 export function stageIndexOf(items, id) {
@@ -239,7 +248,7 @@ export function previewTargetOf({ kind, current, contents = [], kindOfPart }) {
     .map((tile) => tile.mod);
   const previewKind = (part) => {
     const found = kindOfPart(part);
-    return PREVIEW_PRIORITY.includes(found) ? found : "";
+    return OPENABLE_KINDS.includes(found) ? found : "";
   };
   if (current.key?.startsWith("part:")) {
     const own = parts.find((part) => `part:${part.id}` === current.key);
@@ -248,7 +257,7 @@ export function previewTargetOf({ kind, current, contents = [], kindOfPart }) {
       : null;
   }
   /* Кадр не части (обложка, ролик): предпросмотр первой части, у которой он есть. */
-  for (const wanted of PREVIEW_PRIORITY) {
+  for (const wanted of OPENABLE_KINDS) {
     const part = parts.find((one) => previewKind(one) === wanted);
     if (part) return { type: "part", kind: wanted, part };
   }

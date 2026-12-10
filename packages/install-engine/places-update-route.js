@@ -20,11 +20,18 @@ export const PLACES_UPDATE_TARGET = "update/update.rpf";
 
 export const PLACES_REFUSAL_CODES = Object.freeze(["over-budget", "container-too-big", "overrides", "map-set", "packs-standing", "no-visible"]);
 
-/** Наборы, что едут целиком: без перекрытий карт и типов игры и без сетевой карты. */
-export const PLACES_WHOLE_SETS = Object.freeze(PLACES_DLC_SETS.filter((id) => RECOLOR_SETS[id] && RECOLOR_SETS[id].overrides.length === 0 && !PLACES_MAP_SETS.includes(id)));
+/* Перекрытия, из-за которых набор целиком не едет. `rpOmit` набора — не из них: контейнер их просто не берёт, а набор без них тот же, что был до них. */
+const blockingOverrides = (set) => set.overrides.filter((name) => !(set.rpOmit || []).includes(name));
+
+/** Наборы, что едут целиком: без перекрытий карт и типов игры (кроме `rpOmit`) и без сетевой карты. */
+export const PLACES_WHOLE_SETS = Object.freeze(PLACES_DLC_SETS.filter((id) => RECOLOR_SETS[id] && blockingOverrides(RECOLOR_SETS[id]).length === 0 && !PLACES_MAP_SETS.includes(id)));
 
 /** Наборы, что на RP едут ЧАСТЬЮ (21.11.2026, `arena-rp-parts.js`, `places-rp-parts.js`): перекрытия карт и типов игры и всё, что едет только с ними, не кладутся; остальное — контейнером. Ответ `placesEligibility` у них прежний (`overrides` или `map-set`). */
-export const PLACES_PARTIAL_SETS = Object.freeze(["arenas", "factory", "mapping", "megamall", "youtool", "billboards"]);
+/* Интерьеры (`shops`) — с 05.12.2026 (слово владельца: весь маппинг, что не виден на Majestic): помещения и фасады по именам игры, плашки и свои модели снаружи едут; вещи по одной и `hei_`-фасады сетевой карты — нет.
+ * Ангар — нет: его модель и коллизия — `hei_`-файлы сетевой карты mpheist (`GROUP_MAP`), а контейнер грузится на старте — так 12.10.2026 игрок падал сквозь пол ангара (`places-dlc.js`).
+ * С 05.12.2026 в альфе на Majestic ангар и снятое с контейнера у зданий и интерьеров едут носителем сетевой карты в пакете mpairraces (`places-map-carrier.js`): ангар тогда частью —
+ * контейнером пусто, всё носителем. */
+export const PLACES_PARTIAL_SETS = Object.freeze(["arenas", "factory", "mapping", "megamall", "youtool", "billboards", "shops"]);
 
 export const placesPartialSet = (setId) => PLACES_PARTIAL_SETS.includes(setId);
 
@@ -51,7 +58,8 @@ export function placesEligibility(setId) {
   const set = setOf(setId);
   /* Арена в сетевую карту кладёт только здание Majestic (`ARENA_MAP_FILES`, 21.11.2026; с 26.11 — зеркалом к копии на старте): отказ контейнеру у неё прежний — перекрытия типов и карт. */
   if (setId !== "arenas" && PLACES_MAP_SETS.includes(setId)) return { ok: false, code: "map-set", count: set.overrides.length };
-  if (set.overrides.length) return { ok: false, code: "overrides", count: set.overrides.length };
+  const blocking = blockingOverrides(set);
+  if (blocking.length) return { ok: false, code: "overrides", count: blocking.length };
   return { ok: true, code: null, count: 0 };
 }
 

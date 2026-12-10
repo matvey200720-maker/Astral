@@ -18,6 +18,7 @@
 import * as THREE from "three";
 import { createMegaMallScene } from "../../../components/desktop/workshop/mega-mall-scene.js";
 import { blockLighting, shadowReach } from "./block-light.js";
+import { CASCADE_FAR, CASCADE_MAP, fitCascade, takeCascadeShadows } from "./block-cascades.js";
 import { compileScene } from "../model-stage/shader-warmup.js";
 import { POLE_MODEL_NAMES } from "@modovik/street-light-contract/lamps";
 
@@ -30,8 +31,22 @@ const DAVIS_SECTION_ID = "davis-mega-mall";
 const SHADOW_MAP = Object.freeze({ low: 0, medium: 1024, high: 2048 });
 /* Тень лежит вокруг камеры: дальше этого она не нужна, а карта растягивалась бы. */
 const SHADOW_FOLLOW_MAX = 150;
+/* Бандлы квартала с тенью (`mega-mall-scene.js`, `shadowBundles`). */
+const SHADOW_BUNDLES = Object.freeze(["hd", "near", "props"]);
 const NEAR = 0.4;
 const FAR = 9000;
+/* Кадр без квартала Davis (`bare`, метки редукса в мире — `part-covers/marks-compositor.js`): в сцену свои сетки кладёт хозяин кадра, переходнику Мега Молла делать нечего. */
+const BARE_ADAPTER = Object.freeze({
+  mount: () => {},
+  setOptions: () => {},
+  update: () => {},
+  dispose: () => {},
+  setStripTint: () => {},
+  pieceMatrices: () => [],
+  pieceLights: () => [],
+  pieceParts: () => [],
+  setPiecePaint: () => {},
+});
 
 /**
  * @param {object} options
@@ -44,8 +59,11 @@ const FAR = 9000;
  *   после сборки программ пересобрала бы их все
  * @param {string} [options.sectionId] — другая секция карты вместо квартала Davis (кадр «Под мостом» «Фонарей»)
  * @param {object[]} [options.extraPlacements] — детали секции, которых в игре на этом месте нет (`mega-mall-scene.js`)
+ * @param {boolean} [options.fineShadows] — тень как в игре: ближние каскады и тень соседей и пропов. Только для
+ *   неподвижного кадра (печь обложек): живой плитке она стоит в 4–5 раз больше времени на кадр (замер 30.11 в
+ *   Electron, ×4: орбита 80 → 17 кадров/с), поэтому там тень одна, как была, и только у здания.
  */
-export function createBlockView({ renderer, quality = "medium", onModel = null, onChange = null, lampSlots = 0, sectionId = "", extraPlacements = [], fixedDetail = false }) {
+export function createBlockView({ renderer, quality = "medium", onModel = null, onChange = null, lampSlots = 0, sectionId = "", extraPlacements = [], fixedDetail = false, fineShadows = false, bare = false }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
   camera.up.set(0, 1, 0);
@@ -54,14 +72,33 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
   /* Тень включена всегда: смена `castShadow` пересобирает все программы квартала, а это пауза на кадр. */
   sun.castShadow = quality !== "low";
   const shadowSize = SHADOW_MAP[quality] || SHADOW_MAP.medium;
-  if (shadowSize) {
-    sun.shadow.mapSize.set(shadowSize, shadowSize);
-    sun.shadow.bias = -0.0003;
-    sun.shadow.normalBias = 0.05;
-  }
+  const shadowed = (light, size) => {
+    light.shadow.mapSize.set(size, size);
+    light.shadow.bias = -0.0003;
+    light.shadow.normalBias = 0.05;
+    return light;
+  };
+  if (shadowSize) shadowed(sun, shadowSize);
+  /*
+   * Ближние каскады тени (`block-cascades.js`, устройство — как у игры): лампы с тенью и чёрным цветом, в сцене раньше
+   * солнца — в списке ламп three они идут перед ним, и солнце остаётся последним, дальним каскадом.
+   */
+  const cascadeSize = fineShadows ? CASCADE_MAP[quality] || 0 : 0;
+  const cascades = sun.castShadow && cascadeSize
+    ? CASCADE_FAR.map(() => Object.assign(shadowed(new THREE.DirectionalLight(0x000000, 1), cascadeSize), { castShadow: true }))
+    : [];
+  for (const light of cascades) scene.add(light, light.target);
   scene.add(sun, sun.target);
   const hemisphere = new THREE.HemisphereLight(0xffffff, 0x808080, 1);
   scene.add(hemisphere);
+  /*
+   * Направленное окружение игры (`directional.fxc`, `light_directional_amb`): без тени, часть окружения — гаснет с ним под настилом.
+   * Лампа без тени: three ставит лампы с тенью первыми, поэтому в шейдере она идёт после солнца и каскадов, номера
+   * каскадов (`block-cascades.js`) и «солнце — последний каскад» не сдвигаются; тени и карты теней у неё нет.
+   */
+  const fill = new THREE.DirectionalLight(0x000000, 1);
+  fill.castShadow = false;
+  scene.add(fill, fill.target);
   let shade = 1;
 
   /* Уличные лампы кадра фонарей: прожекторы без тени, нулевой яркости, пока их никто не просил. */
@@ -81,6 +118,7 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
   /* Программы квартала собраны видеочипом заранее: первый кадр с ним не стоит на сборке. */
   let compiled = false;
   let warming = false;
+  let warmed = Promise.resolve();
   let disposed = false;
 
   const ctx = {
@@ -99,21 +137,23 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     requestRender: () => onChange?.(),
   };
 
-  const adapter = createMegaMallScene({
-    profileId: PROFILE_ID,
-    sectionId,
-    extraPlacements,
-    onModel: (next) => {
-      info = next || info;
-      hideEditorParts?.();
-      /* Программы собираются, когда приехало всё: здание и остальные бандлы (соседи, пропы, подмены). Кадр,
-         показанный по одному зданию, дорисовывал бы дома по мере приезда и пересобирал программы заново. */
-      if (info.status === "real" && !info.progress?.pending?.length) warm();
-      onModel?.(info);
-      onChange?.();
-    },
-    onStats: () => onChange?.(),
-  });
+  const adapter = bare
+    ? BARE_ADAPTER
+    : createMegaMallScene({
+        profileId: PROFILE_ID,
+        sectionId,
+        extraPlacements,
+        onModel: (next) => {
+          info = next || info;
+          hideEditorParts?.();
+          /* Программы собираются, когда приехало всё: здание и остальные бандлы (соседи, пропы, подмены). Кадр,
+             показанный по одному зданию, дорисовывал бы дома по мере приезда и пересобирал программы заново. */
+          if (info.status === "real" && !info.progress?.pending?.length) warm();
+          onModel?.(info);
+          onChange?.();
+        },
+        onStats: () => onChange?.(),
+      });
   adapter.mount(ctx);
   /*
    * Цвета вершин у зданий игры — маски шейдера (смешение слоёв, оклюзия, грязь), а не оттенок: как оттенок
@@ -125,6 +165,11 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     gameLamps: lampSlots <= 0,
     signLight: !sectionId || sectionId === DAVIS_SECTION_ID,
     paintable: POLE_MODEL_NAMES,
+    /*
+     * Тень в печи — у здания, соседей и пропов (столбы, шкафы, щиты), как в игре; подмены издалека её не отбрасывают.
+     * В живой плитке — только у здания (по умолчанию переходника).
+     */
+    ...(fineShadows ? { shadowBundles: SHADOW_BUNDLES } : {}),
     /*
      * Кадры «Фонарей» (задача 40): камера ограничена объёмом улицы, и подмены издалека (LOD, SLOD) в нём ни к чему.
      * Всё здание и вся улица — в полной детализации сразу, без домов «в пол-текстуры» и рваных кусков, а бандл
@@ -153,13 +198,15 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
   function warm() {
     if (warming || disposed || typeof renderer.compile !== "function") {
       if (typeof renderer.compile !== "function") compiled = true;
-      return;
+      return warmed;
     }
     warming = true;
+    /* Программы собираются уже с каскадами: перевод после сборки собрал бы их второй раз. */
+    cascadeMaterials();
     scene.traverse((object) => {
       if (object.isPointLight || object.isSpotLight) object.visible = true;
     });
-    Promise.resolve()
+    warmed = Promise.resolve()
       .then(() => compileScene(renderer, scene, camera, () => !disposed))
       .catch(() => true)
       .then((done) => {
@@ -169,6 +216,8 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
         onChange?.();
         onModel?.(info);
       });
+    /* Обещание сборки — кадр без квартала (`bare`) ждёт по нему свою сцену. */
+    return warmed;
   }
 
   function setTarget(width, height) {
@@ -204,6 +253,13 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     hemisphere.color.setRGB(...light.hemisphere.intensity.sky, THREE.LinearSRGBColorSpace);
     hemisphere.groundColor.setRGB(...light.hemisphere.intensity.ground, THREE.LinearSRGBColorSpace);
     hemisphere.intensity = shade;
+    fill.color.setRGB(...light.fill.intensity, THREE.LinearSRGBColorSpace);
+    fill.intensity = shade;
+    /* У направленного света three важно только направление «от position к target». */
+    fill.position.set(...light.fill.direction);
+    fill.target.position.set(0, 0, 0);
+    fill.updateMatrixWorld(true);
+    fill.target.updateMatrixWorld(true);
     return light;
   }
 
@@ -215,6 +271,7 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     shade = Math.min(1, Math.max(0, Number(value)));
     if (!Number.isFinite(shade)) shade = 1;
     hemisphere.intensity = shade;
+    fill.intensity = shade;
   }
 
   /**
@@ -241,18 +298,38 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     });
   }
 
-  /** Камера и тень за ней: `position` и `quaternion` ведёт общая камера мастерской. */
+  /** Квадрат тени лампы: центр и половина стороны, свет — с `direction` (к солнцу). */
+  function aim(light, centre, half, direction) {
+    light.target.position.copy(centre);
+    light.position.set(centre.x + direction[0] * 400, centre.y + direction[1] * 400, centre.z + direction[2] * 400);
+    Object.assign(light.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 900 });
+    light.shadow.camera.updateProjectionMatrix();
+    light.target.updateMatrixWorld(true);
+    light.updateMatrixWorld(true);
+  }
+
+  /**
+   * Камера и тень за ней: `position` и `quaternion` ведёт общая камера мастерской. Дальний каскад (солнце) — квадрат
+   * вокруг камеры, ближние — по кускам взгляда камеры (`CASCADE_FAR`).
+   */
   function follow() {
     const direction = sun.userData.direction || [0, 1, 0];
     const centre = camera.position.clone();
     centre.y = Math.max(centre.y - 1.5, 0);
-    sun.target.position.copy(centre);
-    sun.position.set(centre.x + direction[0] * 400, centre.y + direction[1] * 400, centre.z + direction[2] * 400);
-    const half = Math.min(reach, SHADOW_FOLLOW_MAX);
-    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 900 });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.target.updateMatrixWorld(true);
-    sun.updateMatrixWorld(true);
+    aim(sun, centre, Math.min(reach, SHADOW_FOLLOW_MAX), direction);
+    cascades.forEach((light, index) => {
+      const slice = fitCascade(camera, index ? CASCADE_FAR[index - 1] : NEAR, CASCADE_FAR[index], direction, cascadeSize);
+      aim(light, slice.centre, slice.half, direction);
+    });
+  }
+
+  /** Материалы квартала берут тень солнца из каскадов; уже переведённые пропускаются. */
+  function cascadeMaterials() {
+    if (!cascades.length) return;
+    scene.traverse((object) => {
+      if (!object.material) return;
+      for (const material of [object.material].flat()) takeCascadeShadows(material);
+    });
   }
 
   /**
@@ -281,6 +358,8 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     scene.traverse((object) => {
       if (object.isPointLight || object.isSpotLight) object.visible = true;
     });
+    /* Детали, приехавшие после сборки программ (подмены по дальности), тоже на каскадах. */
+    cascadeMaterials();
     const previous = renderer.getRenderTarget();
     renderer.setRenderTarget(target);
     renderer.setClearColor(0x000000, 0);
@@ -293,6 +372,7 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
     scene,
     camera,
     sun,
+    fill,
     adapter,
     setTarget,
     setLighting,
@@ -319,7 +399,7 @@ export function createBlockView({ renderer, quality = "medium", onModel = null, 
       adapter.dispose();
       target?.dispose();
       target = null;
-      sun.shadow.map?.dispose();
+      for (const light of [sun, ...cascades]) light.shadow.map?.dispose();
     },
   };
 }

@@ -11,6 +11,7 @@ import {
   OthersPanel,
   OutlinePanel,
   PositionPanel,
+  ShapePanel,
   ZoomPanel,
 } from "./MapPanels.jsx";
 import NumbersPanel from "./NumbersPanel.jsx";
@@ -100,6 +101,8 @@ export function IconsDigitsPanel({
   onHoldFlash = null,
   onShowNumbers = null,
   bigPlaces = null,
+  /* Память окна «как было до двойного кольца» (`createDoubleRingMemory`): выключатель «Двойное кольцо» не теряет её, пока человек ходит по инструментам. */
+  doubleRingMemory = null,
 }) {
   return (
     <FineHost>
@@ -112,6 +115,7 @@ export function IconsDigitsPanel({
         onPatchWidget={onPatchWidget}
         previewLevel={previewLevel}
         onPreviewLevel={onPreviewLevel}
+        doubleRingMemory={doubleRingMemory}
       />
       <NumbersPanel
         config={config}
@@ -157,6 +161,11 @@ export function IconsDigitsPanel({
 export function FramePanel({ config, patchOutline, patchFrame }) {
   return (
     <FineHost>
+      <ShapePanel
+        config={config}
+        patchFrame={patchFrame}
+        title={tr("Форма карты")}
+      />
       <OutlinePanel
         config={config}
         patchOutline={patchOutline}

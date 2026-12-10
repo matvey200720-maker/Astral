@@ -6,6 +6,7 @@ import {
   Gauge,
   GraphicsGlyph,
   House,
+  Mountains,
   SquaresFour,
   Stack,
   UploadSimple,
@@ -15,7 +16,7 @@ import {
   RAIL_SHORTCUTS,
   navigationLabels,
   replayMotionClass,
-  useRailShortcuts,
+  useRailBehaviour,
   useRailSlot,
   utilityLabels,
 } from "./navigationRail.js";
@@ -24,6 +25,7 @@ import RailGlyph, { RailBadge, RailTip } from "./rail-glyphs.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
 import CartRailButton from "../../../features/cart/CartRailButton.jsx";
+import WeeklyRailButton from "../../../features/weekly/WeeklyRailButton.jsx";
 
 export function desktopNavigationItems(language, isAdmin = false) {
   const labels = navigationLabels[language] || navigationLabels.en;
@@ -58,8 +60,7 @@ export default function DesktopNavigation({
   restoreCount = 0,
 }) {
   useTr();
-  /* «Публикации» на рейке нет (владелец, 15.11.2026): страница живёт, к ней
-     ведут палитра команд и «Отправить в каталог» у работ мастерской. */
+  /* «Публикации» на рейке нет (владелец, 15.11.2026): страница живёт, к ней ведут палитра команд и «Отправить в каталог» у работ мастерской. */
   const navigationItems = desktopNavigationItems(language, isAdmin).filter(
     ([id]) => id !== "publisher",
   );
@@ -73,7 +74,7 @@ export default function DesktopNavigation({
   const settingsActive = !downloadsOpen && settingsOpen;
   const { slot, visible } = useRailSlot(activeIndex);
   const downloading = queueMetrics?.active ?? 0;
-  useRailShortcuts(
+  useRailBehaviour(
     navigationItems.slice(0, RAIL_SHORTCUTS).map(([id]) => id),
     onNavigate,
   );
@@ -120,6 +121,7 @@ export default function DesktopNavigation({
       </nav>
       <div className="desktop-sidebar-bottom">
         <div className="sidebar-account">
+          <WeeklyRailButton {...{ page, covered, navigateWithMotion }} />
           <CartRailButton style={{ "--rail-index": navigationItems.length }} />
           {/* Во время установки кнопка не растёт и не качается (ТЗ 08.10,
               вечер). С итога F у неё нет ни кольца, ни полоски: в правом

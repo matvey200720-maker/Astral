@@ -10,8 +10,15 @@ const LOG_SOURCE = "install";
 const SLOW_REPORT_NAME = "InstallSlow";
 const MAX_ERROR_CHARS = 200;
 const UNCHANGED_STATUS = "unchanged";
-// Наборы, чьи установки попадают в журнал, и название их строки.
-const JOURNALED_SETS = new Map([["vegetation", "Растительность"]]);
+// Наборы, чьи установки попадают в журнал, и название их строки. Крупные работы с контейнерами в update2.rpf и полосах dlc<N>.rpf: по строке видно, какой архив и до какого размера пересобран
+// (разбор 09.12.2026: update2.rpf стоял в 45 МБ от потолка формата, а в журнале был размер только после растительности).
+const JOURNALED_SETS = new Map([
+  ["vegetation", "Растительность"],
+  ["roads", "Дороги"],
+  ["arenas", "Арены"],
+  ["serverinteriors", "Интерьеры серверов"],
+  ["airships", "Дирижабли"],
+]);
 
 /** Уходит ли «долгая установка» отчётом в авто-ошибки: только в альфе. Строка в локальном журнале пишется везде. */
 export function installReportOn(channel) {

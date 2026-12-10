@@ -16,7 +16,7 @@ import {
 import ChoiceTile from "../../../components/ui/ChoiceTile.jsx";
 import PresetShelf from "../../../components/ui/PresetShelf.jsx";
 import SceneThumb from "../model-stage/SceneThumb.jsx";
-import { vinewoodFrameLook, vinewoodObjects } from "./vinewood-art.js";
+import { vinewoodFrameLook, vinewoodLogoBox, vinewoodObjects } from "./vinewood-art.js";
 import { vinewoodFrame } from "./VinewoodStage.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 
@@ -29,10 +29,12 @@ export function VinewoodArt({ project, logo = null }) {
   const normal = useMemo(() => normalizeVinewoodProject(project), [project]);
   const look = useCallback((index, info) => vinewoodFrameLook(normal, info), [normal]);
   const objects = useCallback(() => vinewoodObjects(normal, { detail: "thumb", logo }), [normal, logo]);
+  const frame = useCallback((asset) => vinewoodFrame(asset, vinewoodLogoBox(normal, logo)), [normal, logo]);
   const scene = VINEWOOD_INVENTORY.scenes?.[0];
   if (!scene) return null;
-  const key = `${vinewoodProjectSignature(normal)}${normal.mode === "logo" && logo ? `:${logo.width}x${logo.height}` : ""}`;
-  return <SceneThumb scene={scene.url} look={look} lookKey={key} frame={vinewoodFrame} objects={objects} />;
+  /* `f2` — рамка снимка с крупным логотипом целиком (03.12): прежние снимки из хранилища обложек обрезаны сверху. */
+  const key = `${vinewoodProjectSignature(normal)}${normal.mode === "logo" && logo ? `:${logo.width}x${logo.height}:f2` : ""}`;
+  return <SceneThumb scene={scene.url} look={look} lookKey={key} frame={frame} objects={objects} />;
 }
 
 function VinewoodPresets({ project, onApply }) {

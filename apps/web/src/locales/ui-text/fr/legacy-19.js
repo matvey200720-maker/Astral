@@ -427,7 +427,7 @@ export const frLegacy19 = {
   "Чёрные столики": "Tables basses noires",
   "Золотые двери": "Portes dorées",
   "Рамы дверей": "Cadres de portes",
-  "Стены у входа": "Murs de l’entrée",
+  "Зажимы стеклянных ограждений": "Pinces des garde-corps en verre",
   "Абажуры": "Abat-jour",
   "LSPD Mission Row": "LSPD Mission Row",
   "LSPD Vespucci": "LSPD Vespucci",

@@ -1,15 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runningProcesses } from "./game-processes.js";
+import { driveOf } from "./disk-space.js";
+import { blockingGameProcesses } from "./game-edition-processes.js";
 
 const INSTALL_HEADROOM_BYTES = 256 * 1024 * 1024;
 const DOWNLOAD_HEADROOM_BYTES = 64 * 1024 * 1024;
-const KNOWN_GAME_PROCESSES = Object.freeze([
-  "GTA5.exe",
-  "GTA5_BE.exe",
-  "GTA5_Enhanced.exe",
-]);
 
 function installBlocked(message, code = "ASTRAL_GAME_RUNNING") {
   const error = new Error(message);
@@ -33,11 +29,9 @@ export async function findBlockingGameProcessDetails(
 ) {
   if (platform !== "win32") return [];
   try {
-    /* Без подставного запуска — быстрый список процессов из движка (`game-processes.js`), tasklist — запасной путь. */
-    return await runningProcesses(
-      [game?.executable, ...KNOWN_GAME_PROCESSES],
-      run === undefined ? {} : { run },
-    );
+    /* Без подставного запуска — быстрый список процессов из движка (`game-processes.js`), tasklist — запасной путь.
+       Мешает только процесс издания цели (`game-edition-processes.js`): открытая Enhanced Legacy не держит. */
+    return await blockingGameProcesses(game, run === undefined ? {} : { run });
   } catch (cause) {
     const error = installBlocked(
       `Не удалось проверить запущенные процессы GTA V (${causeOf(cause)}). Установка остановлена безопасно.`,
@@ -80,9 +74,12 @@ export async function assertInstallRuntimeSafe(game, options = {}) {
   const running = await findBlockingGameProcessDetails(game, options);
   if (running.length) {
     noteRunningGame(running, options);
+    /* Подставной список процессов (`options.run`) настоящий PowerShell не зовёт; `options.hung` — подставные сведения о зависшей игре. */
     throw installBlocked(
       await import("./game-running-refusal.js").then(
-        (words) => words.runningRefusal(running),
+        async (words) =>
+          words.runningRefusal(running) +
+          (options.run === undefined || options.hung ? await words.hungNote(options.hung) : ""),
         () => "Закройте GTA V перед установкой.",
       ),
     );
@@ -116,6 +113,8 @@ export function watchInstallRuntime({
     try {
       await check(game);
     } catch (error) {
+      /* Игру запустили посреди установки: это обрыв работы, а не отказ перед началом. Журнал держит его ошибкой со стеком (`app-log.js`: `interruptedInstall`), отказ перед началом — предупреждением. */
+      if (error && typeof error === "object") error.interruptedInstall = true;
       controller.abort(error);
       return;
     }
@@ -184,26 +183,8 @@ export function combineInstallInputs(manifests, plans) {
   };
 }
 
-export async function assertInstallCapacity({
-  manifest,
-  plan,
-  gameRoot,
-  stateDir = process.env.LOCALAPPDATA
-    ? path.join(process.env.LOCALAPPDATA, "Astral", "cache", "backups")
-    : path.join(os.homedir(), ".astral", "backups"),
-  downloadsDir = path.join(stateDir, "downloads"),
-  statfs = fs.statfs,
-}) {
-  const estimate = estimateInstallCapacity({ manifest, plan });
-  const locations = [
-    { kind: "game", root: path.resolve(gameRoot), bytes: estimate.gameBytes },
-    { kind: "state", root: path.resolve(stateDir), bytes: estimate.stateBytes },
-    {
-      kind: "downloads",
-      root: path.resolve(downloadsDir),
-      bytes: estimate.downloadsBytes,
-    },
-  ];
+/* Места по томам: потребности одного тома складываются (игра и хранилище на одном диске — одна запись); хватает ли — по каждому тому. */
+async function checkVolumes(locations, statfs) {
   const volumes = new Map();
   for (const location of locations) {
     await fs.mkdir(location.root, { recursive: true });
@@ -225,13 +206,82 @@ export async function assertInstallCapacity({
     const item = { ...volume, freeBytes };
     report.push(item);
     if (!Number.isFinite(freeBytes) || freeBytes < volume.requiredBytes) {
+      const free = Number.isFinite(freeBytes) ? freeBytes : 0;
+      /* Хвост с диском и байтами читает окно (`disk-space.js`): слова на языке окна, в гигабайтах и с буквой диска. */
       const error = installBlocked(
-        `Недостаточно места для безопасной установки: требуется ${volume.requiredBytes} байт, доступно ${Number.isFinite(freeBytes) ? freeBytes : 0} байт.`,
+        `Недостаточно места для безопасной установки: требуется ${volume.requiredBytes} байт, доступно ${free} байт. (ASTRAL_INSUFFICIENT_SPACE drive=${driveOf(volume.root)} need=${volume.requiredBytes} free=${free})`,
         "ASTRAL_INSUFFICIENT_SPACE",
       );
       error.capacity = item;
       throw error;
     }
   }
+  return report;
+}
+
+export async function assertInstallCapacity({
+  manifest,
+  plan,
+  gameRoot,
+  stateDir = process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, "Astral", "cache", "backups")
+    : path.join(os.homedir(), ".astral", "backups"),
+  downloadsDir = path.join(stateDir, "downloads"),
+  statfs = fs.statfs,
+}) {
+  const estimate = estimateInstallCapacity({ manifest, plan });
+  const locations = [
+    { kind: "game", root: path.resolve(gameRoot), bytes: estimate.gameBytes },
+    { kind: "state", root: path.resolve(stateDir), bytes: estimate.stateBytes },
+    {
+      kind: "downloads",
+      root: path.resolve(downloadsDir),
+      bytes: estimate.downloadsBytes,
+    },
+  ];
+  const report = await checkVolumes(locations, statfs);
   return { ...estimate, volumes: report };
+}
+
+/**
+ * Место для набора мастерской (растительность, дороги и прочие наборы `recolor-customizer.js`) — на старте установки, сразу после
+ * плана, а не через две с половиной минуты сырым `ENOSPC` (журнал игрока 27.11.2026: пакет растительности 7363 МБ, свободно ~1,4 ГБ,
+ * композиты уже собраны, а запись в игру упала). Те же числа, что у каталога (`estimateInstallCapacity`): файлы пакета плюс копия
+ * живого архива на томе игры, у хранилища — ещё одна копия под точку отката; запас в 256 МБ не прибавляем — это нижняя граница, а не
+ * страховка: проверка не отказывает в том, что влезло бы. Игра и хранилище на одном диске складываются. Размеров файлов манифест не
+ * знает — не проверяем (`null`), отказывать по неизвестному нельзя.
+ *
+ * Заменяемые файлы (28.11.2026). Простой файл, который пакет кладёт на место живого (`action: "replace"`), движок пишет рядом с живым
+ * под временным именем и переименовывает; прежний держит снимок — жёсткая ссылка, а не копия (`transaction.js: linkSnapshot`, рядом
+ * с живым файлом, если журнал на другом томе). Копия прежних байт на томе игры не пишется: прибавка к тому игры там — только новый
+ * файл, а «копия живого» из `transactionBackupBytes` для такого файла в расчёт игры не входит. Её вычитаем; копия живых архивов
+ * (`replace-entry`/`add-entry`: движок пишет весь архив заново) остаётся. Хранилище не трогаем: ссылка не встанет (файловая система без
+ * ссылок) — снимок станет копией в папке журнала, и эти байты нужны именно там.
+ */
+export async function assertWorkshopInstallRoom({ manifest, plan, gameRoot, stateDir, statfs = fs.statfs }) {
+  let estimate;
+  try {
+    estimate = estimateInstallCapacity({ manifest, plan });
+  } catch (error) {
+    if (error?.code === "ASTRAL_PACKAGE_SIZE_UNKNOWN") return null;
+    throw error;
+  }
+  /* Не больше, чем в копии живых файлов вообще: сведения плана и его итог не обязаны совпасть, а вычитать нужно только своё. */
+  const replacedBytes = Math.min(estimate.backupBytes, replacedPlainFileBytes(plan));
+  const locations = [
+    { kind: "game", root: path.resolve(gameRoot), bytes: Math.max(0, estimate.gameBytes - replacedBytes - INSTALL_HEADROOM_BYTES) },
+    { kind: "state", root: path.resolve(stateDir), bytes: Math.max(0, estimate.stateBytes - INSTALL_HEADROOM_BYTES) },
+  ];
+  return { ...estimate, replacedBytes, volumes: await checkVolumes(locations, statfs) };
+}
+
+/* Размер живых простых файлов, которые план заменяет (`action: "replace"`): каждая цель один раз. Архивы (`*-entry`) и новые файлы не входят. */
+function replacedPlainFileBytes(plan) {
+  const targets = new Map();
+  for (const file of plan?.files || []) {
+    if (file?.action !== "replace") continue;
+    const key = String(file.target);
+    if (!targets.has(key)) targets.set(key, Math.max(0, Number(file.currentSize) || 0));
+  }
+  return [...targets.values()].reduce((sum, bytes) => sum + bytes, 0);
 }

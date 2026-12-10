@@ -20,6 +20,7 @@ import {
   planSoundPack,
   removeSoundPack,
 } from "./sound-pack-customizer.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 const PLAN_TTL_MS = 10 * 60 * 1000;
 
@@ -228,18 +229,13 @@ export function registerSoundPackIpc({
   chooseFolder,
   operations = null,
 }) {
-  let servicePromise;
-  const service = async () => {
-    if (!servicePromise)
-      servicePromise = installOptions().then(({ stateDir }) =>
-        createSoundPackService({
-          stateDir,
-          chooseFolder,
-          onProgress: (status) => operations?.report(status),
-        }),
-      );
-    return servicePromise;
-  };
+  const service = serviceForStateDir(installOptions, ({ stateDir }) =>
+    createSoundPackService({
+      stateDir,
+      chooseFolder,
+      onProgress: (status) => operations?.report(status),
+    }),
+  );
   const run = (method) => (event, input) =>
     trusted(event, async () => (await service())[method](safeInput(input)));
   handleIpc(IPC.WORKSHOP_CHOOSE_SOUND_PACK, run("choose"));

@@ -31,9 +31,7 @@ const scaledBy = (k) => [k, 0, 0, k, 0, 0];
 // Времена в миллисекундах; первый выстрел через 600 мс после первого кадра цикла,
 // а не после монтирования: часы идут с кадра.
 const CLOCKWORK = Object.freeze({
-  step: 100, // между выстрелами внутри очереди
-  restBase: 1100, // пауза между очередями: 1100 + случайное × 1000
-  restSpread: 1000,
+  step: 100, // между выстрелами; паузы между очередями нет (владелец 09.12: «как ролик по кругу»)
   burstMin: 5, // длина очереди: 5 + round(случайное × 2)
   burstSpan: 2,
   flight: 150, // полёт до мишени
@@ -115,9 +113,9 @@ function toneOf(tone) {
 // ползунок на малых значениях не должен казаться сломанным.
 const lucky = (chance) => chance > 0 && atLeast(0.02, chance) > Math.random();
 
-// Очередь выстрелов: порядок вызовов случайного важен (длина, мишень, видимость, пауза).
-function* volleys(targetCount, readChance) {
-  const rest = () => CLOCKWORK.restBase + Math.random() * CLOCKWORK.restSpread;
+// Очередь выстрелов без пауз: после последнего выстрела очереди сразу идёт первый следующей, в том же темпе ствола.
+// От очереди к очереди меняются длина и мишень; порядок вызовов случайного важен (длина, мишень, видимость).
+export function* volleys(targetCount, readChance) {
   for (;;) {
     let remaining = CLOCKWORK.burstMin + Math.round(Math.random() * CLOCKWORK.burstSpan);
     const roll = Math.random();
@@ -125,7 +123,7 @@ function* volleys(targetCount, readChance) {
     while (remaining > 0) {
       const visible = lucky(readChance());
       remaining -= 1;
-      yield { target, visible, wait: remaining > 0 ? CLOCKWORK.step : rest() };
+      yield { target, visible, wait: CLOCKWORK.step };
     }
   }
 }

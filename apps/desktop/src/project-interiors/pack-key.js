@@ -15,6 +15,9 @@ export const ROOT_SEGMENT = new Set(["interiors", "интерьеры", "dlcpack
 export const LAYOUT_SEGMENT = /^(файлы|dlc_паки)$/i;
 export const BRACKET = /\[([^\]]+)\]\s*$/;
 
+/* Наборы интерьеров серверов кладут файлы других паков того же сервера в `_libs/<пак>/…` (`scripts/server-interiors/gaps-resolve.mjs`): имя пака библиотеки по пути или `""`. */
+export const libraryPackOf = (file) => /^_libs\/([^/]+)\//i.exec(String(file || ""))?.[1]?.toLowerCase() || "";
+
 /**
  * Папка пака по папке интерьера (`unit.dir` каталога): папка с id пака в
  * скобках (`Гараж 100 [map_garage_100]`), иначе `файлы/<пак>` или `dlc_паки/<пак>`

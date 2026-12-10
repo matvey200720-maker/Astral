@@ -53,11 +53,38 @@ export function cornetteShanksNorm(g) {
 }
 
 /**
+ * Доля белого прямого света облаков из файлов части на обложке: `lightColour = [k, k, k]`, не `CloudLightColor` и не `light_dir_mult`; силу
+ * по-прежнему множит `CloudScaleDiffuse` набора в шейдере.
+ *
+ * Модели света, сверенные с кадрами игры 26–27.11.2026 (ошибка RMS по каналам, светлая и средняя части облаков; штатная CLOUDS / vista / obo):
+ * ключ × `light_dir_mult / 50` — 0,158 / 0,143 / 0,081; без прямого света — 0,033 / 0,143 / 0,081; белый k = 0,135 — 0,055 / 0,064 / 0,025.
+ * `k` подобран наименьшими квадратами по трём случаям игры (штатная CLOUDS, vista, obo), источника в файлах игры нет. Штатная OVERCAST при
+ * нём недобирает (ошибка 0,228 при k = 0,135, потребовалась бы экспозиция выше на 1,4 ступени); у штатной CLEAR облаков на кадрах не было.
+ *
+ * ЭТО НЕ ЧИСЛО ИЗ ИГРЫ, А ПОДГОНКА ПО КАДРАМ. Кадры игры (стенд сильного ПК, 14:00, камера 2; −1885; 36,95, поле 50, курс 346; 2560×1920):
+ * `stock-clouds-take{1,2}-{up20,level}.png`, `stock-overcast-take{1,2}-{up20,level}.png`, `vista-take{1,2,3}-{up20,level}.png`,
+ * Отчёт калибровки с таблицами замеров и моделей в открытый репозиторий не входит.
+ * Менять число — только новой сверкой с кадрами игры, а не «на глаз».
+ */
+export const COVER_CLOUD_LIGHT_SHARE = 0.14;
+
+/** Цвет света из входа: тройка конечных чисел, иначе `null` (берётся ключ набора). */
+const lightOverride = (value) =>
+  Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every((item) => typeof item === "number" && Number.isFinite(item))
+    ? value.slice(0, 3)
+    : null;
+
+/**
  * Константы света шапки из разделов набора в выбранный час
  * (`sampleCloudSettings`). Отсутствующий раздел даёт нули — шапка без света
  * просто не видна, а не рисуется чужими числами.
+ *
+ * `lightColour` (необязательный, три числа) заменяет цвет света шапки
+ * `CloudLightColor`: прямой свет, рассеяние и пробой идут из него. Без него
+ * (редактор неба, облака игры) — ключ набора.
  */
-export function cloudHatShading(keys = {}) {
+export function cloudHatShading(keys = {}, { lightColour = null } = {}) {
+  const override = lightOverride(lightColour);
   const fill = keys.CloudScaleFillColors;
   const [skyScale, bounceScale, eastScale, westScale] = [0, 1, 2, 3].map(
     (index) => channel(fill, index, 1),
@@ -71,7 +98,7 @@ export function cloudHatShading(keys = {}) {
   const wrap = Math.max(channel(scales, 3), 0);
   return {
     cloudColour: rgb(keys.CloudColor),
-    lightColour: rgb(keys.CloudLightColor),
+    lightColour: override || rgb(keys.CloudLightColor),
     ambientColour: rgb(keys.CloudAmbientColor),
     skyColour: rgb(keys.CloudSkyColor, skyScale),
     bounceColour: rgb(keys.CloudBounceColor, bounceScale),
@@ -150,4 +177,69 @@ export function likeliestCloudHat(setting, cloudHats) {
     if (!best || score > best.score) best = { frag, score };
   }
   return best?.frag || null;
+}
+
+/**
+ * Слой-тело шапки: слой, который рисует облака над землёй. Не тело — кольцо горизонта (`horizonring`, дымка у края неба, облаком не считается)
+ * и высотные слои (порог высоты камеры `heightTrigger` выше нуля: видны только с самолёта, `groundCloudLayers`).
+ */
+const isBodyLayer = (layer) =>
+  !(Number(layer?.heightTrigger) > 0) && !/horizonring/i.test(String(layer?.file || ""));
+
+/**
+ * Шапки, из которых выбирает обложка: разрешённые маской набора, с весом больше нуля и хотя бы одним слоем-телом — `{ frag, weight, bodies,
+ * index }` по номеру бита. Шапка без тела (одно кольцо горизонта и высотные слои) не выбирается: кадр с неё — пустое небо при любом наборе.
+ */
+export function coverCloudHats(setting, cloudHats) {
+  const hats = cloudHats?.hats || [];
+  if (!setting || !hats.length) return [];
+  const pool = [];
+  for (const [index, frag] of hats.entries()) {
+    if (index >= 31 || !((setting.bits >>> index) & 1)) continue;
+    const raw = Number(setting.probability?.[index]);
+    const weight = Number.isFinite(raw) ? raw : 1;
+    if (weight <= 0) continue;
+    const bodies = (frag.layers || []).filter(isBodyLayer).length;
+    if (bodies < 1) continue;
+    pool.push({ frag, weight, bodies, index });
+  }
+  return pool;
+}
+
+/**
+ * Самая редкая шапка обложки: из `choices` (шапки `coverCloudHats` или их `frag`) та, у которой доля неба под облаками `coverOf(frag)`
+ * меньше всех; при равенстве — первая по порядку. Доля, которую не измерить (не число), из выбора выпадает; не измерилась ни одна — `null`.
+ *
+ * Это выбор обложки, а не повтор жребия игры: игра тянет шапку набора по весам при смене погоды, обложка показывает цвета таймцикла и берёт
+ * одну и ту же шапку при каждом снимке. Самая редкая — потому что кадры штатной CLEAR из игры (28.11.2026, стенд в Davis, взгляд вверх на 20°)
+ * показывают 0–19 % неба под облаками, а самая вероятная шапка набора — 69–73 %.
+ */
+export function sparsestCloudHat(choices, coverOf) {
+  let best = null;
+  for (const choice of choices || []) {
+    const frag = choice?.frag ?? choice;
+    const cover = coverOf(frag);
+    if (typeof cover !== "number" || !Number.isFinite(cover)) continue;
+    if (!best || cover < best.cover) best = { frag, cover };
+  }
+  return best?.frag || null;
+}
+
+/**
+ * «Типичная» шапка набора: среди шапок `coverCloudHats` упорядоченных по числу слоёв-тел (при равенстве — по номеру бита) берётся та, на которой
+ * накопленный вес доходит до половины суммы весов. Медиана по числу слоёв — без замера неба: так шапку выбирают кадры, где листы облаков ещё не
+ * нарисованы (небо редактора по прочитанной основе, обложка «Облаков»); кадр обложки квартала меряет доли и берёт самую редкую
+ * (`sparsestCloudHat`). Нет ни одной такой шапки — то же, что `likeliestCloudHat`.
+ */
+export function typicalCloudHat(setting, cloudHats) {
+  const pool = coverCloudHats(setting, cloudHats);
+  if (!pool.length) return likeliestCloudHat(setting, cloudHats);
+  const total = pool.reduce((sum, item) => sum + item.weight, 0);
+  pool.sort((a, b) => a.bodies - b.bodies || a.index - b.index);
+  let sum = 0;
+  for (const item of pool) {
+    sum += item.weight;
+    if (sum * 2 >= total) return item.frag;
+  }
+  return pool[pool.length - 1].frag;
 }

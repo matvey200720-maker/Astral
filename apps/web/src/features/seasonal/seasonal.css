@@ -1,0 +1,1813 @@
+/*
+ * Новогоднее оформление, направление «Тихая ночь» (решение владельца 13.11.2026).
+ *
+ * Лист ленивый: грузится вместе с `SeasonLayer.jsx`, только пока идёт сезон (`features/seasonal/season.js`), и весь
+ * лежит в одном слое. Цвета, кегли и длительности — из шкал `verify-design-tokens.js`; долгие циклы снега и мерцания
+ * (секунды) — это keyframes, правило переходов их не касается. Картинки — только SVG (шапка и сугробы ниже сгенерированы
+ * из `gen/common.py` ТЗ), единственный кадр игры — снимок ночного города в первом слайде героя.
+ *
+ * Движение: окно слушает не системный `prefers-reduced-motion`, а свой выключатель (`data-motion="off"`): снег тогда не
+ * монтируется совсем, а огни и дверца дня доигрывают анимацию за 0,01 мс и горят ровно (`motion-switch.css`).
+ * Пауза свёрнутого окна — класс `is-paused`, который ставят сами компоненты по `useAttentionAllows`.
+ */
+@layer overrides {
+  /* ---------- цвета праздника ---------- */
+
+  :root[data-season="xmas"] {
+    --xmas-acc: #f2c46d;
+    --xmas-acc-ink: #1a1206;
+    --xmas-glow: rgba(255, 200, 112, 0.16);
+    --xmas-hat: #d23b46;
+    --xmas-hat-dark: #a32c36;
+    --xmas-fur: #f4efe7;
+    --xmas-snow: #ffffff;
+    --xmas-snow-under: rgba(120, 150, 195, 0.45);
+  }
+
+  :root[data-season="xmas"] {
+    --xmas-hat-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 74'%3E%3Cdefs%3E %3ClinearGradient id='xh-b' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff6a6c'/%3E%3Cstop offset='.55' stop-color='%23e23a45'/%3E%3Cstop offset='1' stop-color='%23b92636'/%3E%3C/linearGradient%3E %3ClinearGradient id='xh-f' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='.7' stop-color='%23f1ece4'/%3E%3Cstop offset='1' stop-color='%23d9d1c4'/%3E%3C/linearGradient%3E %3CradialGradient id='xh-p' cx='.38' cy='.34' r='.7'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='.7' stop-color='%23f1ece4'/%3E%3Cstop offset='1' stop-color='%23d3cabc'/%3E%3C/radialGradient%3E%3C/defs%3E %3Cpath fill='url(%23xh-b)' d='M14 55 C 13 31 29 12 50 11 C 67 10 81 18 89 29 C 90.5 31 89.5 33.5 87 34 L 84.5 34.6 C 81 31 77 30 73.5 31.5 C 76 39 77.5 47 78 55 Z'/%3E %3Cpath fill='%238e1d2b' opacity='.45' d='M73.5 31.5 C 77 30 81 31 84.5 34.6 C 81 35.8 77.6 37.4 75 39.6 C 74.6 36.8 74.2 34 73.5 31.5 Z'/%3E %3Cpath fill='none' stroke='%23fff' stroke-opacity='.32' stroke-width='3.6' stroke-linecap='round' d='M23 41 C 25 29 34 20.5 46 18'/%3E %3Cpath fill='url(%23xh-f)' d='M15 49.5 Q 46 55.5 77 49.5 A 7.6 7.6 0 0 1 78.5 64.6 Q 46 70.5 13.5 64.6 A 7.6 7.6 0 0 1 15 49.5 Z'/%3E %3Cpath fill='none' stroke='%23fff' stroke-opacity='.9' stroke-width='1.6' stroke-linecap='round' d='M19 52.6 Q 46 57.6 73 52.6'/%3E %3Ccircle cx='88.5' cy='33' r='8.6' fill='url(%23xh-p)'/%3E %3Ccircle cx='85.6' cy='30' r='2.6' fill='%23fff' opacity='.9'/%3E%3C/svg%3E");
+  }
+
+  @keyframes xmas-twinkle {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    40% {
+      opacity: 0.45;
+    }
+    60% {
+      opacity: 0.95;
+    }
+  }
+
+  /* ---------- шапка на «A» ---------- */
+
+  /* Шапка на «A»: слово в заголовке окна мелкое (11 px, правила шапки несут свой `!important`, перебить их нельзя), поэтому
+     шапка рисуется в пикселях, а не в долях слова: 18 px шириной, мех на верхушке буквы, помпон справа. Картинка — data-URI со
+     своими градиентами (`--xmas-hat-img`), на слове лежит только её псевдоэлемент. */
+  :root[data-season="xmas"]
+    .desktop-app
+    .desktop-titlebar
+    .desktop-titlebar-brand
+    b {
+    position: relative;
+  }
+
+  :root[data-season="xmas"]
+    .desktop-app
+    .desktop-titlebar
+    .desktop-titlebar-brand
+    b::before {
+    content: "";
+    position: absolute;
+    left: -5px;
+    top: -11px;
+    width: 19px;
+    aspect-ratio: 100 / 74;
+    background: var(--xmas-hat-img) center / contain no-repeat;
+    transform: rotate(-12deg);
+    transform-origin: 50% 80%;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
+    pointer-events: none;
+  }
+
+  /* ---------- кнопка «Подарок дня» в левой рейке, над корзиной ---------- */
+
+  /* Размер, наведение, плашка выбора и подсказка у кнопки рейки общие (`navigation-rail.css`, они стоят в более раннем слое и
+     держат `!important`), поэтому здесь только то, чего у соседей нет: красное свечение под значком, золотое число дня и
+     приглушённые состояния. Значок рисует сам свои краски (красный подарок с золотой лентой), цвет рейки на него не влияет. */
+  .xmas-gift .xmas-gift-glow {
+    position: absolute;
+    z-index: 0;
+    inset: 3px;
+    border-radius: var(--astral-radius);
+    background: radial-gradient(
+      circle at 50% 56%,
+      rgba(210, 59, 70, 0.42),
+      rgba(210, 59, 70, 0.12) 56%,
+      transparent 74%
+    );
+    pointer-events: none;
+  }
+
+  .xmas-gift .xmas-rail-glyph {
+    overflow: visible;
+  }
+
+  .desktop-app .compact-sidebar .rail-badge.is-xmas {
+    border-color: rgba(26, 18, 6, 0.4);
+    background: var(--xmas-acc);
+    color: var(--xmas-acc-ink);
+  }
+
+  .xmas-gift[data-state="claimed"] .xmas-rail-glyph {
+    opacity: 0.78;
+  }
+
+  .xmas-gift[data-state="offline"],
+  .xmas-gift[data-state="idle"] {
+    opacity: 0.45;
+  }
+
+  /* ---------- гирлянда ---------- */
+
+  .xmas-garland {
+    position: relative;
+    pointer-events: none;
+  }
+
+  .xmas-garland svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    overflow: visible;
+  }
+
+  .xmas-garland-window {
+    position: fixed;
+    top: 37px;
+    left: 0;
+    z-index: 99;
+  }
+
+  /* Слой окон отдаёт своим детям `pointer-events: auto` (`overlay-regression-fixes.css`) и перебивал им `.xmas-garland { pointer-events: none }`:
+     полоса гирлянды на всю ширину окна ловила мышь и считалась композитору слоем, на который жест попадёт, — прокрутка колонки начиналась
+     с запроса к главному потоку (perf-catalog-ui 09.12.2026). Гирлянда мыши не ловит, как и задумано. */
+  .desktop-app > .desktop-overlay-host > .xmas-garland-window {
+    pointer-events: none;
+  }
+
+  /* Окно «Настроек» — страница-слой поверх области справа от рейки: гирлянда ложилась бы обрывком над рейкой.
+     Подложка окна и гирлянда лежат прямыми детьми одного узла слоёв, поэтому `:has(> …)` по нему, а не поиск по всему `.desktop-app`;
+     закрытое удержанное окно (`.is-kept`) гирлянду не прячет. */
+  .desktop-overlay-host:has(> .settings-window-backdrop:not(.is-kept))
+    .xmas-garland-window {
+    display: none;
+  }
+
+  /* В редакторах гирлянды нет: их корень ставит удержание `editor-layout` на окно (страховка к `useEditorRoomOpen`). */
+  .desktop-app[data-holds~="editor-layout"] .xmas-garland-window {
+    display: none;
+  }
+
+  .xmas-garland-dialog {
+    position: absolute;
+    left: -1px;
+    top: -3px;
+    z-index: 4;
+  }
+
+  /* Свечение — три слоя на всю гирлянду; в покое слой не анимируется (композитор спит), раз в несколько секунд Garland ставит
+     слою `is-dip`: одна конечная вспышка opacity (композитор), сами лампочки неподвижны. */
+  .xg-glow {
+    will-change: opacity;
+  }
+
+  .xg-glow.is-dip {
+    animation: xmas-glow 1.6s ease-in-out 1;
+  }
+
+  .xg-glow1.is-dip {
+    animation-duration: 2s;
+  }
+
+  .xg-glow2.is-dip {
+    animation-duration: 1.4s;
+  }
+
+  .xmas-garland.is-paused .xg-glow {
+    animation-play-state: paused;
+  }
+
+  @keyframes xmas-glow {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    45% {
+      opacity: 0.35;
+    }
+  }
+
+  /* ---------- падающий снег ---------- */
+
+  /* Снег v3 — холст (snow-engine.js): три слоя глубины рисует цикл на 30 кадров в секунду, слой-хозяин только держит размер. Мышь
+     пропускает. Пауза — кадр остаётся; без движения — один статичный кадр. */
+  .xmas-snow {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .xmas-snow > canvas {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  /* ---------- снег на кромке, сугроб, веточка ---------- */
+
+  /* Общий спрайт градиентов: нулевого размера, а не display: none (в скрытом SVG градиенты не работают). */
+  .xmas-sprite {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /* Снег лежит на верхней кромке карточки: путь построен под её ширину и скругление (SnowCap). Тень — статичная,
+     рисуется один раз. */
+  .xmas-snowcap {
+    position: absolute;
+    z-index: 3;
+    overflow: visible;
+    pointer-events: none;
+    filter: drop-shadow(1px 2px 2.5px rgba(10, 20, 52, 0.62));
+  }
+
+  /* Сугроб: рамка лежит у нижнего края блока и выпущена на 8 px за боковые края. Блок режет лишнее своим скруглением, а при
+     растяжении окна сугроб, отставший на кадр, всё равно доходит до самых краёв. Слои и блёстки — svg внутри рамки; блёстки
+     мерцают только opacity (два слоя в разных фазах). */
+  .xmas-snowdrift {
+    position: absolute;
+    left: -8px;
+    right: -8px;
+    bottom: 0;
+    z-index: 1;
+    pointer-events: none;
+    line-height: 0;
+  }
+
+  .xmas-snowdrift > svg {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    display: block;
+  }
+
+  .xmas-snowdrift > .xs-glint {
+    animation: xmas-glint 3.4s ease-in-out infinite;
+    will-change: opacity;
+  }
+
+  .xmas-snowdrift > .xs-glint.is-b {
+    animation-duration: 4.3s;
+    animation-delay: -1.9s;
+  }
+
+  /* Сугроб в блоке без своего overflow: hidden (панель описания в карточке «Каталога 2.0»): рамка строго по границам блока и режет
+     углы скруглением блока сама (радиус кладёт SnowDrift из стиля блока). */
+  .xmas-snowdrift.is-clipped {
+    left: 0;
+    right: 0;
+    overflow: hidden;
+  }
+
+  /* Падающий снег каталога: один слой на окно, под строкой заголовка, поверх страницы; мышь пропускает. */
+  .xmas-snow.xmas-snow-screen {
+    position: fixed;
+    inset: 42px 0 0;
+    z-index: 3;
+    opacity: 0.8;
+  }
+
+  /* Ближний снег внутри колонки (`SeasonDecor.jsx`, `useColumnSnowHost`): липкий узел нулевой высоты первым ребёнком `.desktop-main`
+     стоит у верхнего края видимой области колонки. Слой снега — тех же размеров и с того же места, что был у `position: fixed`
+     (ширина окна, левый край — у окна, высота колонки: от неё зависит раскладка хлопьев, она задаёт их число и места), поэтому
+     хлопья на экране прежние. Колонка начинается на 2px выше прежнего снега, а ниже её края снега нет: холст сдвинут на 2px
+     внутри слоя, который по высоте равен колонке и не добавляет ей прокрутки. Слева колонку закрывает рейка. Порядок слоёв прежний:
+     колонка — свой стек наложения (`z-index: 2` в окне), снег лежал над ним целиком, поэтому и внутри колонки он выше любого её
+     содержимого (подсказки колонки стоят на 6), а рейка (20) и слой окон (4000) — выше колонки целиком, как и раньше. */
+  .xmas-snow-hold {
+    position: sticky;
+    top: 0;
+    z-index: 2147483647;
+    block-size: 0;
+    pointer-events: none;
+  }
+
+  .xmas-snow.xmas-snow-screen.is-held {
+    position: absolute;
+    inset: 0 auto auto calc(100% - 100vw);
+    inline-size: 100vw;
+    block-size: calc(100vh - 42px);
+    z-index: auto;
+  }
+
+  .xmas-snow.xmas-snow-screen.is-held > canvas {
+    transform: translateY(2px);
+  }
+
+  /* «Загрузки»: панель лежит поверх окна и непрозрачная, поэтому снег идёт слоем внутри неё, поверх её содержимого (мимо мыши). */
+  .xmas-snow.xmas-snow-page {
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    opacity: 0.8;
+  }
+
+  /* «Каталог 2.0»: блокам, к которым цепляется шапка или сугроб, нужна точка отсчёта; сетке «Выборочных» — место сверху под
+     шапку (иначе она ложится на переключатель семейств). */
+  .selective-tile,
+  .desktop-app .mod-wide .xw-about {
+    position: relative;
+  }
+
+  .selective-grid {
+    margin-top: 12px;
+  }
+
+  @keyframes xmas-glint {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.2;
+    }
+  }
+
+  .xmas-sprig {
+    position: relative;
+    pointer-events: none;
+  }
+
+  .xmas-sprig > span {
+    position: absolute;
+  }
+
+  .xmas-sprig svg {
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45));
+  }
+
+  .xmas-sprig-corner {
+    position: absolute;
+    top: 104px;
+    right: -10px;
+    z-index: 2;
+  }
+
+  /* ---------- календарь ---------- */
+
+  .ui-dialog.xmas-advent {
+    position: relative;
+  }
+
+  /* Гирлянда висит на верхней кромке окна и спускается на 26 px: заголовок ниже обычного на столько же. */
+  .ui-dialog.xmas-advent > header {
+    position: relative;
+    z-index: 1;
+    padding-top: 30px;
+  }
+
+  .xmas-advent-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 100%;
+    box-sizing: border-box;
+    padding: 16px 22px 64px;
+  }
+
+  .xmas-advent-body > :not(.xmas-snow, .xmas-garland, .xmas-snowdrift) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .xmas-progress {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .xmas-progress b {
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .xmas-meter {
+    position: relative;
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: 4px;
+    background: var(--astral-surface-raised);
+    box-shadow: inset 0 0 0 1px var(--astral-line);
+  }
+
+  .xmas-meter i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 4px;
+    background: var(--xmas-acc);
+  }
+
+  .xmas-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    white-space: nowrap;
+  }
+
+  .xmas-doors {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .xmas-door {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    height: clamp(76px, 10vh, 100px);
+    padding: 12px 12px 11px;
+    box-sizing: border-box;
+    border: 1px solid var(--astral-line);
+    border-radius: 12px;
+    background: var(--astral-surface-raised);
+    color: var(--astral-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+  }
+
+  .xmas-door:focus-visible {
+    border-color: var(--xmas-acc);
+  }
+
+  .xmas-door-main {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .xmas-door-num {
+    font-size: var(--astral-text-page);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1;
+  }
+
+  .xmas-door-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .xmas-door-title {
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+  }
+
+  .xmas-door-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    font-weight: 500;
+  }
+
+  .xmas-door.is-future .xmas-door-num {
+    color: var(--astral-ink-muted);
+  }
+
+  .xmas-door.is-future .xmas-door-label {
+    color: var(--astral-ink-faint);
+  }
+
+  .xmas-door.is-claimed {
+    background: transparent;
+  }
+
+  .xmas-door.is-claimed .xmas-door-num {
+    color: var(--astral-ink-faint);
+  }
+
+  .xmas-door.is-claimed .xmas-door-label {
+    color: var(--xmas-acc);
+  }
+
+  .xmas-door.is-missed {
+    border-style: dashed;
+    border-color: var(--astral-line-strong);
+    background: transparent;
+  }
+
+  .xmas-door.is-missed .xmas-door-num {
+    color: var(--astral-ink-faint);
+    opacity: 0.55;
+  }
+
+  .xmas-door.is-missed .xmas-door-label {
+    color: var(--astral-ink-faint);
+  }
+
+  .xmas-door:is(.is-future, .is-claimed, .is-missed):hover {
+    border-color: var(--astral-line-strong);
+  }
+
+  .xmas-door.is-today {
+    border-color: var(--xmas-acc);
+    background:
+      radial-gradient(120% 90% at 30% 0%, var(--xmas-glow), transparent 70%),
+      var(--astral-surface-strong);
+    box-shadow:
+      0 0 0 1px var(--xmas-acc),
+      0 0 30px var(--xmas-glow);
+    animation: xmas-nudge 6s ease-in-out infinite;
+  }
+
+  .xmas-door.is-today .xmas-door-label {
+    color: var(--xmas-acc);
+    font-weight: 600;
+  }
+
+  .xmas-door.is-final {
+    grid-column: span 2;
+    overflow: visible;
+    background:
+      radial-gradient(70% 120% at 88% 70%, var(--xmas-glow), transparent 70%),
+      var(--astral-surface-raised);
+  }
+
+  .xmas-rib {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 16px;
+    width: 11px;
+    background: var(--xmas-hat);
+    box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .xmas-bow {
+    position: absolute;
+    right: -3px;
+    top: -17px;
+    z-index: 3;
+    width: 50px;
+    height: 29px;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4));
+  }
+
+  .xmas-bow .loop,
+  .xmas-bow .knot {
+    fill: var(--xmas-hat);
+  }
+
+  .xmas-bow .inner {
+    fill: var(--xmas-hat-dark);
+  }
+
+  .xmas-bow .tail {
+    stroke: var(--xmas-hat);
+    stroke-width: 3;
+    stroke-linecap: round;
+    fill: none;
+  }
+
+  @keyframes xmas-nudge {
+    0%,
+    86%,
+    100% {
+      transform: rotate(0);
+    }
+    89% {
+      transform: rotate(-1.6deg);
+    }
+    92% {
+      transform: rotate(1.6deg);
+    }
+    95% {
+      transform: rotate(-0.8deg);
+    }
+  }
+
+  .xmas-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 34px;
+    margin-top: auto;
+  }
+
+  .xmas-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 18px;
+  }
+
+  .xmas-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-legend span::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    border-radius: 4px;
+  }
+
+  .xmas-legend .is-today::before {
+    background: var(--astral-surface-strong);
+    box-shadow: 0 0 0 1px var(--xmas-acc);
+  }
+
+  .xmas-legend .is-claimed::before {
+    border: 1px solid var(--astral-line);
+  }
+
+  .xmas-legend .is-missed::before {
+    border: 1px dashed var(--astral-line-strong);
+  }
+
+  .xmas-legend .is-future::before {
+    border: 1px solid var(--astral-line);
+    background: var(--astral-surface-raised);
+  }
+
+  .xmas-toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 14px 0 10px;
+    border: 1px solid var(--xmas-acc);
+    border-radius: 8px;
+    background: var(--astral-surface-raised);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-body);
+    font-weight: 500;
+  }
+
+  .xmas-toast svg {
+    color: var(--xmas-acc);
+  }
+
+  .xmas-message {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 40px 0;
+    text-align: center;
+  }
+
+  .xmas-message b {
+    font-size: var(--astral-text-title);
+  }
+
+  .xmas-message p {
+    max-width: 380px;
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    line-height: 1.45;
+  }
+
+  .xmas-spinner {
+    display: block;
+    color: var(--xmas-acc);
+    animation: xmas-spin 2.4s linear infinite;
+  }
+
+  /* Невысокие окна (1280×720 и ниже): сетка календаря, подвал и сугроб должны уместиться без прокрутки — дверцы ниже, поля меньше. */
+  @media (max-height: 800px) {
+    .xmas-advent-body {
+      gap: 12px;
+      padding-bottom: 52px;
+    }
+
+    .xmas-door {
+      height: clamp(64px, 9vh, 100px);
+      padding-block: 10px 9px;
+    }
+
+    .xmas-doors {
+      gap: 10px;
+    }
+  }
+
+  /* ---------- окно подарка ---------- */
+
+  .xmas-reveal-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 30px 32px 28px;
+    text-align: center;
+  }
+
+  .xmas-reveal-body > :not(.xmas-snow) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .xmas-reveal-kicker {
+    color: var(--xmas-acc);
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .xmas-prize {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 16px 18px;
+    border: 1px dashed var(--astral-line-strong);
+    border-radius: 12px;
+    background: var(--astral-surface-raised);
+  }
+
+  /* Приз с плитками: название и описание без рамки, плитки ниже сами — приз. */
+  .xmas-prize.is-flat {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: center;
+  }
+
+  .xmas-prize b {
+    font-size: var(--astral-text-section);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .xmas-prize span {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    line-height: 1.45;
+  }
+
+  .xmas-reveal-error {
+    margin: 0;
+    color: var(--astral-danger, #ff8a8a);
+    font-size: var(--astral-text-body);
+  }
+
+  .xmas-reveal-actions {
+    display: flex;
+    gap: 10px;
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .xmas-reveal-actions > :first-child {
+    flex: 1 1 0;
+  }
+
+  .xmas-reveal-body small {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-lid {
+    transform-origin: 22px 58px;
+    animation: xmas-lid 3.2s ease-in-out infinite;
+  }
+
+  .xmas-ray {
+    fill: none;
+    stroke: var(--xmas-acc);
+    stroke-width: 2;
+    stroke-linecap: round;
+    animation: xmas-twinkle 2.4s ease-in-out infinite;
+  }
+
+  @keyframes xmas-lid {
+    0%,
+    100% {
+      transform: translate(0, -14px) rotate(-7deg);
+    }
+    50% {
+      transform: translate(0, -18px) rotate(-8deg);
+    }
+  }
+
+  /* ---------- окно подарка: моды приза-ганпака ---------- */
+
+  /* Забранный приз с модами: вместо коробки плитки (обложка и название) и «Поставить в игру». Один мод — одна плитка без
+     выбора; несколько — радиогруппа плиток, выбранная в акцентной рамке. */
+  .xmas-reveal.is-held .xmas-reveal-body {
+    gap: 14px;
+    padding: 24px 28px 22px;
+  }
+
+  .xmas-mods {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .xmas-mod-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 450px;
+  }
+
+  .xmas-mod-grid.is-single {
+    grid-template-columns: minmax(0, 260px);
+    justify-content: center;
+  }
+
+  /* Превью варианта ганпака — картинка с подписью. У двух вариантов оно же выбор (`is-choice` ниже); тот, что встанет по
+     «Поставить в игру», — в акцентной рамке. */
+  .xmas-mod {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 6px 6px 10px;
+    box-sizing: border-box;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-raised);
+    color: var(--astral-ink);
+  }
+
+  .xmas-mod.is-main {
+    border-color: var(--xmas-acc);
+    box-shadow:
+      0 0 0 1px var(--xmas-acc),
+      0 0 18px var(--xmas-glow);
+  }
+
+  /* Несколько ганпаков в один день: каждый — своим блоком с названием, превью мельче, чтобы все три помещались на открытке. */
+  .xmas-mods.is-many {
+    gap: 12px;
+  }
+
+  .xmas-pack {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  /* название ганпака и его «Поставить в игру» — одной строкой над превью */
+  .xmas-pack-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    max-width: 330px;
+  }
+
+  .xmas-pack-head > button {
+    flex: none;
+  }
+
+  .xmas-pack-title {
+    margin: 0;
+    min-width: 0;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-small);
+    font-weight: 700;
+    line-height: 1.3;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  /* выбор варианта нажатием на превью: радиокнопка спрятана, выбранное — в акцентной рамке */
+  .xmas-mod.is-choice {
+    cursor: pointer;
+  }
+
+  .xmas-mod.is-choice > input {
+    position: absolute;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .xmas-mod.is-choice:hover {
+    border-color: var(--astral-line-strong);
+  }
+
+  .xmas-mod.is-choice.is-main:hover {
+    border-color: var(--xmas-acc);
+  }
+
+  .xmas-mod.is-choice:has(> input:focus-visible) {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 2px;
+  }
+
+  .xmas-mods.is-many .xmas-mod-grid {
+    max-width: 330px;
+  }
+
+  .xmas-mods.is-many .xmas-mod-grid.is-single {
+    grid-template-columns: minmax(0, 160px);
+  }
+
+  .xmas-mods.is-many .xmas-mod {
+    gap: 4px;
+    padding: 4px 4px 6px;
+  }
+
+  .xmas-mods.is-many .xmas-mod-cover {
+    aspect-ratio: 16 / 9;
+  }
+
+  .xmas-mods.is-many .xmas-mod-name {
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-mods-note {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    line-height: 1.4;
+    text-align: center;
+  }
+
+  .xmas-mod-cover {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface-strong);
+  }
+
+  .xmas-mod-cover.is-empty {
+    display: grid;
+    place-items: center;
+    color: var(--xmas-acc);
+  }
+
+  .xmas-mod-name {
+    padding: 0 4px;
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .xmas-mods-done {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  .xmas-mods-done svg {
+    color: var(--xmas-acc);
+  }
+
+  /* ---------- открытка дня ---------- */
+
+  /* Раскрытая открытка «Тихой ночи»: плотный лист с акцентной лентой сверху, внутри — задание, кнопка и время до конца дня.
+     Снег и ёлка те же, что в календаре; сам лист не анимируется. */
+  .ui-dialog.xmas-card {
+    position: relative;
+    height: auto;
+  }
+
+  .xmas-card-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 22px 24px 16px;
+    border-top: 3px solid var(--xmas-hat);
+    background:
+      radial-gradient(90% 60% at 100% 0%, var(--xmas-glow), transparent 70%),
+      var(--astral-surface-strong);
+  }
+
+  .xmas-card.is-ready .xmas-card-body {
+    border-top-color: var(--xmas-acc);
+  }
+
+  .xmas-card.is-missed .xmas-card-body {
+    border-top-style: dashed;
+    border-top-color: var(--astral-line-strong);
+  }
+
+  .xmas-card-body > :not(.xmas-snow) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .xmas-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .xmas-card-date {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--xmas-acc);
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .xmas-card-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-xs);
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .xmas-card-chip.is-ready,
+  .xmas-card-chip.is-claimed {
+    border-color: var(--xmas-acc);
+    color: var(--xmas-acc);
+  }
+
+  .xmas-card-chip.is-missed {
+    border-style: dashed;
+  }
+
+  .xmas-card-task {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    border: 1px dashed var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-raised);
+  }
+
+  .xmas-card-glyph {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface);
+    color: var(--xmas-acc);
+  }
+
+  .xmas-card-copy {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .xmas-card-copy b {
+    font-size: var(--astral-text-title);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .xmas-card-copy small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-card-count {
+    flex: none;
+    padding: 3px 8px;
+    border: 1px solid var(--xmas-acc);
+    border-radius: var(--astral-radius-xs);
+    color: var(--xmas-acc);
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .xmas-card-done {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: var(--xmas-acc);
+    color: var(--xmas-acc-ink);
+  }
+
+  .xmas-card-hint {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    line-height: 1.45;
+    text-align: center;
+  }
+
+  .xmas-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--astral-line);
+  }
+
+  .xmas-card-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  /* ---------- открытка дня: ряд кнопок забранного подарка и вид «раскрытая открытка» ---------- */
+
+  /* Забранный ганпак: внизу справа ряд из двух — «Забрать в каталог» (закрыть окно) и правее «Поставить в игру» (главная). */
+  .xmas-card-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .xmas-reveal .xmas-card-actions {
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  /* Вид Б: две половины со сгибом посередине. Слева — рисунок места задания (у забранного ганпака — его плитки с обложками),
+     справа — слова, куда идти и кнопка; правая половина раскрывается от сгиба. Фактура бумаги — цветом (градиенты), без
+     фильтров: ни одного фильтра на слое, который анимируется. */
+  .ui-dialog.xmas-card.is-open {
+    width: min(100%, 760px);
+  }
+
+  .xmas-open-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border-top: 3px solid var(--xmas-hat);
+    background: var(--astral-surface-strong);
+  }
+
+  .xmas-card.is-ready .xmas-open-body {
+    border-top-color: var(--xmas-acc);
+  }
+
+  .xmas-card.is-missed .xmas-open-body {
+    border-top-style: dashed;
+    border-top-color: var(--astral-line-strong);
+  }
+
+  .xmas-open-sheet {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    min-height: 236px;
+    perspective: 1100px;
+  }
+
+  /* Линия сгиба: тонкая светлая нить по центру, к краям гаснет. */
+  .xmas-open-sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    z-index: 2;
+    width: 1px;
+    background: linear-gradient(
+      180deg,
+      transparent,
+      rgba(255, 255, 255, 0.24) 14%,
+      rgba(255, 255, 255, 0.24) 86%,
+      transparent
+    );
+    pointer-events: none;
+  }
+
+  .xmas-open-left {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    padding: 22px 22px 20px;
+    background:
+      radial-gradient(
+        1.5px 1.5px at 14% 22%,
+        rgba(255, 255, 255, 0.7) 98%,
+        transparent
+      ),
+      radial-gradient(
+        1.5px 1.5px at 84% 16%,
+        rgba(255, 255, 255, 0.55) 98%,
+        transparent
+      ),
+      radial-gradient(
+        1px 1px at 70% 78%,
+        rgba(255, 255, 255, 0.5) 98%,
+        transparent
+      ),
+      radial-gradient(
+        1px 1px at 22% 84%,
+        rgba(255, 255, 255, 0.45) 98%,
+        transparent
+      ),
+      radial-gradient(
+        120% 80% at 30% 0%,
+        rgba(110, 140, 210, 0.22),
+        transparent 62%
+      ),
+      linear-gradient(180deg, rgba(40, 56, 96, 0.5), rgba(16, 20, 34, 0.1));
+    animation: xmas-open-fade 260ms ease both;
+  }
+
+  .xmas-open-right {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+    padding: 16px 26px 18px 28px;
+    box-sizing: border-box;
+    transform-origin: 0 50%;
+    background:
+      radial-gradient(90% 60% at 100% 0%, var(--xmas-glow), transparent 70%),
+      linear-gradient(
+        180deg,
+        rgba(255, 232, 190, 0.05),
+        rgba(255, 232, 190, 0.015)
+      ),
+      repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.016) 0 1px,
+        transparent 1px 4px
+      );
+    animation: xmas-unfold var(--astral-duration-slow)
+      cubic-bezier(0.16, 0.88, 0.24, 1) both;
+  }
+
+  /* Тень у сгиба на правой половине. */
+  .xmas-open-right::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 24px;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.32), transparent);
+    pointer-events: none;
+  }
+
+  .xmas-open-right > * {
+    position: relative;
+  }
+
+  @keyframes xmas-unfold {
+    from {
+      opacity: 0;
+      transform: rotateY(-84deg);
+    }
+    to {
+      opacity: 1;
+      transform: rotateY(0deg);
+    }
+  }
+
+  @keyframes xmas-open-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* Штемпель с числом дня в верхнем углу правой половины: пунктирная рамка, чуть наискосок; клики не ловит. */
+  .xmas-open-body > .xmas-stamp {
+    position: absolute;
+    top: 14px;
+    right: 18px;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 1px;
+    width: 52px;
+    height: 58px;
+    box-sizing: border-box;
+    border: 2px dashed var(--xmas-acc);
+    border-radius: var(--astral-radius-xs);
+    background: var(--xmas-glow);
+    color: var(--xmas-acc);
+    transform: rotate(5deg);
+    pointer-events: none;
+  }
+
+  .xmas-stamp b {
+    font-size: var(--astral-text-page);
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .xmas-stamp i {
+    font-size: var(--astral-text-micro);
+    font-style: normal;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .xmas-open-head {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    min-height: 44px;
+    padding-right: 64px;
+    box-sizing: border-box;
+  }
+
+  .xmas-art {
+    display: block;
+    width: 100%;
+    max-width: 280px;
+    height: auto;
+  }
+
+  /* Краски рисунков: линия — цвет текста, акцент — золото праздника, красный — шапка Деда Мороза. */
+  .xmas-art path,
+  .xmas-art rect,
+  .xmas-art circle {
+    fill: none;
+    stroke: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .xmas-art .xa-f {
+    fill: rgba(255, 255, 255, 0.05);
+  }
+
+  .xmas-art .xa-s {
+    stroke: rgba(255, 255, 255, 0.72);
+  }
+
+  .xmas-art .xa-a {
+    stroke: var(--xmas-acc);
+  }
+
+  .xmas-art .xa-r {
+    stroke: var(--xmas-hat);
+  }
+
+  .xmas-art .xa-af {
+    fill: var(--xmas-acc);
+  }
+
+  .xmas-art .xa-bluef {
+    fill: rgba(120, 170, 235, 0.22);
+  }
+
+  .xmas-art .xa-greenf {
+    fill: rgba(120, 200, 150, 0.2);
+  }
+
+  .xmas-art .xa-hole {
+    fill: var(--astral-surface-strong);
+  }
+
+  .xmas-art .xa-text {
+    fill: rgba(255, 255, 255, 0.8);
+    font-family: inherit;
+  }
+
+  .xmas-art .xa-text-a {
+    fill: var(--xmas-acc);
+  }
+
+  .xmas-open-task {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .xmas-open-task b {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--astral-text-section);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .xmas-open-route {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-open-prize {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+  }
+
+  /* Забрано: главное на открытке — ганпак. Название крупно, «что это» ниже, задание — одной мелкой строкой с галочкой. */
+  .xmas-open-prize.is-main b {
+    font-size: var(--astral-text-page);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+
+  .xmas-open-prize.is-main span {
+    font-size: var(--astral-text-strong);
+    line-height: 1.4;
+  }
+
+  .xmas-open-done {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-open-done svg {
+    flex: none;
+    color: var(--xmas-acc);
+  }
+
+  .xmas-open-done span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .xmas-open-prize b {
+    font-size: var(--astral-text-title);
+    font-weight: 700;
+  }
+
+  .xmas-open-prize span {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    line-height: 1.4;
+  }
+
+  .xmas-open-right .xmas-card-hint {
+    text-align: left;
+  }
+
+  .xmas-open-left .xmas-mods {
+    gap: 10px;
+  }
+
+  .xmas-card-foot.is-open {
+    position: relative;
+    z-index: 1;
+    padding: 10px 18px 12px;
+  }
+
+  @media (max-width: 620px) {
+    .xmas-open-sheet {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .xmas-open-sheet::before {
+      display: none;
+    }
+  }
+
+  /* ---------- главная: подборка ---------- */
+
+  /* Снег на карточках подборки лежит над кромкой, а не под ней. Резали его два края (14.11, «снег под кромкой»): сама карточка
+     (`content-visibility: auto` включает paint containment, и всё, что торчит над её рамкой, не рисуется) и лента вокруг
+     карточек (`overflow: clip` на 4 px выше карточки). Из шапки в итоге оставалась тонкая полоска. На время сезона у карточки
+     рисуется всё (`content-visibility: visible`: лента в 8–16 карточек, это дёшево), а лента выше на 26 px: padding и
+     отрицательный margin гасят друг друга, раскладка не сдвигается, клип уходит выше шапки. */
+  :root[data-season="xmas"]
+    .astral-home
+    .editorial-latest-track
+    > .editorial-latest-card {
+    content-visibility: visible !important;
+  }
+
+  :root[data-season="xmas"] .astral-home .editorial-latest-viewport {
+    margin-top: -26px !important;
+    padding-top: 30px !important;
+  }
+
+  /* ---------- главная: полоса календаря ---------- */
+
+  /* Полоса встаёт в колонку главной между героем и «Продолжить» и держит её поля (`--home-pad`), как остальные ряды. Над ней
+     сугроб героя, поэтому снежной шапки у полосы нет: она «во льду» (владелец 19.11) — холодная полупрозрачная заливка «Тихой
+     ночи», инеевая кромка, трещинки и блики в углах. Лёд лежит под содержимым (значок подарка и кнопка поверх него), цвета
+     подобраны так, чтобы текст и полоса дней читались с прежним контрастом; фильтров нет, лёд не анимируется. */
+  .xmas-strip-slot {
+    flex: none;
+    padding: 18px var(--home-pad) 0;
+  }
+
+  .xmas-strip {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    box-sizing: border-box;
+    min-height: 56px;
+    padding: 0 10px 0 12px;
+    border: 1px solid rgba(190, 226, 255, 0.52);
+    border-radius: var(--astral-radius);
+    background:
+      linear-gradient(
+        112deg,
+        transparent 18%,
+        rgba(255, 255, 255, 0.12) 24%,
+        rgba(255, 255, 255, 0.04) 30%,
+        transparent 36%,
+        transparent 62%,
+        rgba(255, 255, 255, 0.09) 67%,
+        transparent 73%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(214, 238, 255, 0.26) 0%,
+        rgba(140, 194, 244, 0.14) 42%,
+        rgba(96, 150, 214, 0.22) 100%
+      ),
+      radial-gradient(
+        70% 160% at 6% -30%,
+        rgba(255, 255, 255, 0.22),
+        transparent 60%
+      ),
+      radial-gradient(
+        60% 140% at 94% 140%,
+        rgba(130, 200, 255, 0.2),
+        transparent 66%
+      ),
+      var(--astral-surface-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(240, 250, 255, 0.55),
+      inset 0 0 0 2px rgba(170, 214, 255, 0.12),
+      inset 0 0 18px rgba(170, 214, 255, 0.22),
+      inset 0 -12px 18px -12px rgba(160, 208, 255, 0.5),
+      0 2px 14px rgba(110, 170, 235, 0.18);
+  }
+
+  /* Иней и трещины: белёсые пятна в четырёх углах и две трещинки с бликами; всё векторное и под содержимым полосы. Штрихов по
+     верхней кромке нет (27.11): под цельной шапкой снега они читались пунктиром из серых квадратиков, а не инеем. */
+  .xmas-strip::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='13' viewBox='0 0 160 13'%3E%3Cpath d='M0 0 L16 6 L26 3 L44 12 M26 3 L34 0 M44 12 L58 8 L66 13' fill='none' stroke='%23e2f2ff' stroke-opacity='.5' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M120 3 l1.5 3.5 l3.5 1.5 l-3.5 1.5 l-1.5 3.5 l-1.5 -3.5 l-3.5 -1.5 l3.5 -1.5 z' fill='%23ffffff' fill-opacity='.75'/%3E%3C/svg%3E")
+        left 31% top 1px / 160px 13px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='13' viewBox='0 0 160 13'%3E%3Cpath d='M160 13 L142 7 L132 10 L114 1 M132 10 L124 13 M114 1 L100 5 L92 0' fill='none' stroke='%23e2f2ff' stroke-opacity='.46' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M40 4 l1.5 3.5 l3.5 1.5 l-3.5 1.5 l-1.5 3.5 l-1.5 -3.5 l-3.5 -1.5 l3.5 -1.5 z' fill='%23ffffff' fill-opacity='.65'/%3E%3C/svg%3E")
+        left 66% bottom 1px / 160px 13px no-repeat,
+      radial-gradient(
+        46px 30px at 0 0,
+        rgba(255, 255, 255, 0.42),
+        transparent 72%
+      ),
+      radial-gradient(
+        46px 30px at 100% 0,
+        rgba(255, 255, 255, 0.34),
+        transparent 72%
+      ),
+      radial-gradient(
+        46px 30px at 0 100%,
+        rgba(220, 240, 255, 0.3),
+        transparent 72%
+      ),
+      radial-gradient(
+        46px 30px at 100% 100%,
+        rgba(220, 240, 255, 0.34),
+        transparent 72%
+      );
+    pointer-events: none;
+  }
+
+  /* Сосульки по нижней кромке: три грозди разной длины (12 и 7, 14 и 9, 10 и 6 px), а не пила по всей кромке. Висят за кромку и
+     раскладку не двигают; сверху на полосу ложится шапка снега (`winter-targets.js`). */
+  .xmas-strip::after {
+    content: "";
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 10px;
+    right: 10px;
+    height: 16px;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='15' viewBox='0 0 26 15'%3E%3Cg fill='%23cfe9ff' fill-opacity='.58'%3E%3Cpath d='M1.2000000000000002 0L3.6 12L6 0Z'/%3E%3Cpath d='M7.8 0L9.6 7L11.4 0Z'/%3E%3Cpath d='M13.2 0L14.6 4.6L16 0Z'/%3E%3C/g%3E%3Cpath d='M2.544 0.6L3.5 8.6 M8.808 0.6L9.5 5.0 M13.984 0.6L14.5 3.3' stroke='%23fff' stroke-opacity='.7' stroke-width='.6' stroke-linecap='round' fill='none'/%3E%3C/svg%3E")
+        left 12% top 0 / 26px 15px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='15' viewBox='0 0 20 15'%3E%3Cg fill='%23cfe9ff' fill-opacity='.58'%3E%3Cpath d='M1.5 0L3.5 9L5.5 0Z'/%3E%3Cpath d='M9 0L11.5 14L14 0Z'/%3E%3C/g%3E%3Cpath d='M2.62 0.6L3.4 6.5 M10.4 0.6L11.4 10.1' stroke='%23fff' stroke-opacity='.7' stroke-width='.6' stroke-linecap='round' fill='none'/%3E%3C/svg%3E")
+        left 47% top 0 / 20px 15px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='11' viewBox='0 0 24 11'%3E%3Cg fill='%23cfe9ff' fill-opacity='.58'%3E%3Cpath d='M1.3 0L3 5L4.7 0Z'/%3E%3Cpath d='M7.3 0L9.5 10L11.7 0Z'/%3E%3Cpath d='M14.8 0L16.5 6L18.2 0Z'/%3E%3C/g%3E%3Cpath d='M2.252 0.6L2.9 3.6 M8.532 0.6L9.4 7.2 M15.752 0.6L16.4 4.3' stroke='%23fff' stroke-opacity='.7' stroke-width='.6' stroke-linecap='round' fill='none'/%3E%3C/svg%3E")
+        left 83% top 0 / 24px 11px no-repeat;
+    pointer-events: none;
+  }
+
+  .xmas-strip > :not(.xmas-snowcap) {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Значок подарка и кнопка лежат на льду, а не вморожены в него: плотная подложка и тень. */
+  .xmas-strip-tile {
+    background:
+      linear-gradient(var(--xmas-glow), var(--xmas-glow)),
+      var(--astral-surface-strong);
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.38),
+      0 0 0 1px rgba(242, 196, 109, 0.18);
+  }
+
+  .xmas-strip > .ui-button {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  }
+
+  .xmas-strip-tile {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--xmas-acc);
+    border-radius: var(--astral-radius-sm);
+    background: var(--xmas-glow);
+    color: var(--xmas-acc);
+  }
+
+  .xmas-strip-copy {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 2px;
+    width: 230px;
+  }
+
+  .xmas-strip-copy b {
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+  }
+
+  .xmas-strip-copy span {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .xmas-strip-days {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .xmas-segs {
+    display: flex;
+    gap: 3px;
+  }
+
+  .xmas-segs i {
+    flex: 1 1 0;
+    height: 6px;
+    border-radius: 4px;
+    background: var(--astral-surface-raised);
+    box-shadow: inset 0 0 0 1px var(--astral-line);
+  }
+
+  .xmas-segs .is-claimed {
+    background: var(--xmas-acc);
+    box-shadow: none;
+    opacity: 0.9;
+  }
+
+  .xmas-segs .is-missed {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--astral-line-strong) 0 2px,
+      transparent 2px 5px
+    );
+  }
+
+  .xmas-segs .is-today {
+    background: var(--xmas-acc);
+    box-shadow:
+      0 0 0 2px var(--astral-surface-strong),
+      0 0 0 3px var(--xmas-acc),
+      0 0 14px var(--xmas-acc);
+    animation: xmas-pulse 1.8s ease-in-out infinite;
+  }
+
+  /* Главная живёт в документе и после ухода с неё (скрытая страница: aria-hidden, content-visibility: hidden), IntersectionObserver
+     про такую страницу не знает: пока она закрыта или окно не в фокусе, мигание сегмента стоит. */
+  .xmas-strip.is-paused .xmas-segs .is-today,
+  .desktop-content[aria-hidden="true"] .xmas-strip .xmas-segs .is-today {
+    animation-play-state: paused;
+  }
+
+  @keyframes xmas-pulse {
+    50% {
+      opacity: 0.55;
+    }
+  }
+
+  .xmas-strip-ends {
+    display: flex;
+    justify-content: space-between;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+  }
+
+  /* ---------- главная: хвоя у блока «Мастерская» ---------- */
+
+  /* Венок стоит справа от заголовка и рисуется абсолютно: заголовок, кнопка «Все работы» и ряд карточек остаются на местах.
+     Веточки висят в верхнем правом углу карточек и чуть выходят за кромку; оба рисунка мышь пропускают. */
+  #astral-home-continue-title {
+    position: relative;
+  }
+
+  .xmas-wreath.xmas-wreath-title {
+    position: absolute;
+    top: 50%;
+    left: calc(100% + 8px);
+    translate: 0 -50%;
+    pointer-events: none;
+  }
+
+  .astral-home-continue-card {
+    position: relative;
+  }
+
+  .xmas-twig {
+    position: absolute;
+    top: -9px;
+    right: 8px;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  /* ---------- настройки ---------- */
+
+  .xmas-settings .settings-row-copy small {
+    color: var(--astral-ink-faint);
+  }
+}

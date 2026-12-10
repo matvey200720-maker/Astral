@@ -71,6 +71,7 @@ import {
   updateProfile,
   weaponGroups,
   weaponOwners,
+  weaponsAskText,
 } from "./tracer-profiles.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { useEffectsCopy } from "./effects-lang.js";
@@ -712,6 +713,13 @@ function WeaponSection({ tracer, profile, onChange }) {
           },
         ]}
       />
+      {/* Оружия нет — «Применить» ничего не поставит (владелец, 09.12.2026), и
+          сказано это здесь, где стволы выбираются; «Всё» — явный выбор выше. */}
+      {held.size === 0 && (
+        <p className="fx-hint" role="note">
+          {weaponsAskText(allLabel)}
+        </p>
+      )}
       <label className="fx-weapon-search">
         <MagnifyingGlass aria-hidden="true" />
         <input

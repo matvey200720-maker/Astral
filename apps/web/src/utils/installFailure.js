@@ -16,6 +16,36 @@ const KEY_VERIFY =
   "Steam — правой кнопкой по игре в библиотеке → Свойства → Установленные файлы → Проверить целостность файлов игры; Rockstar Games Launcher — Настройки → Мои установленные игры → Grand Theft Auto V → Проверить целостность; Epic Games — Библиотека → \u00ab…\u00bb у GTA V → Управление → Проверить.";
 const KEY_LOGS = "Настройки → Логи → \u00abСкачать для тикета\u00bb";
 const KEY_CANCELLED = "Отменено";
+// Проверка целостности одного магазина — когда отказ назвал папку игры (`refineGameFolder`); без папки — общий `KEY_VERIFY`.
+const KEY_VERIFY_BY_FOLDER = {
+  Steam:
+    "Steam — правой кнопкой по игре в библиотеке → Свойства → Установленные файлы → Проверить целостность файлов игры.",
+  "Rockstar Games Launcher":
+    "Rockstar Games Launcher — Настройки → Мои установленные игры → Grand Theft Auto V → Проверить целостность.",
+  "Epic Games":
+    "Epic Games — Библиотека → «…» у GTA V → Управление → Проверить.",
+};
+// Вторую папку Astral лаунчер не проверяет: она собирается заново. Имена кнопок — те же, что на кнопках раздела (`rockstar-delivery-copy.js`).
+const KEY_COPY_ADVICE =
+  "Это вторая папка Astral: лаунчер её не проверяет, и проверка целостности её не чинит. Откройте Настройки → Rockstar Games → «{copies}», у этой папки нажмите «{remove}», затем «{build}» — Astral соберёт её заново из оригинала. Моды второй папки после этого поставьте заново. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.";
+const KEY_COPIES = "Вторые папки этой игры";
+const KEY_REMOVE = "Удалить";
+const KEY_BUILD_BY_FOLDER = {
+  "вторая папка Astral": "Собрать вторую папку",
+  "полная копия Astral": "Собрать полную копию",
+};
+
+// Чья запись в отказе проверки (`preflight-refusal.js`, 09.12.2026): запись оставила работа Astral или сам Astral — проверка целостности игры её не лечит, а убрала бы все моды из update.rpf.
+const OWNER_WORK = /Запись оставила работа «([^»]+)»/;
+const OWNER_ASTRAL = /Запись оставил сам Astral/;
+const KEY_OWNER_WORK_REASON = "В архиве игры лежит запись работы «{work}»";
+const KEY_OWNER_WORK_ADVICE =
+  "Пакет добавляет её как новую, а она уже принадлежит этой работе. Снимите «{work}» в Библиотеке и нажмите «Повторить». Проверка целостности игры не нужна: она убрала бы все моды из update.rpf. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку. Путь к файлу — в «Подробностях». В игру ничего не записано.";
+const KEY_OWNER_ASTRAL_REASON = "В архиве игры лежит след прежней установки Astral";
+const KEY_OWNER_ASTRAL_ADVICE =
+  "Это запись самого Astral, а не игры, и проверка целостности игры не нужна: она убрала бы все моды из update.rpf. Нажмите «Повторить». Не помогло — снимите работу, которую ставили последней, и нажмите «Повторить» ещё раз, а если и это не помогло — скачайте журнал ({logs}) и пришлите в поддержку. Путь к файлу — в «Подробностях». В игру ничего не записано.";
+// Работы, названные в окне по-человечески: id движка у плитки мастерской — хеш содержимого, человек его не знает. Остальные работы называются своим id.
+const KNOWN_WORK_NAMES = [[/^local-legacy-tree-package-[a-f0-9]{12}$/, "Деревья: гирлянды и листопад"]];
 
 // Метки подстановки в готовых фразах словаря.
 const FILE_SLOT = " {file}";
@@ -45,9 +75,26 @@ const ARCHIVE_SEGMENTS = /[\\/]/;
 const ARCHIVE_IDENTIFIER = /([^\s\\/:]+\.rpf):\s*The identifier/i;
 const TIMECYCLE_FILE =
   /Файл (\S+) в игре испорчен другим модом(?::\s*строка (\d+))?/i;
+// Таймцикл в пакете мода каталога не по правилам XML (`timecycle-composer.js`, `timecycleRefusal`): файл, мод, строка.
+const PACKAGE_TIMECYCLE =
+  /Файл (\S+) в пакете мода «([^»]+)» не по правилам XML(?::\s*строка (\d+))?/i;
 const QUOTED_FOLDER = /создавать папки в \u00ab([^\u00bb]+)\u00bb/;
+// Папка игры в отказе проверки перед установкой (`preflight-refusal.js` движка, 27.11.2026): «Папка игры: Steam.» и т. п.
+const GAME_FOLDER =
+  /Папка игры: (Steam|Epic Games|Rockstar Games Launcher|вторая папка Astral|полная копия Astral)\./;
 const DRIVE_LETTER = /^([A-Za-z]):/;
 const TRAILING_SEPARATORS = /[\\/]+$/;
+// Урезанная сборка игры: метка отказа главного процесса (`apps/desktop/src/game-trimmed.js`) — архив и папка, которой в нём нет.
+const TRIMMED_MARK = /ASTRAL_GAME_TRIMMED(?:\s+archive=(\S+))?(?:\s+part=(\S+))?/;
+const KEY_TRIMMED_MINIMAP =
+  "В {archive} вашей игры нет мини-карты игры: файлы игры заменены урезанной сборкой";
+const KEY_TRIMMED_SOUND =
+  "В {archive} вашей игры нет звуков игры: файлы игры заменены урезанной сборкой";
+const KEY_TRIMMED_FOLDER =
+  "В {archive} вашей игры нет папки {part}: файлы игры заменены урезанной сборкой";
+const TRIMMED_MINIMAP_PART = /^scaleform_minimap\.rpf$/i;
+const TRIMMED_SOUND_PART = /^audio$/i;
+const DEFAULT_TRIMMED_ARCHIVE = "update.rpf";
 
 // Признаки читаемости: первый сработавший решает, показывать ли текст.
 const READABILITY = [
@@ -89,6 +136,11 @@ const WORDS = [
     "sound-slot-stale",
     "Слот памяти звука не успел подняться",
     "Astral не стал записывать звуки, чтобы не уронить игру. Снимите пак звуков и поставьте его заново — слот поднимется сам. Если снова так — скачайте журнал ({logs}) и приложите его к тикету в поддержку Astral.",
+  ],
+  [
+    "sound-slot-unmeasured",
+    "Не удалось проверить, помещается ли пак звуков в память игры",
+    "Astral не стал записывать звуки, чтобы не уронить игру: размер собранного звукового банка выяснить не вышло. В игру ничего не записано. Нажмите «Повторить»; если снова так — снимите пак звуков и поставьте его заново. Не помогло — скачайте журнал ({logs}) и приложите его к тикету в поддержку Astral.",
   ],
   [
     "clothing-unskinned",
@@ -171,6 +223,12 @@ const WORDS = [
     "Игра не откроет собранный пакет Astral",
     "Astral собрал пакет, но проверка перед записью показала, что игра его не прочтёт (какой архив и почему — в \u00abПодробностях\u00bb). Поэтому в игру ничего не записано, а в библиотеку работа не добавлена. Нажмите \u00abПовторить\u00bb — пакет соберётся заново. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку.",
   ],
+  /* Деревья мастерской (`tree-dlc-payload.js`: `ASTRAL_TREE_DLC_REFUSED`): файлы пакета не прошли проверку перед записью. */
+  [
+    "tree-dlc-refused",
+    "Деревья не записаны в игру",
+    "Astral собрал деревья, но проверка перед записью не пропустила их (какой файл и почему — в «Подробностях»). В игру ничего не записано. Нажмите «Повторить» — деревья соберутся заново. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку.",
+  ],
   /* Редукс на новом пути (dlc + слой): отказы переключения и снятия, фразы «Редукс: …» главного процесса (`redux-refusal.js`). */
   [
     "redux-key",
@@ -227,6 +285,14 @@ const WORDS = [
     "Не удалось получить набор ArchiveFix",
     "Это ключи и программа, которыми Astral открывает и правит архивы GTA V; он скачивает их сам. Проверьте интернет (нужен доступ к cdn.astral-mods.online), добавьте %LOCALAPPDATA%\\Astral в исключения антивируса и нажмите \u00abПовторить\u00bb — докачается только недостающее. Набор можно подготовить и вручную: Настройки → Инструменты правки → \u00abПодготовить набор\u00bb. В игру ничего не записано.",
   ],
+  /* Архив, который собирает установка, вышел за предел формата RPF7 (`native/astral-engine/crates/rage-rpf/src/write.rs`: запись не может начинаться дальше блока 0x7fffff, ≈ 4 ГиБ;
+   * имён файлов — не больше 64 КиБ). Журнал игрока 06.12.2026: update.rpf 3,83 ГБ с дорогами, растительностью, аренами и ганпаком, броня +413 МБ — 4,24 ГБ, следующая вещь
+   * не встала. Движок отказывает раскладкой, до записи файла. */
+  [
+    "archive-full",
+    "Архив игры заполнен до предела",
+    "Один архив GTA V вмещает не больше 4 ГБ, а моды Astral в нём (обычно это update.rpf: дороги, растительность, арены, ганпаки, одежда) уже заняли почти всё место. Удалите в «Загрузках» моды, которыми не пользуетесь, — начните с крупных — и нажмите «Повторить». В игру ничего не записано.",
+  ],
   [
     "catalog-closed",
     "Этот мод сейчас недоступен",
@@ -253,6 +319,18 @@ const WORDS = [
     "Astral не может его прочитать — так бывает после редукса, который правили вручную. Верните оригинальные файлы проверкой целостности игры: {verify} Моды из update.rpf при этом пропадут. Потом поставьте нужное через Astral и нажмите \u00abПовторить\u00bb. В игру ничего не записано.",
   ],
   [
+    "timecycle-package",
+    "Файл {file} в пакете мода «{mod}» собран с ошибкой",
+    "Это изъян публикации в каталоге, а не вашей игры: проверять файлы игры не нужно. Не ставьте пока этот мод (если он уже стоит — снимите его) и нажмите «Повторить»: остальные моды встанут без него. Чтобы пакет починили, скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.",
+  ],
+  /* В архиве игры нет целой папки — её выбросила чужая урезанная сборка (журнал тестера 27.11.2026: нет мини-карты и звуков). Причина
+     уточняется по метке (`refineTrimmedGame`): мини-карта, звуки или папка по имени. */
+  [
+    "game-trimmed",
+    "Файлы игры в {archive} заменены урезанной сборкой",
+    "Astral собирает своё поверх штатных файлов игры, а в этой сборке их нет. Верните оригинальные файлы проверкой целостности игры: {verify} Моды из update.rpf при этом пропадут — потом поставьте нужное через Astral. Остальное в Astral работает и без этого. В игру ничего не записано.",
+  ],
+  [
     "foreign-archive",
     "Архив игры переделан другой сборкой",
     "Эффекты игры в update.rpf изменены другой сборкой (файлов нет на штатных местах или ядро собрано иначе), и эффекты и трассеры Astral на них не лягут. Верните оригинал проверкой целостности игры: {verify} Чужие сборки из update.rpf при этом пропадут. Затем поставьте сборку из каталога Astral и нажмите \u00abПовторить\u00bb. Причина — в \u00abПодробностях\u00bb. В игру ничего не записано.",
@@ -276,6 +354,34 @@ const WORDS = [
     "original-unavailable",
     "Копию файла игры не собрать",
     "Astral не хранит то, что и так лежит в файлах игры, а этот файл изменили снаружи: обновление, проверка файлов или OpenIV. Игра не тронута. Верните оригинальные файлы проверкой целостности: {verify} Затем нажмите \u00abПовторить\u00bb: Astral сверит файл и примет его.",
+  ],
+  /* Громкость из микшера звука — сдвиг к штатной записи: собранный поверх уже сдвинутой, он копится (`direct-base-cleanup.js`, 04.12.2026). */
+  [
+    "shift-base-stale",
+    "Копии файла игры у Astral нет или она устарела",
+    "Громкость из микшера звука прибавляется к штатной записи игры, а штатный вид этой записи Astral берёт только из своей копии update.rpf. Копии нет или она снята до последнего обновления игры, поэтому архив не собран: иначе громкость сдвинулась бы второй раз. Проверьте файлы игры: {verify} Затем нажмите «Повторить». Не помогло — скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.",
+  ],
+  [
+    "shift-base-unreadable",
+    "Копия файла игры у Astral повреждена",
+    "Громкость из микшера звука прибавляется к штатной записи игры, а штатный вид этой записи Astral берёт только из своей копии update.rpf. Копия не читается, поэтому архив не собран: иначе громкость сдвинулась бы второй раз. Скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.",
+  ],
+  [
+    "shift-base-unclean",
+    "Astral не смог подготовить update.rpf к громкости из микшера",
+    "Громкость из микшера звука прибавляется к штатной записи игры, и собирать её можно только на копии архива без записей Astral. Очистить копию не вышло (причина — в «Подробностях»), поэтому архив не собран: иначе громкость сдвинулась бы второй раз. Нажмите «Повторить». Повторится — скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.",
+  ],
+  /* Копия «до Astral» со следом сдвига громкости, а сверить её не с чем (`pristine-shift.js`, `target-restore.js`). */
+  [
+    "original-shifted",
+    "Копию игры «до Astral» не проверить",
+    "В ней могла остаться громкость из микшера звука, а сверить её не с чем: копии файла игры у Astral нет, она устарела или не читается. Чтобы не вернуть игре приглушённый звук, Astral ничего не менял. Проверьте файлы игры: {verify} Затем снова нажмите «Вернуть GTA V без модов». Игра не тронута.",
+  ],
+  /* Копия «до Astral» с записями самого Astral (`x64/astral`, работы мастерской), а снять их нечем (`pristine-astral.js`, `target-restore.js`). */
+  [
+    "original-astral",
+    "Копию игры «до Astral» не очистить",
+    "В ней остались файлы самого Astral, а убрать их нечем (причина — в «Подробностях»). Чтобы «Вернуть GTA V без модов» не оставило в игре моды Astral, Astral ничего не менял. Проверьте файлы игры: {verify} Затем снова нажмите «Вернуть GTA V без модов». Игра не тронута.",
   ],
   [
     "astral-storage",
@@ -343,6 +449,12 @@ const WORDS = [
     "GTA V запущена",
     "Закройте игру, лаунчеры GTA5RP и Majestic и нажмите \u00abПовторить\u00bb. В игру ничего не записано.",
   ],
+  /* Игра запущена, но окна нет или оно не отвечает (журнал игрока 27.11.2026: ReShade девять раз отвечал тем же «Закройте GTA V»). Фразу «Похоже, GTA V зависла» добавляет главный процесс (`game-running-refusal.js`); рядом с отказом стоит кнопка «Закрыть зависшую GTA V» (`GameRunningActions.jsx`). */
+  [
+    "game-hung",
+    "GTA V зависла",
+    "Игра запущена, но окна нет или оно не отвечает, поэтому Astral не может менять её файлы. Закройте её кнопкой «Закрыть зависшую GTA V» или в диспетчере задач и нажмите «Повторить». В игру ничего не записано.",
+  ],
   /* Игры уже нет, висит окно-заглушка BattlEye (`GTA5_BE.exe`): закрыть надо его, а не «игру и лаунчеры RP». Отказ тот же, слова другие (T-0002). */
   [
     "game-stub",
@@ -404,6 +516,12 @@ const WORDS = [
     "Таблицу эффектов игры изменил другой мод",
     "В таблице кадров частиц неверные счётчики в заголовке — скорее всего, её записал другой мод (редукс). Файл, вероятно, не повреждён, но эта работа меняет ту же таблицу и поверх чужой не ставится. В игру ничего не записано. Всё, что таблицу не трогает, ставится как обычно; либо снимите мод, который изменил таблицу, и нажмите «Повторить». Числа — в «Подробностях». Если других модов нет — проверьте целостность игры: {verify}",
   ],
+  /* Сборщик мини-карты не нашёл выбранную картинку (28.11.2026): окно такие установки больше не посылает, но у старых работ и из очереди отказ ещё приходит английским. */
+  [
+    "minimap-image-missing",
+    "Для мини-карты выбрана своя картинка, но файла нет",
+    "Откройте мини-карту в мастерской: в разделе, где выбрано «Своя», загрузите картинку или верните «Как в игре», и нажмите «Повторить». В игру ничего не записано.",
+  ],
   [
     "unknown",
     "Операция не удалась",
@@ -420,8 +538,27 @@ const WORDS_BY_KIND = Object.fromEntries(
 // правило, поэтому порядок менять нельзя.
 const RULES = [
   ["waiting-same-version", /\(waiting-same-version\)/],
+  /* Отказы по сдвигу громкости звука (`direct-base-cleanup.js`, `pristine-shift.js`, 04.12.2026) — по метке в тексте движка. В тексте лежит и
+     ошибка помощника («identifier … 0x52504637»), а её семейство («update.rpf в игре не читается») было бы неправдой: не читается копия Astral. */
+  ["shift-base-unreadable", /\(shift-base-unreadable\)/],
+  ["shift-base-unclean", /\(shift-base-unclean\)/],
+  [
+    "shift-base-stale",
+    /\(shift-base-stale\)|сдвиг громкости слоя: применённый дважды, он копится/,
+  ],
+  ["original-shifted", /ASTRAL_ORIGINAL_SHIFTED/],
+  ["original-astral", /ASTRAL_ORIGINAL_HAS_ASTRAL/],
   /* Таблица кадров частиц другого мода с неверным счётчиком текстур или кадров в заголовке (`ptfx-clip-regions.js: CLIP_TABLE_COUNTS_CODE`): не повреждение игры. */
   ["clip-table-counts", /ASTRAL_CLIP_TABLE_COUNTS/],
+  /* Только по метке главного процесса: голое «RPF directory not found» бывает и у сборки пакета, решает тот, кто читал. */
+  ["game-trimmed", /ASTRAL_GAME_TRIMMED/],
+  /* Отказ сборщика мини-карты `apps/desktop/src/minimap-gfx-compiler.js` — английская фраза про выбранную, но не переданную картинку. */
+  [
+    "minimap-image-missing",
+    /The selected (?:damage image|HP icon image|armor icon image|player marker image|marker of other players) is missing/,
+  ],
+  /* Деревья: отказ проверки файлов пакета (`install-engine/tree-dlc-payload.js: TREE_DLC_REFUSED_CODE`). */
+  ["tree-dlc-refused", /ASTRAL_TREE_DLC_REFUSED/],
   ["redux-key", /^Редукс: файл игры изменился вне Astral/],
   ["redux-damaged", /^Редукс: файлы редукса пропали или повреждены/],
   ["redux-covered", /^Редукс: поверх этого слоя лежит другой/],
@@ -456,6 +593,8 @@ const RULES = [
   ["sound-pack-slot-off", /Пак звуков не помещается в банк[^]*подъём слота звуков в этой версии Astral выключен/],
   ["sound-pack-slot", /Пак звуков не помещается в банк/],
   ["sound-slot-stale", /Слот памяти звуков устарел/],
+  /* Размер собранного звукового банка не выяснен и после пересборки (`audio-composer.js`, 29.11.2026). */
+  ["sound-slot-unmeasured", /Не удалось сверить звуковой банк[^]*размер собранного банка/],
   [
     "cancel-restore-failed",
     /Не удалось вернуть файлы игры после отмены установки/,
@@ -502,6 +641,10 @@ const RULES = [
     /CATALOG_CLOSED|Этот мод сейчас недоступен для установки/i,
   ],
   [
+    "archive-full",
+    /too large for the RPF7 table of contents|too many file names for the RPF7 table of contents/i,
+  ],
+  [
     "foreign-archive",
     /Архив игры переделан другой сборкой|Ядро эффектов \S+ не собрано: YPT|CodeWalker\.GameFiles\.YptFile\.Load|CodeWalker\.GameFiles\.Particle\w+\.Read|YPT could not be decoded|некуда лечь\. Скорее всего core\.ypt заменён редуксом/i,
   ],
@@ -539,6 +682,8 @@ const RULES = [
   ["game-entry-conflict", /RPF preflight failed:\s*\S/i],
   ["game-archive-missing", /Archive was not found:\s*\S/i],
   ["timecycle-broken", /в игре испорчен другим модом/i],
+  /* Тот же разбор таймцикла, но негоден файл пакета каталога: изъян публикации, проверка целостности игры его не чинит (журнал тестера 27.11.2026). */
+  ["timecycle-package", /в пакете мода «[^»]+» не по правилам XML/i],
   [
     "original-unavailable",
     /Оригинал \S+ не собрать|Резервную копию архива в точке отката не собрать|ASTRAL_ORIGINAL_UNAVAILABLE/i,
@@ -558,19 +703,22 @@ const RULES = [
   ],
   ["process-check", /Не удалось проверить запущенные процессы GTA V/i],
   ["no-folder", /В выбранной папке не найден GTA5/i],
+  /* Раньше «игра запущена»: игра без окна или с окном, что не отвечает (фразу пишет главный процесс). */
+  ["game-hung", /Похоже, GTA V зависла/],
   /* Раньше «игра запущена»: в списке процессов одни заглушки BattlEye. Игра в списке — прежнее семейство. */
   ["game-stub", ONLY_STUB_PROCESSES],
   [
     "game-running",
     /Закройте GTA V|запущенные процессы GTA V|GTA5\.exe|GTA5_BE\.exe|GTA5_Enhanced\.exe/i,
   ],
+  ["archive-full", /В update\.rpf игры не хватает места/],
   [
     "no-space",
-    /Недостаточно места|Недостатньо місця|Диск заполнен|Диск заповнений|not enough space|not enough disk space|disk is full|Za mało miejsca|Dysk jest pełny|nicht genügend Speicherplatz|Datenträger ist voll|0x80070070|ENOSPC|no space left|\(os error (?:112|39)\)|0x80070027/i,
+    /ASTRAL_INSUFFICIENT_SPACE|Недостаточно места|Недостатньо місця|Диск заполнен|Диск заповнений|not enough space|not enough disk space|disk is full|Za mało miejsca|Dysk jest pełny|nicht genügend Speicherplatz|Datenträger ist voll|0x80070070|ENOSPC|no space left|\(os error (?:112|39)\)|0x80070027/i,
   ],
   [
     "network",
-    /Нет связи|fetch failed|Failed to fetch|NetworkError|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out|network/i,
+    /Нет связи|fetch failed|Failed to fetch|NetworkError|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out|network|Не удалось скачать[^\n]*HTTP (?:5\d\d|429)|download grant is unavailable \(HTTP (?:5\d\d|429)/i,
   ],
   [
     "corrupted",
@@ -657,6 +805,49 @@ function refineMissingEntry({ text, reason, advice }) {
   return { reason: reason.replace(FILE_SLOT, name ? ` ${name}` : ""), advice };
 }
 
+// Отказ проверки назвал папку игры: совет — проверка того магазина, откуда она, а вторая папка Astral собирается заново.
+function refineGameFolder({ text, reason, advice, code }) {
+  const refined = refineMissingEntry({ text, reason, advice });
+  const folder = GAME_FOLDER.exec(text)?.[1];
+  if (!folder) return refined;
+  const build = KEY_BUILD_BY_FOLDER[folder];
+  if (build) {
+    const copyAdvice = trIn(code, KEY_COPY_ADVICE)
+      .replace("{copies}", trIn(code, KEY_COPIES))
+      .replace("{remove}", trIn(code, KEY_REMOVE))
+      .replace("{build}", trIn(code, build))
+      .replace("{logs}", trIn(code, KEY_LOGS));
+    return { ...refined, advice: copyAdvice };
+  }
+  return {
+    ...refined,
+    advice: refined.advice.replace(
+      trIn(code, KEY_VERIFY),
+      trIn(code, KEY_VERIFY_BY_FOLDER[folder]),
+    ),
+  };
+}
+
+// Запись, которую оставила работа Astral или сам Astral, — свои слова без проверки целостности игры; чья запись неизвестна — совет по папке игры, как раньше.
+function refineEntryPresent({ text, reason, advice, code }) {
+  const logs = trIn(code, KEY_LOGS);
+  const work = OWNER_WORK.exec(text)?.[1];
+  if (work) {
+    const known = KNOWN_WORK_NAMES.find(([pattern]) => pattern.test(work));
+    const name = known ? trIn(code, known[1]) : work;
+    return {
+      reason: trIn(code, KEY_OWNER_WORK_REASON).replaceAll("{work}", name),
+      advice: trIn(code, KEY_OWNER_WORK_ADVICE).replaceAll("{work}", name).replace("{logs}", logs),
+    };
+  }
+  if (OWNER_ASTRAL.test(text))
+    return {
+      reason: trIn(code, KEY_OWNER_ASTRAL_REASON),
+      advice: trIn(code, KEY_OWNER_ASTRAL_ADVICE).replace("{logs}", logs),
+    };
+  return refineGameFolder({ text, reason, advice, code });
+}
+
 function refineMissingArchive({ text, reason, advice }) {
   const found = ARCHIVE_NOT_FOUND.exec(text);
   const path = found
@@ -665,12 +856,14 @@ function refineMissingArchive({ text, reason, advice }) {
   return { reason: reason.replace(FILE_SLOT, path ? ` ${path}` : ""), advice };
 }
 
-function refineRunningGame({ text, reason, advice }) {
+function refineRunningGame({ text, reason, advice, code }) {
   const found = RUNNING_PROCESS.exec(text);
   if (!found) return { reason, advice };
   const [, program, pid] = found;
   const tail = pid ? ` (PID ${pid})` : "";
-  return { reason: `${reason}: ${program}${tail}`, advice };
+  /* Французский: перед двоеточием неразрывный пробел. */
+  const colon = code === "fr" ? "\u00a0:" : ":";
+  return { reason: `${reason}${colon} ${program}${tail}`, advice };
 }
 
 // В совете — те заглушки, что нашёл Astral (имя из списка процессов); списка нет — штатная `GTA5_BE.exe`.
@@ -692,6 +885,40 @@ function refineUnreadableArchive({ text, reason, advice }) {
   return { reason: showName ? `${reason} (${name})` : reason, advice };
 }
 
+// Хвост отказа «мало места» от главного процесса (`apps/desktop/src/disk-space.js`): диск и точные байты — слова с числами на языке окна.
+// Диск — до « need=», а не до первого пробела: у сетевого пути («\\сервер\общая папка\») пробел бывает внутри, и `\S+` не находил весь хвост.
+const SPACE_TAIL = /ASTRAL_INSUFFICIENT_SPACE drive=(.+?) need=(\d+) free=(\d+)/;
+const KEY_SPACE_NEED = "Не хватает места на диске {drive}: нужно {need}, свободно {free}";
+const KEY_SPACE_FREE = "Не хватает места на диске {drive}: свободно {free}";
+// Размеры десятичные, как у `formatSize` («Хранилище», мастерская): здесь свой короткий вариант — модуль грузят и проверки ядра под Node.
+const SIZE_UNITS = {
+  gb: ["ГБ", "ГБ", "GB", "GB", "GB", "Go"],
+  mb: ["МБ", "МБ", "MB", "MB", "MB", "Mo"],
+};
+
+function spaceSize(bytes, code) {
+  const unit = bytes >= 1e9 ? "gb" : "mb";
+  const value = unit === "gb" ? bytes / 1e9 : bytes > 0 ? Math.max(1, Math.round(bytes / 1e6)) : 0; // ровно ноль — «0 МБ», а не «1 МБ»
+  const text = new Intl.NumberFormat(code, {
+    minimumFractionDigits: unit === "gb" ? 1 : 0,
+    maximumFractionDigits: unit === "gb" ? 1 : 0,
+  }).format(value);
+  return `${text}\u00a0${SIZE_UNITS[unit][LANGUAGES.indexOf(code)]}`;
+}
+
+// Причина — со своим диском и числами, если главный процесс их назвал; иначе общие слова семейства.
+function refineNoSpace({ text, reason, advice, code }) {
+  const found = SPACE_TAIL.exec(text);
+  if (!found) return { reason, advice };
+  const [, drive, need, free] = found;
+  /* В хвосте диск пишется с двоеточием («C:»), а в слове окна двоеточие уже стоит после названия диска: без этого выходило бы «диске C::». */
+  const filled = trIn(code, Number(need) > 0 ? KEY_SPACE_NEED : KEY_SPACE_FREE)
+    .replace("{drive}", drive.replace(/:$/, ""))
+    .replace("{need}", spaceSize(Number(need), code))
+    .replace("{free}", spaceSize(Number(free), code));
+  return { reason: filled, advice };
+}
+
 function refineBrokenTimecycle({ text, reason, advice, code }) {
   const found = TIMECYCLE_FILE.exec(text);
   const file = found ? found[1] : DEFAULT_TIMECYCLE_FILE;
@@ -700,6 +927,36 @@ function refineBrokenTimecycle({ text, reason, advice, code }) {
     filled += ` (${LINE_WORDS[LANGUAGES.indexOf(code)]} ${found[2]})`;
   }
   return { reason: filled, advice };
+}
+
+function refinePackageTimecycle({ text, reason, advice, code }) {
+  const found = PACKAGE_TIMECYCLE.exec(text);
+  let filled = reason
+    .replace("{file}", found ? found[1] : DEFAULT_TIMECYCLE_FILE)
+    .replace("{mod}", found ? found[2] : "?");
+  if (found && found[3] !== undefined) {
+    filled += ` (${LINE_WORDS[LANGUAGES.indexOf(code)]} ${found[3]})`;
+  }
+  return { reason: filled, advice };
+}
+
+// Что пропало из архива: мини-карта и звуки — своими словами, прочая папка — по имени, без метки — общая фраза семейства.
+function refineTrimmedGame({ text, reason, advice, code }) {
+  const found = TRIMMED_MARK.exec(text);
+  const archive = found?.[1] || DEFAULT_TRIMMED_ARCHIVE;
+  const part = found?.[2] || "";
+  const key = TRIMMED_MINIMAP_PART.test(part)
+    ? KEY_TRIMMED_MINIMAP
+    : TRIMMED_SOUND_PART.test(part)
+      ? KEY_TRIMMED_SOUND
+      : part
+        ? KEY_TRIMMED_FOLDER
+        : null;
+  const template = key ? trIn(code, key) : reason;
+  return {
+    reason: template.replace("{archive}", archive).replace("{part}", part),
+    advice,
+  };
 }
 
 // Образец папки для совета: для диска это его буква и папка Astral,
@@ -720,15 +977,37 @@ function refineDeniedFolder({ text, reason, advice }) {
   };
 }
 
+/* «Интерьеры серверов»: в update.rpf игры нет места для набора (предел архива, а не диск; `SERVER_INTERIORS_REFUSALS.archiveFull`).
+ * Вид тот же, `archive-full`, что и у отказа движка «архив за пределом RPF7» (слова в таблице выше), но слова у интерьеров свои — про наборы
+ * Astral и правки интерьера, а не про «Загрузки». Слияние 1.0.24 в main (07.12.2026): таблица слов держит один `archive-full`, этот — по тексту. */
+const INTERIORS_ARCHIVE_FULL = /В update\.rpf игры не хватает места/;
+const INTERIORS_ARCHIVE_FULL_REASON =
+  "В update.rpf игры не осталось места для интерьеров";
+const INTERIORS_ARCHIVE_FULL_ADVICE =
+  "Снимите другие наборы Astral (в мастерской — «Снять из игры») или часть правок интерьера и нажмите «Повторить». В игру ничего не записано.";
+
+function refineArchiveFull({ text, reason, advice, code }) {
+  if (!INTERIORS_ARCHIVE_FULL.test(text)) return { reason, advice };
+  return {
+    reason: trIn(code, INTERIORS_ARCHIVE_FULL_REASON),
+    advice: trIn(code, INTERIORS_ARCHIVE_FULL_ADVICE),
+  };
+}
+
 const REFINERS = new Map([
-  ["game-file-missing", refineMissingEntry],
-  ["game-entry-present", refineMissingEntry],
-  ["game-entry-conflict", refineMissingEntry],
+  ["archive-full", refineArchiveFull],
+  ["game-file-missing", refineGameFolder],
+  ["game-entry-present", refineEntryPresent],
+  ["game-entry-conflict", refineGameFolder],
   ["game-archive-missing", refineMissingArchive],
   ["game-running", refineRunningGame],
+  ["game-hung", refineRunningGame],
+  ["no-space", refineNoSpace],
   ["game-stub", refineBattlEyeStub],
   ["archive-unreadable", refineUnreadableArchive],
   ["timecycle-broken", refineBrokenTimecycle],
+  ["timecycle-package", refinePackageTimecycle],
+  ["game-trimmed", refineTrimmedGame],
   ["folder-denied", refineDeniedFolder],
 ]);
 

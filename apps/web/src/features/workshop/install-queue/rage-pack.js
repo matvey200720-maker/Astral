@@ -4,7 +4,10 @@
  * ФАКТ (журнал тестера beta.108, замер 19.11.2026): клиент RAGE MP не подключает пакеты дополнений Astral `update/x64/dlcpacks/astral_*`. В сюжетной игре работа видна, на GTA 5 RP нет.
  * Релиз 1.0.2 (слово владельца: «все эти плашки поубирать»): человеку окно про это не говорит ни до «Применить», ни в уведомлении об установке. Остаётся только след для поддержки:
  * когда на ПК найден RAGE MP, работа встала своим пакетом и не шла контейнером, в журнал приложения пишется одна строка `[install]` уровня warn (`ragePackProblem` → `writeRagePackLog`, `apply.js`).
- * Нет RAGE MP — нет записи. Про Majestic запись молчит: проверки на нём нет.
+ * Нет RAGE MP — нет записи.
+ * MAJESTIC (04.12.2026, `docs/RP-MODE-ALPHA.md` «Majestic: всё, кроме одежды»): замена штатного файла своим пакетом на Majestic не видна (3 случая: 25.10, 28.11, 04.12), причина не установлена.
+ * Оружие на нём идёт контейнером, если режим RP включил вид; если нет (выбрано «Только сюжет», режим выключен вручную) и ганпак встал в `astral_weapons`, а Majestic найден, — своя строка
+ * `own-pack-majestic` тем же путём (warn, `[install]`). Слов в окне нет (решение 1.0.2). Остальные виды на Majestic этой строки не дают: проверено только оружие.
  *
  * ИСКЛЮЧЕНИЕ: оружие в режиме RP идёт контейнером в update.rpf, записи нет (`MODE_IS_THE_EVIDENCE`): у оружия ответ установки не несёт признака «легло контейнером», о нём говорит включённый режим.
  * Замена звука в `RESIDENT.rpf` пакета не касается (записи нет). Пакеты карточек каталога сюда не входят.
@@ -92,6 +95,7 @@ export function ownPacksOf(key) {
 
 const state = {
   found: false,
+  majestic: false,
   loaded: false,
   at: 0,
   pending: null,
@@ -99,9 +103,10 @@ const state = {
 };
 const KEEP_MS = 60_000;
 
-function put(found, rpMode = null) {
+function put(found, rpMode = null, majestic = false) {
   state.rpMode = rpMode && typeof rpMode === "object" ? rpMode : null;
   state.found = found;
+  state.majestic = majestic === true;
   state.loaded = true;
   state.at = Date.now();
 }
@@ -119,7 +124,7 @@ export function refreshRageMp({ force = false } = {}) {
   state.pending = Promise.resolve()
     .then(() => host.getRageMpStatus())
     .then(
-      (reply) => put(reply?.found === true, reply?.rpMode),
+      (reply) => put(reply?.found === true, reply?.rpMode, reply?.majestic),
       () => put(false),
     )
     .then(() => {
@@ -129,9 +134,16 @@ export function refreshRageMp({ force = false } = {}) {
   return state.pending;
 }
 
+/**
+ * Идёт ли вид работ контейнером `update.rpf` (режим RP) — по последнему ответу приложения (`refreshRageMp`): `weapons`, `clothing`, `roads`, `vegetation`, `places`, `overlays`. До ответа, без моста
+ * и при выключенном режиме — `false`. Окно арены по нему решает, говорить ли до «Применить», что на GTA 5 RP видно (`arena-editor/ArenaRpNotice.jsx`).
+ */
+export const rageRpModeOn = (kind) => state.rpMode?.[kind] === true;
+
 export function resetRageMpForTests() {
   state.rpMode = null;
   state.found = false;
+  state.majestic = false;
   state.loaded = false;
   state.at = 0;
   state.pending = null;
@@ -143,36 +155,53 @@ export function resetRageMpForTests() {
 const MODE_IS_THE_EVIDENCE = (pack) => pack === "astral_weapons";
 
 /**
- * Проблема в виде кода: `own-pack-rage` — работа встанет в пакет Astral, а на ПК найден RAGE MP. `null` — писать нечего
- * (работа не своим пакетом, RAGE MP нет или оружие в режиме RP идёт контейнером, `rpMode.weapons`).
+ * Проблема в виде кода: `own-pack-rage` — работа встанет в пакет Astral, а на ПК найден RAGE MP; `own-pack-majestic` — оружие встанет в `astral_weapons`,
+ * а на ПК найден Majestic (`rage: true` — RAGE MP тоже найден). `null` — писать нечего (работа не своим пакетом, клиентов нет или оружие в режиме RP идёт
+ * контейнером, `rpMode.weapons`).
  */
 export function ragePackProblem(
   key,
   found = state.found,
   mode = state.rpMode,
+  majestic = state.majestic,
 ) {
   const packs = ownPacksOf(key);
-  if (!found || !packs.length) return null;
-  if (packs.every(MODE_IS_THE_EVIDENCE) && mode?.weapons === true) return null;
+  if (!packs.length) return null;
+  const weapons = packs.every(MODE_IS_THE_EVIDENCE);
+  if (weapons && mode?.weapons === true) return null;
+  if (weapons && majestic === true)
+    return {
+      level: "warn",
+      code: "own-pack-majestic",
+      packs: [...packs],
+      ...(found ? { rage: true } : {}),
+    };
+  if (!found) return null;
   return { level: "warn", code: "own-pack-rage", packs: [...packs] };
 }
 
-/** Строка журнала приложения (по-русски, `[install]`, warn): работа, пакет и что на сервере её не видно. */
-export function ragePackLogLine(title, packs) {
+/**
+ * Строка журнала приложения (по-русски, `[install]`, warn): работа, пакет и что на сервере её не видно. `problem` — ответ `ragePackProblem`
+ * (без него — строка RAGE MP, как раньше).
+ */
+export function ragePackLogLine(title, packs, problem = null) {
   const list = [...packs];
   const noun = list.length > 1 ? "пакеты" : "пакет";
-  return `${String(title || "Работа")}: ${noun} ${list.join(", ")} клиент RAGE MP (GTA 5 RP) не подключает — на сервере работа не видна`;
+  const work = String(title || "Работа");
+  if (problem?.code === "own-pack-majestic")
+    return `${work}: ${noun} ${list.join(", ")}, режим RP для оружия выключен — на Majestic работа не видна: замена штатного файла своим пакетом на Majestic не видна (3 случая: 25.10, 28.11, 04.12), причина не установлена${problem.rage ? "; клиент RAGE MP (GTA 5 RP) пакет тоже не подключает" : ""}`;
+  return `${work}: ${noun} ${list.join(", ")} клиент RAGE MP (GTA 5 RP) не подключает — на сервере работа не видна`;
 }
 
 /** Записать строку в журнал приложения; сбой записи установку не трогает. */
-export function writeRagePackLog(title, packs) {
+export function writeRagePackLog(title, packs, problem = null) {
   try {
     const host = desktopHost();
     void Promise.resolve(
       host?.writeAppLog?.({
         level: "warn",
         source: "install",
-        message: ragePackLogLine(title, packs),
+        message: ragePackLogLine(title, packs, problem),
       }),
     ).catch(() => {});
   } catch {

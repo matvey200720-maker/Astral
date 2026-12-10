@@ -70,6 +70,12 @@ export function recordDownloadDone(
         : "install",
     picture: String(picture || ""),
     categoryLabel: String(item.categoryLabel || ""),
+    // Раздел каталога для новогодних заданий (`features/seasonal/task-places.js`): поля мода, по которым он определяется.
+    meta: {
+      catalogSlot: String(item.catalogSlot || ""),
+      catalogSection: String(item.catalogSection || ""),
+      category: String(item.category || ""),
+    },
     sizeBytes: numberOrZero(
       item.installPlan?.summary?.writeBytes ??
         item.totalBytes ??

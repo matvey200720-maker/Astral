@@ -19,7 +19,7 @@ import {
   isAstralUpdateTarget,
   touchesCarrierRegistry,
 } from "./registry-composers.js";
-import { composeArchiveResource } from "./resource-composition.js";
+import { composeArchiveResource, ensureArchiveResource } from "./resource-composition.js";
 import { rebaseDirectUpdateIfNeeded } from "./direct-update-rebase.js";
 import { rebasableArchive, rebaseArchiveIfNeeded } from "./archive-rebase.js";
 import { readState, serializeMutation } from "./engine-state.js";
@@ -29,6 +29,7 @@ import { recoverPendingTransactions, transact } from "./transactions.js";
 import { resolveInside } from "./manifest.js";
 import { assertRuntimeSafe, throwIfAborted } from "./runtime-guard.js";
 import { unparkMods } from "./parked-mods.js";
+import { releaseFalseWaiting } from "./stock-guard.js";
 import { movesAudioSlotLayer, settleAudioSlotLayer } from "./audio-slot-layer.js";
 import { orderForCarriers } from "./carrier-order.js";
 import { addSubpackHostArchives } from "./subpack-closure.js";
@@ -80,6 +81,8 @@ export async function restoreParkedMods({
     if (!target) throw new Error("Игровой профиль не найден.");
     if (target.vanillaGuard && target.vanillaGuard.phase !== "restored")
       throw new Error("Сначала завершите сеанс Vanilla Guard и восстановите профиль.");
+    /* Ждущие новой версии без обновления игры (`stock-guard.js`) — обычные снятые: их слои возвращаются вместе с остальными. */
+    await releaseFalseWaiting(target);
     const { restored, archives, dlcs } = unparkMods(target, { modIds });
     if (!restored.length) return { state: current, restored: [], lost: [] };
     /* Человек сам попросил вернуть моды: игра больше не держится штатной (`stock-hold.js`). */
@@ -96,6 +99,17 @@ export async function restoreParkedMods({
       : null;
     const paths = statePaths(stateDir);
     const affected = new Set();
+    /*
+     * Архив, с которого сняли последний мод, уборка отпускает целиком (`releaseRestoredArchives`): копия «как было» и запись о нём уходят,
+     * «следующий мод снимет её заново». Установка снимает (`ensureArchiveResource`), а возврат снятых — нет: `unparkMods` заводил записи
+     * архива без основы, и сборка отказывала «Состояние RPF-архива повреждено: x64/audio/sfx/RESIDENT.rpf» на каждую попытку (журнал
+     * человека 04.12.2026: Rockstar Games Launcher вернул звуковые архивы, пак звуков ушёл в «снятые», уборка отпустила копию).
+     */
+    for (const archiveTarget of archives) {
+      if (target.resources?.[archiveTarget]) continue;
+      throwIfAborted(signal);
+      await ensureArchiveResource({ target, archiveTarget, root: target.gameRoot, paths, targetKey, signal });
+    }
     /* Основы — по нынешней игре; «снятые» здесь возвращаются нарочно. */
     for (const archiveTarget of archives) {
       throwIfAborted(signal);

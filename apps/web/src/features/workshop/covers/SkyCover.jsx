@@ -13,6 +13,7 @@ import {
   previewProject,
 } from "../../../components/desktop/workshop/sky/sky-preview.js";
 import { detectInstallations, hasDesktopBridge } from "../../../api.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 import { useCoverPending, useCoverProvisional } from "./cover-bake-context.js";
 import { parseCoverState } from "./cover-data.js";
 import { readCoverFrame, writeCoverFrame } from "./cover-frames.js";
@@ -342,17 +343,12 @@ export async function skyHourFrames(project, { hours, size = FRAME, weather: nam
 
 /* ── Квартал из игры ──────────────────────────────────────────────────── */
 
-/* Игра игрока — один раз на окно: подключённая Legacy-установка или пусто. */
+/* Игра игрока — один раз на окно: Legacy-установка по правилу установки (`pickLegacy`) или пусто. */
 let gameRootPromise = null;
 function legacyGameRoot() {
   if (!hasDesktopBridge()) return Promise.resolve("");
   gameRootPromise ??= Promise.resolve(detectInstallations())
-    .then((games) => {
-      const legacy = (Array.isArray(games) ? games : []).find(
-        (item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy",
-      );
-      return legacy?.path || "";
-    })
+    .then((games) => pickLegacy(Array.isArray(games) ? games : [])?.path || "")
     .catch(() => "");
   return gameRootPromise;
 }

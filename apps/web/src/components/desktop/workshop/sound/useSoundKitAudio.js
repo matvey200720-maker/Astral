@@ -17,7 +17,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HIT_SOUND_PART_IDS } from "@modovik/sound-studio";
-import { sanitizeDesktopErrorMessage } from "../../../../api.js";
 import { createLruCache } from "../lru-cache.js";
 import { tr } from "../../../../locales/ui.js";
 import {
@@ -37,7 +36,11 @@ import {
   seriesPattern,
   seriesState,
 } from "./live-fire.js";
-import { renderHitPreview, renderWeaponPreview } from "./sound-kit-audio.js";
+import {
+  renderHitPreview,
+  renderWeaponPreview,
+  soundFailureText,
+} from "./sound-kit-audio.js";
 import { designSignature } from "./sound-kit-model.js";
 
 /* Первый звук — чуть позже «сейчас»: контексту нужно проснуться. */
@@ -117,7 +120,7 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
   const notice = useRef(onNotice);
   notice.current = onNotice;
   const fail = useCallback((error) => {
-    notice.current?.(sanitizeDesktopErrorMessage(error), "error");
+    notice.current?.(soundFailureText(error), "error");
   }, []);
 
   /* Контекст Web Audio — сразу, как открылась студия: его создание не должно стоять в щелчке «Огонь». */

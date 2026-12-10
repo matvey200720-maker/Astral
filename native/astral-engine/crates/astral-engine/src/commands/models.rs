@@ -49,6 +49,8 @@ const FALLBACK_NAME: &str = "texture";
 const DEVICE_NAMES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
 const CONVERSION_FAILED: &str = "Model conversion failed.";
+/// Причина у входа партии, чьё имя `.glb` уже занял более ранний вход.
+const SAME_OUTPUT_NAME: &str = "An earlier input of this batch already uses this output name.";
 
 /// Ответ команды: ключи идут в том порядке, в каком их вставили.
 #[derive(Default)]
@@ -272,17 +274,26 @@ impl Batch {
         })
     }
 
-    /// Одна модель партии: любая неудача даёт `None`, партия идёт дальше.
-    fn convert_member(&self, source: &Path, kind: FileKind, target: &Path) -> Option<usize> {
-        let converted = to_glb(source, kind, &self.library, None).ok()?;
-        write_atomic(target, &converted.glb).ok()?;
-        Some(converted.glb.len())
+    /// Одна модель партии: неудача даёт текст причины (тот же, что у `convert-model`), партия
+    /// идёт дальше. Раньше причина терялась (`.ok()?`), и печь обложек писала только
+    /// «Конвертация X не удалась» без того, что именно не так (04.12.2026).
+    fn convert_member(
+        &self,
+        source: &Path,
+        kind: FileKind,
+        target: &Path,
+    ) -> std::result::Result<usize, String> {
+        let converted =
+            to_glb(source, kind, &self.library, None).map_err(|error| error.message)?;
+        write_atomic(target, &converted.glb).map_err(|error| error.message)?;
+        Ok(converted.glb.len())
     }
 
     /// Строки ответа по моделям в порядке командной строки; ход идёт по номеру модели.
     /// Вход, чьё имя `.glb` уже занял более ранний вход запуска, не пишет файл и получает
     /// запись неудачи: иначе он молча затёр бы выход предыдущего (имена сравниваются без
-    /// учёта регистра, как на Windows).
+    /// учёта регистра, как на Windows). У строки неудачи последним ключом идёт `error` —
+    /// причина; у удачной строки его нет, ответ годных моделей прежний.
     fn convert_all(&self, progress: &Progress) -> Vec<Value> {
         let total = self.members.len() as u64;
         let mut taken: HashSet<String> = HashSet::new();
@@ -296,15 +307,20 @@ impl Batch {
                 let glb_file = glb_name.file_name().unwrap_or_default();
                 let target = self.directory.join(glb_file);
                 let first_of_name = taken.insert(glb_file.to_string_lossy().to_lowercase());
-                let written = first_of_name
-                    .then(|| self.convert_member(source, *kind, &target))
-                    .flatten();
-                Reply::default()
+                let written = if first_of_name {
+                    self.convert_member(source, *kind, &target)
+                } else {
+                    Err(SAME_OUTPUT_NAME.to_owned())
+                };
+                let line = Reply::default()
                     .path("input", source)
                     .path("output", &target)
-                    .with("ok", written.is_some())
-                    .with("bytes", written.unwrap_or_default())
-                    .sealed()
+                    .with("ok", written.is_ok())
+                    .with("bytes", written.as_ref().copied().unwrap_or_default());
+                match written {
+                    Ok(_) => line.sealed(),
+                    Err(reason) => line.with("error", reason).sealed(),
+                }
             })
             .collect();
         progress.report_bytes("convert", total, total);

@@ -16,6 +16,7 @@ import { appReduxTools } from "./redux-install.js";
 import "./ops-install.js";
 import { appCatalogAppend } from "./catalog-append.js";
 import { appLog } from "./app-log.js";
+import { overlayIdsOf } from "./arena-mod-standing.js";
 
 /*
  * Снятие установленного мода — одна дорога на очередь загрузок и на
@@ -38,6 +39,7 @@ export async function uninstallCatalogMod({
   signal = null,
   assertRuntimeSafety = null,
   onProgress = null,
+  deps = {},
 }) {
   onProgress?.({
     phase: "checking-settings",
@@ -54,9 +56,21 @@ export async function uninstallCatalogMod({
     onProgress?.({ phase: "finalizing", percent: 99, cancellable: false });
     return settingsResult;
   }
-  const result = await uninstallPackage({ modId, ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) });
+  /* Правка листов мода арены снимается ТОЙ ЖЕ операцией, что и сам мод (условие «окно», 03.12.2026): пересборка движка после перемотки не должна положить правку в контейнер без мода. */
+  const overlays = await overlayIdsOf(await inspectProfile({ stateDir }).catch(() => null), targetId, [modId]);
+  /* Ответ тот же: и `uninstallPackage`, и `uninstallPackages` отдают состояние движка после снятия (`remove-batch.js`), вызывающие (`installer-ipc.js`, библиотека) читают его одинаково. */
+  const result = overlays.length
+    ? await (deps.uninstallPackages || uninstallPackages)({ modIds: [modId, ...overlays], ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) })
+    : await (deps.uninstallPackage || uninstallPackage)({ modId, ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) });
   await removeVoiceOf(modId, { targetId, gameRoot, stateDir });
   return result;
+}
+
+/** Снять правки листов мода арены, что стоят у этих модов (перед установкой нового слоя мода, обновлением, переустановкой). Правок нет — ничего не делает. Ответ — снятые id. */
+export async function uninstallArenaModOverlaysOf({ modIds, targetId = "default", stateDir, signal = null, assertRuntimeSafety = null, onProgress = null }) {
+  const overlays = await overlayIdsOf(await inspectProfile({ stateDir }).catch(() => null), targetId, modIds);
+  if (overlays.length) await uninstallPackages({ modIds: overlays, ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) });
+  return overlays;
 }
 
 /* Полный набор сборщиков движка для снятия: один для снятия по одному и пачкой. */
@@ -142,8 +156,10 @@ export async function uninstallCatalogMods({ modIds, deps = {}, ...common }) {
     for (const modId of engineIds) await one(modId);
     return { removed, failed, batched: false };
   }
+  /* Правки листов мода арены уходят той же транзакцией, что и их моды (в `removed` не попадают: это не отдельная вещь библиотеки). */
+  const overlays = await overlayIdsOf(await inspectProfile({ stateDir }).catch(() => null), targetId, engineIds);
   try {
-    await batchEngine({ modIds: engineIds, ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) });
+    await batchEngine({ modIds: [...engineIds, ...overlays], ...engineOptions({ targetId, stateDir, signal, assertRuntimeSafety, onProgress }) });
   } catch (error) {
     appLog.record({
       level: "warn",

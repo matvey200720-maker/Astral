@@ -3,6 +3,7 @@ import { rememberedValue } from "../../section-memory.js";
 import { useEditorRoomOpen } from "../ui/useEditorRoom.js";
 import { PREWARM_BOOT_MS, prewarmAllowed, trackInput } from "../ui/idle-gate.js";
 import { hold } from "../ui/useHolds.js";
+import { usePaintWarm } from "./paint-warm.js";
 
 /*
  * Страница, которую оболочка не разбирает при уходе (31.10.2026, «вход в каталог»).
@@ -172,6 +173,7 @@ export function useKeptWarm(contentPage, busy = false) {
 
 export function KeptPages({ kept, page, contentPage, render, busy = false }) {
   const warm = useKeptWarm(contentPage, busy);
+  usePaintWarm({ busy });
   return Object.entries(KEPT_PAGES).map(([id, { unlessEditor: _unlessEditor, ...config }]) =>
     contentPage === id || ((kept.visited.has(id) || warm.has(id)) && !kept.blocked.has(id)) ? (
       <KeptPage key={`${id}:${kept.epochs[id] || 0}`} active={contentPage === id} page={id} leaving={page !== id} {...config}>

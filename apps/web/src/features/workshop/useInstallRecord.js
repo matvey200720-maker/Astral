@@ -28,6 +28,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { INSTALL_RECORDS_CHANGED_EVENT } from "../library/install-records-event.js";
 import { readParkedInstalls } from "../library/parked-installs.js";
 import {
   retireReplacedInstalls,
@@ -274,13 +275,18 @@ export function useInstallRecord(storageKey) {
 
   /* Запись кладёт очередь применения, а редактор в это время открыт: без
      подписки «Откатить» у него не появилась бы до следующего открытия. */
-  useEffect(
-    () =>
-      subscribeInstallRecords((key) => {
-        if (key === storageKey) setRecord(readRecord(storageKey));
-      }),
-    [storageKey],
-  );
+  useEffect(() => {
+    const stop = subscribeInstallRecords((key) => {
+      if (key === storageKey) setRecord(readRecord(storageKey));
+    });
+    /* Записи, что «Библиотека» стёрла или восстановила по следам в игре, хранилище меняют напрямую: открытый редактор читает свою заново (09.12.2026). */
+    const reread = () => setRecord(readRecord(storageKey));
+    window.addEventListener(INSTALL_RECORDS_CHANGED_EVENT, reread);
+    return () => {
+      stop();
+      window.removeEventListener(INSTALL_RECORDS_CHANGED_EVENT, reread);
+    };
+  }, [storageKey]);
 
   /**
    * Запоминает установку. Результат без `id` не запоминается вовсе: пустая

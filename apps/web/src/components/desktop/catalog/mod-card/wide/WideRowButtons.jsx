@@ -2,10 +2,9 @@ import { useState } from "react";
 import {
   ArrowCounterClockwise,
   PencilSimpleLine,
-  Pause,
-  Play,
 } from "../../../../ui/icons.jsx";
 import Button from "../../../../ui/Button.jsx";
+import SoundStrip from "../../../../ui/voice-strip/SoundStrip.jsx";
 import { tr } from "../../../../../locales/ui.js";
 import { humanFailure } from "../../../../../utils/installFailure.js";
 
@@ -70,24 +69,9 @@ export function RowRestore({ label, onClick }) {
   );
 }
 
-/** ▶ послушать: круглая кнопка в строке звука. */
-export function RowPlay({ on, label, onToggle }) {
-  const Glyph = on ? Pause : Play;
-  return (
-    <button
-      type="button"
-      className={`xw-row-play${on ? " is-on" : ""}`}
-      aria-label={label}
-      title={label}
-      aria-pressed={on}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle();
-      }}
-    >
-      <Glyph weight="fill" aria-hidden="true" />
-    </button>
-  );
+/** Звук строки — полоска голоса (05.12.2026, вместо круглой ▶): нажал — играет тут же, второе нажатие — пауза. `facts` — `soundRowFacts`. */
+export function RowPlay({ facts, scope }) {
+  return <SoundStrip source={facts.url} scope={scope} burst={facts.burst} label={facts.name} className="xw-row-sound" />;
 }
 
 /** «Изменить» словами (панель «Состав», макет 21.11.2026, слово владельца 22.11.2026: не «В студию»): открыть эту часть в её редакторе — у ствола студия оружия на этом стволе, у звука студия звука; `onClick` может вернуть обещание — пока оно не кончилось, кнопка занята, отказ — словами под рукой. */

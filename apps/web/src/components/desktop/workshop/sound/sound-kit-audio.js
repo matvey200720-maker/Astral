@@ -27,8 +27,25 @@ import { base64ToBuffer, encodeWavPcm16 } from "./sound-model.js";
 import { createLruCache } from "../lru-cache.js";
 import { renderShotParts } from "./shot-render-client.js";
 import { tr } from "../../../../locales/ui.js";
+import { sanitizeDesktopErrorMessage } from "../../../../api.js";
+import {
+  describeInstallFailure,
+  failureLine,
+} from "../../../../utils/installFailure.js";
 
 export const soundKitAssetKey = (hash) => `sound-studio/${hash}`;
+
+/**
+ * Слова отказа звука для всплывашки студии. Урезанная сборка игры (в
+ * update.rpf нет `x64/audio`, метка `ASTRAL_GAME_TRIMMED` главного процесса)
+ * — словами семейства «game-trimmed» на языке окна: что пропало и как
+ * вернуть файлы игры. Прочие отказы — как прежде, текстом главного процесса.
+ */
+export function soundFailureText(error) {
+  const described = describeInstallFailure(error);
+  if (described?.kind === "game-trimmed") return failureLine(described);
+  return sanitizeDesktopErrorMessage(error);
+}
 
 /* Частота предпросмотра своего файла: 48 кГц, как у самого браузера. */
 const PREVIEW_RATE = 48000;
@@ -63,6 +80,7 @@ export async function loadGameWave(host, gameRoot, wave) {
     throw new Error(
       tr("Голос ствола читается из вашей игры — в браузере его нет."),
     );
+  if (!gameRoot) throw noGameFolder();
   const preview = await host.readSoundStream({
     gameRoot,
     archive: wave.archive,
@@ -74,11 +92,21 @@ export async function loadGameWave(host, gameRoot, wave) {
   return buffer;
 }
 
+/*
+ * Папку игры студия узнаёт не сразу (`detectInstallations` идёт после
+ * открытия), а заготовка звука ствола стартует через 300 мс после выбора:
+ * без папки главный процесс отвечал «Выберите папку GTA V Legacy.» и писал
+ * `[error]` со стеком (журнал тестера 27.11.2026, гонка старта). Без папки
+ * окно игру не спрашивает: отказ — свой, на языке окна, и в журнал не идёт.
+ */
+const noGameFolder = () => new Error(tr("Выберите папку GTA V Legacy."));
+
 /**
  * Выстрел ствола из игры: программа дерева и дорожки — один раз на ствол
  * (главный процесс читает банки игры при первом вызове, дальше — с диска).
  */
 export function loadWeaponShot(host, gameRoot, weaponId) {
+  if (!gameRoot) return Promise.reject(noGameFolder());
   const key = `${gameRoot}|${weaponId}`;
   const cached = gameShots.get(key);
   if (cached) return cached;

@@ -592,11 +592,11 @@ export const catalogLandingSlots = {
         fr: "Végétation",
       },
       {
-        ru: "Листва, кусты, цветы и времена года", uk: "Листя, кущі, квіти і пори року",
-        en: "Leaves, bushes, flowers and seasons",
-        de: "Laub, Büsche, Blumen und Jahreszeiten",
-        pl: "Liście, krzewy, kwiaty i pory roku",
-        fr: "Feuillage, buissons, fleurs et saisons",
+        ru: "Листва, кусты, цветы, времена года, гирлянды и листопад", uk: "Листя, кущі, квіти, пори року, гірлянди й листопад",
+        en: "Leaves, bushes, flowers, seasons, garlands and falling leaves",
+        de: "Laub, Büsche, Blumen, Jahreszeiten, Lichterketten und Laubfall",
+        pl: "Liście, krzewy, kwiaty, pory roku, girlandy i opadanie liści",
+        fr: "Feuillage, buissons, fleurs, saisons, guirlandes et chute de feuilles",
       },
     ),
     landingSlot(

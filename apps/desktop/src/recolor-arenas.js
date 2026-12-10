@@ -90,7 +90,7 @@ import { isArenaScreenPlateGroup } from "@modovik/climb-contract/recolor/arena-s
 import { arenaScreenPlatesEnabled, layScreenPlate, roundedBox } from "./recolor-arena-screens.js";
 import { PLACE_MODEL_HALLS, normalizePlaceModel, placeModelCellPixels, placeModelInHall, placeModelIntoFirstCell, placeModelSolid, placeModelUnitMesh } from "@modovik/climb-contract/recolor/place-models";
 import { patchTypesForPlace, readMapEntities } from "./place-isolation.js";
-import { buildArenaModSheets } from "./recolor-arena-mod.js";
+import { buildArenaModSheets, readModFile } from "./recolor-arena-mod.js";
 import { finishSource } from "./finish-bake.js";
 import { finishWallMetres } from "@modovik/climb-contract/recolor/finish";
 import { FINISH_WALL_SURFACES, arenaSurfaceProjected } from "@modovik/climb-contract/recolor/finish-walls";
@@ -1779,7 +1779,7 @@ async function overInstalledMods(game, resources, server, over) {
   const fromMod = async (name) => {
     const own = over.get(name);
     if (!own) return null;
-    const bytes = await game.read(own.at).catch(() => null);
+    const bytes = await readModFile(game, own);
     if (bytes) used.set(name, own.owner || "");
     return bytes;
   };
@@ -2176,12 +2176,15 @@ export async function buildArenaFiles(input, stock, { game: stockGame = null, pi
   if (stockBase && game) await finishClothLod({ files, patches, settings, server, game, pictures, lodRebind });
 
   /* Арена мода (25.10.2026): правки листов мода — на файлы поставленного мода, под теми же именами (`recolor-arena-mod.js`). */
+  /* Подключение 04.12.2026: изменённые листы мода автора в штатный набор «arenas» не идут (имён мода в его описи нет) — они выходят отдельным списком `modOverlay` и ставятся своей правкой
+     (`arena-mod-overlay.js`). Файл, что штатная сборка уже держит под этим именем, правится на месте, как раньше. */
+  const modOverlay = [];
   if (project.mod) {
-    const modSheets = await buildArenaModSheets({ mod: project.mod, over, game: stockGame, built: files, pictures });
+    const modSheets = await buildArenaModSheets({ mod: project.mod, over, game: stockGame, built: files, pictures, requireSigned: true });
     for (const file of modSheets.files) {
       const at = files.findIndex((item) => item.name === file.name);
       if (at >= 0) files[at] = file;
-      else files.push(file);
+      else modOverlay.push(file);
     }
     patches.push(...modSheets.patches);
     if (modSheets.files.length || modSheets.report.missing.length) report.mod = modSheets.report;
@@ -2194,9 +2197,9 @@ export async function buildArenaFiles(input, stock, { game: stockGame = null, pi
     if (lifted.length) report.safeModels = { ...(report.safeModels || {}), lifted };
   }
   /* Сторож краша: модель без группы шейдеров в игру не едет. */
-  const unsafe = unsafeDrawables(files);
+  const unsafe = unsafeDrawables([...files, ...modOverlay]);
   if (unsafe.length) throw new Error(`Модель без шейдеров не поедет в игру (уронила бы её): ${unsafe.join(", ")}.`);
   /* Какие файлы собраны поверх мода и чьего. */
   if (used.size) report.over = [...used].map(([name, owner]) => ({ name, owner }));
-  return { files, patches, report, ...(lodReport ? { lodReport } : {}) };
+  return { files, patches, report, ...(modOverlay.length ? { modOverlay } : {}), ...(lodReport ? { lodReport } : {}) };
 }

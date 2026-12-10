@@ -66,9 +66,24 @@ export function createSymlinkGuard() {
   };
 }
 
+/* Свой пакет Astral: у игры без нас такой папки нет. */
+const OWN_DLC_HOST = /^update\/x64\/dlcpacks\/astral_[a-z0-9_]+\/dlc\.rpf$/i;
+
+/* Файл своего пакета удалён из игры — пустая папка уходит с ним. Папка с файлом не пуста и не тронется, ссылку не снимаем. */
+async function pruneEmptyOwnDlcFolder(root, relativePath) {
+  const folder = path.dirname(resolveInside(root, relativePath));
+  try {
+    const stat = await fs.lstat(folder);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) await fs.rmdir(folder);
+  } catch (error) {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST", "EPERM", "EACCES"].includes(error.code)) throw error;
+  }
+}
+
 export async function pruneEmptyManagedDirectories(gameRoot, relativePaths) {
   const root = path.resolve(gameRoot);
   for (const relativePath of relativePaths) {
+    if (OWN_DLC_HOST.test(relativePath)) await pruneEmptyOwnDlcFolder(root, relativePath);
     if (!isManagedOverlayTarget(relativePath)) continue;
     const managedName = isNewModsTarget(relativePath) ? "newmods" : "mods";
     const managedRoot = resolveInside(root, managedName);

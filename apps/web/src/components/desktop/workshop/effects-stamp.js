@@ -18,8 +18,10 @@ import {
   CUSTOM_TEXTURE_LAYOUT,
   IMPACT_LAYER_LIMIT,
   IMPACT_ZONE_IDS,
+  burstPictureKey,
   layerPictureKey,
 } from "@modovik/ptfx-studio";
+import { STUDIO_TRACER_WEAPON_IDS } from "@modovik/tracer-contract";
 import { READBACK, context2d } from "./effects-preview.js";
 import { tr } from "../../../locales/ui.js";
 
@@ -30,12 +32,15 @@ export const PICTURES_STORAGE_KEY = "astral.effects-studio.pictures.v2";
 const ZONE_STORAGE_KEY = "astral.effects-studio.pictures.v1";
 const LEGACY_STORAGE_KEY = "astral.effects-studio.stamp.v1";
 
-/* Ключи картинок: по одной на слой каждой зоны. */
-const PICTURE_KEYS = IMPACT_ZONE_IDS.flatMap((zone) =>
-  Array.from({ length: IMPACT_LAYER_LIMIT }, (_, index) =>
-    layerPictureKey(zone, index),
+/* Ключи картинок: по одной на слой каждой зоны и по одной на ствол с «своей картинкой» вылета. */
+const PICTURE_KEYS = [
+  ...IMPACT_ZONE_IDS.flatMap((zone) =>
+    Array.from({ length: IMPACT_LAYER_LIMIT }, (_, index) =>
+      layerPictureKey(zone, index),
+    ),
   ),
-);
+  ...STUDIO_TRACER_WEAPON_IDS.map(burstPictureKey),
+];
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 /* Кадр крупнее — уходит в WebP: две зоны обязаны поместиться в один запрос. */
 const MAX_PNG_BASE64 = 380_000;

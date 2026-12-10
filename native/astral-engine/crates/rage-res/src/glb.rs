@@ -46,6 +46,14 @@ pub struct MeshData {
     pub material: Option<usize>,
     pub joints: Option<Vec<u16>>,
     pub weights: Option<Vec<f32>>,
+    /// `TEXCOORD_1`: у шерсти травы — маска, без масштаба.
+    pub uvs1: Option<Vec<f32>>,
+    /// `TEXCOORD_2`: у шерсти травы — цветовая карта участка.
+    pub uvs2: Option<Vec<f32>>,
+    /// `COLOR_1`: у земли `terrain_cb_*` — веса слоёв (второй набор цвета).
+    pub colours1: Option<Vec<u8>>,
+    /// `TANGENT` (`x y z w`).
+    pub tangents: Option<Vec<f32>>,
 }
 
 /// Имя меша: своё или `mesh_<номер>`, если своё пусто.
@@ -72,6 +80,8 @@ pub struct MaterialData {
     pub double_sided: bool,
     pub emissive: bool,
     pub base_color_factor: Option<[f32; 4]>,
+    /// Готовый объект `extras` материала (у шерсти травы — `astralFur`, см. `fur_material`).
+    pub extras: Option<Value>,
 }
 
 impl Default for MaterialData {
@@ -84,6 +94,7 @@ impl Default for MaterialData {
             base_color_factor: None,
             base_color_texture: None,
             normal_texture: None,
+            extras: None,
             name: String::from("material"),
         }
     }
@@ -258,6 +269,29 @@ fn mesh_streams(mesh: &MeshData) -> Vec<(&'static str, Vec<u8>, Access)> {
             Access::new(UBYTE, "VEC4", colours.len() / 4).normalised(),
         ));
     }
+    if let Some(colours) = &mesh.colours1 {
+        streams.push((
+            "COLOR_1",
+            colours.clone(),
+            Access::new(UBYTE, "VEC4", colours.len() / 4).normalised(),
+        ));
+    }
+    for (key, values) in [("TEXCOORD_1", &mesh.uvs1), ("TEXCOORD_2", &mesh.uvs2)] {
+        if let Some(values) = values {
+            streams.push((
+                key,
+                floats_le(values),
+                Access::new(FLOAT, "VEC2", values.len() / 2),
+            ));
+        }
+    }
+    if let Some(tangents) = &mesh.tangents {
+        streams.push((
+            "TANGENT",
+            floats_le(tangents),
+            Access::new(FLOAT, "VEC4", tangents.len() / 4),
+        ));
+    }
     if let (Some(joints), Some(weights)) = (&mesh.joints, &mesh.weights) {
         let (bytes, component) = match joints.iter().all(|&j| j <= 255) {
             true => (joints.iter().map(|&j| j as u8).collect(), UBYTE),
@@ -347,7 +381,14 @@ fn material_json(material: &MaterialData) -> Value {
                 .map_or_else(|| json!([1, 1, 1]), |f| nums(&[f[0], f[1], f[2]])),
         )],
     };
-    object(head.into_iter().chain(normal).chain(alpha).chain(glow))
+    let extras = material.extras.clone().map(|extras| ("extras", extras));
+    object(
+        head.into_iter()
+            .chain(normal)
+            .chain(alpha)
+            .chain(glow)
+            .chain(extras),
+    )
 }
 
 fn node_json(node: &NodeData) -> Value {
@@ -929,7 +970,7 @@ mod tests {
     fn l19_l21_defaults() {
         assert_eq!(
             format!("{:?}", MaterialData::default()),
-            r#"MaterialData { name: "material", base_color_texture: None, normal_texture: None, alpha_mode: Opaque, alpha_cutoff: 0.5, double_sided: false, emissive: false, base_color_factor: None }"#
+            r#"MaterialData { name: "material", base_color_texture: None, normal_texture: None, alpha_mode: Opaque, alpha_cutoff: 0.5, double_sided: false, emissive: false, base_color_factor: None, extras: None }"#
         );
         assert_eq!(
             format!(
@@ -942,7 +983,7 @@ mod tests {
         );
         assert_eq!(
             format!("{:?}", MeshData::default()),
-            r#"MeshData { name: "", positions: [], normals: None, uvs: None, colours: None, indices: [], material: None, joints: None, weights: None }"#
+            r#"MeshData { name: "", positions: [], normals: None, uvs: None, colours: None, indices: [], material: None, joints: None, weights: None, uvs1: None, uvs2: None, colours1: None, tangents: None }"#
         );
     }
 

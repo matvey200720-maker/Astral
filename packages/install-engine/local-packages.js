@@ -32,6 +32,10 @@ import {
   LOCAL_LAMP_LIGHTS_TRUST,
 } from "./lamp-lights-manifest-trust.js";
 import {
+  isLocalTreePackageManifest,
+  LOCAL_TREE_PACKAGE_TRUST,
+} from "./tree-package-manifest-trust.js";
+import {
   isLocalWallbangManifest,
   LOCAL_WALLBANG_TRUST,
 } from "./wallbang-manifest-trust.js";
@@ -87,12 +91,13 @@ import {
   isLocalOptimizationSetManifest,
   LOCAL_OPTIMIZATION_TRUST,
 } from "./optimization-manifest-trust.js";
+import { assertTreeDlcPayload } from "./tree-dlc-payload.js";
 import { isLocalWaterManifest, LOCAL_WATER_TRUST } from "./water-manifest-trust.js";
 import { isLocalTexturesManifest, LOCAL_TEXTURES_TRUST } from "./textures-manifest-trust.js";
 import { isLocalRoadsManifest, LOCAL_ROADS_TRUST } from "./roads-manifest-trust.js";
 import { isLocalFontsManifest, LOCAL_FONTS_TRUST } from "./fonts-manifest-trust.js";
 import { installPackage, installPackageBatch, planPackage } from "./plan-install.js";
-import { LOCAL_PLACES_CONTAINER_TRUST, LOCAL_ROADS_CARRIER_TRUST, LOCAL_ROADS_CONTAINER_TRUST, LOCAL_VEGETATION_CARRIER_TRUST, LOCAL_VEGETATION_CONTAINER_TRUST, LOCAL_VEGETATION_TRUST } from "./container-trust-symbols.js";
+import { LOCAL_ARENA_MOD_TRUST, LOCAL_PLACES_CONTAINER_TRUST, LOCAL_ROADS_CARRIER_TRUST, LOCAL_ROADS_CONTAINER_TRUST, LOCAL_SERVER_INTERIORS_TRUST, LOCAL_VEGETATION_CARRIER_TRUST, LOCAL_VEGETATION_CONTAINER_TRUST, LOCAL_VEGETATION_TRUST } from "./container-trust-symbols.js";
 import { loadContainerTrust, locallyTrusted } from "./local-trust.js";
 
 /*
@@ -348,6 +353,28 @@ export async function installLocalLampLightsPackage(options) {
 }
 
 /*
+ * Деревья мастерской — правленые модели деревьев (гирлянды) и описания их
+ * архетипов (листопад) в своём контейнере `x64/astral/astral_trees.rpf`.
+ * Право писать в корень игры даёт строгая форма манифеста: модели из описи
+ * деревьев и ничего сверх.
+ */
+const TREE_PACKAGE_REFUSAL =
+  "Установка деревьев разрешена только для моделей деревьев Astral в x64/astral/astral_trees.rpf GTA V Legacy.";
+
+export async function installLocalTreePackage(options) {
+  if (!isLocalTreePackageManifest(options?.manifest, options?.edition))
+    throw new Error(TREE_PACKAGE_REFUSAL);
+  /* Файлы деревьев — ресурсы игры своего вида: чужой заголовок на месте модели оставил бы в игре пустоту. */
+  await assertTreeDlcPayload(options.manifest, options.packageRoot);
+  return installPackage({
+    ...options,
+    allowGameRootWrites: true,
+    requireSignature: false,
+    _internalTrust: LOCAL_TREE_PACKAGE_TRUST,
+  });
+}
+
+/*
  * Прострелы мастерской — оболочки укрытий из мода prostrel, перекрашенные
  * на месте, с их типами, расстановкой и манифестом в своём контейнере
  * `x64/astral/astral_wallbang.rpf`. Залазы живут в `astral_maps.rpf` своим
@@ -425,6 +452,26 @@ export async function installLocalMajesticInteriorsPackage(options) {
     allowGameRootWrites: true,
     requireSignature: false,
     _internalTrust: LOCAL_MAJESTIC_INTERIORS_TRUST,
+  });
+}
+
+/*
+ * «Интерьеры серверов» (27.11.2026, Astral Alpha и dev) — изменённые копии собственных файлов сервера под теми же именами в
+ * контейнере `x64/astral/astral_srv_<номер>.rpf`. Право писать в корень игры даёт строгая форма манифеста
+ * (`server-interiors-manifest-trust.js`): свой контейнер интерьера, листы, модели и типы из описи этого интерьера.
+ */
+const SERVER_INTERIORS_REFUSAL =
+  "Установка интерьеров серверов разрешена только для правленых файлов интерьера из описи Astral в x64/astral/astral_srv_<номер>.rpf GTA V Legacy.";
+
+export async function installLocalServerInteriorsPackage(options) {
+  /* Строгая проверка грузится по вызову (стартовый граф главного процесса, `tests/main-startup-imports.test.js`) через `loadContainerTrust`. */
+  await loadContainerTrust(LOCAL_SERVER_INTERIORS_TRUST);
+  if (!locallyTrusted(LOCAL_SERVER_INTERIORS_TRUST, options?.manifest, options?.edition)) throw new Error(SERVER_INTERIORS_REFUSAL);
+  return installPackage({
+    ...options,
+    allowGameRootWrites: true,
+    requireSignature: false,
+    _internalTrust: LOCAL_SERVER_INTERIORS_TRUST,
   });
 }
 
@@ -590,6 +637,36 @@ export async function installLocalOptimizationPackage(options) {
     allowGameRootWrites: true,
     requireSignature: false,
     _internalTrust: LOCAL_OPTIMIZATION_TRUST,
+  });
+}
+
+/*
+ * Правка листов мода арены каталога: файлы самого мода в его контейнере `x64/astral/<имя>.rpf`. Право писать в корень игры даёт закрытая форма с подписанным манифестом мода внутри
+ * (`arena-mod-trust.js`): ключ каталога проверяется при каждой установке и переигрывании. Отказ — исключение с кодом `ARENA_MOD_*`, окно его переводит.
+ */
+export async function installLocalArenaModOverlayPackage(options) {
+  /* Строгая проверка тяжёлая и в стартовый граф не входит: грузится по вызову (`loadContainerTrust`). */
+  const { ARENA_MOD_REFUSALS, arenaModOverlayProblem, arenaModRefusal, arenaModStands, assertOverlayBytes } = await import("./arena-mod-trust.js");
+  await loadContainerTrust(LOCAL_ARENA_MOD_TRUST);
+  const problem = arenaModOverlayProblem(options?.manifest, options?.edition);
+  if (problem) throw arenaModRefusal(problem);
+  /* Условия приёмки 03.12.2026 — ЗДЕСЬ, а не у вызывающего (и при установке, и при переигрывании правки): мод этой версии стоит в этой игре; байты каждого файла — RSC7 и те, что в манифесте. */
+  const meta = options.manifest.arenaMod;
+  /* Состояние читается только движком по `stateDir`: подменить чтение через параметры нельзя (шва для тестов в функции доверия нет). */
+  const state = await (await import("./engine-state.js")).readStateShared(options.stateDir || DEFAULT_DIR).catch(() => null);
+  if (!arenaModStands(state, String(options.targetId || ""), meta.modId, meta.modVersion)) throw arenaModRefusal(ARENA_MOD_REFUSALS.NOT_INSTALLED);
+  const [{ readFile }, nodePath] = await Promise.all([import("node:fs/promises"), import("node:path")]);
+  const root = nodePath.resolve(String(options.packageRoot || ""));
+  for (const file of options.manifest.files) {
+    /* Имя файла строгой проверкой уже сведено к простому имени: из папки пакета не выйти. */
+    const bytes = await readFile(nodePath.join(root, file.source)).then((buffer) => new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), () => null);
+    assertOverlayBytes({ files: [file] }, new Map([[file.source.slice("payload/".length), bytes]]));
+  }
+  return installPackage({
+    ...options,
+    allowGameRootWrites: true,
+    requireSignature: false,
+    _internalTrust: LOCAL_ARENA_MOD_TRUST,
   });
 }
 

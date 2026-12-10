@@ -57,6 +57,8 @@ function knownUpdateHashes(target) {
       resource?.compositionBase?.liveSha256,
       resource?.original?.sha256,
       resource?.pristine?.sha256,
+      /* Копия «до Astral» до лечения сдвига громкости (`pristine-shift.js`). */
+      resource?.pristine?.healedFrom,
     ]
       .filter(Boolean)
       .map((value) => String(value).toLowerCase()),

@@ -6,6 +6,9 @@
  * независим: сбой одного (нет `wevtutil`, нет папки Majestic) не отменяет остальные, причина уходит в `problems`.
  */
 import { buildReason, classifyWhere, isRageLauncherAbort, rageMpRootOf } from "./classify.js";
+import { crashContextLines, readCrashContext } from "./crash-context.js";
+import { readRecentArchiveWrites } from "./game-archives.js";
+import { unverifiedOnRageMpLine } from "./rage-unverified.js";
 import { rageMpRoots, readGameCrashLogs, readMajesticCrashes, readQuickGameExits, readRageMpCrashes, readSinglePlayerHints } from "./client-logs.js";
 import { scrubLine } from "./scrub.js";
 import { readInstallIndex, resolveSuspects, wantedFiles } from "./suspects.js";
@@ -70,8 +73,14 @@ export function assemble({ wer = [], majestic = [], rage = [], hints = { logs: [
     items.push({ t: crash.t, wer: crash, majestic: maj, rage: rageLog });
   }
   /* Упавший журнал Majestic без события Windows (WER отключён, событие вытеснено) — падение само по себе: клиент пишет конец сессии надёжно.
-     Журналы RAGE MP без события Windows падением не считаются: формат не проверен, слова «fatal»/«crash» встречаются и в обычной работе. */
+     Журналы RAGE MP без события Windows падением не считаются по словам «fatal»/«crash» (они встречаются и в обычной работе), КРОМЕ собственной остановки клиента
+     `SE EXCEPTION_…` со стеком: её формат снят на живом журнале (09.12.2026), клиент ловит исключение сам, и Windows события о нём может не писать (так и было). */
   for (const log of majestic) if (!usedMajestic.has(log) && log.crashed) items.push({ t: log.t, wer: null, majestic: log, rage: null });
+  for (const log of rage) {
+    if (usedRage.has(log) || !log.seh || !Number.isFinite(log.seh.t)) continue;
+    usedRage.add(log);
+    items.push({ t: log.seh.t, wer: null, majestic: null, rage: log });
+  }
 
   return items
     .sort((a, b) => b.t - a.t)
@@ -103,10 +112,13 @@ function windowsEvidence(wer) {
 /** Запись о падении для журнала и окна. Всё, что пришло из чужих журналов, уже вычищено. */
 export function toRecord(item, { suspects, index, via, detectedAt }) {
   const { wer, majestic, rage } = item;
+  const seh = rage?.seh || null;
   const evidence = [
     windowsEvidence(wer),
     majestic && { source: "majestic-client", file: majestic.file, lines: majestic.lastLines.slice(-EVIDENCE_LOG_LINES) },
-    rage && { source: "ragemp-log", file: rage.file, lines: (rage.hitLines?.length ? rage.hitLines : rage.lastLines).slice(-EVIDENCE_LOG_LINES) },
+    rage && { source: "ragemp-log", file: rage.file, lines: seh?.evidenceLines?.length ? seh.evidenceLines : (rage.hitLines?.length ? rage.hitLines : rage.lastLines).slice(-EVIDENCE_LOG_LINES) },
+    item.archives?.length && { source: "game-archives", file: "update", lines: item.archives },
+    item.crashContext && { source: "gta-crashcontext", file: item.crashContext.file, lines: crashContextLines(item.crashContext.context).map(scrubLine) },
     ...item.pluginLogs.map((log) => ({ source: "gta-plugin-log", file: log.file, lines: log.lastLines })),
     item.crashLogs?.length && {
       source: "gta-crashlogs",
@@ -115,20 +127,24 @@ export function toRecord(item, { suspects, index, via, detectedAt }) {
       lines: item.crashLogs.slice(0, CRASH_LOGS_LISTED).map((file) => scrubLine(`${file.name} · ${sizeLabel(file.size)} · ${clock(file.mtimeMs)}`)),
     },
   ].filter(Boolean);
+  const unverified = item.where === "gta5rp" ? unverifiedOnRageMpLine(suspects.installed) : null;
+  if (unverified) evidence.push({ source: "astral-unverified", file: "library", lines: [unverified] });
   const t = item.t;
-  const uptime = uptimeOf(wer);
+  /* Без события Windows время жизни — метка падения в журнале RAGE MP (миллисекунды от старта процесса). */
+  const uptime = uptimeOf(wer) ?? (seh && Number.isFinite(seh.atMs) ? Math.round(seh.atMs / 1000) : null);
+  const sehModule = seh ? seh.owner?.module || seh.faultModule : "";
   return {
     id: `gc-${stamp(t)}-${item.where}`,
     kind: "game-crash",
     t,
     iso: new Date(t).toISOString(),
     where: item.where,
-    event: wer?.kind === "hang" ? "hang" : "crash",
-    process: wer ? { name: wer.name, version: wer.version, pid: wer.pid, ...(uptime === null ? {} : { startedAt: wer.startedAt }) } : null,
+    event: wer?.kind === "hang" ? "hang" : wer?.kind === "leak" ? "leak" : "crash",
+    process: wer ? { name: wer.name, version: wer.version, pid: wer.pid, ...(uptimeOf(wer) === null ? {} : { startedAt: wer.startedAt }) } : null,
     ...(uptime === null ? {} : { uptimeSec: uptime }),
-    module: wer?.module ? { name: wer.module, version: wer.moduleVersion || "", system: Boolean(wer.moduleIsSystem) } : null,
-    exception: wer?.exception || "",
-    offset: wer?.offset || "",
+    module: wer?.module ? { name: wer.module, version: wer.moduleVersion || "", system: Boolean(wer.moduleIsSystem) } : sehModule ? { name: sehModule, version: "", system: false } : null,
+    exception: wer?.exception || seh?.exception || "",
+    offset: wer?.offset || (seh?.owner ? `${seh.owner.module}+${seh.owner.offset}` : ""),
     reason: item.reason,
     evidence,
     wanted: suspects.wanted,
@@ -174,6 +190,7 @@ export async function scanGameCrashes({
   const readIndex = deps.readIndex || readInstallIndex;
   const readQuick = deps.readQuickExits || readQuickGameExits;
   const readCrashLogs = deps.readCrashLogs || readGameCrashLogs;
+  const readContext = deps.readCrashContext || readCrashContext;
   const roots = deps.rageMpRoots || rageMpRoots;
 
   const since = Math.max(60 * 1000, sinceMs);
@@ -198,9 +215,21 @@ export async function scanGameCrashes({
 
   /* Собственные отчёты игры о фатальной ошибке: только список файлов, свежие первыми (содержимое дампа здесь не читается). */
   const crashLogs = await guard("папка CrashLogs игры", () => readCrashLogs({ env, sinceMs: floor }), []);
-  const found = assemble({ wer, majestic, rage, hints: gtaHints, companions, rageMpPresent: rageRootsFound.length > 0 })
+  /* `crashcontext.log` — небольшой текст состояния игры при падении (`crash-context.js`); игра переписывает его при каждой фатальной ошибке, поэтому он один и относится к последнему падению. */
+  const crashContext = await guard("crashcontext.log игры", () => readContext({ env, sinceMs: floor }), null);
+  const contextBetween = (from, to) => (crashContext && crashContext.mtimeMs >= from && crashContext.mtimeMs <= to ? crashContext : null);
+  /* Поле `crashContext` есть у записи, только когда у падения есть свой `crashcontext.log`: без него форма записи прежняя. */
+  const withContext = (context) => (context ? { crashContext: context } : {});
+  const assembled = assemble({ wer, majestic, rage, hints: gtaHints, companions, rageMpPresent: rageRootsFound.length > 0 })
     .filter((item) => item.t >= now() - since)
-    .map((item) => ({ ...item, crashLogs: logsBetween(crashLogs, item.t - CRASH_LOGS_BEFORE_MS, item.t + CRASH_LOGS_AFTER_MS) }));
+    .map((item) => ({ ...item, crashLogs: logsBetween(crashLogs, item.t - CRASH_LOGS_BEFORE_MS, item.t + CRASH_LOGS_AFTER_MS), ...withContext(contextBetween(item.t - CRASH_LOGS_BEFORE_MS, item.t + CRASH_LOGS_AFTER_MS)) }));
+  /* Мультиплеер-клиенты не называют файл мода (в стеке модули, а не ассеты): к записи прикладываются архивы игры, изменённые перед падением (имена, размеры, время). */
+  const readArchives = deps.readArchives || readRecentArchiveWrites;
+  const found = [];
+  for (const item of assembled) {
+    const needs = item.where === "gta5rp" || item.where === "majestic";
+    found.push(needs ? { ...item, archives: await guard("архивы игры", () => readArchives({ gameRoots, t: item.t }), []) } : item);
+  }
 
   /* Один проход по файлу состояния движка на все падения сразу. */
   const wantedByItem = found.map((item) => wantedFiles({ majestic: item.majestic, rage: item.rage, wer: item.wer }));
@@ -217,6 +246,6 @@ export async function scanGameCrashes({
   /* Быстрые выходы без аварии (код 0) — не падения и записей не дают, но следующий журнал должен их показывать (`index.js` пишет строку журнала). */
   const quickRaw = await guard("Rockstar Launcher (быстрый выход)", () => readQuick({ env, sinceMs: now() - since }), []);
   /* Дамп игры ложится в минуту выхода: файлы от минуты до запуска и до двух минут после выхода принадлежат этому запуску. */
-  const quickExits = quickRaw.map((quick) => ({ ...quick, crashLogs: logsBetween(crashLogs, (quick.startedAt ?? quick.t) - 60 * 1000, quick.t + 2 * 60 * 1000) }));
+  const quickExits = quickRaw.map((quick) => ({ ...quick, crashLogs: logsBetween(crashLogs, (quick.startedAt ?? quick.t) - 60 * 1000, quick.t + 2 * 60 * 1000), ...withContext(contextBetween((quick.startedAt ?? quick.t) - 60 * 1000, quick.t + 2 * 60 * 1000)) }));
   return { records, problems, windowsFailed, quickExits };
 }

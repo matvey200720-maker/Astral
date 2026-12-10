@@ -84,7 +84,13 @@ pub struct Mesh {
     pub normals: Option<Vec<f32>>,
     pub uvs: Option<Vec<f32>>,
     pub uvs1: Option<Vec<f32>>,
+    /// Третья развёртка (семантика 8): у шерсти травы — цветовая карта участка.
+    pub uvs2: Option<Vec<f32>>,
+    /// Касательные `x y z w` (семантика 14), `xyz` уже в осях glTF.
+    pub tangents: Option<Vec<f32>>,
     pub colours: Option<Vec<f32>>,
+    /// Второй набор цвета (семантика 5): у земли `terrain_cb_*` — веса слоёв.
+    pub colours1: Option<Vec<f32>>,
     pub indices: Vec<u16>,
     pub skinned: bool,
     pub shader_index: usize,
@@ -588,7 +594,10 @@ struct Elements {
     normal: Option<Element>,
     uv0: Option<Element>,
     uv1: Option<Element>,
+    uv2: Option<Element>,
+    tangent: Option<Element>,
     colour: Option<Element>,
+    colour1: Option<Element>,
     /// Веса и номера костей — только парой.
     skin: Option<(Element, Element)>,
 }
@@ -629,11 +638,19 @@ fn append_vertex(
     for (element, out, width) in [
         (found.uv0, &mut mesh.uvs, 2),
         (found.uv1, &mut mesh.uvs1, 2),
+        (found.uv2, &mut mesh.uvs2, 2),
         (found.colour, &mut mesh.colours, 4),
+        (found.colour1, &mut mesh.colours1, 4),
     ] {
         if let (Some(element), Some(out)) = (element, out.as_mut()) {
             vertex::read_components(vertex, element, &mut out[n * width..(n + 1) * width]);
         }
+    }
+    if let (Some(element), Some(out)) = (found.tangent, mesh.tangents.as_mut()) {
+        let mut work = [0.0f32; 4];
+        vertex::read_components(vertex, element, &mut work);
+        let [x, y, z] = to_gltf([work[0], work[1], work[2]]);
+        out[n * 4..(n + 1) * 4].copy_from_slice(&[x, y, z, work[3]]);
     }
     if let (Some((weight_el, joint_el)), Some(joints), Some(weights)) =
         (found.skin, mesh.joints.as_mut(), mesh.weights.as_mut())
@@ -681,7 +698,10 @@ fn read_geometry(res: &Resource, geometry: usize, raw: bool) -> Result<Option<Me
         normal: layout.get(vertex::NORMAL),
         uv0: layout.get(vertex::UV0),
         uv1: layout.get(vertex::UV1).filter(|_| !raw),
+        uv2: layout.get(vertex::UV2).filter(|_| !raw),
+        tangent: layout.get(vertex::TANGENT).filter(|_| !raw),
         colour: layout.get(vertex::COLOUR0).filter(|_| !raw),
+        colour1: layout.get(vertex::COLOUR1).filter(|_| !raw),
         skin: weights_at.zip(joints_at).filter(|_| !raw),
     };
     let bones = if found.skin.is_some() {
@@ -695,7 +715,10 @@ fn read_geometry(res: &Resource, geometry: usize, raw: bool) -> Result<Option<Me
         normals: found.normal.map(|_| Vec::with_capacity(count * 3)),
         uvs: found.uv0.map(|_| vec![0.0; count * 2]),
         uvs1: found.uv1.map(|_| vec![0.0; count * 2]),
+        uvs2: found.uv2.map(|_| vec![0.0; count * 2]),
+        tangents: found.tangent.map(|_| vec![0.0; count * 4]),
         colours: found.colour.map(|_| vec![0.0; count * 4]),
+        colours1: found.colour1.map(|_| vec![0.0; count * 4]),
         indices,
         skinned: weights_at.is_some() || joints_at.is_some(),
         joints: found.skin.map(|_| Vec::with_capacity(count * 4)),
@@ -1366,7 +1389,7 @@ mod tests {
 
     // ---- Д1..Д21: drawable, скелет
 
-    const MESH_DEBUG: &str = "Mesh { positions: [1.0, 3.0, -2.0, 4.0, 6.0, -5.0, 7.0, 9.0, -8.0], normals: Some([0.0, 1.0, -0.0, 0.0, 0.0, -1.0, 1.0, 0.0, -0.0]), uvs: Some([0.0, 0.0, 1.0, 0.0, 0.0, 1.0]), uvs1: None, colours: Some([1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.5019608, 0.0, 0.0, 1.0, 0.0]), indices: [0, 1, 2], skinned: false, shader_index: 1, bone_index: Some(1), bone_matrix: Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0]), joints: None, weights: None }";
+    const MESH_DEBUG: &str = "Mesh { positions: [1.0, 3.0, -2.0, 4.0, 6.0, -5.0, 7.0, 9.0, -8.0], normals: Some([0.0, 1.0, -0.0, 0.0, 0.0, -1.0, 1.0, 0.0, -0.0]), uvs: Some([0.0, 0.0, 1.0, 0.0, 0.0, 1.0]), uvs1: None, uvs2: None, tangents: None, colours: Some([1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.5019608, 0.0, 0.0, 1.0, 0.0]), colours1: None, indices: [0, 1, 2], skinned: false, shader_index: 1, bone_index: Some(1), bone_matrix: Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0]), joints: None, weights: None }";
 
     #[test]
     fn d1_whole_drawable() {
@@ -2145,6 +2168,65 @@ mod tests {
         let r = with(&[(0x608, U64(4 | 6 << 12 | 9 << 16 | 5 << 24))]);
         let error = read_levels(&r, 0).unwrap_err();
         assert_eq!(error.message, MSG_POSITION_TYPE);
+    }
+
+    /// Шерсть травы: третья развёртка (семантика 8) и касательная (семантика 14, `xyz` в осях glTF).
+    #[test]
+    fn third_uv_and_tangent_are_read() {
+        let mut m = base_image();
+        m.lay(&[
+            (0x588, U16(60)),
+            (0x600, U32(0x59 | 1 << 8 | 1 << 14)),
+            (0x604, U16(60)),
+            (
+                0x608,
+                U64(6 | 6 << 12 | 9 << 16 | 5 << 24 | 5 << 32 | 7 << 56),
+            ),
+        ]);
+        let verts = base_image().data[0x700..0x700 + 108].to_vec();
+        for v in 0..3 {
+            let at = 0x700 + v * 60;
+            m.lay(&[
+                (at, Bytes(&verts[v * 36..v * 36 + 36])),
+                (at + 36, Floats(&[0.25, 0.75])),
+                (at + 44, Floats(&[1.0, 2.0, 3.0, -1.0])),
+            ]);
+        }
+        let mesh = mesh_in(&m);
+        assert_eq!(mesh.uvs2, Some([0.25, 0.75].repeat(3)));
+        assert_eq!(mesh.tangents, Some([1.0, 3.0, -2.0, -1.0].repeat(3)));
+        assert!(mesh.uvs1.is_none());
+        // без этих семантик потоков нет
+        let plain = mesh_in(&base_image());
+        assert!(plain.uvs2.is_none() && plain.tangents.is_none());
+    }
+
+    /// Земля: второй набор цвета (семантика 5) — веса слоёв, четыре байта на вершину.
+    #[test]
+    fn second_colour_set_is_read() {
+        let mut m = base_image();
+        m.lay(&[
+            (0x588, U16(32)),
+            (0x600, U32(0x39 | 1 << 5)),
+            (0x604, U16(32)),
+            (0x608, U64(6 | 6 << 12 | 9 << 16 | 9 << 20)),
+        ]);
+        let verts = base_image().data[0x700..0x700 + 108].to_vec();
+        for v in 0..3 {
+            let at = 0x700 + v * 32;
+            m.lay(&[
+                (at, Bytes(&verts[v * 36..v * 36 + 24])),
+                (at + 24, Bytes(&[10, 20, 30, 40])),
+                (at + 28, Bytes(&[255, 0, 128, 64])),
+            ]);
+        }
+        let mesh = mesh_in(&m);
+        let wanted = [1.0, 0.0, 128.0 / 255.0, 64.0 / 255.0];
+        assert_eq!(mesh.colours1, Some(wanted.repeat(3)));
+        let first = mesh.colours.expect("первый набор цвета на месте");
+        assert_eq!(first[..4], [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 40.0 / 255.0]);
+        // без этой семантики потока нет
+        assert!(mesh_in(&base_image()).colours1.is_none());
     }
 
     #[test]

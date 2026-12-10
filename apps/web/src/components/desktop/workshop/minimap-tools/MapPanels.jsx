@@ -5,8 +5,11 @@ import {
   MINIMAP_DAMAGE_SCALE_LIMITS,
   MINIMAP_MAP_OPACITY_LIMITS,
   MINIMAP_OTHERS_SCALE_LIMITS,
+  MINIMAP_ROUNDING_LIMITS,
   canvasForAspect,
   minimapMapOpacity,
+  minimapMapShape,
+  minimapShapeActive,
 } from "@modovik/minimap-contract";
 import Button from "../../../ui/Button.jsx";
 import ChoiceRadioGroup from "../../../ui/ChoiceRadioGroup.jsx";
@@ -54,6 +57,7 @@ import {
 } from "./parts.jsx";
 import { tr, useTr } from "../../../../locales/ui.js";
 import { useMinimapCopy } from "../minimap-lang.js";
+import { othersModeOf, playerMarkerModeOf } from "../minimap-unpicked.js";
 import { openWorkshopEditor } from "../../../../features/workshop/editor-links.js";
 
 /*
@@ -228,10 +232,48 @@ function FrameTemplates({ outline, onPick }) {
   );
 }
 
+/*
+ * Форма карты (07.12.2026, заказ владельца: «сделать её круглой… когда ты закругляешь, оно так в круг бы превращалось»).
+ * Одна ручка: 0 — прямоугольник, как в игре; до середины скругляются углы; дальше карта сужается до круга. Та же форма
+ * уходит маской в graphics.ytd (`packages/minimap-contract/contour.js`).
+ */
+export function ShapePanel({ config, patchFrame, title = "" }) {
+  useTr();
+  const rounding = Number(config.frame.rounding) || 0;
+  return (
+    <Section title={title}>
+      <Slider
+        label={tr("Скругление")}
+        value={rounding}
+        min={MINIMAP_ROUNDING_LIMITS[0]}
+        max={MINIMAP_ROUNDING_LIMITS[1]}
+        unit="%"
+        onChange={(value) =>
+          patchFrame(
+            { rounding: value },
+            value >= MINIMAP_ROUNDING_LIMITS[1]
+              ? tr("Карта стала круглой")
+              : value > 0
+                ? tr("Изменено скругление карты")
+                : tr("Карта снова прямоугольная"),
+          )
+        }
+      />
+      <p className="mmc-section-hint">
+        {tr(
+          "0 % — прямоугольник, как в игре; 50 % — полукруглые края; 100 % — круг. HP и броню можно пустить по краю: «Линии HP» → «По контуру карты».",
+        )}
+      </p>
+    </Section>
+  );
+}
+
 export function OutlinePanel({ config, patchOutline, title = "" }) {
   useTr();
   const copy = useMinimapCopy();
   const { frame } = config;
+  /* Скруглённая или круглая карта (или карта, ужатая под полосы по контуру): обводка — лентой по форме. */
+  const shaped = minimapShapeActive(minimapMapShape(config));
   return (
     <Section title={title}>
       <FrameTemplates
@@ -286,15 +328,23 @@ export function OutlinePanel({ config, patchOutline, title = "" }) {
               patchOutline({ opacity }, tr("Изменена непрозрачность обводки"))
             }
           />
-          <FrameSides
-            outline={frame.outline}
-            onToggle={(side, on) =>
-              patchOutline(
-                { [side]: on },
-                copy.outlineSide(SIDE_LABELS[side], on),
-              )
-            }
-          />
+          {shaped ? (
+            <p className="mmc-section-hint">
+              {tr(
+                "У скруглённой карты обводка идёт по всей форме, без выбора сторон.",
+              )}
+            </p>
+          ) : (
+            <FrameSides
+              outline={frame.outline}
+              onToggle={(side, on) =>
+                patchOutline(
+                  { [side]: on },
+                  copy.outlineSide(SIDE_LABELS[side], on),
+                )
+              }
+            />
+          )}
         </>
       )}
     </Section>
@@ -379,6 +429,11 @@ export function MarkerPanel({
           patchEffects({ playerMarkerMode }, tr("Изменена стрелка игрока"))
         }
       />
+      {playerMarkerModeOf(effects) !== effects.playerMarkerMode && (
+        <p className="mmc-section-hint" data-testid="marker-unpicked">
+          {tr("Картинка не выбрана — пока стоит стрелка как в игре")}
+        </p>
+      )}
       {effects.playerMarkerMode !== "hidden" && (
         <>
           <AssetUpload
@@ -458,6 +513,11 @@ export function OthersPanel({ config, patchEffects, uploadVisualAsset }) {
           patchEffects({ othersMode }, tr("Изменены метки других игроков"))
         }
       />
+      {othersModeOf(effects) !== effects.othersMode && (
+        <p className="mmc-section-hint" data-testid="others-unpicked">
+          {tr("Картинка не выбрана — пока стоят кружки как в игре")}
+        </p>
+      )}
       {effects.othersMode !== "hidden" && (
         <>
           <AssetUpload
@@ -578,9 +638,11 @@ export function BlurPanel({ config, patchFrame, title = "" }) {
         }
       />
       <p className="mmc-section-hint">
-        {frame.blur === "none"
-          ? tr("Край карты в игре чёткий, ореола вокруг нет.")
-          : tr("Как в игре: тёмный ореол вокруг карты и мягкий край.")}
+        {minimapShapeActive(minimapMapShape(config))
+          ? tr("У скруглённой и круглой карты край в игре чёткий, ореола нет.")
+          : frame.blur === "none"
+            ? tr("Край карты в игре чёткий, ореола вокруг нет.")
+            : tr("Как в игре: тёмный ореол вокруг карты и мягкий край.")}
       </p>
     </Section>
   );

@@ -44,6 +44,7 @@ import { migrateWorkshopPreset } from "./preset-schema.js";
 import { PROJECT_TEMPLATES } from "./templates.js";
 import { clone, projectId } from "./internals.js";
 import { tr } from "../../../../locales/ui.js";
+import { partOriginField } from "../../../../features/workshop/works/part-origin.js";
 import { controlLabel, moduleTitle, projectMessage } from "./project-lang.js";
 
 export function createWorkshopProject(input = {}) {
@@ -106,6 +107,8 @@ export function createWorkshopProject(input = {}) {
     id: resolvedProjectId,
     sourceModId: String(input.sourceModId || ""),
     sourceModName: String(input.sourceModName || ""),
+    /* Часть каталога, из которой открыта работа: копия и перенос проекта ссылку сохраняют. */
+    ...partOriginField(input.partOrigin),
     name: String(input.name || tr("Новый визуальный набор")).trim(),
     description: String(input.description || ""),
     author: String(input.author || ""),

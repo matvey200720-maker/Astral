@@ -354,9 +354,16 @@ export async function buildWaterFiles(input, game, { onProgress = null, pool = h
  * Возвращает `{ xml, names }` — документ и имена договора в его порядке
  * (для манифеста). Нет хоть одного общего — `null`: слой без них движок не
  * примет, а наполовину пересчитанная вода хуже штатной.
+ *
+ * Файл игрока разбирается с терпимостью к лишнему закрывающему тегу, как
+ * слияние таймцикла и мастерская килл-эффекта (`repairStrayCloseTags`,
+ * журнал тестера 27.11.2026): у сборок на чужом редуксе за самозакрытым
+ * модификатором стоит лишний `</modifier>`, игра такой файл читает, а
+ * строгий разбор отказывал — и вода не собиралась. Слой собирается из
+ * модификаторов заново, лишнего тега в нём нет; прочие поломки — отказ.
  */
 export function underwaterTimecycleLayer(xml, look) {
-  const parsed = parseTimecycleModifierXml(xml);
+  const parsed = parseTimecycleModifierXml(xml, { repairStrayCloseTags: true });
   const modifiers = [];
   const names = [];
   for (const name of WATER_UNDERWATER_LAYER) {

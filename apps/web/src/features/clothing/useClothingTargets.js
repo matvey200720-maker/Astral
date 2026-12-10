@@ -43,6 +43,7 @@ import { gloveTiles } from "@modovik/clothing/glove-forms";
 import { gloveFitFor, placesOfTile } from "./glove-pairs.js";
 import { lookTiles, namedTiles } from "@modovik/clothing/game-looks";
 import { shapeFit, shapeRefusal } from "@modovik/clothing/garment-shape";
+import { torsoFit } from "@modovik/clothing/torso-fit";
 import { GTA_TAB, TARGET_TABS, tabById, tabOfServer, tabServer } from "@modovik/clothing/target-tabs";
 import { useRememberedState } from "../../section-memory.js";
 import { tr } from "../../locales/ui.js";
@@ -184,6 +185,9 @@ export function useClothingTargets({
   kind = null,
   /* Крой по модели того, что ставится (`garment-shape.js`): рукав, капюшон. */
   shape = null,
+  /* Размах рукава вещи каталога по полу — `{ male, female }` в метрах (`model-reach.js`, GLB витрины): сравнивается с торсом игры под вещью-целью (`torso-fit.js`);
+     `null` — размаха нет, вещь проверяется по названию и крою. */
+  reaches = null,
   /* Занятые вещи: слот → `{ modId, title }` (`clothing-occupied.js`). */
   occupied = null,
   /* Что на Majestic можно заменить файлами игры (`majesticLocalSet`): у
@@ -238,8 +242,17 @@ export function useClothingTargets({
         : 0,
     [wear, server, majesticLocal, merged, serverItems, nails],
   );
-  /* Крой каждой вещи сервера против кроя того, что ставится. */
-  const shapeKey = shape ? `${shape.sleeve}|${shape.hood ? 1 : 0}` : "";
+  /* Крой каждой вещи сервера против кроя того, что ставится. Размах рукава — свой у каждого пола вещи-цели: мужская и женская модель мода разные. */
+  const reachKey = reaches ? `${reaches.male ?? ""}|${reaches.female ?? ""}` : "";
+  const shapeKey = `${shape ? `${shape.sleeve}|${shape.hood ? 1 : 0}|${shape.reach ?? ""}` : ""}|${reachKey}`;
+  const sourceOf = useCallback(
+    (item) => {
+      const reach = reaches?.[item?.gender];
+      return Number.isFinite(reach) ? { ...shape, reach } : shape;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shapeKey],
+  );
   const fitOf = useMemo(() => {
     const verdicts = new Map();
     return (item) => {
@@ -247,12 +260,29 @@ export function useClothingTargets({
       if (!verdicts.has(item.key))
         verdicts.set(
           item.key,
-          combinedFit(garmentFit(component, kind, assortmentKind(item)), shapeFit(shape, item.shape)),
+          combinedFit(garmentFit(component, kind, assortmentKind(item)), shapeFit(sourceOf(item), item.shape)),
         );
       return verdicts.get(item.key);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [component, kind, shapeKey]);
+  }, [component, kind, sourceOf]);
+  /* Руки под вещью: сколько мест спрятано из-за торса игры и у скольких торс неизвестен (магазинной меты у вещи нет — её проверить нечем). `null` — размаха у вещи нет. */
+  const torso = useMemo(() => {
+    if (!reaches || component !== "jbib") return null;
+    /* `guessed` — из спрятанных те, у кого торс не прочитан по мете, а оценён по крою самой вещи игры (базовая игра, `shape.guess`). */
+    const total = { cut: 0, guessed: 0, unknown: 0, checked: 0, reach: null };
+    for (const item of all_) {
+      const verdict = torsoFit(sourceOf(item), item.shape);
+      if (verdict === "no") {
+        total.cut += 1;
+        if (item.shape?.guess) total.guessed += 1;
+      } else if (verdict === "yes") total.checked += 1;
+      /* Не проверено — только то, что окно показывает: вещь другого кроя (платье под поло) спрятана и так, её торс человеку не нужен (проверка в окне 09.12: «Не проверено вещей: 822» при 150 плитках). */
+      else if (fitOf(item) !== "no") total.unknown += 1;
+    }
+    const own = Array.isArray(wear?.gender) ? wear.gender[0] : wear?.gender;
+    total.reach = Number.isFinite(reaches[own]) ? reaches[own] : (Object.values(reaches).find(Number.isFinite) ?? null);
+    return total;
+  }, [reaches, component, all_, sourceOf, fitOf, wear?.gender]);
   /* Вещи другого кроя не выбираются и в список не идут (их число —
      подписью); остальные — как были. */
   const fitted = useMemo(
@@ -391,6 +421,12 @@ export function useClothingTargets({
           : together
         : [byKey.get(current)].filter(Boolean);
 
+  /* Выбрано мест, под которыми торс неизвестен: рукав вещи может на них не дойти до торса — окно предупреждает мягко, место не прячет (`ClothingTorsoNotes`). */
+  const torsoUnsure =
+    reaches && component === "jbib"
+      ? chosen.filter((item) => item && torsoFit(sourceOf(item), item.shape) === "unknown").length
+      : 0;
+
   /* Совет на нескольких номерах — у брони это его вещи, а не свой ключ:
      в «Выбранных» плитка выбирала ключ, которого нет в списке, и выбор
      оставался пустым (BUGS.md, 29.09). */
@@ -465,11 +501,13 @@ export function useClothingTargets({
     kind,
     fitOf,
     otherCut,
+    torso,
+    torsoUnsure,
     noForms,
     serverOnly,
     refusalOf: (item) =>
       garmentRefusal(component, kind, assortmentKind(item)) ||
-      shapeRefusal(shape, item?.shape),
+      shapeRefusal(sourceOf(item), item?.shape),
     /* Крой по модели того, что ставится, и советы по проектам. */
     shape,
     recommendedByServer,

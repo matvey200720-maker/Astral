@@ -210,6 +210,13 @@
     height: 14px;
   }
 
+  /* Ход чтения файлов части («0,2 МБ из 0,4 МБ»): цифры не прыгают по ширине. */
+  .desktop-app .pv-loader-progress {
+    color: var(--astral-ink-muted, var(--astral-ink));
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+  }
+
   .desktop-app .pv-loader-bar {
     position: absolute;
     right: 8px;
@@ -232,10 +239,41 @@
     content: "";
   }
 
+  /* Ход известен (Desktop качает файлы части): полоса показывает долю, а не бежит. */
+  .desktop-app .pv-loader-bar[data-determinate]::after {
+    width: calc(var(--pv-fraction, 0) * 100%);
+    transform: none;
+    animation: none;
+    transition: width var(--astral-duration-fast) linear;
+  }
+
   @keyframes pv-bar {
     to {
       transform: translateX(250%);
     }
+  }
+
+  /* Арена: подпись ждёт минуты и длиннее обычной — плашка переносит строки и не шире кадра. */
+  .desktop-app .pv-loader-chip[data-long] {
+    height: auto;
+    max-width: min(560px, calc(100% - 32px));
+    padding-block: 7px 9px;
+    line-height: 1.35;
+    white-space: normal;
+  }
+
+  /* Вид отказался: слова причины вместо загрузчика, фото части остаётся под ними (притушено, как под загрузчиком). */
+  .desktop-app .pv-refusal {
+    margin: 0;
+    max-width: min(560px, calc(100% - 32px));
+    padding: 10px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--astral-radius);
+    background: rgba(0, 0, 0, 0.72);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-body);
+    line-height: 1.4;
+    text-align: center;
   }
 
   /* Органы вида в шапке встают вместе со сценой: до этого управлять нечем. */
@@ -292,14 +330,59 @@
     width: 100%;
   }
 
+  /* «Как в игре»: холст проигрывателя `minimap.gfx` (`MinimapGfxLive`), сцена 191 × 136 на чёрном фоне. */
+  .desktop-app .pv-minimap-gfx {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: min(980px, calc((100vh - 220px) * 191 / 136));
+    margin: 0;
+  }
+
+  .desktop-app .pv-minimap-gfx-canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 191 / 136;
+    background: #000;
+  }
+
   .desktop-app .pv-minimap figcaption {
     color: var(--astral-ink-muted);
     font-size: var(--astral-text-small);
     text-align: center;
   }
 
+  /* Петля суток неба («Анимация»): холст на весь кадр окна, небо без земли. */
+  .desktop-app .pv-sky-loop {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--astral-radius-lg);
+  }
+
+  /* Петля не собралась: слова причины по центру кадра поверх пустого холста. */
+  .desktop-app .pv-loop-refusal {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  .desktop-app .pv-sky-loop canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Петля прицела («Анимация») и мини-карта на прогулке: кадр 16:9 вписан в кадр окна — правила вида в `features/live-loop/hud-loop.css`, здесь только угол рамки. */
+  .desktop-app .pv-reticle-loop .hud-loop-frame,
+  .desktop-app .pv-minimap-live .hud-loop-frame {
+    border-radius: var(--astral-radius-lg);
+  }
+
   /* Небо и прицел: сцена мастерской на весь кадр окна. */
   .desktop-app .pv-sky,
+  .desktop-app .pv-loop,
   .desktop-app .pv-reticle {
     position: relative;
     display: flex;
@@ -309,8 +392,127 @@
   }
 
   .desktop-app .pv-sky > *,
+  .desktop-app .pv-loop > *,
   .desktop-app .pv-reticle > * {
     flex: 1 1 auto;
     min-height: 0;
+  }
+
+  /* Прицел «Как в игре»: экран игры 1280 × 720 на чёрном фоне, вписан в кадр окна целиком. */
+  .desktop-app .pv-reticle .pv-reticle-gfx {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 0;
+  }
+
+  .desktop-app .pv-reticle-gfx-canvas {
+    display: block;
+    width: min(100%, calc((100vh - 240px) * 16 / 9));
+    height: auto;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border-radius: var(--astral-radius-lg);
+  }
+
+  .desktop-app .pv-reticle-gfx figcaption {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    text-align: center;
+  }
+
+  /*
+   * Арена: кадр зала мастерской (`ArenaModStage`) на весь кадр окна. Оболочка редактора ему здесь не нужна — её высота, рамка и отступы (`.fx-stage`: `effects-studio.css`,
+   * `recolor-editor.css`) считаются под колонку правок, — поэтому, как у студии редактора (`.recolor-stage.is-studio`), сцена занимает место целиком, а рамка кадра — своя,
+   * с углом окна. Подсказки клавиш (`KeyHints`) лежат в нижнем левом углу и мышь не ловят.
+   */
+  .desktop-app .pv-arena,
+  .desktop-app .pv-places {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .desktop-app .pv-arena > .fx-stage,
+  .desktop-app .pv-places > .fx-stage {
+    position: absolute;
+    inset: 0;
+    display: block;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .desktop-app .pv-arena .model-stage-frame,
+  .desktop-app .pv-places .model-stage-frame {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--astral-radius-lg);
+  }
+
+  /*
+   * Вид в кадре страницы мода (`InlinePreview.jsx`, 06.12.2026): та же смена «фото и загрузчик → сцена», что у окна, но место — сам кадр галереи. Фото кадра
+   * стоит в рамке целиком, без притенения сильнее окна; органы вида — плашкой в правом верхнем углу, встают вместе со сценой.
+   */
+  .desktop-app .pv-inline {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--astral-surface-strong);
+  }
+
+  .desktop-app .pv-inline[data-shown] .pv-live {
+    opacity: 1;
+  }
+
+  .desktop-app .pv-inline[data-shown] .pv-wait {
+    opacity: 0;
+  }
+
+  .desktop-app .pv-inline .pv-wait {
+    border-radius: 0;
+  }
+
+  .desktop-app .pv-inline .pv-poster {
+    object-fit: cover;
+  }
+
+  .desktop-app .pv-inline .pv-minimap {
+    gap: 24px;
+    padding: 16px 24px;
+  }
+
+  .desktop-app .pv-inline .pv-reticle-loop-frame {
+    width: 100%;
+  }
+
+  .desktop-app .pv-inline-controls {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: calc(100% - 24px);
+    padding: 4px 10px;
+    border-radius: var(--astral-radius-sm);
+    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
+    opacity: 0;
+    transition: opacity var(--astral-duration-slow) var(--astral-ease);
+  }
+
+  .desktop-app .pv-inline-controls:empty {
+    display: none;
+  }
+
+  .desktop-app .pv-inline[data-shown] .pv-inline-controls {
+    opacity: 1;
   }
 }

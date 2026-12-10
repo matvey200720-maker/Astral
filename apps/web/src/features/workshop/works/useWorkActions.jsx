@@ -14,6 +14,7 @@ import {
 } from "./WorkDialogs.jsx";
 import { addWorkTemplates, readWorkCode } from "./work-transfer.js";
 import { shortenCode } from "./work-code-share.js";
+import { useShortCodeDialog } from "./ShortCodeDialog.jsx";
 import { attachSavedCover, beginWorkCover, dropPendingCover } from "./work-covers.js";
 import { listWorkshopWorks } from "./workshop-works.js";
 import { WORK_KINDS } from "./work-kinds.js";
@@ -86,6 +87,7 @@ export function useWorkActions({
   const language = useUiLanguage();
   const copy = workshopCopyFor(locale || language).works;
   const [dialog, setDialog] = useState(null);
+  const copiedCode = useShortCodeDialog();
   const notice = (text, tone = "success") => onNotice?.(text, tone);
 
   const items = [
@@ -125,10 +127,15 @@ export function useWorkActions({
       );
       return;
     }
-    /* Длинный код — на сервер, в буфер адрес; не вышло — полный код и строка почему. */
+    /* Код — на сервер, в буфер адрес; не вышло — полный код и строка почему. */
     const shared = await shortenCode(result.code);
     if (!(await copyText(shared.code))) {
       setDialog({ type: "manual", code: shared.code });
+      return;
+    }
+    /* Короткий код — крупно в окне «Скопировано»; что не поехало, говорит оно же. */
+    if (shared.short) {
+      copiedCode.show(shared.code, result.lost);
       return;
     }
     notice(
@@ -236,7 +243,7 @@ export function useWorkActions({
     );
   };
 
-  const dialogs =
+  const dialogChoice =
     dialog?.type === "save" ? (
       <SaveToWorksDialog
         copy={copy}
@@ -265,6 +272,13 @@ export function useWorkActions({
         onClose={() => setDialog(null)}
       />
     ) : null;
+
+  const dialogs = (
+    <>
+      {dialogChoice}
+      {copiedCode.dialog}
+    </>
+  );
 
   return { items, handle, dialogs };
 }

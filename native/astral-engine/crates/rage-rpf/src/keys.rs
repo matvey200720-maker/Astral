@@ -5,7 +5,7 @@
 use crate::error::{Result, RpfError};
 use crate::ng_inverse::{Inverse, Lanes};
 use aes::{
-    cipher::{generic_array::GenericArray, BlockDecrypt, KeyInit},
+    cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit},
     Aes256,
 };
 use sha2::{Digest, Sha256};
@@ -253,6 +253,13 @@ impl KeySet {
     pub fn decrypt_aes(&self, data: &mut [u8]) {
         data.chunks_exact_mut(BLOCK_LEN)
             .for_each(|block| self.aes.decrypt_block(GenericArray::from_mut_slice(block)));
+    }
+
+    /// Обратное к `decrypt_aes`, блоками по 16 байт; неполный хвост не трогается. Нужно, когда переписанный
+    /// архив обязан остаться с оглавлением того же вида, что у источника.
+    pub fn encrypt_aes(&self, data: &mut [u8]) {
+        data.chunks_exact_mut(BLOCK_LEN)
+            .for_each(|block| self.aes.encrypt_block(GenericArray::from_mut_slice(block)));
     }
 
     pub fn decrypt_ng(&self, key_index: usize, data: &mut [u8]) {

@@ -77,8 +77,10 @@ export default function MouseSection({ onNotice }) {
     try {
       const values = {};
       for (const key of changedKeys) values[key] = valueOf(key);
-      await applyMouseSettings(values);
+      const answer = await applyMouseSettings(values);
       notify(tr("Чувствительность мыши записана в профиль игры — запустите игру."));
+      /* Профиль «Документов» записан, профиль Majestic отказал — второе сообщение, а не тишина. */
+      if (answer?.majestic?.applied === false) notify(tr("В профиль Majestic записать не удалось — там настройки прежние. Закройте Majestic и повторите."), "error");
       await refresh();
     } catch (error) {
       failure(error);
@@ -90,8 +92,9 @@ export default function MouseSection({ onNotice }) {
   async function restore() {
     setBusy("restore");
     try {
-      await restoreMouseSettings();
+      const answer = await restoreMouseSettings();
       notify(tr("Мышь — как до Astral."));
+      if (answer?.majestic?.restored === false) notify(tr("В профиль Majestic записать не удалось — там настройки прежние. Закройте Majestic и повторите."), "error");
       await refresh();
     } catch (error) {
       failure(error);

@@ -46,6 +46,19 @@ export const evolutionsFor = (rule, lod) => {
   return out;
 };
 
+/* Часы для бюджета: пересборка летящих эффектов под правку не должна занять кадр. */
+const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+/* Сколько миллисекунд на кадр отдаём переносу летящих эффектов на новую модель после правки (остальные доигрывают прежней). */
+export const REBIND_BUDGET_MS = 8;
+/* Шаг, которым новая копия эффекта «догоняет» возраст прежней: частицам хватает и такого, дробить мельче дороже. */
+const AGE_STEP = 1 / 30;
+
+/** Копия эффекта проживает `seconds` секунд заново: правка встаёт на место летящего эффекта, а не ждёт следующего выстрела. */
+export function ageInstance(instance, seconds) {
+  for (let left = seconds; left > 1e-9; left -= AGE_STEP) instance.step(Math.min(AGE_STEP, left));
+  return instance;
+}
+
 /**
  * @param {object} ctx — `ctx` режиссёра сцены (`combat-scene.js`)
  */
@@ -81,6 +94,15 @@ export function createShotFx(ctx) {
     return ctx.bank.game(lower);
   }
 
+  /* Модель слота автора: только след, остальные правила не трогаются — ползунок тянут непрерывно. */
+  function rebuildSlot() {
+    slotModel = null;
+    slotModels = new Map();
+    const exported = tracerScene?.exports?.[0];
+    if (!exported || !slotWanted || !exported.effects?.[TRACER_RULE]) return;
+    slotModel = loadModel(buildTracerSlot(exported, { ...slotRequest, neutralColour: Boolean(canvas), aspect: SLOT_ASPECT }));
+  }
+
   /* Модели: след со слотом по заказу и остальные правила как в игре. */
   function rebuild() {
     failure = "";
@@ -93,8 +115,7 @@ export function createShotFx(ctx) {
     if (!exported) return;
     try {
       fxModel = loadModel(exported);
-      if (slotWanted && exported.effects?.[TRACER_RULE])
-        slotModel = loadModel(buildTracerSlot(exported, { ...slotRequest, neutralColour: Boolean(canvas), aspect: SLOT_ASPECT }));
+      rebuildSlot();
     } catch (error) {
       failure = String(error?.message || error);
       fxModel = null;
@@ -162,6 +183,30 @@ export function createShotFx(ctx) {
     return slotModels.get(key);
   }
 
+  /* Модель штриха слота автора по длине; `null` — штрих штатный (без слота или режим без `cover`). */
+  const tracerModelOf = (item) => (item.slotted ? slotModelFor(item.length) : item.model || null);
+
+  /*
+   * Правка слота (цвет, вид, размер): штрихи следа, что уже в воздухе, пересобираются на новой модели с тем же местом, зерном и возрастом — летящая пуля
+   * меняется тем же кадром, а не доигрывает прежней. Бюджет кадра `REBIND_BUDGET_MS`: что не успели, доигрывает прежней моделью — это самые давние штрихи.
+   */
+  function rebindTracers() {
+    if (!live.some((entry) => entry.spawn)) return;
+    const stop = now() + REBIND_BUDGET_MS;
+    for (let index = live.length - 1; index >= 0; index -= 1) {
+      const entry = live[index];
+      if (!entry.spawn) continue;
+      if (now() > stop) break;
+      const model = tracerModelOf(entry.spawn) || trackerModel();
+      const rule = model?.effects.get(TRACER_RULE);
+      if (!rule) continue;
+      const { origin, direction, seed, born } = entry.spawn;
+      const instance = newInstance(model, TRACER_RULE, { origin, z: direction, seed, lod: lodAt(rule, origin) });
+      if (!instance) continue;
+      live[index] = { ...entry, instance: ageInstance(instance, Math.max(0, time - born)), model };
+    }
+  }
+
   return {
     lookup,
     get failure() {
@@ -219,7 +264,17 @@ export function createShotFx(ctx) {
         nearHide: nextHide,
       };
       if (same) return false;
-      rebuild();
+      /* Только слот: идущий выстрел не стирается — вспышка, попадание и штрихи в воздухе остаются, штрихи следа встают на новую модель в том же кадре. */
+      if (tracerScene?.exports?.[0] && fxModel) {
+        try {
+          rebuildSlot();
+          failure = "";
+        } catch (error) {
+          failure = String(error?.message || error);
+          slotModel = null;
+        }
+        rebindTracers();
+      } else rebuild();
       return true;
     },
     reset() {
@@ -253,7 +308,8 @@ export function createShotFx(ctx) {
       if (!this.hasTracer) return;
       if (cover && slotModel) {
         tracerStrokes({ from, direction, reach, length: slotRequest.length, speed, fps }).forEach((stroke, index) =>
-          pending.push({ at: time - lag + stroke.at, kind: "tracer", origin: stroke.origin, direction: stroke.direction, seed: seed + index + 1, model: slotModelFor(stroke.length) }),
+          /* Модель штриха берётся в момент его старта (`step`), а не здесь: правка слота между выстрелом и стартом штриха ложится на него. */
+          pending.push({ at: time - lag + stroke.at, kind: "tracer", origin: stroke.origin, direction: stroke.direction, seed: seed + index + 1, slotted: true, length: stroke.length }),
         );
       } else {
         tracerSegments({ from, direction, reach, speed, fps }).forEach((segment, index) =>
@@ -278,13 +334,14 @@ export function createShotFx(ctx) {
       while (pending.length && pending[0].at <= time) {
         const item = pending.shift();
         const lag = time - item.at;
-        const model = item.model || (item.kind === "tracer" ? trackerModel() : fxModel);
+        const model = tracerModelOf(item) || (item.kind === "tracer" ? trackerModel() : fxModel);
         const name = item.kind === "tracer" ? TRACER_RULE : IMPACT_RULE;
         const rule = model?.effects.get(name);
         if (!rule) continue;
         const instance = newInstance(model, name, { origin: item.origin, z: item.direction, seed: item.seed, lod: lodAt(rule, item.origin), lag });
         if (instance) {
-          live.push({ key: `${item.kind}${item.seed}`, instance, model });
+          /* След помнит, как родился (`spawn`): правка слота пересоберёт его на новой модели в том же возрасте. */
+          live.push({ key: `${item.kind}${item.seed}`, instance, model, spawn: item.kind === "tracer" ? { ...item, born: item.at } : null });
           changed = true;
         }
       }

@@ -41,6 +41,7 @@ import {
 } from "../gun/lighting.js";
 import { NEUTRAL_LOOK } from "./frame-light.js";
 import { seeThroughOf } from "./see-through.js";
+import { collageLengthOf, thinViewDirection } from "./thin-view.js";
 import { tr } from "../../../../locales/ui.js";
 import { trKey } from "../gun/gun-copy.js";
 import {
@@ -188,6 +189,7 @@ const boxAround = (half, centre = [0, 0, 0]) =>
     new Vector3(...centre.map((c, i) => c + half[i])),
   );
 
+const spansOf = (box) => ({ x: box.max.x - box.min.x, y: box.max.y - box.min.y, z: box.max.z - box.min.z });
 const defaultBox = () => new Box3(new Vector3(-0.5, -0.1, -0.03), new Vector3(0.5, 0.1, 0.03));
 const fallbackBox = () => boxAround([0.05, 0.05, 0.05]);
 
@@ -620,7 +622,7 @@ class GunpackStudio {
 
   parkCamera() {
     const { camera, controls } = this;
-    const direction = new Vector3(...this.angle.direction).normalize();
+    const direction = new Vector3(...thinViewDirection(this.angle.direction, spansOf(this.box))).normalize();
     const view = measureFrame(this.box, direction, camera.aspect, camera.fov);
     camera.position.copy(view.center).addScaledVector(direction, view.distance);
     camera.up.copy(view.worldUp);
@@ -698,7 +700,7 @@ class GunpackStudio {
     return {
       vertices: totals.positions / 3,
       triangles: totals.indices / 3,
-      length: this.box.max.x - this.box.min.x,
+      length: collageLengthOf(spansOf(this.box)),
       lift: this.lift,
     };
   }

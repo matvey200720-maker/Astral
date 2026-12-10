@@ -344,6 +344,14 @@
     padding: 10px 12px;
   }
 
+  /* Строка «на GTA 5 RP видно… не видно…» над панелью до «Применить» (`ArenaRpNotice.jsx`): тот же ящик, что у строки про старую арену, без действий. */
+  .arena-rp-notice {
+    background: var(--arena-sunken);
+    border: 1px solid var(--arena-line);
+    border-radius: var(--astral-radius-sm);
+    padding: 10px 12px;
+  }
+
   .arena-rebuilt-actions {
     display: flex;
     flex-wrap: wrap;

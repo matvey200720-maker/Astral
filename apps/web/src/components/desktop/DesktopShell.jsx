@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useQaQueueSeed } from "../../dev/use-qa-queue-seed.js";
+import { useQaQueueSeed } from "../../closed-part/part-07.js";
 import { usePrefetchNext } from "../../features/downloads/usePrefetchNext.js";
 import { useDeferredResume } from "../../features/downloads/useDeferredResume.js";
+import NoticeActions, { holdNotice, noticeReadMs, noticeWords } from "../../features/downloads/NoticeActions.jsx";
 import { connectPartMapSource } from "../../features/catalog/part-map.js";
 import { scheduleCatalogWarm } from "../../features/catalog/warm-schedule.js";
 import { cloudItemsOf } from "../../features/builds/cloud-items.js";
@@ -72,6 +73,7 @@ import { preparationStop, shellNoticesFor } from "./shell-notices.js";
 import { sessionAccount, useCloudSession } from "../../features/onboarding/useCloudSession.js";
 import { shellRestored, useShellHibernation } from "../../features/hibernation/useShellHibernation.js";
 import CloudConnectionStatus from "../../features/onboarding/CloudConnectionStatus.jsx";
+import SeasonMount from "../../features/seasonal/season-mount.jsx";
 import FocusTip from "../../features/a11y/FocusTip.jsx";
 import CommandPalette from "../../features/search/CommandPaletteLauncher.jsx";
 import {
@@ -111,7 +113,7 @@ import {
   queueRowBytes,
   recordDownloadDone,
   successNotice,
-  useDownloadsRequests, useForeignQuestionOpen,
+  useAutoResume, useDownloadsRequests, useForeignQuestionOpen,
   useInstallProgressBridge,
   useSimulatedProgress,
   useWorkInstallFlight,
@@ -151,7 +153,7 @@ import {
   FAR_PLATE_WORK_NAMES,
   readStoredLocalProfiles,
 } from "./desktopShellDefaults.js";
-import { resolveGameTarget } from "../../features/workshop/install-queue/game-root.js";
+import { installTargetOf, resolveGameTarget, useLinkedCopyFollow } from "../../features/workshop/install-queue/game-root.js";
 import { guardRebuiltArenas } from "../../features/workshop/arena-editor/rebuilt-arena.js";
 import { rememberInstallRecords, useCatalogInstalled } from "../../features/library/engine-ids.js";
 import { applyCatalogChoice, looksLikeClothing, withSavedChoice } from "../../features/clothing/apply-choice.js";
@@ -538,9 +540,8 @@ export default function DesktopApp() {
     window.clearTimeout(noticeTimerRef.current);
     setNotice({ text, tone, id: Date.now() });
     /* Отказ читают дольше: в нём ещё и что делать. Длинную строку —
-       тоже («Astral навёл порядок сам: …»). */
-    const readFor = tone === "error" || String(text || "").length > 120 ? 7000 : 3200;
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), readFor);
+       тоже («Astral навёл порядок сам: …»); отказ «игра запущена» — ещё дольше, под ним кнопка («GameRunningActions.jsx»). */
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), noticeReadMs(text, tone));
   };
   useStartupRecovery({
     active: bootstrapped && Boolean(account),
@@ -619,8 +620,7 @@ export default function DesktopApp() {
     if (id !== selectedGameId) forgetSection();
     setSelectedGameId(id);
   }
-  const game =
-    games.find((item) => item.id === selectedGameId) || games[0] || null;
+  const game = games.find((item) => item.id === selectedGameId) || games[0] || null; useLinkedCopyFollow({ games, selectedId: selectedGameId, select: setSelectedGameId, off: demoMode || previewBeforeRegistration || queuePending > 0 });
   /* Что Astral исправил сам (задача 1 ТЗ 10.10.2026) и снятое проверкой файлов игры с «Установить снова» (задача 2). */
   const announceReconcile = useReconcileNotices({ language, notify: showNotice });
   const syncProfileRef = useRef(null);
@@ -781,7 +781,7 @@ export default function DesktopApp() {
       let completedSuccessfully = false;
       let failure = null;
       let installWords = null;
-      let guard = null, installed = null; /* итог сторожа моделей-пустышек (`modelGuard`): строка — `features/catalog/model-guard-note.js` по `import()`, только если что-то снято */
+      let guard = null, installed = null, resetLeft = null; /* итог сторожа моделей-пустышек (`modelGuard`): строка — `features/catalog/model-guard-note.js` по `import()`, только если что-то снято; остаток после «Вернуть GTA V без модов» (`residual`, `restore-residual.js` движка) — `features/downloads/restore-residual-note.js` */
       let failKit = null; /* исход отказа части сборки (`bundle-failure.js`, разбор 17.11.2026): модуль берётся по `import()` при первом отказе */
       /* Тихая попытка поставить новую версию ждущего компонента (`useWaitingUpdates`): отказ «в каталоге пока прежняя версия» — без уведомления и строки «Не удалось». */
       let quietRefusal = false;
@@ -795,7 +795,7 @@ export default function DesktopApp() {
           guard = (installed = await (current.batch ? (await import("../../features/catalog/bundles/batch-install.js")).runInstallBatch(current, game) : installRemotePayload({
             operationId: current.queueId,
             manifest: current.manifest,
-            baseUrl: current.packageBaseUrl,
+            baseUrl: current.packageBaseUrl, ...(current.packageMirrorUrls?.length ? { mirrorUrls: current.packageMirrorUrls } : {}),
             retainDownloads:
               localStorage.getItem("astral-cache-packages") !== "0" &&
               localStorage.getItem("modovik-cache-packages") !== "0",
@@ -817,10 +817,10 @@ export default function DesktopApp() {
           });
           await syncInstalledProfile(game?.id);
         } else if (current.operation === "reset") {
-          await resetLocalTarget({
+          resetLeft = (await resetLocalTarget({
             operationId: current.queueId,
             targetId: game?.id,
-          });
+          }))?.residual || null;
           /* Игра вернулась к основе — записи о работах мастерской тоже. */
           forgetWorkshopInstallsAfterReset();
           setQueue((previous) =>
@@ -841,7 +841,7 @@ export default function DesktopApp() {
           await syncInstalledProfile(game?.id).then(resetWindowDone);
         }
         completedSuccessfully = true; recordDownloadDone(current); // «Готово сегодня» в «Загрузках»: строка очереди уходит, след остаётся
-        showNotice([installWords?.text || (current.waitingAuto ? waitingCopyFor(language).notice(current.name || current.id) : successNotice(withEngineReplaced(current, installed), language)), installed?.scaleSkipped && (await import("../../features/catalog/model-scale-note.js").then((m) => m.modelScaleNote(installed.scaleSkipped, current.id)).catch(() => "")), guard && (await import("../../features/catalog/model-guard-note.js").then((m) => m.modelGuardNote(guard)).catch(() => "")), installed?.hostStanding && (await import("../../features/catalog/host-standing-note.js").then((m) => m.hostStandingNote(installed)).catch(() => ""))].filter(Boolean).reduce(joinSentences, ""), installWords?.tone);
+        showNotice([installWords?.text || (current.waitingAuto ? waitingCopyFor(language).notice(current.name || current.id) : successNotice(withEngineReplaced(current, installed), language)), installed?.scaleSkipped && (await import("../../features/catalog/model-scale-note.js").then((m) => m.modelScaleNote(installed.scaleSkipped, current.id)).catch(() => "")), guard && (await import("../../features/catalog/model-guard-note.js").then((m) => m.modelGuardNote(guard)).catch(() => "")), installed?.hostStanding && (await import("../../features/catalog/host-standing-note.js").then((m) => m.hostStandingNote(installed)).catch(() => "")), resetLeft && (await import("../../features/downloads/restore-residual-note.js").then((m) => m.restoreResidualNote(resetLeft, language)).catch(() => ""))].filter(Boolean).reduce(joinSentences, ""), installWords?.tone);
       } catch (error) {
         await syncInstalledProfile(game?.id).catch(() => {});
         /* Разбор отказа и слово человеку — `bundle-failure.js` (по `import()`, в стартовом куске его нет): часть сборки не встала — сборка останавливается (Т-81d), но вопрос о чужих файлах и «оставил своё» её не останавливают. */
@@ -1077,7 +1077,7 @@ export default function DesktopApp() {
     install: installOnce,
     ready: Boolean(account && game && !demoMode && preparation.status === "ready"),
   });
-  useDeferredResume({ account, game, preparation, prepareGame, mods: data.mods, queue, install: installOnce, notify: showNotice }); /* отложенные из-за открытой GTA V установки доходят сами (`deferred-resume.js`) */
+  useAutoResume({ queue, retry: retryOperation }); useDeferredResume({ account, game, preparation, prepareGame, mods: data.mods, queue, install: installOnce, notify: showNotice }); /* остановленная сетью загрузка продолжается сама (`auto-resume.js`); отложенные из-за открытой GTA V установки доходят сами (`deferred-resume.js`) */
   /* `options.waitingAuto` — тихая попытка `useWaitingUpdates`: строка очереди помечается, итог говорит очередь (успех — уведомлением, отказ «прежняя версия» — молча). */
   async function install(shown, options = {}) {
     const mod = cloud.freshMod(shown); /* пакет — из отложенного каталога, если там мод новее (`catalog-freeze.js`); подпись функции не менять: на неё смотрят сторожа одежды */
@@ -1138,7 +1138,7 @@ export default function DesktopApp() {
         installable = {
           ...mod,
           manifest: grant.manifest,
-          packageBaseUrl: grant.packageBaseUrl,
+          packageBaseUrl: grant.packageBaseUrl, ...(grant.packageMirrorUrls?.length ? { packageMirrorUrls: grant.packageMirrorUrls } : {}),
           packageStatus: "ready",
           sizeBytes: grant.bytes,
           artifactSha256: grant.sha256,
@@ -1169,22 +1169,23 @@ export default function DesktopApp() {
     /* Первая установка после «Вернуть GTA V без модов»: игра была штатной до этого щелчка (Т-87),
        теперь её готовим — план оружейного и одёжного DLC без подготовки не сходится. */
     if (preparation.stockHold) await import("../../features/catalog/install-prepare-wait.js").then((part) => part.releaseHeldGame({ game, prepareGame, notify: showNotice }, installable), () => prepareGame(game, { force: true, releaseStockHold: true }));
+    const installGame = await installTargetOf(game, preparation.stockHold, detectInstallations, refreshGames); /* игра установки — правилом окна, вторая папка Rockstar тоже (`game-root.js`) */
     if (
-      game.installReadiness !== "ready" &&
+      installGame.installReadiness !== "ready" &&
       installable.manifest.scope !== "game-root" &&
       installable.manifest.requiresLoader !== false
     ) {
       /* Загрузчики ставит подготовка: запускается сама, человеку делать нечего. */
       showNotice(notices.finishPreparation);
-      void prepareGame(game, { force: true });
+      void prepareGame(installGame, { force: true });
       return;
     }
     try {
       const plan = await planLocalPackage({
         manifest: installable.manifest,
-        gameRoot: game.path,
-        targetId: game.id,
-        edition: game.edition,
+        gameRoot: installGame.path,
+        targetId: installGame.id,
+        edition: installGame.edition,
         allowGameRootWrites: installable.manifest?.scope === "game-root",
       });
       /* Два мода меняют одно и то же — «новый мод старше» (18.11.2026): прежний уходит той же установкой без вопроса,
@@ -1202,9 +1203,7 @@ export default function DesktopApp() {
   }
   function removeInstalled(ids) {
     if (vanillaGuardBlocks()) return;
-    const items = data.mods.filter(
-      (mod) => ids.includes(mod.id) && installed.includes(mod.id),
-    );
+    const items = data.mods.filter((mod) => ids.includes(mod.id) && installed.includes(mod.id));
     setQueue((previous) => [
       ...previous,
       ...items
@@ -1268,7 +1267,7 @@ export default function DesktopApp() {
   /* «Повторить» у неудачной строки — операция заново: свежий грант и план. */
   function retryOperation(queueId) {
     const item = queue.find((entry) => entry.queueId === queueId);
-    if (!item?.failed) return;
+    if (!item?.failed) return; void import("../../features/downloads/auto-resume.js").then((part) => part.autoResume.manual(item), () => {}); /* нажал человек — серия самостоятельной докачки начинается заново; свою попытку расписание отмечает само (`auto-resume.js`) */
     /* Часть сборки ждёт ответа «оставить своё или заменить»: ответ общий на сборку, ждущие части встают заново теми же строками (`bundle-failure.js`). */
     if (item.operation === "install" && item.bundleId && item.failed.kind === "foreign-build") return void import("../../features/catalog/bundles/bundle-failure.js").then((kit) => kit.retryHeld({ queue, item, setQueue, notify: showNotice, language }));
     setQueue((previous) => previous.filter((entry) => entry !== item));
@@ -1305,7 +1304,7 @@ export default function DesktopApp() {
        шаг следа (`detail-trail.js`), а конец пути прежний. */
     if (page !== "detail")
       setDetailReturnPage(
-        ["workshop", "library", "search", "profiles", "profile"].includes(page)
+        ["workshop", "library", "search", "profiles", "profile", "weekly"].includes(page)
           ? page
           : "catalog",
       );
@@ -1379,9 +1378,7 @@ export default function DesktopApp() {
   function applyPreparedBuild(state) {
     const removals = separateRemovals(state.removals, state.additions);
     if (removals.length) removeInstalled(removals.map((mod) => mod.id));
-    for (const item of state.additions) {
-      enqueueInstall(item.mod, item.replaceIds, item.plan);
-    }
+    for (const item of state.additions) enqueueInstall(item.mod, item.replaceIds, item.plan);
     showNotice(state.queuedWord || notices.buildQueued(state.profile.name));
   }
   async function installBuild(profile) {
@@ -1696,6 +1693,7 @@ export default function DesktopApp() {
           markClassName="desktop-titlebar-brand-mark"
           wordmarkAs="b"
         />
+        <SeasonMount onNavigate={navigate} onInstall={installOnce} findMod={(id) => data.mods.find((mod) => mod.id === id) || null} />
         <CloudConnectionStatus
           connection={cloud.connection}
           language={language}
@@ -1773,7 +1771,7 @@ export default function DesktopApp() {
       />
       <PreparationDock
         state={preparation}
-        language={language}
+        language={language} gameId={demoMode ? "" : game?.id || ""}
         onOpenSettings={() => navigate("settings")}
       />
       {notice && (
@@ -1785,7 +1783,8 @@ export default function DesktopApp() {
             aria-live={notice.tone === "error" ? "assertive" : "polite"}
           >
             {notice.tone === "error" ? <WarningCircle /> : <CheckCircle />}
-            <span>{notice.text}</span>
+            <span>{noticeWords(notice.text, language, notice.tone)}</span>
+            <NoticeActions text={notice.text} onBusy={(busy) => holdNotice(noticeTimerRef, setNotice, busy)} />
           </div>
         </DesktopOverlayPortal>
       )}

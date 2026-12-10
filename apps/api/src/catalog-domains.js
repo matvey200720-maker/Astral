@@ -7,9 +7,9 @@ import {
   normalizeEffectsDomain,
   normalizeOptionDomain,
   normalizeVariantDomain,
-} from "@modovik/publishing";
+} from "./closed-part/part-07.js";
 import { normalizeSoundDomain } from "@modovik/weapon-sound-pack";
-import { registerDomain } from "./publishing-domains.js";
+import { registerDomain } from "./closed-part/part-04.js";
 
 const isObject = (value) => typeof value === "object" && value !== null;
 const isSha256 = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);

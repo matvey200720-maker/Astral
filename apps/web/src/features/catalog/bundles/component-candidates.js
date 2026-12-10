@@ -1,4 +1,4 @@
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "../../../closed-part/part-17.js";
 import { isCatalogBundle } from "../../../catalog-utils.js";
 import { sourceParts } from "./component-state.js";
 import { slotsOf } from "./component-choices.js";

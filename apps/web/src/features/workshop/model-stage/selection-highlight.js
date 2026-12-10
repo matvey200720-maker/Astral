@@ -699,7 +699,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
     return highlightPalette(base.accent, base.ink, surface);
   }
 
-  function build(kind, meshes, rects, follow, steady = false, surface = "") {
+  function build(kind, meshes, rects, follow, steady = false, surface = "", alpha = HATCH_ALPHA) {
     /* Токены читаются один раз на слой подсветки: `getComputedStyle` сразу после фиксации React заставляет страницу
        пересчитать стили целиком (щелчок по предмету арены — 300 мс на ×4), а цвета с кадра не меняются. */
     const palette = paletteOf(surface);
@@ -725,6 +725,8 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
       fade: 1,
       /* Постоянный выбор (`steady`): штрихи и силуэт не гаснут — вид виден, пока выбран предмет. */
       steady,
+      /* Прозрачность заливки слоя: обычная, или своя у описания (`fill`). */
+      alpha,
     };
 
     /* Внешний контур на экране — у всего, кроме острова листа: у него кромку даёт развёртка (`rects`). */
@@ -827,7 +829,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
       );
       const hatch = layer.material.uniforms;
       hatch.uColour.value.copy(palette.accent);
-      hatch.uAlpha.value = known ? SURFACE_HOVER_ALPHA : HATCH_ALPHA;
+      hatch.uAlpha.value = known ? SURFACE_HOVER_ALPHA : alpha;
       hatch.uRects.value.forEach((rect, index) => rect.set(...(rects?.[index] || [0, 0, 0, 0])));
       hatch.uRectCount.value = rects ? rects.length : 0;
       layer.overlays = meshes.map((mesh) => {
@@ -868,7 +870,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
 
   return {
     /** `options.follow` — слой едет вместе с сеткой (своя модель мастерской, что двигается). */
-    set(kind, meshes, uvRects = null, { follow = false, steady: asked = false, surface = "" } = {}) {
+    set(kind, meshes, uvRects = null, { follow = false, steady: asked = false, surface = "", fill = 0 } = {}) {
       const rects = uvRects?.length ? uvRects.slice(0, MAX_RECTS) : null;
       /* Выбранное и своя модель держатся, пока выбраны (владелец 01.11.2026: «тыкаю — не показывает, что выделил»): вспышка гасла через 1,2 с,
          у экрана оставалась линия в 2 px, у стены и пола — ничего. Гаснет только правка (`change`); наведение — без штрихов. */
@@ -878,9 +880,10 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
         return;
       }
       /* Те же сетки и те же прямоугольники — ничего не меняем: наведение дёргается каждые сто мс. */
-      if (same(layers[kind], meshes, rects, follow, (surface ? paletteOf(surface).outcome : "")) && Boolean(layers[kind]?.steady) === steady) return;
+      const alpha = fill || HATCH_ALPHA;
+      if (same(layers[kind], meshes, rects, follow, (surface ? paletteOf(surface).outcome : "")) && Boolean(layers[kind]?.steady) === steady && layers[kind].alpha === alpha) return;
       drop(kind);
-      build(kind, meshes, rects, follow, steady, surface || "");
+      build(kind, meshes, rects, follow, steady, surface || "", alpha);
       invalidate();
       if (kind !== "hover") kick();
     },
@@ -893,7 +896,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
         any = true;
         layer.started = now();
         layer.fade = 1;
-        layer.material.uniforms.uAlpha.value = HATCH_ALPHA;
+        layer.material.uniforms.uAlpha.value = layer.alpha;
         for (const overlay of layer.overlays) overlay.visible = true;
         fadeSilhouette(layer, 1);
         if (veiled && kind === "select") showVeiled(layer);
@@ -930,7 +933,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
         const fade = layer.steady ? 1 : fadeOf(kind, time - layer.started);
         if (fade !== layer.fade) {
           layer.fade = fade;
-          layer.material.uniforms.uAlpha.value = HATCH_ALPHA * fade;
+          layer.material.uniforms.uAlpha.value = layer.alpha * fade;
           for (const overlay of layer.overlays) overlay.visible = fade > 0;
           fadeSilhouette(layer, fade);
           if (veiled && kind === "select") showVeiled(layer);

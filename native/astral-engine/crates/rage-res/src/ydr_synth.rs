@@ -75,6 +75,18 @@ pub struct Drawable {
     pub bones: Vec<Bone>,
     /// Связка модели каждого уровня (`binding`): номер кости в старшем байте, флаг кожи во втором — как её читают `readDrawable` и `drawable.rs`.
     pub bindings: [u32; 4],
+    /// Маска отрисовки модели каждого уровня (байт модели `+0x2C`): в каких проходах игра её рисует. Ноль — «не записана», байты файла прежние.
+    pub masks: [u8; 4],
+    /// Вторая модель уровня со своей маской отрисовки — как у деревьев игры: настоящая модель (`0xFD`) и теневая копия (`0xE2`) лежат на одном уровне.
+    /// Пустой список геометрий — второй модели нет, и файл тот же, что без этого поля.
+    pub seconds: [Second; 4],
+}
+
+/// Вторая модель уровня: маска отрисовки и геометрии (шейдеры — той же группы).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Second {
+    pub mask: u8,
+    pub geometries: Vec<Geometry>,
 }
 
 const ROOT_BYTES: usize = 0xc0;
@@ -380,13 +392,17 @@ fn write_geometry(
     at
 }
 
-/// Модель уровня (одна часть со всеми геометриями уровня) и список из неё; указатель на список.
-fn write_level(
+/// Смещение байта маски отрисовки в модели уровня.
+const MODEL_MASK: usize = 0x2c;
+
+/// Модель уровня: одна часть со своими геометриями, связкой и маской отрисовки; смещение модели.
+fn write_model(
     system_image: &mut Arena,
     graphics_image: &mut Arena,
     geometries: &[Geometry],
     binding: u32,
-) -> u64 {
+    mask: u8,
+) -> usize {
     let slots: Vec<usize> = geometries
         .iter()
         .map(|geometry| write_geometry(system_image, graphics_image, geometry))
@@ -402,12 +418,43 @@ fn write_level(
     system_image.put16(model + 0x10, slots.len() as u16);
     system_image.put64(model + 0x20, system(mapping));
     system_image.put32(model + 0x28, binding);
-    let models = system_image.alloc(8);
-    system_image.put64(models, system(model));
+    system_image.put(model + MODEL_MASK, &[mask]);
+    model
+}
+
+/// Модели уровня (первая со всеми геометриями уровня и, если задана, вторая) и список из них; указатель на список.
+fn write_level(
+    system_image: &mut Arena,
+    graphics_image: &mut Arena,
+    geometries: &[Geometry],
+    binding: u32,
+    mask: u8,
+    second: &Second,
+) -> u64 {
+    let mut parts = vec![write_model(
+        system_image,
+        graphics_image,
+        geometries,
+        binding,
+        mask,
+    )];
+    if !second.geometries.is_empty() {
+        parts.push(write_model(
+            system_image,
+            graphics_image,
+            &second.geometries,
+            binding,
+            second.mask,
+        ));
+    }
+    let models = system_image.alloc(parts.len() * 8);
+    for (slot, model) in parts.iter().enumerate() {
+        system_image.put64(models + slot * 8, system(*model));
+    }
     let list = system_image.alloc(16);
     system_image.put64(list, system(models));
-    system_image.put16(list + 8, 1);
-    system_image.put16(list + 10, 1);
+    system_image.put16(list + 8, parts.len() as u16);
+    system_image.put16(list + 10, parts.len() as u16);
     system(list)
 }
 
@@ -416,8 +463,20 @@ pub fn write_ydr(drawable: &Drawable) -> Result<Vec<u8>> {
     if drawable.levels.iter().all(Vec::is_empty) {
         return Err(refuse("Модель: нужен хотя бы один уровень с геометрией."));
     }
-    for geometry in drawable.levels.iter().flatten() {
+    let seconds = drawable
+        .seconds
+        .iter()
+        .flat_map(|second| &second.geometries);
+    for geometry in drawable.levels.iter().flatten().chain(seconds) {
         vet(geometry, drawable.shaders.len())?;
+    }
+    if drawable
+        .levels
+        .iter()
+        .zip(&drawable.seconds)
+        .any(|(first, second)| first.is_empty() && !second.geometries.is_empty())
+    {
+        return Err(refuse("Модель: вторая модель уровня задана без первой."));
     }
     let mut system_image = Arena::default();
     let mut graphics_image = Arena::default();
@@ -471,6 +530,8 @@ pub fn write_ydr(drawable: &Drawable) -> Result<Vec<u8>> {
             &mut graphics_image,
             geometries,
             drawable.bindings[level],
+            drawable.masks[level],
+            &drawable.seconds[level],
         );
         system_image.put64(ROOT_LEVELS + level * 8, list);
     }

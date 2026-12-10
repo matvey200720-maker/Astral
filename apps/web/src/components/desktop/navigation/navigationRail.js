@@ -171,3 +171,59 @@ export function useRailSlot(activeIndex) {
   }, [activeIndex]);
   return { slot, visible: activeIndex >= 0 };
 }
+
+/*
+ * Рейка уходит в редакторе мастерской и возвращается после него (navigation-rail.css, «Редактор мастерской открыт»).
+ *
+ * Раньше вместе с рейкой ехала колонка сетки окна: `grid-template-columns` у `.desktop-app` 460 мс. Это раскладка и
+ * перерисовка всего окна на каждом кадре: вход в редактор — 311 раскладок, выход на полку — 438 перерисовок на 430 мс
+ * (замер 09.12.2026 в окне Electron, 144 Гц), а кадр редактора с WebGL менял размер каждый кадр. Теперь колонка встаёт
+ * сразу, а содержимое один раз едет на ширину рейки через `transform` (композитор): при входе — от края рейки влево,
+ * при выходе — из-под уезжающего края вправо. Край рейки и край содержимого идут вместе тем же ходом, что и раньше.
+ *
+ * Признак — метка `editor-layout` в `data-holds` окна (её ставит `EditorShell` и каркас загрузки редактора); смотрим
+ * только этот атрибут, прочие правки окна наблюдатель не будит.
+ */
+export const RAIL_COLUMN_PX = 72; // колонка рейки, `product-v5.css`: `grid-template-columns: 72px …`
+export const RAIL_ROOM_MS = 460; // ход рейки, `navigation-rail.css`
+const RAIL_ROOM_EASE = "cubic-bezier(0.22, 0.86, 0.28, 1)"; // `--rail-ease`
+
+const holdsEditor = (app) =>
+  /(^|\s)editor-layout(\s|$)/.test(app.getAttribute("data-holds") || "");
+
+export function useRailRoomShift() {
+  useEffect(() => {
+    const app = document.querySelector(".desktop-app");
+    if (!app || typeof MutationObserver === "undefined") return undefined;
+    let inEditor = holdsEditor(app);
+    let running = null;
+    const observer = new MutationObserver(() => {
+      const now = holdsEditor(app);
+      if (now === inEditor) return;
+      inEditor = now;
+      running?.cancel();
+      running = null;
+      const main = app.querySelector(":scope > .desktop-main");
+      if (!main?.animate || !motionEnabled()) return;
+      const from = `translateX(${now ? RAIL_COLUMN_PX : -RAIL_COLUMN_PX}px)`;
+      running = main.animate([{ transform: from }, { transform: "none" }], {
+        duration: RAIL_ROOM_MS,
+        easing: RAIL_ROOM_EASE,
+      });
+    });
+    observer.observe(app, {
+      attributes: true,
+      attributeFilter: ["data-holds"],
+    });
+    return () => {
+      observer.disconnect();
+      running?.cancel();
+    };
+  }, []);
+}
+
+/** Поведение рейки без разметки: горячие клавиши разделов (Ctrl 1–7) и ход рейки в редакторе мастерской. */
+export function useRailBehaviour(ids, onNavigate) {
+  useRailShortcuts(ids, onNavigate);
+  useRailRoomShift();
+}

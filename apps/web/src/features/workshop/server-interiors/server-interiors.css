@@ -1,0 +1,253 @@
+/*
+ * «Интерьеры серверов». Плитки полки — те же, что на полке редакторов (`poster/WorkshopPoster.jsx: Tile`, лист `poster.css`, сетка `wsp-grid`): своих
+ * размеров, отступов, шрифта, наведения и фокуса у них здесь нет. Здесь только то, чего у мастерской нет.
+ */
+.server-interiors-empty {
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-body);
+}
+
+/* Слой «добавлено Astral»: строка над списком вещей и переключатель «Ставить при установке». */
+.server-interiors-added {
+  display: grid;
+  gap: 8px;
+  padding: 0 0 12px;
+}
+
+/* Причина выключенного переключателя читается целиком, в несколько строк, а не многоточием (как у арены). */
+.server-interiors-added .fx-switch small {
+  overflow: visible;
+  white-space: normal;
+}
+
+.server-interiors-added-note {
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+}
+
+/* Ворота перед редактором: ход загрузки набора и отказ словами (`ServerInteriorPackGate.jsx`). Блок стоит посередине окна, а ход загрузки крупный. */
+
+.server-interiors-gate-body {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  /* Оболочка здесь не растянута по окну, поэтому высота — от окна: полоса сверху, шапка и нижнее поле забирают около 220 px. */
+  min-height: max(320px, calc(100vh - 220px));
+  padding: 24px;
+}
+
+.server-interiors-gate-body > .ui-empty {
+  width: min(640px, calc(100vw - 96px));
+}
+
+.server-interiors-gate-body .ui-empty-title {
+  font-size: var(--astral-text-page);
+}
+
+.server-interiors-gate-body .ui-empty-text {
+  font-size: var(--astral-text-strong);
+}
+
+.server-interiors-progress {
+  width: min(560px, 100%);
+  height: 12px;
+  accent-color: var(--astral-accent);
+}
+
+/* Полка и ворота набора без инспектора: тело оболочки в одну колонку, во всю ширину. Иначе справа стоит пустая колонка инспектора (336 px): сетка полки
+   уже и плитки шире, чем на полке редакторов (308 против 250 px на 1440), а отказ набора стоит левее середины. */
+.ui-editor-body.server-interiors-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Полка стоит в оболочке редактора, а занавес оболочки — каркас редактора (колонка, кадр, панель): поверх плиток ему не место. Ждут, как в мастерской,
+   сами плитки — плиты на месте обложек, потом все разом. */
+.ui-editor-shell.server-interiors-shelf > .ui-veil {
+  display: none;
+}
+
+/* Подсказка плитки растёт вверх, а над первым рядом стоит шапка оболочки со своим слоем (`z-index: 2`): без этого подсказка уходит под заголовок и
+   стрелку «Назад», а в мастерской она видна целиком. Холст полки встаёт над шапкой; шапку он не перекрывает ничем, кроме самой подсказки. */
+.ui-editor-shell.server-interiors-shelf .ui-editor-canvas {
+  z-index: 3;
+}
+
+/* Подпись у интерьера с дырами («Не показано N вещей…»): на плитке — в описании (подсказка), в редакторе — строкой в панели, а перечень моделей под
+   раскрытием «Какие модели» (общие строки `ListGroup`). */
+.server-interiors-gaps {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.server-interiors-gaps > p {
+  margin: 0;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-small);
+}
+
+.server-interiors-gaps .ui-list-group-sub > ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px;
+  list-style: none;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  overflow-wrap: anywhere;
+}
+
+/* Обложка плитки проекта: коллаж из готовых обложек (одна — во всю, две — рядом, три — крупная и две стопкой, девять — 3x3). */
+.server-interiors-collage {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  gap: 2px;
+  overflow: hidden;
+}
+
+/* Своя ячейка у каждой картинки: плита скелета встаёт по ней, пока картинка не доехала (`ServerInteriorsProjectCover.jsx`). */
+.server-interiors-collage-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.server-interiors-collage-cell > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.server-interiors-collage.has-2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.server-interiors-collage.has-3 {
+  grid-template-columns: 2fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.server-interiors-collage.has-3 > :first-child {
+  grid-row: 1 / span 2;
+}
+
+.server-interiors-collage.has-9 {
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+
+/* Отчёт установки (`ServerInstallReport.jsx`): органы общего диалога (заголовок раздела, «название — значение»), здесь только отступы между
+   интерьерами и перенос длинных имён моделей. */
+.server-interiors-report-entry + .server-interiors-report-entry {
+  margin-top: 20px;
+}
+
+.server-interiors-report-entry > h4 {
+  margin: 14px 0 8px;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-body);
+  font-weight: 600;
+}
+
+.server-interiors-report-entry > ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--astral-text-small);
+}
+
+.server-interiors-report-entry li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.server-interiors-report-entry small,
+.server-interiors-report-entry > p {
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+}
+
+/* Сухой план в начале колонки: виден и при прокрутке, длинные слова переносятся. Подложка цвета колонки закрывает то, что уезжает под неё;
+ * сдвиг на 2px вверх накрывает верхний отступ прокрутки колонки. */
+.server-interiors-editor .server-interiors-plan-bar {
+  position: sticky;
+  top: -2px;
+  z-index: 2;
+  flex-shrink: 0;
+  margin-top: -2px;
+  padding: 2px 0 8px;
+  background: var(--astral-bg);
+}
+
+.server-interiors-editor .ui-button.server-interiors-plan {
+  height: auto;
+  white-space: normal;
+}
+
+/* Фразы договора начинаются с маленькой буквы: в перечне — с большой. */
+.server-interiors-report-entry li > span {
+  display: block;
+}
+
+.server-interiors-report-entry li > span::first-letter {
+  text-transform: uppercase;
+}
+
+/* Переключатель помещений длиннее ленты шапки (девять помещений, длинные названия): общий `.ui-segmented` не шире родителя, и кнопки вылезали из его рамки и
+   подложки. Здесь он не уже своих подписей, а прокручивает его лента шапки. Полпикселя запаса: пока помещается (или не хватает долей пикселя), ширина прежняя и лента
+   не подкручивается. */
+.server-interiors-editor .ui-editor-scene {
+  min-inline-size: calc-size(max-content, size - 0.5px);
+}
+
+/* Этажи помещения (телепорт сверху, ТЗ 03.12.2026, п. Д) — перед переключателем «Откуда смотреть», по ширине подписей, как он. */
+.server-interiors-editor .ui-editor-tabs .server-interiors-floors {
+  flex: none;
+}
+
+.server-interiors-editor .server-interiors-floors > .ui-segment {
+  flex: 0 0 auto;
+}
+
+/* Тонкий разделитель между записями карточки (казино: помещения Majestic | помещения Diamond): первое помещение второй записи отмечено классом ленты; сам разделитель — полоска
+   слева от кнопки, а не пункт, поэтому на нём нельзя ни нажать, ни остановиться клавишей. */
+.server-interiors-editor .ui-editor-scene .ui-segment.is-group-start {
+  position: relative;
+  margin-inline-start: 0.5rem;
+}
+
+.server-interiors-editor .ui-editor-scene .ui-segment.is-group-start::before {
+  content: "";
+  position: absolute;
+  inset-block: 22%;
+  inset-inline-start: -0.3rem;
+  inline-size: 1px;
+  background: var(--astral-ink-muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* Имя пака читается целиком: уступать место должна лента помещений (она прокручивается), а не название. Общая шапка сжимает название первым, до 6rem
+   (`editor-shell.css`); здесь пол названия — само имя (не длиннее 26rem), а состояние рядом с ним по-прежнему уступает первым. Имя длиннее — многоточие
+   и подсказка по наведению (`use-server-header-fit.js`). */
+.server-interiors-editor .ui-editor-topbar > .ui-editor-title {
+  display: grid;
+  /* Колонка под место появляется, только когда место есть: пустая вторая колонка добавляла бы зазор и сдвигала «?» и ленту. */
+  grid-auto-flow: column;
+  grid-template-columns: max-content;
+  grid-auto-columns: minmax(0, max-content);
+  min-width: calc-size(min-content, max(size, 6rem));
+}
+
+.server-interiors-editor .ui-editor-topbar > .ui-editor-title > h1 {
+  max-width: 26rem;
+}

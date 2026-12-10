@@ -20,7 +20,9 @@ import { rustYptCloneExportEnabled, rustYptOwnDonorEnabled, rustYptRulesEnabled 
 import { archiveSupportDirectory, configuredKeysDirectory, lastArchiveSupportFailure } from "./loader-provisioner.js";
 import { keysFromDirectory, openRpfFile } from "@modovik/rpf7/node";
 import { ensureStoredFile } from "@modovik/install-engine/chunk-store.js";
+import { nameSegmentProblem } from "@modovik/pack-intake/entry-path";
 import { appLog } from "./app-log.js";
+import { ensureRoom, explainDiskFull } from "./disk-space.js";
 import { padComposedTail } from "./rpf-tail.js";
 import { composeWithStreamShaFallback } from "./stream-sha.js";
 import { describeYptFacts, explainUnreadableYpt } from "./foreign-archive.js";
@@ -751,7 +753,53 @@ async function runRpfHelperNow(request) {
     keys,
     archiveFixExecutable,
   };
-  return runHelperChild(executable, payload, { signal, ceiling });
+  return composeHelperWithEngineFallback(() => runHelperChild(executable, payload, { signal, ceiling }), request);
+}
+
+/* Отказ проверки собранного архива помощником (`ValidateArchive`). */
+const HELPER_STAGED_REFUSAL = /RPF staged validation failed/i;
+
+/**
+ * Сборка помощником с возвратом на Rust-движок (журналы игрока 05.12.2026, 1.0.19).
+ *
+ * Запрос с новым вложенным контейнером (`x64/astral/*.rpf`) `chooseComposeWriter` отдаёт помощнику. У игрока каждая установка
+ * одежды в `update.rpf` падала на проверке помощника — «RPF staged validation failed: x64/data/cdimages/scaleform_generic.rpf/hud_reticle.gfx»,
+ * после снятия прицела — та же строка на `…/scaleform_generic.rpf/minimap_0_0.ytd`: проверка не находит записи всего вложенного
+ * `scaleform_generic.rpf`, который у игрока правили нативные патчи (мини-карта, эффекты). Снятие прицела в те же минуты собрал из той же
+ * основы движок — его проверка результата прошла. Поэтому такой отказ помощника сборку не роняет: тот же запрос собирает движок (он
+ * создаёт вложенный контейнер с корнем на нулевом смещении с 14.11.2026), в журнал — строка `warn`. Только для `compose`/`create`, только
+ * когда движок включён и запрос не требовал помощника словом `writer: "helper"`; отмена и прочие отказы — как были.
+ */
+export async function composeHelperWithEngineFallback(
+  run,
+  request,
+  { env = process.env, engine = runComposeOnEngine, log = (entry) => appLog.record(entry), removeOutput = (file) => fs.rm(file, { force: true }) } = {},
+) {
+  try {
+    return await run();
+  } catch (error) {
+    const mode = String(request?.mode || "compose");
+    if (
+      error?.name === "AbortError" ||
+      request?.signal?.aborted ||
+      !["compose", "create"].includes(mode) ||
+      request?.writer === "helper" ||
+      !composeOnEngine(mode, env) ||
+      !HELPER_STAGED_REFUSAL.test(String(error?.message || error))
+    )
+      throw error;
+    try {
+      log({
+        level: "warn",
+        source: "install",
+        message: `Сборка ${path.basename(String(request?.outputArchive || ""))}: помощник RPF отказал проверкой собранного (${String(error?.message || error).slice(0, 200)}) — собирает Rust-движок.`,
+      });
+    } catch {
+      /* Строка журнала — побочное дело. */
+    }
+    if (request?.outputArchive) await removeOutput(request.outputArchive).catch(() => {});
+    return engine(request);
+  }
 }
 
 /*
@@ -1279,6 +1327,8 @@ export async function tryYptOwnDonorOnEngine(
 export function lampOnEngine(request, env = process.env) {
   const mode = String(request?.mode || "");
   if (!Object.prototype.hasOwnProperty.call(LAMP_ROUTE_SWITCHES, mode)) return false;
+  /* Замена метки штатного расширения (`replaceFx`, листопад деревьев со штатной меткой) — только у помощника: движок такого поля не знает и мог бы принять запрос, ничего не заменив. */
+  if (mode === "lamp-studio-ytyp" && request?.lampStudioExtensions?.some?.((item) => item?.replaceFx)) return false;
   return rustLampRouteEnabled(mode, env) && rustEngineEnabled(env);
 }
 
@@ -1323,9 +1373,29 @@ export async function tryLampOnEngine(
   }
 }
 
-export async function composeRpfArchive(request) {
+/*
+ * Сколько займёт копия основы при сборке — ровно её размер, и это нижняя граница: помощник и движок сначала копируют основу в рабочую папку
+ * рядом с выходом (`.astral-compose-<…>`), правки идут в копию. Меньше места на этом томе — копия точно не влезет (журнал игрока 27.11.2026:
+ * четыре отказа weapon-skin «Недостаточно места на диске» на `File.CopyFile` при ~1,4 ГБ свободных и основе в 2 ГБ). Запаса не прибавляем:
+ * проверка не вправе отказать в том, что влезло бы. Вторые шаги установки (`commit`, `discard`) архив не собирают; основа не читается — не знаем.
+ */
+async function composeBaseBytes(request) {
+  const secondStep = typeof request?.install?.commit === "string" || typeof request?.install?.discard === "string";
+  if (secondStep || !request?.baseArchive || !request?.outputArchive) return 0;
+  return fs.stat(request.baseArchive).then((stat) => (stat.isFile() ? stat.size : 0), () => 0);
+}
+
+/** `deps` — для проверок: `statfs` (свободное место) и `run` (сборщик). */
+export async function composeRpfArchive(request, { statfs = fs.statfs, run = runRpfHelper } = {}) {
+  const outputFolder = request?.outputArchive ? path.dirname(path.resolve(request.outputArchive)) : "";
+  /* Место — до начала, словами, а не `File.CopyFile` через минуту. */
+  const baseBytes = await composeBaseBytes(request);
+  if (baseBytes) await ensureRoom({ root: outputFolder, needBytes: baseBytes, statfs });
   /* Без основы (`baseArchive: null`, подпакет штатного пакета `dlc<N>.rpf`, `resource-composition.js`) корневой архив создаётся с нуля: помощник, режим `create`; имя файла из `archiveTarget` идёт в ключ оглавления, ArchiveFix доводит. */
-  const result = await runRpfHelper({ ...request, mode: request?.baseArchive ? "compose" : "create" });
+  const result = await run({ ...request, mode: request?.baseArchive ? "compose" : "create" }).catch(async (error) => {
+    /* Диск кончился посередине (сырое `ENOSPC`, `IOException` на языке Windows) — тот же отказ со свободным местом. */
+    throw await explainDiskFull(error, { roots: [outputFolder, request?.gameRoot], statfs });
+  });
   /* Хвост `update.rpf` (20.11.2026, `rpf-tail.js`): запас нулей после последней записи; отпечаток после добавки пересчитает вызывающий. */
   return padComposedTail({ request: { ...request, mode: "compose" }, result });
 }
@@ -1572,10 +1642,31 @@ export function probeRpfArchive({ archivePath, ...request }) {
  * Режимы «только чтение» в движке (`probe`, `search`): общий путь. Движок ставит чтение за записью
  * того же архива (`archiveTargets`), поэтому своя очередь здесь не нужна. Ключи — как у сборки.
  */
+/*
+ * Архива игры нет на диске (автоотчёты после 1.0.15: «extract-rpf: File was not found: …\update\update.rpf»). Это состояние
+ * папки игры, а не срыв движка: до него дело не доходит, отчёт об ошибке не уходит, а отказ — теми же словами, какими про
+ * пропавший архив говорит сам движок («Archive was not found: update/update.rpf»): окно знает их как «В папке игры нет
+ * файла…» с советом проверить папку в настройках (`installFailure.js`, семейство game-archive-missing). Только для архива
+ * внутри папки игры и только когда файла действительно нет: копии из кэша и отказ доступа идут движку, как раньше.
+ */
+export async function gameArchiveMissingRefusal(archivePath, gameRoot) {
+  if (!archivePath || !gameRoot || !path.isAbsolute(String(gameRoot))) return null;
+  const relative = path.relative(path.resolve(String(gameRoot)), path.resolve(String(archivePath)));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  const gone = await fs.stat(archivePath).then(
+    () => false,
+    (error) => error?.code === "ENOENT",
+  );
+  return gone ? new Error(`Archive was not found: ${relative.split(path.sep).join("/")}`) : null;
+}
+
 async function runReadOnEngine(command, request, body, label) {
   const { signal = null, ...rest } = request;
   if (signal?.aborted) throw abortedError(signal);
-  if (body?.baseArchive) await ensureStoredFile(body.baseArchive, { signal });
+  if (body?.baseArchive && !(await ensureStoredFile(body.baseArchive, { signal }))) {
+    const refusal = await gameArchiveMissingRefusal(body.baseArchive, rest.gameRoot);
+    if (refusal) throw refusal;
+  }
   const toolchain = await localVerifiedArchiveToolchain();
   const keys = rest.keys ?? toolchain?.keys ?? null;
   const requestFile = path.join(os.tmpdir(), `astral-${command}-${randomUUID()}.json`);
@@ -1739,13 +1830,23 @@ async function readEntriesWithNativeHost({
 }) {
   const prefix = nativeArchivePrefix(archivePath, gameRoot);
   if (!prefix) return null;
-  const toolchain = await localVerifiedArchiveToolchain();
-  const extracted = [];
-  for (const entry of entries) {
-    const inner = String(entry || "")
+  const innerOf = (entry) =>
+    String(entry || "")
       .split("\\")
       .join("/")
       .replace(/^\/+/, "");
+  /* Имя файла выхода берётся из имени записи архива: звено, которое Windows поймёт иначе, чем написано
+     (хвост из точки или пробела, устройство, запрещённый знак), файлом не становится. Отказ — до движка. */
+  for (const entry of entries) {
+    const inner = innerOf(entry);
+    if (inner && nameSegmentProblem(path.basename(inner))) {
+      throw new Error("Unsafe archive entry name.");
+    }
+  }
+  const toolchain = await localVerifiedArchiveToolchain();
+  const extracted = [];
+  for (const entry of entries) {
+    const inner = innerOf(entry);
     if (!inner) continue;
     const output = path.join(outputDirectory, path.basename(inner));
     await callNativeEngine(

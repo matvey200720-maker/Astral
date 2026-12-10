@@ -374,6 +374,9 @@ export default function WeaponModelViewer({
         controls.autoRotateSpeed = 0.42;
         controls.target.set(0, 0, 0);
         controlsRef.current = controls;
+        /* Колесо над моделью — приближение (`OrbitControls` берёт его без passive): метка для правила `scroll` аудита. Модель теперь стоит и прямо в кадре
+           страницы мода, среди прокрутки (06.12.2026), и колесо над ней страницу не листает. */
+        canvas.dataset.wheel = "zoom";
 
         scene.add(
           new THREE.HemisphereLight(

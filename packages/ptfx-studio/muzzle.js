@@ -20,10 +20,12 @@
  */
 
 import { STUDIO_TRACER_WEAPON_IDS } from "@modovik/tracer-contract";
-import { normalizeColour } from "./shapes.js";
+import { normalizeColour, parseColour } from "./shapes.js";
+import { burstCanonical, parseMuzzleBurst } from "./muzzle-burst.js";
 
 /* Клонов за установку у помощника RPF не больше 16 — вместе с попаданиями:
-   вспышкам и дыму стволов вместе — половина. */
+   вспышкам и дыму стволов вместе — половина. Считаются разные настройки, а не
+   стволы: установщик собирает стволы с одинаковой вспышкой в один клон. */
 export const MUZZLE_FLASH_LIMIT = 8;
 export const MUZZLE_RANGE = Object.freeze({ min: 0.25, max: 3 });
 /* Свойство эмиттера, которое множит «Скорость» (как у попаданий). */
@@ -166,6 +168,31 @@ function parseFlash(item, index, seen) {
   };
 }
 
+/*
+ * Правка частиц клона вспышки или дыма (`tune` слоя): цвет — тон и насыщенность
+ * при яркости донора, число и скорость — множителями. Одна функция для
+ * установки (`compile.js`) и для кадра окна.
+ */
+export const muzzleParticleTune = (item) => ({
+  colour: parseColour(item.colour).map(
+    (channel) => Math.round((channel / 255) * 1000) / 1000,
+  ),
+  colourMode: "recolour",
+  ...(item.count !== 1 ? { spawnScale: item.count } : {}),
+  ...(item.speed !== 1
+    ? { scales: [{ prop: MUZZLE_SPEED_PROP, factor: item.speed }] }
+    : {}),
+});
+
+/* Разные вспышки по частицам (цвет, число, скорость, форма): клон нужен каждой;
+   размер и свет — поля файла оружия, клона не требуют. */
+export const flashLooks = (flashes) =>
+  new Set(
+    flashes.map((item) =>
+      [item.shape, item.colour, item.count, item.speed].join("|"),
+    ),
+  );
+
 function parseSmoke(item, index, seen) {
   const weapon = weaponOf(item, index, "Дым", seen, "один дым");
   onlyKeys(item, SMOKE_KEYS, "Дым", index);
@@ -221,13 +248,18 @@ export const quietWeapons = (muzzle) =>
       ? muzzle.quiet.filter((weapon) => weaponIds.has(weapon))
       : [];
 
-/** Раздел выстрела проекта: `{ flashes, smokes, shells, quiet }`. */
+/**
+ * Раздел выстрела проекта: `{ flashes, smokes, shells, quiet, bursts }`.
+ * `bursts` — вылет при выстреле (`muzzle-burst.js`): по записи на ствол.
+ */
 export function parseMuzzle(input) {
-  if (!input) return { flashes: [], smokes: [], shells: [], quiet: [] };
+  if (!input)
+    return { flashes: [], smokes: [], shells: [], quiet: [], bursts: [] };
   if (typeof input !== "object" || Array.isArray(input))
     throw new Error("Вспышки выстрела: ожидались настройки.");
   const unknown = Object.keys(input).find(
-    (key) => !["flashes", "smokes", "shells", "quiet"].includes(key),
+    (key) =>
+      !["flashes", "smokes", "shells", "quiet", "bursts"].includes(key),
   );
   if (unknown)
     throw new Error(`Вспышки выстрела содержат лишнее поле: ${unknown}`);
@@ -244,11 +276,15 @@ export function parseMuzzle(input) {
   const shells = list(input.shells).map((item, index) =>
     parseShell(item, index, shellSeen),
   );
-  if (flashes.length + smokes.length > MUZZLE_FLASH_LIMIT)
+  if (flashLooks(flashes).size + smokes.length > MUZZLE_FLASH_LIMIT)
     throw new Error(
       `Своих вспышек и дыма вместе не больше ${MUZZLE_FLASH_LIMIT}.`,
     );
-  return { flashes, smokes, shells, quiet: parseQuiet(input.quiet) };
+  const burstSeen = new Set();
+  const bursts = list(input.bursts).map((item, index) =>
+    parseMuzzleBurst(item, index, burstSeen),
+  );
+  return { flashes, smokes, shells, quiet: parseQuiet(input.quiet), bursts };
 }
 
 /*
@@ -280,18 +316,27 @@ export function serializeMuzzle(muzzle) {
   const flashes = muzzle.flashes.map(flashCanonical);
   const smokes = muzzle.smokes.map((item) => ({ ...item }));
   const shells = muzzle.shells.map((item) => ({ ...item }));
+  const bursts = (muzzle.bursts || []).map(burstCanonical);
   const quiet =
     muzzle.quiet === MUZZLE_QUIET_ALL
       ? MUZZLE_QUIET_ALL
       : Array.isArray(muzzle.quiet) && muzzle.quiet.length
         ? [...muzzle.quiet]
         : null;
-  if (!flashes.length && !smokes.length && !shells.length && !quiet)
+  if (
+    !flashes.length &&
+    !smokes.length &&
+    !shells.length &&
+    !bursts.length &&
+    !quiet
+  )
     return null;
+  /* Вылета нет — вид прежний байт в байт: поле `bursts` не пишется. */
   return {
     flashes,
     ...(smokes.length ? { smokes } : {}),
     ...(shells.length ? { shells } : {}),
+    ...(bursts.length ? { bursts } : {}),
     ...(quiet ? { quiet } : {}),
   };
 }
@@ -303,14 +348,24 @@ export const muzzleWeaponCount = (muzzle) =>
       ...(muzzle?.flashes || []),
       ...(muzzle?.smokes || []),
       ...(muzzle?.shells || []),
+      ...(muzzle?.bursts || []),
     ].map((item) => item.weapon),
     ...quietWeapons(muzzle),
   ]).size;
 
-/** Есть ли в разделе выстрела хоть одна правка (вспышка, дым, гильзы, тишина). */
+/** Есть ли в разделе выстрела хоть одна правка (вспышка, дым, гильзы, вылет, тишина). */
 export const muzzleHasEdits = (muzzle) =>
-  ["flashes", "smokes", "shells"].some((list) => (muzzle?.[list] || []).length > 0) ||
-  quietWeapons(muzzle).length > 0;
+  ["flashes", "smokes", "shells", "bursts"].some(
+    (list) => (muzzle?.[list] || []).length > 0,
+  ) || quietWeapons(muzzle).length > 0;
+
+/** Есть ли в проекте хоть один вылет при выстреле. */
+export const muzzleHasBursts = (muzzle) => (muzzle?.bursts || []).length > 0;
+
+/** Свой вылет ствола в проекте — или `null`. */
+export const muzzleBurstOf = (project, weapon) =>
+  (project?.muzzle?.bursts || []).find((item) => item.weapon === weapon) ||
+  null;
 
 /** Ствол без вспышки и дыма в проекте (своей галкой или «все стволы»). */
 export const muzzleQuietOf = (project, weapon) =>

@@ -354,9 +354,22 @@ async function sweepEntryMemories(payloadsRoot, context) {
       const stat = await fs.lstat(place).catch(() => null);
       if (stat?.isFile()) files.push({ place, at: touchedAt(stat) });
     }
-    files.sort((a, b) => b.at - a.at);
-    for (const { place, at } of files.slice(1))
-      if (now - at >= freshMs && !referenced.has(placeKey(place))) await removeCachePlace(place, report, { dryRun });
+    /* Опись рядом с результатом (`<имя>.awc.json` у `<имя>.awc`) — часть результата, а не отдельный файл: без неё сборщик не знает размер готового банка. Её не считают наравне с прочими и убирают только вместе с ним (29.11.2026: опись уходила, `.awc` оставался под ссылкой состояния — «Помощник не назвал размер собранного банка»). */
+    const names = new Set(files.map(({ place }) => path.basename(place)));
+    const sidecarOf = new Map();
+    const memories = files.filter((file) => {
+      const name = path.basename(file.place);
+      if (!name.endsWith(".json") || !names.has(name.slice(0, -5))) return true;
+      sidecarOf.set(path.join(path.dirname(file.place), name.slice(0, -5)), file.place);
+      return false;
+    });
+    memories.sort((a, b) => b.at - a.at);
+    for (const { place, at } of memories.slice(1))
+      if (now - at >= freshMs && !referenced.has(placeKey(place))) {
+        await removeCachePlace(place, report, { dryRun });
+        const sidecar = sidecarOf.get(place);
+        if (sidecar) await removeCachePlace(sidecar, report, { dryRun });
+      }
   }
 }
 

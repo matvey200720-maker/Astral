@@ -1,4 +1,5 @@
 import { currentQuality } from "./quality-profile.js";
+import { sheetSizeOf } from "./sheet-release.js";
 
 /*
  * Размер листа места мира по площади материала и по близости к камере (общее у «Зон» и «Зон каптов»: `zones-editor/zones-world.js`,
@@ -24,13 +25,14 @@ const sheetBytes = (size) => size * size * 4 * (4 / 3);
 /**
  * Сколько видеопамяти занимает лист сцены сейчас: у сжатого листа (блоки BCn, `sheet-texture.js: applySheet`) — его настоящие байты (`userData.sheet.bytes`),
  * у обычной текстуры с картинкой — RGBA с мипами (та же мера, что у `placeSheetSizes`), у пустой — 0. Планирование размеров по-прежнему считает худший случай
- * (RGBA): формат листа до ответа читателя неизвестен, а запрошенные ступени от формата не зависят.
+ * (RGBA): формат листа до ответа читателя неизвестен, а запрошенные ступени от формата не зависят. Лист, чья картинка отпущена после загрузки на видеокарту
+ * (`sheet-release.js`), считается по запомненному размеру: на видеокарте он занимает столько же, и потолок комнат (`CELL_SHEETS`) должен его видеть.
  */
 export function sheetVideoBytes(texture) {
   const sheet = texture?.userData?.sheet;
   if (texture?.isCompressedTexture && sheet && Number.isFinite(sheet.bytes)) return sheet.bytes;
-  const image = texture?.image;
-  return image && image.width > 0 && image.height > 0 ? Math.round(image.width * image.height * 4 * (4 / 3)) : 0;
+  const size = sheetSizeOf(texture);
+  return size ? Math.round(size.width * size.height * 4 * (4 / 3)) : 0;
 }
 const sheetsOf = (info) => (info.terrain ? (info.terrain.layers || []).filter((slot) => slot !== null && slot !== undefined).length + (info.terrain.mask !== null && info.terrain.mask !== undefined ? 1 : 0) : 1);
 

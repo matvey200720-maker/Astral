@@ -1,8 +1,9 @@
-import { createRenderer, createSurface, encodePng, surfaceToRgba } from "@modovik/gfx";
+import { createRenderer, createSurface, encodePng, readSprite, surfaceToRgba } from "@modovik/gfx";
 import { workshopMatteLevel } from "@modovik/gfx/workshop-matte";
 import { RETICLE_STAGE } from "@modovik/reticle-contract";
 import { readReticleScript } from "./mod-script.js";
 import { RETICLE_VIEWS, readReticle } from "./scene.js";
+import { authorHandFrame } from "./stock-frames.js";
 
 // 3 : 2, как плитка «Что внутри».
 export const PART_COVER = Object.freeze({ width: 1200, height: 800 });
@@ -75,12 +76,36 @@ function centredMatrix(width, height, zoom) {
   return { a: scale, b: 0, c: 0, d: scale, tx: width / 2, ty: height / 2 };
 }
 
+/*
+ * Простой прицел игры — белая точка, кадр SIMPLE_RETICLE спрайта прицела. Его видно в роликах авторов
+ * (пробный редукс competitive v2, 01.12.2026: точка ~3 px при 1080p), а обложка части рисовала крест WEAPONTYPE_RIFLE.
+ */
+export const SIMPLE_RETICLE_FRAME = "SIMPLE_RETICLE";
+
+/*
+ * Часть «прицел» редукса: кадр ручного оружия, который поменял автор (`authorHandFrame`, 04.12.2026). Обложка рисовала SIMPLE_RETICLE,
+ * а у NICK REDUX V4 он штатный: на обложке была точка Rockstar, а работа автора, кольцо с точкой, — в кадре WEAPON_PISTOL.
+ * Автор ручных кадров не трогал — как раньше: SIMPLE_RETICLE, нет его — обычный прицел.
+ */
+export const AUTHOR_RETICLE_FRAME = "author";
+
+const frameWanted = (reticle, wanted) =>
+  wanted === AUTHOR_RETICLE_FRAME ? (authorHandFrame(reticle.gfx, reticle.sprite) ?? SIMPLE_RETICLE_FRAME) : wanted;
+
+// Кадр и масштаб: заданный кадр, если он есть в спрайте, иначе обычный прицел винтовок.
+function viewOf(reticle, asked) {
+  const ordinary = RETICLE_VIEWS.find((candidate) => candidate.id === "ordinary");
+  const wanted = asked ? frameWanted(reticle, asked) : null;
+  if (!wanted || !readSprite(reticle.gfx, reticle.sprite).labels.has(wanted)) return ordinary;
+  return { frame: wanted, zoom: ordinary.zoom };
+}
+
 // Всё нужное для рисования обложки: поле, рендерер, окраска и штатный масштаб вида.
-function openStudio(reticle, width, height) {
+function openStudio(reticle, width, height, wanted) {
   const matte = matteSheet(width, height);
   const renderer = createRenderer(reticle.gfx, {});
   const cxform = tintFromCode(reticle.gfx);
-  const { frame, zoom } = RETICLE_VIEWS.find((candidate) => candidate.id === "ordinary");
+  const { frame, zoom } = viewOf(reticle, wanted);
   return {
     matte,
     stock: zoom || 1,
@@ -100,8 +125,12 @@ function openStudio(reticle, width, height) {
   };
 }
 
-export function reticleWorkshopCoverPng(bytes, { width = PART_COVER.width, height = PART_COVER.height } = {}) {
-  const studio = openStudio(readReticle(bytes), width, height);
+/*
+ * Обложка прицела: рисунок крупно посередине серого поля. По умолчанию — обычный прицел винтовок (мастерская, плитки);
+ * `frame` — другой кадр спрайта или AUTHOR_RETICLE_FRAME (часть «прицел» редукса: кадр, который поменял автор); нет такого кадра в файле — обычный.
+ */
+export function reticleWorkshopCoverPng(bytes, { width = PART_COVER.width, height = PART_COVER.height, frame = null } = {}) {
+  const studio = openStudio(readReticle(bytes), width, height, frame);
 
   // Пробный кадр в штатном масштабе показывает, насколько прицел мал.
   const probe = studio.paint(studio.stock);
@@ -113,4 +142,27 @@ export function reticleWorkshopCoverPng(bytes, { width = PART_COVER.width, heigh
 
   const picture = zoom === studio.stock ? probe : studio.paint(zoom);
   return encodePng(surfaceToRgba(picture, BACKING), width, height, 4);
+}
+
+/*
+ * Кадр оружия автора на прозрачном фоне (петля прицела, 05.12.2026): вид `RETICLE_VIEWS` (снайперка, хевик, обычный) из `hud_reticle.gfx` автора, тем же рисовальщиком
+ * и той же окраской, что обложка. Прицел посередине в штатном масштабе вида, фон прозрачный — его кладёт слой петли. `null` — в файле нет кадра этого вида: образец не
+ * подставляется. Ответ — `{ width, height, rgba }`, RGBA с обычной (непремножённой) прозрачностью.
+ */
+export function reticleViewSprite(bytes, viewId, { width, height }) {
+  const reticle = readReticle(bytes);
+  const view = RETICLE_VIEWS.find((candidate) => candidate.id === viewId);
+  if (!view || !readSprite(reticle.gfx, reticle.sprite).labels.has(view.frame)) return null;
+  const surface = createSurface(width, height);
+  const cxform = tintFromCode(reticle.gfx);
+  createRenderer(reticle.gfx, {}).renderFrame({
+    sprite: reticle.sprite,
+    frame: view.frame,
+    width,
+    height,
+    transform: centredMatrix(width, height, view.zoom || 1),
+    surface,
+    ...(cxform ? { cxform } : {}),
+  });
+  return { width, height, rgba: surfaceToRgba(surface) };
 }

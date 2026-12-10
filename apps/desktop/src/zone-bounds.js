@@ -7,6 +7,9 @@
  * в кадре, но рамка вне кадра — и стенку не нарисуют. Здесь рамки архетипов называемых моделей только растут (до
  * объединения со старой), правка — на месте: длина файла та же, ресурс пережимается с прежним заголовком, как у
  * `place-isolation.js`. Карта (`.ymap`) не трогается: у зон дальность в километры, и запас карты больше любой стенки.
+ *
+ * Свечение вверх с движением (06.12.2026): архетипу модели — словарь клипов (`clipDictionary` +96) и флаг 0x400 (+12):
+ * без них игра клип развёртки модели не играет.
  */
 
 import zlib from "node:zlib";
@@ -14,13 +17,18 @@ import { openResourceWith, RSC7_HEADER_BYTES } from "@modovik/ypt/resource-core"
 import { deflateRaw, inflateResource } from "@modovik/native-rs";
 
 const ARCHETYPES = 24;
+const FLAGS = 12;
+const CLIP_DICTIONARY = 96;
+/* Флаг архетипа с клипом развёртки: у всех архетипов игры с UV-клипами он есть, без них — ни у одного. */
+const UV_ANIMATED = 0x400;
 const BB_MIN = 32;
 const BB_MAX = 48;
 const BS_CENTRE = 64;
 const BS_RADIUS = 80;
 const NAME = 88;
 
-function openTypes(bytes) {
+/** Разбор файла типов: `{ view, archetypes (смещения), save }`. Наружу — для проверок, которым нужен свой набор архетипов. */
+export function openTypes(bytes) {
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const resource = openResourceWith(raw, inflateResource);
   if (resource.version !== 2) throw new Error("Файл типов — не Meta-ресурс.");
@@ -70,17 +78,28 @@ export function readArchetypeBounds(bytes) {
 }
 
 /**
- * Рамки архетипов вырастают до объединения со `wanted` (`Map(хеш имени → { min, max })`, метры модели). Ответ —
- * `{ bytes, grown }`: новый файл (или тот же, если рамки уже хватало) и сколько архетипов выросло. Шар (`bsCentre`,
- * `bsRadius`) пересчитывается по новой рамке.
+ * Рамки архетипов вырастают до объединения со `wanted` (`Map(хеш имени → { min, max, clipDictionary? })`, метры
+ * модели); с `clipDictionary` (хеш словаря клипов) архетип получает его и флаг 0x400. Ответ — `{ bytes, grown, clipped,
+ * changed }`: новый файл (или тот же, если править нечего), сколько архетипов выросло и скольким дан клип. Шар
+ * (`bsCentre`, `bsRadius`) пересчитывается по новой рамке.
  */
 export function growArchetypeBounds(bytes, wanted) {
   const meta = openTypes(bytes);
   const { view } = meta;
   let grown = 0;
+  let clipped = 0;
   for (const at of meta.archetypes) {
     const want = wanted.get(view.getUint32(at + NAME, true) >>> 0);
     if (!want) continue;
+    if (want.clipDictionary !== undefined) {
+      const flags = view.getUint32(at + FLAGS, true) >>> 0;
+      const clip = want.clipDictionary >>> 0;
+      if ((flags & UV_ANIMATED) === 0 || view.getUint32(at + CLIP_DICTIONARY, true) >>> 0 !== clip) {
+        view.setUint32(at + FLAGS, (flags | UV_ANIMATED) >>> 0, true);
+        view.setUint32(at + CLIP_DICTIONARY, clip, true);
+        clipped += 1;
+      }
+    }
     const min = vectorAt(view, at + BB_MIN);
     const max = vectorAt(view, at + BB_MAX);
     /* Рамка хранится float32: сравнение — по тому же округлению, иначе вторая правка снова «растила» бы то же самое. */
@@ -94,5 +113,6 @@ export function growArchetypeBounds(bytes, wanted) {
     view.setFloat32(at + BS_RADIUS, Math.hypot(...nextMax.map((value, axis) => value - centre[axis])), true);
     grown += 1;
   }
-  return { bytes: grown ? meta.save() : bytes, grown };
+  const changed = grown > 0 || clipped > 0;
+  return { bytes: changed ? meta.save() : bytes, grown, clipped, changed };
 }

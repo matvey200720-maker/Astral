@@ -3,6 +3,7 @@ import {
   isEmptyCatalog,
   mayShowCatalog,
   withFreshPackage,
+  withNewGifts,
 } from "./catalog-freeze.js";
 
 /*
@@ -85,6 +86,8 @@ const withoutGap = (gap, part) => {
  * перезапуска (`catalog-freeze.js`; свежий каталог на диске главный процесс
  * уже записал). Исключения — первые страницы и первый целый каталог, пустой
  * (закрытый) каталог, закрытый каталог взамен открытого и смена аккаунта.
+ * Новые подарки календаря (забранный приз) не ждут: они добавляются к
+ * показанному каталогу, остальное отложенное стоит (`withNewGifts`).
  * Отложенный каталог не пропадает: установка берёт у него свежий пакет мода
  * (`freshMod`), не трогая видимый список.
  *
@@ -123,6 +126,8 @@ export function useCloudSession({
   const catalogEmpty = useRef(false);
   /* Каталог, пришедший после показанного и ждущий перезапуска. */
   const deferred = useRef(null);
+  /* Что сейчас в показе: к нему добавляются новые подарки календаря из отложенного (`withNewGifts`). */
+  const shownCatalog = useRef(null);
   /* Сменился аккаунт: следующий целый каталог — про другого человека и ложится в показ. */
   const catalogThawed = useRef(false);
   const acceptCatalog = useCallback((catalog) => {
@@ -141,9 +146,16 @@ export function useCloudSession({
       })
     ) {
       deferred.current = catalog;
+      /* Забранный приз — сразу в каталоге: новые подарки ложатся в показ, остальное ждёт перезапуска. */
+      const gifted = withNewGifts(shownCatalog.current, catalog);
+      if (gifted) {
+        shownCatalog.current = gifted;
+        startTransition(() => handlers.current.onCatalog(gifted));
+      }
       return true;
     }
     deferred.current = null;
+    shownCatalog.current = catalog;
     catalogEmpty.current = !catalog.partial && isEmptyCatalog(catalog);
     if (!catalog.partial) catalogThawed.current = false;
     /* Каталог в окно ложится переходом, а не срочным обновлением (30.10.2026, старт окна): главная, каталог и поиск перерисовываются на тысячи модов, и срочным

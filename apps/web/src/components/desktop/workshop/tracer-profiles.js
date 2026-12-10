@@ -71,6 +71,43 @@ export function effectiveWeapons(tracer, id) {
   );
 }
 
+/** Хоть у одного трассера есть ствол, на который он ляжет в игре. */
+export const tracerHasWeapons = (tracer) =>
+  tracerAssignments(tracer).length > 0;
+
+/*
+ * Трассеры без единого ствола: в игру они не едут и стоят в списке «Оружие не
+ * выбрано». Новый трассер начинается именно с этого (`defaultTracerProfile`:
+ * режим «выбранное», стволов нет): «Всё оружие» и «Всё остальное» — только
+ * явный выбор одним нажатием, а не умолчание (владелец, 09.12.2026: «без
+ * выбора оружия „Применить“ не должен ставить трассер на все стволы»).
+ */
+export function emptyTracers(tracer) {
+  return (tracer?.profiles || []).filter(
+    (profile) => effectiveWeapons(tracer, profile.id).length === 0,
+  );
+}
+
+/**
+ * Строка просьбы выбрать оружие. `all` — как называется «всё» в этом наборе:
+ * «Всё оружие», а если соседи уже держат свои стволы, — «Всё остальное».
+ */
+export const weaponsAskText = (all) =>
+  tr("Выберите оружие для трассера — или «{all}»").replace("{all}", all);
+
+/**
+ * Какие трассеры набора не едут в игру: «Трассер 2: оружие не выбрано, в игру
+ * не едет». Пусто, если стволы есть у всех.
+ */
+export function idleTracersLine(tracer) {
+  const names = emptyTracers(tracer)
+    .map((profile) => profileTitle(tracer, profile.id))
+    .join(", ");
+  return names
+    ? tr("{names}: оружие не выбрано, в игру не едет").replace("{names}", names)
+    : "";
+}
+
 /** Новый трассер: свой идентификатор и цвет, отличный от соседей. */
 export function addProfile(tracer) {
   const profiles = tracer?.profiles || [];
@@ -82,10 +119,14 @@ export function addProfile(tracer) {
   const colour =
     PROFILE_COLOURS.find((item) => !taken.has(item)) ||
     PROFILE_COLOURS[profiles.length % PROFILE_COLOURS.length];
+  /* Режим и стволы названы здесь прямо: новый трассер без оружия — решение
+     владельца 09.12.2026, и менять его должен тот, кто меняет это решение. */
   const profile = {
     ...defaultTracerProfile(number - 1),
     id: `tracer-${number}`,
     colours: [colour],
+    mode: "selected",
+    weapons: [],
   };
   return { ...tracer, profiles: [...profiles, profile] };
 }

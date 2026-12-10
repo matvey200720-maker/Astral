@@ -32,6 +32,7 @@ import { ArrowCounterClockwise } from "../../../components/ui/icons.jsx";
 import {
   ZONES_INVENTORY,
   placedZonesOfKind,
+  zoneRise,
   zoneShape,
   zonesProjectIsHidden,
 } from "@modovik/climb-contract/recolor/zones";
@@ -60,7 +61,7 @@ import {
 } from "./zones-text.js";
 import { buildZoneShapeObjects } from "./zones-shape-objects.js";
 import { ISOLATE_FADE, isolateZone } from "./zones-isolate.js";
-import { PLAN_MARGIN, WORLD_PLACE_PART, mergeZonesIntoPlace, placeSheetSizes, planFocus, planSheetSizes, sceneDistances, segmentBlocked, standEye, useZoneWorldPlace, zoneFootprints } from "./zones-world.js";
+import { PLAN_MARGIN, WORLD_PLACE_PART, mergeZonesIntoPlace, placeSheetPoint, planFocus, segmentBlocked, standEye, useZonePlacesAhead, useZoneWorldPlace, worldSheetSizes, zoneFootprints } from "./zones-world.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { labelled } from "../model-stage/hover-label.js";
 
@@ -140,19 +141,13 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
     () => (planned && live ? planFocus(footprints?.get(zone.id), live.place.origin, { ground: zone.position[2] - live.place.origin[2] }) : null),
     [planned, live, footprints, zone],
   );
-  const sheetPoint = useMemo(() => {
-    if (standAt) return standAt.point;
-    const corner = live?.place.corner;
-    return corner ? [(corner[0] + corner[2]) / 2 - live.place.origin[0], (corner[1] + corner[3]) / 2 - live.place.origin[1], 0] : [0, 0, 0];
-  }, [standAt, live]);
-  const sheetSizesOf = useCallback(
-    (scene) => {
-      const near = sceneDistances(scene, sheetPoint);
-      return planned ? planSheetSizes(scene.materials, near) : placeSheetSizes(scene.materials, undefined, undefined, near);
-    },
-    [planned, sheetPoint],
-  );
+  /* Точка и размеры листов — те же функции, что у мест заранее (`useZonePlacesAhead`): листы, что легли в кэш заранее, кадр просит тех же размеров. */
+  const sheetPoint = useMemo(() => (live ? placeSheetPoint(live.place, zone, footprints) : [0, 0, 0]), [live, zone, footprints]);
+  const sheetSizesOf = useCallback((scene) => worldSheetSizes(scene, live?.place || {}, sheetPoint), [live, sheetPoint]);
   const sheetSizes = useMemo(() => (live && asset ? sheetSizesOf(asset) : null), [live, asset, sheetSizesOf]);
+  /* Соседние зоны списка — заранее, когда своё место уже в кадре: переход к ним берёт сцену и листы из кэша Astral Desktop (07.12). */
+  const kindItems = useMemo(() => zoneItemsOf(kind), [kind]);
+  useZonePlacesAhead({ items: kindItems, zone, footprints, zones: world.zones, settled: Boolean(live && asset) });
   /* Сцена места — с зонами круга: их кладёт окно (`mergeZonesIntoPlace`). Функция читается кадром при новом адресе, а адрес одного места один.
      Размеры листов считаются здесь же, ДО кадра, и ложатся по самому описанию материала (`earlySizes`): первый облик кадра (`setLook` в том же
      проходе, где сцена встала, раньше, чем её увидит `onScene`) просит листы своих размеров, а не 512 у всех и потом ещё раз (замер запросов). */
@@ -213,7 +208,7 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
     [live, asset, placeId],
   );
 
-  /* Форма вида не как у мода (ширина, стенка, неон) — зона в кадре строится заново той же функцией, что в игре;
+  /* Форма вида не как у мода (ширина, стенка, неон) или свечение вверх — зона в кадре строится заново той же функцией, что в игре;
      сетка мода в сцене прячется. На местности — все зоны сцены, у каждой форма её вида. */
   const shaped = useMemo(
     () => buildZoneShapeObjects({ asset, partIndex: placeId ? null : partIndex, project, kind, shiftOf: placeId ? shiftOf : null }),
@@ -386,6 +381,7 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
       <StageNote>
         {shapeCaption(project, kind)}
         {shaped.objects.length > 0 && zoneShape(project, kind).neon ? ` ${tr("Свечение неона в игре даёт шейдер; в кадре оно показано ореолом.")}` : ""}
+        {shaped.objects.length > 0 && zoneRise(project, kind) ? ` ${tr("Свечение вверх в игре даёт шейдер; в кадре оно нарисовано сложением света.")}` : ""}
       </StageNote>
     </div>
   );

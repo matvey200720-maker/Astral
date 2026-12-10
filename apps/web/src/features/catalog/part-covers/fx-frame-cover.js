@@ -541,13 +541,32 @@ async function pngOf(canvas) {
 
 /* --- Попадание --- */
 
-/** Эффект зоны «тело» автора в точке попадания на кадре вблизи. `zone` — настройки зоны (`coverBodyZone`). Ответ — `{ png, note }` или `{ reason }`. */
-export async function fxHitCover({ zone }) {
-  const [base, loaded] = await Promise.all([loadBase(), loadScene({ mode: "hit", bone: "chest", view: "third", distance: "close" })]);
+/* Сцены попадания: кость сцены (`target.bone`) и зона автора, которую она играет (`frame-shot-plan.js`, ZONE_OF_BONE). */
+const HIT_TARGETS = Object.freeze({
+  body: { bone: "chest", words: "в тело" },
+  head: { bone: "head", words: "в голову" },
+});
+
+/**
+ * Эффект автора в точке попадания на кадре вблизи. `zone` — настройки зоны «тело» (`coverBodyZone`), `head` — свой эффект автора на голове
+ * (`coverHeadZone`) или `null`. Сначала сцена «в тело»; на теле эффекта не видно, а на голове он свой — сцена «в голову» (кровь редукса бывает
+ * убрана с тела и оставлена своей только в голове). Ответ — `{ png, note }` или `{ reason }`.
+ */
+export async function fxHitCover({ zone, head = null }) {
+  const body = await hitInZone("body", zone);
+  if (body.png || !head) return body;
+  const other = await hitInZone("head", head);
+  if (other.png) return { ...other, note: `${HIT_TARGETS.head.words}: ${other.note}` };
+  return { reason: `${body.reason}; ${HIT_TARGETS.head.words}: ${other.reason}` };
+}
+
+async function hitInZone(zoneId, zone) {
+  const target = HIT_TARGETS[zoneId];
+  const [base, loaded] = await Promise.all([loadBase(), loadScene({ mode: "hit", bone: target.bone, view: "third", distance: "close" })]);
   if (!base?.tracerScene?.exports?.length) return { reason: "правил эффектов из игры нет (--game, --keys)" };
-  if (!loaded) return { reason: "в наборе нет сцены попадания «в тело, вблизи»" };
+  if (!loaded) return { reason: `в наборе нет сцены попадания «${target.words}, вблизи»` };
   const { frame, entry } = loaded;
-  const target = frame.scene.target;
+  const point = frame.scene.target;
   /* Выстрел без эффекта автора: вспышка, след и штатные частицы остаются, и вычитаются. */
   const stage = await openStage({ frame, base, zones: {}, single: true, size: PROBE });
   try {
@@ -555,10 +574,10 @@ export async function fxHitCover({ zone }) {
     const without = [];
     await stage.warm(HIT_SECONDS);
     stage.run(HIT_SECONDS, (pixels) => without.push(pixels));
-    await stage.useZones({ body: zone });
+    await stage.useZones({ [zoneId]: zone });
     if (stage.failures.length) return { reason: `слой эффекта не собрался: ${stage.failures[0]}` };
     await stage.warm(HIT_SECONDS);
-    const mask = zoneMask(PROBE, target.screen, HIT_RADIUS);
+    const mask = zoneMask(PROBE, point.screen, HIT_RADIUS);
     const series = [];
     const kept = {};
     stage.run(HIT_SECONDS, (pixels, k) => {
@@ -574,7 +593,7 @@ export async function fxHitCover({ zone }) {
     const peak = Math.max(...series.map((item) => item.area));
     /* Кадр — по эффекту в выбранный миг, но не уже трети и не шире двух третей кадра. */
     const rect = moment == null ? null : series[moment].box;
-    const window = rect ? windowAround(frame.scene.resolution, rect, { pad: 3, min: 0.36, max: 0.66 }) : cropWindow(frame.scene.resolution, target.screen, 0.5);
+    const window = rect ? windowAround(frame.scene.resolution, rect, { pad: 3, min: 0.36, max: 0.66 }) : cropWindow(frame.scene.resolution, point.screen, 0.5);
     await debugFrames("hit", stage, series, window, [0, 2, 4, 7, 12, 20, 32, 50, 80], moment);
     if (await debugEnabled()) {
       /* Что именно вычитается: те же миги с эффектом автора и без него и усиленная разница. */
@@ -585,10 +604,10 @@ export async function fxHitCover({ zone }) {
         const bare = stage.shotAt(k, window);
         await debugDump(`hit${debugCount}-without-${k}.png`, bare);
         await debugDump(`hit${debugCount}-diff-${k}.png`, amplifiedDifference(withZone, bare));
-        await stage.useZones({ body: zone });
+        await stage.useZones({ [zoneId]: zone });
       }
     }
-    if (moment == null) return { reason: `эффект на кадре не виден (площадь ${peak} точек)` };
+    if (moment == null) return { reason: `эффект на кадре «${target.words}» не виден (площадь ${peak} точек)` };
     const picture = stage.shotAt(moment, window, zoomOf(window));
     return { png: await pngOf(picture), note: `${entry.id} · ${(moment * STEP).toFixed(2)} с · площадь ${series[moment].area} из ${peak}` };
   } finally {

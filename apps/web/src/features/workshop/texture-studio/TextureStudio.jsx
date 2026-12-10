@@ -322,7 +322,9 @@ function StudioWorkspace({ surface, session, onPlace, onClose, onNotice, switche
       /* Слои — той картинки, что стоит на поверхности (у каждой работы свои); нет картинки — черновик поверхности. */
       const saved = await loadStudioDocument(surface.id, surface.current?.asset || "").catch(() => null);
       if (cancelled) return;
-      if (saved && (await session.restore(saved).catch(() => false))) {
+      /* Поверхность без фона (лист со стеклом): черновик, сохранённый ещё на чёрном фоне, открывается без него — прозрачные места не чернеют. */
+      const restoreOptions = surface.transparent ? { background: "transparent" } : undefined;
+      if (saved && (await session.restore(saved, restoreOptions).catch(() => false))) {
         if (!cancelled) {
           setBaseKind(saved.meta?.baseKind || "");
           session.markSaved();

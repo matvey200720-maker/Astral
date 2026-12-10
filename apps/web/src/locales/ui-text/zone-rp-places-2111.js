@@ -51,4 +51,30 @@ export const zoneRpPlaces2111 = {
     "Farbe und Aussehen des Auchan- und IKEA-Gebäudes",
     "Kolor i wygląd budynku Auchan i IKEA",
   ],
+  /* Интерьеры (05.12.2026). */
+  "Цвет и блеск помещений, полок и фасадов": [
+    "Колір і блиск приміщень, полиць і фасадів",
+    "Colour and shine of rooms, shelves and facades",
+    "Farbe und Glanz von Räumen, Regalen und Fassaden",
+    "Kolor i połysk pomieszczeń, półek i fasad",
+  ],
+  "Эмблемы и надписи на стенах и вывесках": [
+    "Емблеми й написи на стінах і вивісках",
+    "Emblems and lettering on walls and signs",
+    "Embleme und Beschriftungen an Wänden und Schildern",
+    "Emblematy i napisy na ścianach i szyldach",
+  ],
+  "Вещи в помещениях по одной (убрать, заменить, свои модели внутри, цвет общих полок)":
+    [
+      "Речі в приміщеннях по одній (прибрати, замінити, власні моделі всередині, колір спільних полиць)",
+      "Items in rooms one by one (remove, replace, own models inside, colour of shared shelves)",
+      "Gegenstände in Räumen einzeln (entfernen, ersetzen, eigene Modelle innen, Farbe gemeinsamer Regale)",
+      "Przedmioty w pomieszczeniach pojedynczo (usunąć, zamienić, własne modele w środku, kolor wspólnych półek)",
+    ],
+  "Часть фасадов снаружи (стоянки, заправки)": [
+    "Частина фасадів ззовні (стоянки, заправки)",
+    "Some outside facades (car parks, petrol stations)",
+    "Ein Teil der Außenfassaden (Parkplätze, Tankstellen)",
+    "Część fasad na zewnątrz (parkingi, stacje paliw)",
+  ],
 };

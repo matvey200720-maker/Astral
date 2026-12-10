@@ -11,7 +11,9 @@ import * as THREE from "three";
 function snapshot(ctx, type) {
   const { ops, renderer, scene, camera, canvas, windowLease } = ctx;
   ops.aimLights();
+  ctx.gizmo?.hide(true);
   renderer.render(scene, camera);
+  ctx.gizmo?.hide(false);
   windowLease?.present(canvas);
   return canvas.toDataURL(type);
 }
@@ -23,6 +25,7 @@ function stopServices(ctx) {
   windowLease?.keepPrograms();
   clearTimeout(ctx.xrayTimer); // само значение не обнуляется
   warmup.stop();
+  ctx.gizmo?.dispose();
   decorations.dispose();
   loop.stop();
   controls.removeEventListener("change", ctx.requestRender);
@@ -105,6 +108,8 @@ const API_MEMBERS = [
   ["setDecorations", "own"],
   ["previewDecoration", "own"],
   ["selectDecoration", "own"],
+  ["gizmoDecoration", "own"],
+  ["gizmoBusy", "own"],
   ["pickDecoration", "op"],
   ["pickAlong", "op"],
   ["wrapProfile", "op"],
@@ -134,9 +139,14 @@ export const buildApi = (ctx) => {
       ops.clearModel(true);
       ctx.requestRender();
     },
-    setDecorations: (list, images) => ctx.decorations.set(list, images),
+    setDecorations: (list, images) => {
+      ctx.decorations.set(list, images);
+      ctx.gizmo?.retry();
+    },
     previewDecoration: (decoration, image) => ctx.decorations.preview(decoration, image),
     selectDecoration: (id) => ctx.decorations.select(id),
+    gizmoDecoration: (decoration, options) => (decoration ? ctx.gizmo.bind(decoration, options) : ctx.gizmo.unbind()),
+    gizmoBusy: () => ctx.gizmo.busy(),
     requestRender: ctx.requestRender,
   };
   const getters = { canvas: () => ctx.canvas, disposed: () => ctx.closed };

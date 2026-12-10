@@ -1,10 +1,14 @@
 /*
- * Короткий код: длинный код работы или сборки — на сервере, в сообщение — адрес.
+ * Короткий код: код работы или сборки — на сервере, в сообщение — адрес.
  *
  * Код работы с картинками весит сотни тысяч символов и не лезет в сообщение
  * Telegram или Discord (владелец, 01.11.2026). «Скопировать код» выкладывает
- * такой код и кладёт в буфер `ASTRAL-7KQ2M9XDQF`; короткие работы остаются
- * полным кодом и живут без сервера.
+ * код и кладёт в буфер `ASTRAL-7KQ2M9XDQF`.
+ *
+ * ВСЕГДА, А НЕ ОТ ПОРОГА (владелец, 09.12.2026: «невероятно длинные и неудобные»,
+ * вставлять хоть в описание TikTok). До этого код короче 1500 знаков оставался
+ * полным: 600–1500 знаков в одну строку не помещаются, и их же присылали в чаты.
+ * Теперь полный код — только запасной путь, когда короткого нет.
  *
  * ЧТО С ОТКАЗОМ. Сервер не ответил или человек не вошёл — в буфер идёт полный
  * код (он рабочий), и одна строка говорит, почему он длинный. Молчать нельзя:
@@ -20,8 +24,6 @@
 import { tr } from "../../../locales/ui.js";
 import { WorkCodeError, findWorkCode } from "./work-code.js";
 
-/** Код не длиннее этого остаётся полным: он влезает в сообщение и живёт без сервера. */
-export const SHORTEN_ABOVE = 1500;
 /** Потолок записи на сервере (`workshare.MaxCodeBytes`): код длиннее не выложить. */
 export const MAX_SHARED_CODE = 1 << 20;
 
@@ -53,7 +55,8 @@ const longCodeNote = {
  */
 export async function shortenCode(code, { share = null } = {}) {
   const text = String(code ?? "");
-  if (text.length <= SHORTEN_ABOVE) return { code: text, short: false, note: "" };
+  /* Пустое выкладывать нечего: код разберёт и скажет, что открывать нечего, тот, кто его позвал. */
+  if (!text) return { code: text, short: false, note: "" };
   let answer;
   if (text.length > MAX_SHARED_CODE) answer = { status: "too-large" };
   else {
@@ -98,7 +101,8 @@ export function forgetOpenedCodesForTests() {
  * `damaged` (запись не код).
  */
 export async function expandWorkCode(text, { open = null } = {}) {
-  const found = findWorkCode(text);
+  /* «Вставить код» — поле для кода: адрес без «ASTRAL-» здесь тоже адрес (`work-code.js`, «как человек пишет адрес»). */
+  const found = findWorkCode(text, { bare: true });
   if (found?.format !== "short") return String(text ?? "");
   if (opened.has(found.id)) return opened.get(found.id);
   let answer;

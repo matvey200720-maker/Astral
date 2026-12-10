@@ -9,6 +9,7 @@
  * (`entry-materializers.js`).
  */
 import {
+  setCarrierSweepObserver,
   setDefaultBaseTools,
   setEngineStepRecorder,
   setForeignDetector,
@@ -57,7 +58,9 @@ export const DIRECT_BASE_TOOLS = Object.freeze({
     }));
   },
   /* Файлы контейнеров Astral, которых состояние не знает (следы прежней
-     установки): поиск помощника по пути `x64/astral/<имя>/`. */
+     установки): поиск помощника по пути `x64/astral/<имя>/`. Ответ помощника
+     не длиннее 5000 записей; `truncated` у списка — упёрся в предел, и
+     вызывающий решает сам (обход по контейнерам, `carrier-orphans.js`). */
   async entrySearch({ archivePath, query, ...request }) {
     const result = await searchRpfArchive({
       ...request,
@@ -65,7 +68,10 @@ export const DIRECT_BASE_TOOLS = Object.freeze({
       query,
       maxMatches: 5000,
     });
-    return (result.matches || []).map((item) => item.entry);
+    return Object.assign(
+      (result.matches || []).map((item) => item.entry),
+      { truncated: Boolean(result.truncated) },
+    );
   },
 });
 
@@ -83,6 +89,21 @@ setUpdateDriftObserver(({ code, archive, live, known }) => {
   });
   /* Один отчёт на запуск, без журнала (`update-drift-report.js`); без отправителя — тишина. */
   reportUpdateDrift({ archive, live, known });
+});
+
+/*
+ * Сверка сирот носителя update2.rpf (`carrier-orphans.js` движка, 27.11.2026): поиск упал или ответ усечён и после обхода по контейнерам —
+ * сироты не тронуты или сняты не все, отметки сверки нет, установка идёт дальше; строка в журнал, чтобы по журналу тестера было видно, почему следы остались.
+ */
+setCarrierSweepObserver(({ code, archive, error, containers }) => {
+  appLog.record({
+    level: "warn",
+    source: "install",
+    message:
+      code === "CarrierSweepFailed"
+        ? `${code}: поиск наших файлов в ${archive} не удался (${error}); сироты не тронуты, установка идёт дальше`
+        : `${code}: ответ поиска по ${archive} усечён (${(containers || []).join(", ")}); сверка повторится при следующей сборке`,
+  });
 });
 
 /*

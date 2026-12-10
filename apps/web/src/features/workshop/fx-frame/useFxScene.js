@@ -40,8 +40,10 @@ const EMPTY = Object.freeze([]);
  * @param {object} options
  * @param {boolean} [options.strict] — ракурс только тот, что просили: нет такой сцены — `none` (прежняя сцена редактора), а не соседний ракурс. Нужен экранным попаданиям: у
  *   каждого вида свои числа следа, и первое лицо нельзя показать на кадре от третьего.
+ * @param {boolean} [options.hold] — файлы сцены пока не качать (список читается): хозяин ещё ждёт список живых петель, и если петля есть, сцену не покажут
+ *   (08.12: у килла сцена — 14 МБ, она отнимала канал у петли). Статус — `loading`, экран загрузки стоит.
  */
-export function useFxScene({ mode, bone, view: wantedView, distance: wantedDistance, strict = false, enabled = true, source = null }) {
+export function useFxScene({ mode, bone, view: wantedView, distance: wantedDistance, strict = false, enabled = true, hold = false, source = null }) {
   const [list, setList] = useState({ key: "", all: [] });
   const [index, setIndex] = useState(0);
   const [loaded, setLoaded] = useState({ id: "", frame: null, error: "" });
@@ -78,7 +80,7 @@ export function useFxScene({ mode, bone, view: wantedView, distance: wantedDista
 
   /* Файлы выбранной сцены. */
   useEffect(() => {
-    if (!enabled || !entry) return undefined;
+    if (!enabled || hold || !entry) return undefined;
     let current = true;
     setProgress({ id: entry.id, done: 0, total: Object.keys(entry.files).filter((name) => name !== "stencil.png").length });
     frames
@@ -88,7 +90,7 @@ export function useFxScene({ mode, bone, view: wantedView, distance: wantedDista
     return () => {
       current = false;
     };
-  }, [enabled, frames, entry]);
+  }, [enabled, hold, frames, entry]);
 
   const select = useCallback((next) => setIndex(Math.max(0, next)), []);
   const listed = list.key === key;
@@ -117,6 +119,6 @@ export function useFxScene({ mode, bone, view: wantedView, distance: wantedDista
     loading: status === "loading",
     switching: status === "loading" && Boolean(frame),
     /* Сколько файлов выбранной сцены скачано из скольких; пока список сцен читается, `known` — `false`. */
-    progress: { known: Boolean(entry), done: progress.id === entry?.id ? progress.done : 0, total: progress.id === entry?.id ? progress.total : 0 },
+    progress: { known: Boolean(entry) && !hold, done: progress.id === entry?.id ? progress.done : 0, total: progress.id === entry?.id ? progress.total : 0 },
   };
 }

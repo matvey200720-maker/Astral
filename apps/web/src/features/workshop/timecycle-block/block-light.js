@@ -3,12 +3,13 @@
  * в которой стоит настоящий кусок карты из игры.
  *
  * Квартал освещают ровно те числа, что и процедурный город в шейдере неба
- * (`sky-renderer.js`, ветка «Кварталы»): солнце `light_dir_col × light_dir_mult`
- * на `SCENE_LIGHT.direct`, естественное окружение — градиент по вертикали
- * нормали (снизу `light_natural_amb_down`, сверху `light_natural_amb_up`) на
- * `SCENE_LIGHT.ambient`, городские фонари — `light_artificial_ext_up`. Шкала
- * одна на кадр: по ней же считается и экспозиция (`autoExposureStops`), поэтому
- * здесь нет ни одной подобранной «на глаз» яркости.
+ * (`sky-renderer.js`, ветка «Кварталы»), по строению `directional.fxc` игры
+ * (`GAME_SCENE_LIGHT`): солнце `light_dir_col × light_dir_mult` на
+ * `GAME_SCENE_LIGHT.direct`; окружение на `GAME_SCENE_LIGHT.ambient` (та же шкала
+ * × AO открытого неба 4) — естественное, градиент по вертикали нормали (снизу
+ * `light_natural_amb_down`, сверху `light_natural_amb_up`), и направленное
+ * `light_directional_amb` по оси к солнцу (`fill`); городские фонари —
+ * `light_artificial_ext_up`. Общая шкала — одно число до снимка отладчиком.
  *
  * Модуль не знает three.js — отдаёт числа и оси, чтобы их проверял тест без
  * WebGL. Оси: таймцикл — Z вверх, сцена three — Y вверх; точка (x, y, z) игры
@@ -20,7 +21,7 @@
  * яркость, что процедурный дом.
  */
 
-import { SCENE_LIGHT } from "@modovik/timecycle";
+import { GAME_SCENE_LIGHT } from "@modovik/timecycle";
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
@@ -60,7 +61,11 @@ export function directionalLight(state) {
 /**
  * Свет квартала на час.
  *
+ * Вода (`water-frame.js`) и частицы фонарей (`lamp-swarm.js`) берут прежнюю шкалу `SCENE_LIGHT`: у них свой шейдер
+ * в игре, не `directional.fxc`, и новая шкала сменила бы их вид без замера против игры.
+ *
  * @param {object} state — `resolveSkyState`
+ * @param {{ scale?: { direct: number, ambient: number } }} [options] — шкала; по умолчанию `GAME_SCENE_LIGHT`
  * @returns {{
  *   sun: { direction: number[], colour: number[], gain: number, radiance: number[], intensity: number[], shadows: boolean },
  *   hemisphere: { sky: number[], ground: number[], intensity: { sky: number[], ground: number[] } },
@@ -69,18 +74,25 @@ export function directionalLight(state) {
  * }} `direction` — К свету в осях сцены; `radiance` — яркость в единицах шейдера неба,
  *   `intensity` — она же на π для ламп three
  */
-export function blockLighting(state) {
+export function blockLighting(state, { scale = GAME_SCENE_LIGHT } = {}) {
   const { toLight } = directionalLight(state);
   /* Свет из-под горизонта ничего не освещает: у самого горизонта он плавно гаснет, ниже — ноль. */
   const gain = clamp(toLight[2] / HORIZON_FADE, 0, 1);
-  const power = clamp(Number(state.lightDirIntensity) || 0, 0, 80) * SCENE_LIGHT.direct * gain;
+  const power = clamp(Number(state.lightDirIntensity) || 0, 0, 80) * scale.direct * gain;
   const colour = (state.lightDirColour || [1, 1, 1]).map((value) => Math.max(value, 0));
   const radiance = colour.map((value) => value * power);
 
   const ambient = (rgb, intensity) =>
-    rgb.map((value) => Math.max(value, 0) * Math.max(Number(intensity) || 0, 0) * SCENE_LIGHT.ambient);
+    (rgb || [0, 0, 0]).map((value) => Math.max(value, 0) * Math.max(Number(intensity) || 0, 0) * scale.ambient);
   const sky = ambient(state.ambientUpColour, state.ambientUpIntensity);
   const ground = ambient(state.ambientDownColour, state.ambientDownIntensity);
+  /*
+   * Направленное окружение игры (`directional.fxc`: gDirectionalAmbientColour · sat(dot(ось, n)), внутри окружения,
+   * под тем же AO, без тени). Ось игра кладёт из кода; берём направление к солнцу, как окно частиц (`ptfx-lighting.js`).
+   * Ночью (свет — луна) направление то же, что у направленного света. У прежней шкалы (`SCENE_LIGHT`) его не было.
+   */
+  const fillRadiance =
+    scale === GAME_SCENE_LIGHT ? ambient(state.directionalAmbientColour, state.directionalAmbientIntensity) : [0, 0, 0];
   const artificial = (state.artificialColour || [0, 0, 0]).map(
     (value) => Math.max(value, 0) * Math.max(Number(state.artificialIntensity) || 0, 0),
   );
@@ -102,6 +114,11 @@ export function blockLighting(state) {
       sky,
       ground,
       intensity: { sky: sky.map((value) => value * Math.PI), ground: ground.map((value) => value * Math.PI) },
+    },
+    fill: {
+      direction: toSceneAxes({ x: toLight[0], y: toLight[1], z: toLight[2] }),
+      radiance: fillRadiance,
+      intensity: fillRadiance.map((value) => value * Math.PI),
     },
     artificial,
     night,

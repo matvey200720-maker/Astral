@@ -92,6 +92,16 @@ function validPackageURL(raw, digest) {
   }
 }
 
+/* Зеркала: до трёх адресов, каждый проверен как `package_base_url`; хосты сверяет движок по списку разрешённых (`trustedPackageUrl`). */
+export const maximumPackageMirrors = 3;
+function validMirrorList(list, digest) {
+  return (
+    Array.isArray(list) &&
+    list.length <= maximumPackageMirrors &&
+    list.every((raw) => typeof raw === "string" && validPackageURL(raw, digest))
+  );
+}
+
 /** Ответ выдачи ссылки; любой изъян — `DownloadGrantV1Error` со статусом ответа (429 против остального). */
 export async function parseDownloadGrantV1Response(response, options) {
   try {
@@ -126,8 +136,15 @@ async function parseGrant(
   } catch {
     throw new DownloadGrantV1Error();
   }
+  /* Зеркала необязательны: без поля ответ и разбор прежние ни на байт. */
+  const hasMirrors =
+    Boolean(payload) &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    Object.hasOwn(payload, "package_mirror_urls");
   if (
     !exactKeys(payload, [
+      ...(hasMirrors ? ["package_mirror_urls"] : []),
       "grant_token",
       "expires_at",
       "package_base_url",
@@ -147,7 +164,8 @@ async function parseGrant(
     !exactKeys(payload.manifest, Object.keys(payload.manifest || {})) ||
     !signaturePattern.test(payload.manifest?.signature || "") ||
     Buffer.from(payload.manifest.signature, "base64").length !== 64 ||
-    !validPackageURL(payload.package_base_url, payload.sha256)
+    !validPackageURL(payload.package_base_url, payload.sha256) ||
+    (hasMirrors && !validMirrorList(payload.package_mirror_urls, payload.sha256))
   ) {
     throw new DownloadGrantV1Error({ reason: "body" });
   }
@@ -174,6 +192,7 @@ async function parseGrant(
   return Object.freeze({
     manifest: payload.manifest,
     packageBaseUrl: payload.package_base_url,
+    ...(hasMirrors ? { packageMirrorUrls: Object.freeze([...payload.package_mirror_urls]) } : {}),
     bytes: payload.bytes,
     sha256: payload.sha256,
     signingKeyId: payload.signing_key_id,

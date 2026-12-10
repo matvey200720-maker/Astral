@@ -31,8 +31,13 @@ const bytesOf = (value) => (value instanceof Uint8Array ? value : new Uint8Array
  * Файл щитов под работу. `sheets` — `[{ sheet, items: [{ board, entry }] }]`
  * (id листа, id щита и место на листе), облик щита — из `project`, свои
  * картинки и картинки рисунков — `images` (`{ [ключ]: { rgba, width, height } }`). Ответ —
- * `{ bytes, textures, sheets, missing }`; `bytes` — `null`, если ни один
+ * `{ bytes, textures, sheets, missing, keptTail }`; `bytes` — `null`, если ни один
  * лист не правился.
+ *
+ * Лист, чей хвост mip делит байты с соседней текстурой (словарь, пересохранённый чужим инструментом: у игрока 06.12.2026 —
+ * дальний атлас SLOD Санта-Моники `sm_slod3sjm` в `sm_lod_slod2.ytd`), не роняет файл: картинка ложится в уровни до общего
+ * хвоста, хвост и соседняя остаются байт в байт (`sharedTail: "keep"`). Издали, на самых мелких уровнях, такой щит — как в игре.
+ * `keptTail` — такие листы (`файл: лист`).
  */
 export function paintBillboardFile({ bytes, file, project, sheets, images = {} }) {
   const work = normalizeBillboardsProject(project);
@@ -74,7 +79,7 @@ export function paintBillboardFile({ bytes, file, project, sheets, images = {} }
     });
     painted += 1;
   }
-  if (!painted) return { bytes: null, textures: [], sheets: 0, missing };
-  const patched = patchResourceTextures(raw, file, replacements);
-  return { bytes: bytesOf(patched.bytes), textures: patched.patched, sheets: painted, missing };
+  if (!painted) return { bytes: null, textures: [], sheets: 0, missing, keptTail: [] };
+  const patched = patchResourceTextures(raw, file, replacements, { sharedTail: "keep" });
+  return { bytes: bytesOf(patched.bytes), textures: patched.patched, sheets: painted, missing, keptTail: patched.keptTail.map((name) => `${file}: ${name}`) };
 }

@@ -1,0 +1,97 @@
+/*
+ * Какие обложки интерьеров серверов уже лежат в поставке (`public/assets/workshop-covers/server-interiors/<проект>/<имя>.webp`).
+ * Реестр называет путь будущей обложки у каждой записи, но файлы появляются по одному (снимок здания снаружи нашим кадром). Плитка берёт
+ * картинку только отсюда: записи нет — плитка без картинки, без рисованной замены и без запроса несуществующего файла.
+ * Новая обложка = файл в папке + строка здесь (сторож `server-interiors-covers.test.js` сверяет список с папкой).
+ */
+
+export const SERVER_INTERIOR_COVERS_PRESENT = new Set([
+  "assets/workshop-covers/server-interiors/majestic/mj_cazino_new.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_casino_addition.webp",
+  "assets/workshop-covers/server-interiors/majestic/cs1_16_bcso.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_carshow.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_garage_100.webp",
+  "assets/workshop-covers/server-interiors/majestic/majestic_garage2_4.webp",
+  "assets/workshop-covers/server-interiors/majestic/majestic_garage2_6.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_l_garage_10.webp",
+  "assets/workshop-covers/server-interiors/majestic/g_hayes.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_l_gse_garage_5.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_l_gcity_garage_5.webp",
+  "assets/workshop-covers/server-interiors/majestic/fr_taxi_company.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_diner.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_auction.webp",
+  "assets/workshop-covers/server-interiors/majestic/ch1_ammo_room.webp",
+  "assets/workshop-covers/server-interiors/majestic/qnx_wweapon.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_mining.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_lspd.webp",
+  /* Партия 3–4 (28.11): снимки сценария `cover` стенда окна, без растяжения (источник ≥1200 px буфера сцены). */
+  "assets/workshop-covers/server-interiors/majestic/map_fib.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_pillbox.webp",
+  "assets/workshop-covers/server-interiors/majestic/int_qnxwn.webp",
+  "assets/workshop-covers/server-interiors/majestic/tk_mj_hosp_sherif.webp",
+  "assets/workshop-covers/server-interiors/majestic/artex_hospital.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_gv.webp",
+  /* 29.11: «Столовая» армейской базы и спортзал базы банды (выбраны по листу кандидатов `cover --poses`). */
+  "assets/workshop-covers/server-interiors/majestic/map_army.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_families.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_casino.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_auction.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_car_showroom.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_bin_coffee_shop.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_army.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_custom_weapons_store.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_ocean_biker_bar.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_paleto_bay_fire_station.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_sheriff_los_santos.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_gym_a.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_gym_b.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_los_santos_church.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_veterinary_center.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_secret_goods_store.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_building_construction.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_rednecks.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_garages.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_mansions.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_common.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_local_room.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_2025_camper.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_commercial.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_driving_school.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_luxury_clothing_store.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_sandy_hospital.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_italian_mafia.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_weazel_news.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_gang_house_a.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_los_santos_hospital.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_armenian_mafia.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_yakudza_hq.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_gang_house_b.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_epsilon.webp",
+  /* 29.11: столовая тюрьмы — после того как её дверь получила свой лист. */
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_prison.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_bahama_club.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_spectrum.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_ls_biker_bar.webp",
+  "assets/workshop-covers/server-interiors/gta5rp/gta5rp_int_houses.webp",
+  "assets/workshop-covers/server-interiors/majestic/80s_bagama.webp",
+  "assets/workshop-covers/server-interiors/majestic/garage_14.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_mh_garage16_mlo.webp",
+  "assets/workshop-covers/server-interiors/majestic/qnx_standup.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_armenian_mafia.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_int_huntshop.webp",
+  "assets/workshop-covers/server-interiors/majestic/rivage.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_vagos.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_mansion_rep.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_playboy.webp",
+  "assets/workshop-covers/server-interiors/majestic/ch1_01_fr_church.webp",
+  "assets/workshop-covers/server-interiors/majestic/q_rancho_full.webp",
+  "assets/workshop-covers/server-interiors/majestic/map_callisto.webp",
+  "assets/workshop-covers/server-interiors/majestic/ch1_01_tcmain.webp",
+  "assets/workshop-covers/server-interiors/majestic/mj_location_marabunta.webp",
+]);
+
+/** Адрес обложки записи для плитки или пустая строка. */
+export const coverOf = (interior) =>
+  interior?.cover && SERVER_INTERIOR_COVERS_PRESENT.has(interior.cover)
+    ? `/${interior.cover}`
+    : "";

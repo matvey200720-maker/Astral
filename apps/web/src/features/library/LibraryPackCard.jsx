@@ -2,7 +2,9 @@ import "./library-v2.css";
 import { useState } from "react";
 import Button from "../../components/ui/Button.jsx";
 import { Trash } from "../../components/ui/icons.jsx";
-import { tr, useTr } from "../../locales/ui.js";
+import { tr, useTr, useUiLanguage } from "../../locales/ui.js";
+import { isPrizeGunpack, prizeGunCount } from "../catalog/prize-pack.js";
+import { weaponsLabel } from "../catalog/selective/selective-copy.js";
 import TileThumbImg from "../../components/ui/TileThumbImg.jsx";
 import { modPicture } from "./mod-picture.js";
 import {
@@ -92,6 +94,11 @@ export default function LibraryPackCard({
   storage,
 }) {
   useTr();
+  const language = useUiLanguage();
+  // По стволам не расписывается призовой пак (ставится и снимается только целиком) и пак, чьих стволов нет в каталоге: вместо
+  // пустого списка — сколько стволов в паке по его данным.
+  const listed = isPrizeGunpack(pack) ? [] : guns;
+  const count = listed.length ? 0 : prizeGunCount(pack);
   const applied = appliedSize(pack.id, storage);
   const [size, setSize] = useState(applied);
   const dirty = clampSize(size) !== applied;
@@ -130,29 +137,34 @@ export default function LibraryPackCard({
         <div className="lib-pack-right">
           <h1>{pack.name}</h1>
           {author ? <p className="lib-pack-author">{author}</p> : null}
-          <h2>{tr("Стволы в игре")}</h2>
-          <ul className="lib-guns" aria-label={tr("Стволы в игре")}>
-            {guns.map((gun) => (
-              <li key={gun.id} className="lib-gun">
-                {modPicture(gun) ? (
-                  <TileThumbImg src={modPicture(gun)} tile={GUN_ROW_PX} alt="" />
-                ) : (
-                  <span className="lib-gun-blank" />
-                )}
-                <span className="lib-gun-name">{gun.name}</span>
-                <button
-                  type="button"
-                  className="lib-trash is-gun"
-                  aria-label={`${tr("Удалить из игры")}: ${gun.name}`}
-                  title={tr("Удалить из игры")}
-                  disabled={busy}
-                  onClick={() => onRemoveGun(gun)}
-                >
-                  <Trash weight="regular" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          {count > 0 && (
+            <p className="lib-pack-author">{weaponsLabel(count, language)}</p>
+          )}
+          {listed.length > 0 && <h2>{tr("Стволы в игре")}</h2>}
+          {listed.length > 0 && (
+            <ul className="lib-guns" aria-label={tr("Стволы в игре")}>
+              {listed.map((gun) => (
+                <li key={gun.id} className="lib-gun">
+                  {modPicture(gun) ? (
+                    <TileThumbImg src={modPicture(gun)} tile={GUN_ROW_PX} alt="" />
+                  ) : (
+                    <span className="lib-gun-blank" />
+                  )}
+                  <span className="lib-gun-name">{gun.name}</span>
+                  <button
+                    type="button"
+                    className="lib-trash is-gun"
+                    aria-label={`${tr("Удалить из игры")}: ${gun.name}`}
+                    title={tr("Удалить из игры")}
+                    disabled={busy}
+                    onClick={() => onRemoveGun(gun)}
+                  >
+                    <Trash weight="regular" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <Button
             variant="secondary"
             size="md"

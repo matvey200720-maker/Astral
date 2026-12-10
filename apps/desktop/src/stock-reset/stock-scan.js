@@ -196,7 +196,8 @@ export async function scanStockGame(input, { onProgress = () => {} } = {}) {
   for (const { file, expected } of toCheck) {
     done += 1;
     if (file.size !== expected.size) {
-      modified.push({ path: file.path, reason: "size", size: file.size, expectedSize: expected.size });
+      /* Время файла нужно, чтобы узнать архив, облегчённый Astral (`stock-reset-ipc.js`). */
+      modified.push({ path: file.path, reason: "size", size: file.size, expectedSize: expected.size, mtimeMs: file.mtimeMs });
       continue;
     }
     const key = file.path.toLowerCase();

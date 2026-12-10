@@ -57,26 +57,25 @@ import { ENTRY_MATERIALIZERS } from "./entry-materializers.js";
 import { createProgressThrottle } from "./progress-throttle.js";
 import { serverTattooApplyEnabled } from "./server-tattoo-flag.js";
 import { holdHousekeeping } from "./cache-housekeeping.js";
-import { logPrepare } from "./prepare-log.js";
-import { appLog } from "./app-log.js";
+import { logPrepare, logPrepareQueue, logPrepareRefusal, logRockstarCopyFallback } from "./prepare-log.js";
+import { explainDiskFull } from "./disk-space.js";
+import { appLog, WORKSHOP_BUSY_BACKGROUND_CODE } from "./app-log.js";
 import { cancelActiveOperation } from "./operation-cancel.js";
 /* Подмена по умолчанию для установщика («одна запись вместо двух», выключатель `ASTRAL_ENGINE_INSTALL_OPS`). */
 import "./ops-install.js";
 
 /*
- * Перенос мест мастерской (`migrateInstalledPlaces`) живёт в
- * recolor-customizer, а тот тянет описи всех наборов перекраски — магазины,
- * билборды, растительность: +25 МБ кучи главного процесса (замер 15.10).
- * Подготовка игры зовёт перенос на каждом запуске, а переносить есть что
- * только тому, у кого стоят места или наборы перекраски: остальным модуль не
- * грузится вовсе. Проверка шире переноса — точную делает он сам.
+ * Перенос мест мастерской (`migrateInstalledPlaces`) — в `places-migration.js`, без описей наборов перекраски: из
+ * recolor-customizer он грузил на главном потоке 301 файл и 10,4 МБ исходников сверх старта, теперь 16 и 0,45 МБ (счёт
+ * 03.12.2026). Подготовка игры зовёт перенос на каждом запуске, а переносить есть что только тому, у кого стоят места или
+ * наборы перекраски: остальным модуль не грузится вовсе. Проверка шире переноса — точную делает он сам.
  */
 async function migratePlacesIfAny(input) {
   const target = (await inspectProfile({ stateDir: input.stateDir }))?.targets?.[input.targetId];
   const placed = target?.resources?.[PLACES_DLC_TARGET]?.layers?.length;
   if (!placed && !(target?.installed || []).some((item) => isRecolorModId(item?.modId)))
     return { status: "current", migrated: [], failed: [] };
-  const { migrateInstalledPlaces } = await import("./recolor-customizer.js");
+  const { migrateInstalledPlaces } = await import("./places-migration.js");
   return migrateInstalledPlaces(input);
 }
 
@@ -106,15 +105,20 @@ export function assertTattooPackAllowed(
   );
 }
 
-async function provisionOptional(run) {
+/*
+ * `roots` — папки, чьи тома проверяются, если подготовка упала «диск полон» (кэш Astral и папка игры): причина тогда — слова про диск
+ * и сколько на нём свободно (`disk-space.js`), а не сырое `ENOSPC` (разбор 01.12.2026).
+ */
+async function provisionOptional(run, { roots = [] } = {}) {
   try {
     return await run();
   } catch (error) {
     if (error?.name === "InstallBlockedError") throw error;
+    const explained = await explainDiskFull(error, { roots }).catch(() => error);
     return {
       status: "unavailable",
       changed: false,
-      reason: error?.message || String(error),
+      reason: explained?.message || String(explained),
     };
   }
 }
@@ -149,8 +153,26 @@ const prefetchKey = (manifest) => `${manifest?.id || ""}@${manifest?.version || 
 const wantsModelScale = (manifest, scale) =>
   Number.isFinite(scale) && scale !== 1 && Array.isArray(manifest?.capabilities) && manifest.capabilities.includes("direct-weapon-dlc-v1");
 
+/* Белый список входа установки (разбор безопасности 03.12.2026): дальше идёт только то, что шлёт настоящее окно (`api.js`, `DesktopShell.jsx`, `batch-install.js`).
+   Пределы размеров, параметры загрузки, повторы сети и прочие настройки движка — дело главного процесса; чужое поле молча отбрасывается (старое окно не ломается). */
+const RENDERER_INSTALL_FIELDS = [
+  "accelerated", /* «Ускоренная загрузка» с каждой установкой */
+  "operationId", /* ход, отмена и прогресс — одним id */
+  "targetId", /* какая игра */
+  "name", /* название строки очереди (пачка, журнал) */
+  "removeModIds", /* кого снять той же транзакцией */
+  "retainDownloads", /* окно присылает, решает хранилище (поле убирает `runRemoteInstall`) */
+  "gameRoot", /* окно присылает, решает главный процесс (перекрывается `game.path`) */
+  "edition", /* то же: перекрывается `game.edition` */
+];
+const RENDERER_SINGLE_PACKAGE_FIELDS = [
+  "manifest", "baseUrl", "mirrorUrls", "replaceModIds", "origin", /* пакет каталога: подписанный манифест, откуда качать, замены, происхождение */
+  "modelScale", /* размер моделей в руках */
+];
+const pickAllowed = (source, names) => Object.fromEntries(names.filter((name) => Object.hasOwn(source || {}, name)).map((name) => [name, source[name]]));
+
 export function rendererInstallInput(value) {
-  const { engineInstall: _engine, _internalTrust: _trust, preparedPackages: _prepared, ...rest } = value || {};
+  const rest = pickAllowed(value, [...RENDERER_INSTALL_FIELDS, ...RENDERER_SINGLE_PACKAGE_FIELDS]);
   return {
     ...rest,
     ...(rest.removeModIds === undefined ? {} : { removeModIds: cleanModIdList(rest.removeModIds) }),
@@ -164,6 +186,14 @@ export const MAX_INSTALL_PACKAGES = 64;
 export const MAX_REMOVED_MODS = 64;
 /* Id мода без перекодировки: движок чистит id (`cleanId`), и «похожий» id попал бы на другой мод. */
 const MOD_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/i;
+
+/** Зеркала пакета из разрешения на скачивание: до трёх строк-адресов; иначе отказ. Хосты сверяет движок (`trustedPackageUrl`), здесь только форма. */
+export function cleanMirrorUrls(list) {
+  if (list == null) return [];
+  if (!Array.isArray(list) || list.length > 3 || list.some((url) => typeof url !== "string" || url.length > 2048))
+    throw new Error("Зеркала пакета должны быть списком до трёх адресов.");
+  return [...list];
+}
 
 /** Список id модов из окна: массив строк-id в точной форме, без повторов; иначе отказ. */
 export function cleanModIdList(list, limit = MAX_REMOVED_MODS) {
@@ -184,7 +214,8 @@ export function cleanModIdList(list, limit = MAX_REMOVED_MODS) {
  * лишь когда `scope: "game-root"` в манифесте каждого пакета (по одному `allowGameRootWrites` на пачку).
  */
 export function rendererInstallPackagesInput(value) {
-  const { engineInstall: _engine, _internalTrust: _trust, packages, removeModIds, manifest: _manifest, baseUrl: _baseUrl, replaceModIds: _replace, origin: _origin, preparedPackages: _prepared, extras, ...rest } = value || {};
+  const { engineInstall: _engine, _internalTrust: _trust, packages, removeModIds, manifest: _manifest, baseUrl: _baseUrl, replaceModIds: _replace, origin: _origin, preparedPackages: _prepared, extras, ...restRaw } = value || {};
+  const rest = pickAllowed(restRaw, RENDERER_INSTALL_FIELDS);
   if (!Array.isArray(packages) || !packages.length) throw new Error("Нечего ставить: пакетов нет.");
   if (packages.length > MAX_INSTALL_PACKAGES) throw new Error(`В одной установке больше ${MAX_INSTALL_PACKAGES} пакетов.`);
   const items = packages.map((item) => {
@@ -193,6 +224,7 @@ export function rendererInstallPackagesInput(value) {
     return {
       manifest: item.manifest,
       baseUrl: item.baseUrl,
+      ...(item.mirrorUrls === undefined ? {} : { mirrorUrls: cleanMirrorUrls(item.mirrorUrls) }),
       replaceModIds: Array.isArray(item.replaceModIds) ? item.replaceModIds.filter((id) => typeof id === "string") : [],
       origin: item.origin ?? null,
     };
@@ -247,10 +279,15 @@ export function registerInstallerIpc({
    * операция идёт, очередь не пишет поверх: две записи в один архив разом —
    * это оборванный архив, а не два мода.
    */
-  const assertNoWorkshopWrite = () => {
+  const assertNoWorkshopWrite = ({ background = false } = {}) => {
     /* Точки отката переезжают с кэшем (`restore-points-move.js`): запись в игру ждёт конца. */
     if (restorePointsMoving()) throw new Error(RESTORE_POINTS_MOVING_MESSAGE);
-    if (workshopBusy()) throw new Error(WORKSHOP_BUSY_MESSAGE);
+    if (workshopBusy()) {
+      const busy = new Error(WORKSHOP_BUSY_MESSAGE);
+      /* Фоновая подготовка (раз в минуту) помечена кодом: в журнале это «подождёт», а не сбой (`app-log.js`). Слово человеку то же. */
+      if (background) busy.code = WORKSHOP_BUSY_BACKGROUND_CODE;
+      throw busy;
+    }
   };
 
   /*
@@ -260,7 +297,7 @@ export function registerInstallerIpc({
    * отвечает `stockHold`. Снимает его сам игрок: «Установить», загрузчики в
    * настройках, редактор интерьера — `releaseStockHold: true`.
    */
-  const prepareGame = async (value) => {
+  const prepareGameNow = async (value) => {
     let targetId = value.targetId;
     let game = await findGame(targetId);
     await assertSafe(game);
@@ -271,7 +308,8 @@ export function registerInstallerIpc({
      * собирается сама (жёсткие ссылки, место — только под update.rpf),
      * лаунчеры Majestic и RAGE направляются на неё, и готовится уже она.
      * Steam и Epic — без второй папки. Не вышло (другой диск, нет места) —
-     * подготовка идёт как раньше, а причина — в ответе.
+     * подготовка идёт как раньше, а причина — в ответе и строкой в журнале
+     * (`logRockstarCopyFallback`, разбор cg-orig 04.12.2026).
      *
      * Режим Rockstar включён (14.11.2026): моды идут в саму игру, режим их
      * прячет и возвращает в момент запуска. Вторая папка при этом не собирается
@@ -284,7 +322,7 @@ export function registerInstallerIpc({
         targetId = rockstarCopy.copy.id;
         game = await findGame(targetId);
         await assertSafe(game);
-      }
+      } else logRockstarCopyFallback({ game, result: rockstarCopy });
     }
     const storageOptions = await desktopStorage().installOptions();
     const holdTarget = { targetId: game.id, stateDir: storageOptions.stateDir };
@@ -297,7 +335,8 @@ export function registerInstallerIpc({
     );
     if (value.releaseStockHold) await releaseStockHold(holdTarget);
     const stockHold = await stockHoldOf(holdTarget);
-    if (stockHold) return { ...game, stockHold, archiveSupport };
+    /* Вторая папка Rockstar собрана выше (`ensureCopyFor`) и цель уже на ней: окно узнаёт об этом только из `rockstarCopy` (`usePreparationFlow`), иначе оно остаётся на оригинале. */
+    if (stockHold) return { ...game, stockHold, archiveSupport, ...(rockstarCopy ? { rockstarCopy } : {}) };
     const assertRuntimeSafety = async () => {
       game = await findGame(targetId);
       await assertSafe(game);
@@ -320,6 +359,7 @@ export function registerInstallerIpc({
         stateDir: storageOptions.stateDir,
         assertRuntimeSafety,
       }),
+      { roots: [storageOptions.stateDir, game.path] },
     );
     /* Пересборка архива, подмена снаружи и отказ подготовки слоя — строкой в журнал (`prepare-log.js`). */
     if (astralLayer && (astralLayer.committed || astralLayer.swap || astralLayer.ownEdits || astralLayer.status === "unavailable"))
@@ -333,7 +373,7 @@ export function registerInstallerIpc({
        до «Установить снова» или первой установки — дальше подготовка в неё
        не пишет, как после «Вернуть GTA V без модов». */
     if (astralLayer?.status === "stock")
-      return { ...game, stockHold: astralLayer.stockHold || { since: new Date().toISOString() }, astralLayer, archiveSupport };
+      return { ...game, stockHold: astralLayer.stockHold || { since: new Date().toISOString() }, astralLayer, archiveSupport, ...(rockstarCopy ? { rockstarCopy } : {}) };
     /*
      * Архивы со звуковыми банками, собранные прежним helper'ом, — заново:
      * он сжимал банк weapons.awc мимо 24-битного поля оглавления, и GTA V
@@ -396,6 +436,7 @@ export function registerInstallerIpc({
         assertRuntimeSafety,
         activate: false,
       }),
+      { roots: [storageOptions.stateDir, game.path] },
     );
     const clothingDlc = await provisionOptional(async () =>
       (await import("./clothing-dlc-provisioner.js")).provisionClothingInfrastructure({
@@ -406,7 +447,11 @@ export function registerInstallerIpc({
         assertRuntimeSafety,
         activate: false,
       }),
+      { roots: [storageOptions.stateDir, game.path] },
     );
+    /* Отказ подготовки хостов оружия и одежды — строкой в журнал, как отказ слоя (разбор 01.12.2026: хост не встал, а в журнале об этом не было ни слова). */
+    logPrepareRefusal({ label: "хост оружия (Astral Weapons DLC)", result: fastWeaponDlc });
+    logPrepareRefusal({ label: "хост одежды (Astral Clothing DLC)", result: clothingDlc });
     // Ядро эффектов — пакет каталога: без него подготовка не
     // останавливается, но причина не сводится к сырому ENOENT. «Пакета
     // нет в сборке» — ожидаемое состояние со своим кодом; всё остальное
@@ -452,9 +497,39 @@ export function registerInstallerIpc({
     };
   };
 
+  /*
+   * Подготовки по одной (разбор cg-orig 04.12.2026). Защита окна от второй подготовки (`preparationRun` в `usePreparationFlow.js`)
+   * живёт в одной странице: страницу перезагрузили, пока подготовка шла в главном процессе, — новая начала свою, и две шли разом.
+   * У игры из Rockstar Games Launcher вторая застала недособранную вторую папку и пересобрала update.rpf самой игры; обе вместе —
+   * четыре-пять минут процессора, а «Установить» всё это время отвечало «Подожди». Теперь такая же подготовка (та же цель и те же
+   * флаги) получает ответ идущей, другая ждёт её конца: следующая видит уже готовую вторую папку и слой Astral.
+   */
+  const prepareRuns = new Map();
+  let prepareTail = Promise.resolve();
+  const prepareKey = (value) => JSON.stringify([String(value?.targetId ?? ""), Boolean(value?.releaseStockHold), value?.ensureLoaders === true]);
+  const prepareGame = (value) => {
+    const key = prepareKey(value);
+    const same = prepareRuns.get(key);
+    if (same) {
+      logPrepareQueue({ kind: "joined", targetId: value?.targetId });
+      return same.promise;
+    }
+    if (prepareRuns.size) logPrepareQueue({ kind: "queued", targetId: value?.targetId, running: [...prepareRuns.values()].map((run) => run.targetId) });
+    const run = { targetId: String(value?.targetId ?? ""), promise: null };
+    /* Очередь пуста — подготовка начинается сразу, в том же такте (замок мастерской видит её до первого `await`, `workshop-operations-prepare-wait.test.js`). */
+    const started = prepareRuns.size ? prepareTail.then(() => prepareGameNow(value)) : prepareGameNow(value);
+    run.promise = started
+      .finally(() => {
+        if (prepareRuns.get(key) === run) prepareRuns.delete(key);
+      });
+    prepareTail = run.promise.catch(() => {});
+    prepareRuns.set(key, run);
+    return run.promise;
+  };
+
   handleIpc(IPC.PREPARE_GAME, (event, input) =>
     trusted(event, async () => {
-      assertNoWorkshopWrite();
+      assertNoWorkshopWrite({ background: true });
       const release = holdHousekeeping();
       try {
         return await trackPrepare(() => prepareGame(safeInput(input)));
@@ -468,13 +543,36 @@ export function registerInstallerIpc({
     trusted(event, async () => {
       const value = safeInput(input);
       const storageOptions = await desktopStorage().installOptions();
-      const plan = await planPackage({
-        ...value,
-        stateDir: storageOptions.stateDir,
-        publicKey: await catalogPublicKey(),
-        requireSignature: true,
-        rpfProbe: probeRpfArchive,
-        settingsPlanner,
+      const publicKey = await catalogPublicKey();
+      /* Хоста оружия нет — план готовит его, как установка (`plan-weapon-host.js`); полный диск — словами про диск, а не про архив. */
+      const plan = await (await import("./plan-weapon-host.js")).planWithWeaponHost({
+        manifest: value.manifest,
+        plan: () =>
+          planPackage({
+            ...value,
+            stateDir: storageOptions.stateDir,
+            publicKey,
+            requireSignature: true,
+            rpfProbe: probeRpfArchive,
+            settingsPlanner,
+          }),
+        provision: async () => {
+          const game = await findGame(value.targetId);
+          return (await import("./weapon-dlc-provisioner.js")).provisionFastWeaponInfrastructure({
+            gameRoot: game.path,
+            targetId: game.id,
+            edition: game.edition,
+            stateDir: storageOptions.stateDir,
+            assertRuntimeSafety: async () => assertSafe(await findGame(value.targetId)),
+            activate: false,
+          });
+        },
+        assertRuntimeSafety: async () => assertSafe(await findGame(value.targetId)),
+        roots: [storageOptions.stateDir, value.gameRoot],
+        note: (message) => {
+          console.warn(`[astral] ${message}`);
+          appLog.record({ level: "warn", source: "install", message });
+        },
       });
       /* Звуковой пак над звуком ствола из мастерской (Т-107b): стволы,
          для которых пак будет молчать, окно называет до установки. */
@@ -625,6 +723,8 @@ export function registerInstallerIpc({
             allowInsecureLocalhost: !app.isPackaged || localDevelopmentBuild,
             allowedHosts: app.isPackaged && !localDevelopmentBuild ? downloadHostAllowlist : null,
             downloadLanes: () => (downloadsAccelerated ? ACCELERATED_DOWNLOAD_LANES : 1),
+            /* Полоса «Загрузок» общего шлюза соединений (`cdn-gate.js`): редактор, где человек ждёт, идёт впереди. */
+            cdnLane: "install",
           });
           return { prefetched: true };
         })()
@@ -663,8 +763,8 @@ export function registerInstallerIpc({
    * `removeModIds` — моды, которые уходят в той же транзакции без пересечения с пакетами (смена варианта сборки).
    */
   async function runRemoteInstall(event, input, many) {
-    const { packages: listed, removeModIds: removing = [], manifest, baseUrl, replaceModIds, origin, extras, ...common } = input;
-    const items = many ? listed : [{ manifest, baseUrl, replaceModIds, origin }];
+    const { packages: listed, removeModIds: removing = [], manifest, baseUrl, mirrorUrls, replaceModIds, origin, extras, ...common } = input;
+    const items = many ? listed : [{ manifest, baseUrl, ...(mirrorUrls === undefined ? {} : { mirrorUrls: cleanMirrorUrls(mirrorUrls) }), replaceModIds, origin }];
     const label = String(common.name || items[0]?.manifest?.id || "мод").slice(0, 80);
     return journalOperation(`Каталог: ${many && !common.name ? `${items.length} пакетов` : label}`, async () => {
       const operationId = String(common.operationId || "")
@@ -691,6 +791,7 @@ export function registerInstallerIpc({
       let result;
       /* Что вернуть, если установку отменят после того, как она сама подготовила игру (`install-cancel-rollback.js`). */
       let preparedHere = null;
+      let removedOverlays = null; /* правки листов мода арены сняты перед установкой: сорвалась она — правка пересобирается (хук ниже) */
       /* Не чаще десяти раз в секунду: движок сообщает на каждый кусок сети,
          и каждое сообщение — перерисовка оболочки (см. progress-throttle.js). */
       const sendProgress = createProgressThrottle((progress) => {
@@ -832,6 +933,7 @@ export function registerInstallerIpc({
         const engineOptions = {
           downloadLanes: () =>
             downloadsAccelerated ? ACCELERATED_DOWNLOAD_LANES : 1,
+          cdnLane: "install",
           gameRoot: game.path,
           edition: game.edition,
           ...storageOptions,
@@ -902,8 +1004,24 @@ export function registerInstallerIpc({
             const replaceModIds = catalogReplacements(item, standing, { installingId: item.manifest?.id });
             if (replaceModIds.length || item.replaceModIds?.length) items[index] = { ...item, replaceModIds };
           }
+          /* Правка листов мода арены уходит раньше, чем встанет новый слой мода (установка, обновление, переустановка той же версии): иначе слой мода ложился бы поверх правки, и она числилась бы стоящей, но не была видна. */
+          const { uninstallArenaModOverlaysOf } = await import("./catalog-uninstall.js");
+          const gone = await uninstallArenaModOverlaysOf({ modIds: [...items.map((item) => item.manifest?.id), ...removing], targetId: game.id, stateDir: storageOptions.stateDir, assertRuntimeSafety });
+          if (gone.length) removedOverlays = { stateDir: storageOptions.stateDir, targetId: game.id, gameRoot: game.path, assertRuntimeSafety };
         }
-        result = await tracedStep("установка пакета", async () => {
+        /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): движок отказал «архив за пределом» до записи в игру — дороги и
+           растительность уезжают в полосы, установка идёт ещё раз. Строка «Загрузок» на это время — «почти готово», без отмены (слой не рвётся). */
+        const catalogRoom = {
+          stateDir: storageOptions.stateDir,
+          targetId: game.id,
+          gameRoot: game.path,
+          signal: controller.signal,
+          assertRuntimeSafety,
+          onStage: (stage) => {
+            if (stage.state === "start") sendProgress({ operationId, phase: "finalizing", percent: 99, cancellable: false });
+          },
+        };
+        result = await tracedStep("установка пакета", async () => (await import("./update-room.js")).withUpdateRoom(async () => {
           /* Размер у этого пакета не поменять — ниже ставится подписанный пакет в 100 %, а окно получает причину (`scaleSkipped`). */
           let scaleSkipped = null;
           if (wantsModelScale(items[0]?.manifest, modelScale)) {
@@ -951,7 +1069,7 @@ export function registerInstallerIpc({
           return Promise.resolve()
             .then(() => installRemotePackages({ ...common, packages: items, ...(prepared ? { preparedPackages: [prepared.item] } : {}), ...engineOptions }))
             .finally(() => prepared?.dispose());
-        });
+        }, catalogRoom));
         /* Сторож моделей-пустышек (`model-safety-guard.js`): что не положено при этой установке — строка в журнал и число с именами в итог (`modelGuard`) для окна. */
         {
           /* `result.modId` — локальный пакет смены размера: снятые из него пустышки числятся за ним, а не за модом каталога. */
@@ -1028,6 +1146,9 @@ export function registerInstallerIpc({
                 await forgetRestorePointsAfterReset(nativeRestorePointsRoot(), preparedHere.gameRoot || "").catch(() => []);
               }),
           });
+        /* Установка сорвалась или отменена после снятия правки: работа арены её ждёт — хук пересборки зовётся и на сбое (мод остался прежним — правка встанет заново, мода нет — уйдёт насовсем). */
+        if (removedOverlays)
+          await (await import("./layer-works.js")).rebuildArenaOverMods({ ...removedOverlays, added: items.map((item) => ({ modId: item.manifest?.id })), removed: removing }).catch((failure) => console.warn(`[astral] Арена не пересобралась после сорванной установки: ${failure?.message || failure}`));
         throw error;
       } finally {
         /* Отложенный шаг после конца операции был бы неправдой. */

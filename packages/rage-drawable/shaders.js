@@ -88,6 +88,9 @@ const BLEND_SHADERS = [
   "emissive_additive_alpha", "emissive_alpha_tnt", "emissivenight_alpha", "emissivestrong",
   "emissivestrong_alpha", "glass", "glass_normal_spec", "glass_normal_spec_reflect", "glass_pv",
   "glass_pv_env", "glass_spec", "glass_emissive_alpha", "glass_emissivenight_alpha",
+  /* Бьющееся стекло (окна, павильоны остановок): в игре прозрачное, лист несёт альфу (sakura redux `prop_busstop_02`: ~36 % точек с альфой ниже половины).
+     Без него стёкла рисовались сплошными панелями (05.12.2026, кадр семейств «Остановки»). */
+  "glass_breakable",
   "vehicle_emissive_alpha", "vehicle_vehglass", "vehicle_vehglass_inner",
   "weapon_normal_spec_alpha", "weapon_emissivestrong_alpha", "decal", "decal_tnt", "decal_dirt",
   "normal_decal", "normal_spec_decal", "spec_decal", "ped_alpha", "ped_decal",

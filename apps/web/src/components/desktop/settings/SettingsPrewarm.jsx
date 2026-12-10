@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PREWARM_BOOT_MS, prewarmAllowed, trackInput } from "../../ui/idle-gate.js";
+import { paintWarmBackground, paintWarmPending } from "../paint-warm.js";
 
 /*
  * Прогрев окна настроек (31.10.2026).
@@ -12,6 +13,13 @@ import { PREWARM_BOOT_MS, prewarmAllowed, trackInput } from "../../ui/idle-gate.
  * подписки, метка на оболочке, запись в хранилище) не монтирует; при закрытии их снимает. Узлы Activity прячет строкой display: none !important — прогрев её
  * снимает и считает стиль и раскладку кусками: каркас, потом по куску не больше ~30 узлов (у куска снимается content-visibility: hidden и читается высота), каждый
  * кусок — своё requestIdleCallback. Само окно в это время невидимо (visibility: hidden у подложки, is-kept в листе диалога).
+ *
+ * РАСТР (09.12.2026). Стиль и раскладка — работа главного потока, а первый кадр открытого окна стоил ещё и растра на GPU: 93 мс одной задачей и ~30 сборок шейдеров ANGLE (градиенты и тени окна
+ * собираются в программы видеокарты при первой отрисовке в запуске приложения; худший кадр первого открытия 90–104 мс). Когда куски разобраны, окно один раз
+ * рисуется почти прозрачным (`data-paint-warm`, opacity .004, ~120 мс, `dialog.css`): растр и сборка шейдеров проходят в простое, а не в открытии. Замер в настоящем Electron
+ * (после простоя 16 с): первое открытие настроек — потеряно 14 кадров, худший 90 мс → 0 кадров, 7 мс. Ввод посреди этих 120 мс снимает метку, прогрев продолжится после тишины.
+ * ПОРЯДОК: окно рисуется после словаря образцов (`../paint-warm.js`, `paintWarmPending`), не посреди него — окно, нарисованное в разгар словаря, выигрыша не дало (16 кадров, 90 мс),
+ * нарисованное после — дало. Ждёт словарь не дольше восьми секунд.
  *
  * КОГДА. Не раньше, чем через 10 с после старта окна и только если 2 с ничего не трогали. Не греется: окно скрыто или свёрнуто, идёт установка, открыт редактор
  * (там WebGL), открыто другое окно. Ввод посреди прогрева — прогрев уступает (кусок не берётся, пока не стихнет) и продолжается с того же места. Кусок не берётся и
@@ -27,6 +35,8 @@ const STALL_MS = 120_000;
 const READY_POLL_MS = 150;
 const READY_TIMEOUT_MS = 8_000;
 const UNIT_NODES = 30;
+const PAINT_HOLD_MS = 120;
+const PAINT_WAIT_MS = 8_000;
 
 /**
  * Решает, когда окну настроек стоять смонтированным. keep — пора держать окно (Dialog keep); warming — идёт прогрев (считаются стиль и раскладка).
@@ -109,6 +119,12 @@ export function useWarmLayout({ active, busy, onDone, onAbort }) {
     const started = performance.now();
     let stalledSince = 0;
     let warmingMark = null;
+    let painting = null;
+    let paintSince = 0;
+    const stopPaint = () => {
+      painting?.removeAttribute("data-paint-warm");
+      painting = null;
+    };
 
     const measure = (task) => {
       const from = performance.now();
@@ -129,6 +145,7 @@ export function useWarmLayout({ active, busy, onDone, onAbort }) {
     function step() {
       if (cancelled) return;
       if (busyRef.current || !prewarmAllowed()) {
+        stopPaint();
         stalledSince ||= performance.now();
         if (performance.now() - stalledSince > STALL_MS) onAbort();
         else schedule(PAUSE_MS);
@@ -136,6 +153,7 @@ export function useWarmLayout({ active, busy, onDone, onAbort }) {
       }
       stalledSince = 0;
       if (navigator.scheduling?.isInputPending?.()) {
+        stopPaint();
         schedule();
         return;
       }
@@ -166,10 +184,38 @@ export function useWarmLayout({ active, busy, onDone, onAbort }) {
         schedule(READY_POLL_MS);
         return;
       }
+      if (phase === "paint") {
+        if (!warmingMark?.isConnected) {
+          onDone();
+          return;
+        }
+        if (paintWarmBackground()) {
+          /* Окно видно, но не в фокусе (человек в другом окне, может играть): растр ждёт возвращения, отбоя нет. */
+          stopPaint();
+          schedule(PAUSE_MS);
+          return;
+        }
+        paintSince ||= performance.now();
+        if (!painting && paintWarmPending() && performance.now() - paintSince < PAINT_WAIT_MS) {
+          /* Словарь образцов (`../paint-warm.js`) ещё идёт: окно рисуется после него, не посреди. */
+          schedule(PAUSE_MS);
+          return;
+        }
+        if (!painting) {
+          painting = warmingMark;
+          painting.setAttribute("data-paint-warm", "");
+          schedule(PAINT_HOLD_MS);
+          return;
+        }
+        stopPaint();
+        onDone();
+        return;
+      }
       const unit = units[index];
       index += 1;
       if (!unit || !unit.isConnected) {
-        onDone();
+        phase = "paint";
+        schedule();
         return;
       }
       measure(() => {
@@ -184,6 +230,7 @@ export function useWarmLayout({ active, busy, onDone, onAbort }) {
       cancel();
       /* Открыли посреди прогрева или прогрев сняли: ни один кусок не остаётся скрытым. */
       for (const unit of units) unit.style.removeProperty("content-visibility");
+      stopPaint();
       warmingMark?.removeAttribute("data-warming");
     };
   }, [active, onAbort, onDone]);

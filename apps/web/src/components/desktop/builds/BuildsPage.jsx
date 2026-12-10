@@ -45,6 +45,7 @@ import {
   useBuildImportWorks,
 } from "../../../features/builds/use-import-preview.js";
 import BuildOpenedPage from "./BuildOpenedPage.jsx";
+import { useShortCodeDialog } from "../../../features/workshop/works/ShortCodeDialog.jsx";
 import { buildsCopyFor } from "../../../features/builds/builds-copy.js";
 import { useCodePicks } from "../../../features/builds/use-code-picks.js";
 import { ClipboardText, Plus } from "../../ui/icons.jsx";
@@ -98,6 +99,8 @@ export default function BuildsPage(props) {
   const [deleting, setDeleting] = useState(null);
   // Короткий код, который лёг в буфер при копировании: «билет» открытой сборки показывает его вместо начала полного кода.
   const [shownCodes, setShownCodes] = useState({});
+  // Окно «Скопировано» с коротким кодом крупно.
+  const copiedCode = useShortCodeDialog();
   useRememberedScroll("builds:scroll");
 
   const copy = useMemo(function pageCopy() {
@@ -297,6 +300,7 @@ export default function BuildsPage(props) {
   async function copyBuild(profile) {
     const result = await copyFlow(profile, toast, { copy, onNotice });
     if (result?.short) setShownCodes((prev) => ({ ...prev, [profile.id]: result.code }));
+    if (result?.short && result.copied) copiedCode.show(result.code);
   }
 
   /* Чужой код из «билета» открытой сборки: то же окно создания на вкладке «По коду», код уже в поле. */
@@ -411,6 +415,7 @@ export default function BuildsPage(props) {
       <div className="desktop-page builds-page builds-library-page is-bleed">
         <BuildOpenedPage key={opened.id} {...openedProps()} />
         {choose.dialog}
+        {copiedCode.dialog}
         {deleting ? <DeleteBuildDialog {...deleteProps} /> : null}
         {toast.copiedBuildId ? <CopiedToast leaving={toast.copyToastLeaving} label={copy.copied} /> : null}
       </div>
@@ -429,6 +434,7 @@ export default function BuildsPage(props) {
     return (
       <div className="desktop-page builds-page builds-library-page is-bleed">
         <BuildCreatePage {...createProps(() => setCreating(false))} />
+        {copiedCode.dialog}
         {toast.copiedBuildId ? <CopiedToast leaving={toast.copyToastLeaving} label={copy.copied} /> : null}
       </div>
     );
@@ -453,6 +459,7 @@ export default function BuildsPage(props) {
         </>
       )}
       {deleting ? <DeleteBuildDialog {...deleteProps} /> : null}
+      {copiedCode.dialog}
       {toast.copiedBuildId ? (
         <CopiedToast leaving={toast.copyToastLeaving} label={copy.copied} />
       ) : null}

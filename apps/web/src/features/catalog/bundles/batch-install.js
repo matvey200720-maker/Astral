@@ -28,6 +28,7 @@ export function batchItemOf({ name, bundle = null, additions = [], removeModIds 
   const packages = additions.map(({ mod, replaceIds = [] }) => ({
     manifest: mod.manifest,
     baseUrl: packageURL(mod, region) || mod.packageBaseUrl || "",
+    ...(mod.packageMirrorUrls?.length ? { mirrorUrls: mod.packageMirrorUrls } : {}),
     replaceModIds: replaceIds.filter((id) => !removing.has(id)),
     origin: installOrigin({ ...mod, ...(bundle ? { bundleId: bundle.id, bundleName: bundle.name } : {}) }),
   }));

@@ -10,6 +10,7 @@ import { appPackaged } from "./runtime-paths.js";
 /* Инструменты сверяются при каждой подготовке: отпечаток по записи файла
    (задача 6 ТЗ 10.10.2026), а не чтение 53 МБ каждый раз. */
 import { fingerprintSha256 as sha256File } from "@modovik/install-engine/file-fingerprint.js";
+import { cdnGate, cdnPartsOn } from "@modovik/install-engine/cdn-gate.js";
 
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 const MAX_ARCHIVE_SUPPORT_BYTES = 64 * 1024 * 1024;
@@ -160,6 +161,45 @@ function describeFailures(failures) {
     .join("; ");
 }
 
+/*
+ * Большой файл набора (таблицы шифрования, 51 МБ) с CDN Astral — блоками в несколько соединений (08.12.2026, слово владельца: «чтобы всё
+ * быстро загружалось»). Одно соединение с CDN даёт ~0,85 МБ/с: таблицы шли ~65 с, на свежей машине первая установка ждала их. Блоки идут
+ * движком закачки «Загрузок» под общим потолком процесса (`cdn-gate.js`), в полосе `lane()` (фоновая поставка — `warm`, уступает окну и
+ * «Загрузкам»); обрывок `<файл>.<sha>.part` переживает повтор и перезапуск Astral, сумма — по всему файлу. Свой предел времени у блоков —
+ * тишина и скорость (движок), а не общий таймер: он обрывал бы докачку. GitHub и мелкие файлы — прежним путём; `ASTRAL_CDN_PARTS=0` — всё прежним.
+ */
+const PARTS_FROM_BYTES = 1024 * 1024;
+const inParts = (source, url) =>
+  cdnPartsOn() &&
+  source.size >= PARTS_FROM_BYTES &&
+  new URL(url).origin === ASTRAL_MIRROR_ORIGIN;
+
+async function downloadArchiveSupportInParts(
+  source,
+  url,
+  destination,
+  { fetchImpl, signal, lane },
+) {
+  const { PACKAGE_FILE_PARTS, fetchPackageFile, partsBlockBytes } =
+    await import("@modovik/install-engine/package-download.js");
+  await fetchPackageFile({
+    file: { source: source.name, sha256: source.sha256, size: source.size },
+    targetUrl: trustedUrl(url).href,
+    destination,
+    signal,
+    budget: {
+      total: 0,
+      maxFileBytes: MAX_ARCHIVE_SUPPORT_BYTES,
+      maxTotalBytes: MAX_ARCHIVE_SUPPORT_BYTES,
+    },
+    parallel: {
+      ...PACKAGE_FILE_PARTS,
+      blockBytes: partsBlockBytes(source.size),
+    },
+    fetchImpl: cdnGate().fetch(fetchImpl, lane),
+  });
+}
+
 async function downloadWithRetries(source, destination, options) {
   const { fetchImpl, signal, retryDelayMs } = options;
   const urls = sourceUrls(source);
@@ -171,6 +211,14 @@ async function downloadWithRetries(source, destination, options) {
     for (const url of urls) {
       signal?.throwIfAborted?.();
       try {
+        if (inParts(source, url)) {
+          await downloadArchiveSupportInParts(source, url, destination, {
+            fetchImpl,
+            signal,
+            lane: options.lane ?? (() => "front"),
+          });
+          return;
+        }
         const limit = AbortSignal.timeout(downloadTimeoutMs(source.size));
         await downloadArchiveSupportFile(
           source,
@@ -287,6 +335,8 @@ export function archiveSupportDirectory(options = {}) {
  * `signal` поставка своя — отмена одного не должна обрывать другого.
  */
 const inflightSupport = new Map();
+/* Полоса идущей поставки (`front` или `warm`): окно присоединилось к фоновой — её блоки идут дальше как просьба окна. */
+const supportLanes = new Map();
 
 /*
  * Остальной набор — в фоне, когда ключи для чтения уже на месте. Читать он не
@@ -303,9 +353,12 @@ function warmFullSupport(destination, options) {
   const last = backgroundFullAt.get(destination) || 0;
   if (Date.now() - last < BACKGROUND_FULL_COOLDOWN_MS) return;
   backgroundFullAt.set(destination, Date.now());
-  provisionArchiveSupport({ ...options, scope: "full", signal: null }).catch(
-    () => {},
-  );
+  provisionArchiveSupport({
+    ...options,
+    scope: "full",
+    signal: null,
+    lane: "warm",
+  }).catch(() => {});
 }
 
 /**
@@ -323,6 +376,7 @@ export async function provisionArchiveSupport({
   files = ARCHIVE_SUPPORT_FILES,
   retryDelayMs = 1500,
   background = true,
+  lane = "front",
 } = {}) {
   const destination = archiveSupportDirectory();
   const wanted =
@@ -331,6 +385,8 @@ export async function provisionArchiveSupport({
       : files;
   /* Каталог из `MODOVIK_RPF_KEYS_DIR` (стенды, вне упакованной сборки): только чтение — ни докачки, ни копии, ни фоновой поставки полного набора. */
   if (archiveKeysDirectoryOverride()) return readExternalArchiveSupport({ directory: destination, wanted, scope });
+  const key = `${scope}|${destination}`;
+  const current = (!signal && supportLanes.get(key)) || { lane };
   const run = () =>
     stageArchiveSupport({
       destination,
@@ -340,16 +396,24 @@ export async function provisionArchiveSupport({
       signal,
       scope,
       retryDelayMs,
+      lane: () => current.lane,
     });
   let result;
   if (signal) result = await run();
   else {
-    const key = `${scope}|${destination}`;
-    if (!inflightSupport.has(key))
+    if (!inflightSupport.has(key)) {
+      supportLanes.set(key, current);
       inflightSupport.set(
         key,
-        run().finally(() => inflightSupport.delete(key)),
+        run().finally(() => {
+          inflightSupport.delete(key);
+          supportLanes.delete(key);
+        }),
       );
+    } else if (lane === "front" && current.lane !== "front") {
+      current.lane = "front";
+      cdnGate().refresh();
+    }
     result = await inflightSupport.get(key);
   }
   if (scope === "read" && background)
@@ -382,6 +446,7 @@ async function stageArchiveSupport({
   signal,
   scope,
   retryDelayMs,
+  lane,
 }) {
   if (await verifiedArchiveSupportDirectory(destination, wanted)) {
     return { status: "ready", directory: destination, cached: true, scope };
@@ -420,6 +485,7 @@ async function stageArchiveSupport({
           fetchImpl,
           signal,
           retryDelayMs,
+          lane,
         });
         continue;
       }

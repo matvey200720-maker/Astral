@@ -18,7 +18,7 @@ import {
  * (`watchPlayerError`) и при ошибке заменяет рамку своим кадром: картинка ролика и «Смотреть на YouTube», которая
  * открывает системный браузер. Слова «недоступно» там нет — ролик есть, он просто смотрится на YouTube.
  */
-export default function YoutubeStage({ id }) {
+export default function YoutubeStage({ id, frameTitle }) {
   useTr();
   const frame = useRef(null);
   const [failed, setFailed] = useState(false);
@@ -71,7 +71,7 @@ export default function YoutubeStage({ id }) {
         className="mod-stage-media mod-stage-player"
         src={youtubePlayerUrl(id, typeof window === "undefined" ? "" : window.location.origin)}
         /* Название ролика — данные автора (на языке автора) и в самом плеере; рамке — слова окна. */
-        title={tr("Обзор на YouTube")}
+        title={frameTitle || tr("Обзор на YouTube")}
         allow="encrypted-media; picture-in-picture; fullscreen"
         allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin"

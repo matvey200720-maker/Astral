@@ -27,10 +27,10 @@ const LANGUAGE_KEY = "modovik-language";
 // Сверка со словарём и зонд замера — только в разработке и в сборке замера (vite build --mode perf).
 // Vite сворачивает условия, и в продуктовый бандл модули dev/* не попадают.
 if (import.meta.env.DEV) {
-  import("./dev/ui-audit.js").then((chunk) => chunk.installUiAudit());
+  import("./closed-part/part-06.js").then((chunk) => chunk.installUiAudit());
 }
 if (import.meta.env.DEV || import.meta.env.MODE === "perf") {
-  void import("./dev/perf-probe.js").then((chunk) => {
+  void import("./closed-part/part-02.js").then((chunk) => {
     // зонд оборачивает rAF, таймеры и наблюдателей: ?qa-noprobe даёт чистый замер
     if (query().has("qa-noprobe")) {
       return;
@@ -52,11 +52,11 @@ const served = clothing
     : part
       ? import("./features/catalog/part-covers/shooter-service.js").then((chunk) => chunk.servePartShots(part))
       : import.meta.env.DEV && query().get("qa-live-model")
-        ? import("./dev/qa-live-model.jsx").then((chunk) =>
+        ? import("./closed-part/part-04.js").then((chunk) =>
             chunk.mountQaLiveModel(document.getElementById("root"), query()),
           )
         : import.meta.env.DEV && query().get("qa-redux-layer-scene")
-          ? import("./dev/qa-redux-layer-scene.jsx").then((chunk) =>
+          ? import("./closed-part/part-05.js").then((chunk) =>
               chunk.mountQaReduxLayerScene(document.getElementById("root"), query()),
             )
           : null;
@@ -68,7 +68,7 @@ if (!served) {
   const fixtures =
     import.meta.env.MODE !== "perf" && !import.meta.env.DEV
       ? Promise.resolve()
-      : import("./dev/qa-fixtures.js").then((chunk) => chunk.prepareQaFixtures());
+      : import("./closed-part/part-03.js").then((chunk) => chunk.prepareQaFixtures());
   // Первый запуск: язык по общему правилу (`firstRunLanguage`: язык установщика `?lang=`, язык системы из `?syslang=` главного процесса (`navigator.languages` — без него: у Chromium язык Windows без перевода откатывается на en-US), пояс, английский), дальше его выбирают в настройках.
   // Хранилище может быть недоступно — тогда молча остаёмся на русском.
   let language = "ru";

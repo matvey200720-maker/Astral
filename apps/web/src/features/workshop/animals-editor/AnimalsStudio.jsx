@@ -218,7 +218,7 @@ export default function AnimalsStudio({ onExit, onNotice }) {
             { value: "reset-animal", label: tr("Это животное — как в игре"), icon: <ArrowCounterClockwise />, disabled: !draft.animals[animal.id] },
             { value: "reset", label: tr("Сбросить всё"), icon: <ArrowCounterClockwise />, disabled: !Object.keys(draft.animals).length },
             ...(installRecord.record
-              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Снимаем…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
+              ? [{ value: "rollback", label: installRecord.rollingBack ? tr("Снимаем из игры…") : tr("Снять из игры"), icon: <Trash />, disabled: busy || installRecord.rollingBack }]
               : []),
           ]}
           onMore={(action) => {

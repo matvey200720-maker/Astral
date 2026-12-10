@@ -15,6 +15,9 @@
  *
  * Выбор приходит из окна строкой: id готовой раскраски или JSON `{ star, back, from, to, transparent }`; цвета проходят
  * проверку `#rrggbb`, и в SVG, и в имя файла попадает только она.
+ *
+ * Зимние значки (владелец 25.11.2026) — готовые картинки в приложении, с фоном и без: выбор `{ art, transparent }` или
+ * строка id (`<art>` и `<art>-clear`). Незнакомое имя — штатный значок.
  */
 
 import { APP_ICON_MARK } from "./app-icon-mark.js";
@@ -35,6 +38,21 @@ export const APP_ICONS = Object.freeze([
 ]);
 
 export const APP_ICON_IDS = Object.freeze(APP_ICONS.map((icon) => icon.id));
+
+/** Зимние значки: `apps/desktop/src/app-icons/<art>[-clear].png|ico`, собирает `scripts/xmas-app-icons.mjs`. */
+export const APP_ICON_ART = Object.freeze([
+  "xmas-gingerbread",
+  "xmas-wreath",
+  "xmas-snowcap",
+  "xmas-frost",
+  "xmas-lights",
+  "xmas-globe",
+  "xmas-forest",
+  "xmas-gift",
+]);
+/** У этих вида без фона нет: «Лесная ночь» — пейзаж, без неба это обрезок. */
+export const APP_ICON_PLATE_ONLY = Object.freeze(["xmas-forest"]);
+const CLEAR_TAIL = "-clear";
 
 /** Плашка: штатная тёмная со свечением цвета звезды, один цвет или градиент из двух. */
 export const APP_ICON_BACKS = Object.freeze(["plate", "solid", "gradient"]);
@@ -68,15 +86,49 @@ export function appIconLookOf(id) {
   return Object.freeze({ ...DEFAULT_APP_ICON_LOOK, star: icon.hex });
 }
 
+/** Настройки зимнего значка; имя не из списка или такого вида у значка нет — `null`. */
+function artLook(art, transparent) {
+  if (!APP_ICON_ART.includes(art)) return null;
+  if (transparent === true && APP_ICON_PLATE_ONLY.includes(art)) return null;
+  return Object.freeze({ ...DEFAULT_APP_ICON_LOOK, art, transparent: transparent === true });
+}
+
+/** Зимний значок строкой: `<art>` или `<art>-clear`; иначе `null`. */
+function artOfId(id) {
+  const clear = id.endsWith(CLEAR_TAIL);
+  return artLook(clear ? id.slice(0, -CLEAR_TAIL.length) : id, clear);
+}
+
 /**
- * Что угодно → настройки значка. Принимает id готовой раскраски, объект, строку с JSON и прежний вид `{ id }`
- * (файл выбора, записанный до «своего значка»). Лишнее и нечисловое отбрасывается, незнакомое — штатный.
+ * Понятен ли выбор этой программе: id готовой раскраски или зимнего значка, настройки звезды, прежний вид `{ id }`.
+ * Непонятный приложение ставит штатным и ярлыки из-за него не переписывает.
+ */
+export function appIconKnown(value) {
+  let source = value;
+  if (typeof source === "string") {
+    const text = source.trim();
+    if (!text.startsWith("{")) return APP_ICON_IDS.includes(text) || Boolean(artOfId(text));
+    try {
+      source = JSON.parse(text);
+    } catch {
+      return false;
+    }
+  }
+  if (!source || typeof source !== "object") return false;
+  if (source.art !== undefined) return Boolean(artLook(source.art, source.transparent));
+  if (typeof source.id === "string" && source.star === undefined) return appIconKnown(source.id);
+  return source.star !== undefined || source.back !== undefined || source.transparent !== undefined;
+}
+
+/**
+ * Что угодно → настройки значка. Принимает id готовой раскраски или зимнего значка, объект, строку с JSON и прежний вид
+ * `{ id }` (файл выбора, записанный до «своего значка»). Лишнее и нечисловое отбрасывается, незнакомое — штатный.
  */
 export function normalizeAppIconLook(value) {
   let source = value;
   if (typeof source === "string") {
     const text = source.trim();
-    if (!text.startsWith("{")) return appIconLookOf(text);
+    if (!text.startsWith("{")) return artOfId(text) || appIconLookOf(text);
     try {
       source = JSON.parse(text);
     } catch {
@@ -84,7 +136,8 @@ export function normalizeAppIconLook(value) {
     }
   }
   if (!source || typeof source !== "object") return DEFAULT_APP_ICON_LOOK;
-  if (typeof source.id === "string" && source.star === undefined) return appIconLookOf(source.id);
+  if (source.art !== undefined) return artLook(source.art, source.transparent) || DEFAULT_APP_ICON_LOOK;
+  if (typeof source.id === "string" && source.star === undefined) return artOfId(source.id) || appIconLookOf(source.id);
   return Object.freeze({
     star: normalizeAppIconHex(source.star, DEFAULT_APP_ICON_LOOK.star),
     back: APP_ICON_BACKS.includes(source.back) ? source.back : DEFAULT_APP_ICON_LOOK.back,
@@ -97,6 +150,7 @@ export function normalizeAppIconLook(value) {
 /** Настройки → id готовой раскраски, если они ровно её, иначе `custom`. Цвет плашки без плашки не имеет значения. */
 export function appIconId(value) {
   const look = normalizeAppIconLook(value);
+  if (look.art) return `${look.art}${look.transparent ? CLEAR_TAIL : ""}`;
   if (look.transparent || look.back !== "plate") return CUSTOM_APP_ICON;
   return APP_ICONS.find((icon) => icon.hex === look.star)?.id || CUSTOM_APP_ICON;
 }
@@ -108,6 +162,7 @@ export function appIconId(value) {
 export function appIconKey(value) {
   const look = normalizeAppIconLook(value);
   const hex = (color) => color.slice(1);
+  if (look.art) return appIconId(look);
   if (look.transparent) return `t-${hex(look.star)}`;
   if (look.back === "solid") return `s-${hex(look.star)}-${hex(look.from)}`;
   if (look.back === "gradient") return `g-${hex(look.star)}-${hex(look.from)}-${hex(look.to)}`;

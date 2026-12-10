@@ -162,10 +162,28 @@ function carriersOf(mods) {
       const id = youtubeVideoId(item.url);
       if (!id) continue;
       if (!carriers.has(id)) carriers.set(id, new Map());
-      carriers.get(id).set(mod.id, carrierKey(mod));
+      carriers.get(id).set(mod.id, { key: carrierKey(mod), mod });
     }
   carriersCache.set(mods, carriers);
   return carriers;
+}
+
+/*
+ * Звуки одного поста Discord — один носитель ролика (2.12.2026, слово владельца: звуки каталога — только из #sounds-guns, с роликом поста). Пост со звуками
+ * выложен несколькими паками, по одному на звук, и у всех один ролик: без этого правила ролик не виден ни у одного из них. Связь — общий адрес поста
+ * (`attribution.sources`, `type: "discord"`) у двух звуков. Только для звуков: у ганпака и его стволов, у несвязанных записей правило прежнее.
+ * Признаки звука — копия `isSoundMod` из `sound-packs.js`: импорт потянул бы в стартовый кусок окна разбор стволов.
+ */
+const isSound = (mod) =>
+  Boolean(mod) && Boolean(mod.domain?.sound || mod.catalogSlot === "weapon-sounds" || mod.catalogCategory === "sounds");
+const discordPostsOf = (mod) =>
+  (mod?.attribution?.sources || [])
+    .filter((item) => item?.type === "discord" && item.url)
+    .map((item) => String(item.url).trim());
+function sameSoundPost(a, b) {
+  if (!isSound(a) || !isSound(b)) return false;
+  const posts = new Set(discordPostsOf(a));
+  return posts.size > 0 && discordPostsOf(b).some((url) => posts.has(url));
 }
 
 /**
@@ -179,7 +197,8 @@ export function isOwnVideo(id, mod, mods = null) {
   if (!carriers) return true;
   if (isReduxHead(mod)) return true;
   const own = carrierKey(mod);
-  for (const [other, key] of carriers) if (other !== mod?.id && key !== own && !sameRedux(mod?.id, other, mods)) return false;
+  for (const [other, { key, mod: carrier }] of carriers)
+    if (other !== mod?.id && key !== own && !sameRedux(mod?.id, other, mods) && !sameSoundPost(mod, carrier)) return false;
   return true;
 }
 

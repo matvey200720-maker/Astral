@@ -10,6 +10,7 @@
     "./app-errors": "./src/app-errors.js",
     "./catalog-v1": "./src/catalog-v1.js",
     "./catalog-v2": "./src/catalog-v2.js",
+    "./catalog-delta": "./src/catalog-delta.js",
     "./download-grant-v1": "./src/download-grant-v1.js",
     "./news-v1": "./src/news-v1.js",
     "./showcase-v1": "./src/showcase-v1.js",

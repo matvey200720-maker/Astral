@@ -4,6 +4,7 @@
 // не поднято, его язык читать неоткуда. Модуль без побочных действий: окно показывает `showStartupFailure`.
 
 import { BETA_LANGUAGES, pickBetaLanguage } from "./beta/messages.js";
+import { mainWatchdog } from "./main-watchdog.js";
 
 /** Виды срыва: `open` — интерфейс не загрузился в окно, `start` — локальный сервис приложения не поднялся. */
 export const STARTUP_FAILURE_KINDS = Object.freeze(["open", "start"]);
@@ -64,9 +65,11 @@ export function startupFailureWords(language, kind, reason = "") {
 
 /**
  * Показывает окно срыва старта. Язык берётся у системы; `log` (если задан) получает запись с причиной — по ней поддержка
- * находит срыв в журнале. Сбой самого окна или журнала молча глотается: старт и так сорван.
+ * находит срыв в журнале. Сбой самого окна или журнала молча глотается: старт и так сорван. Окно системное и
+ * синхронное: пока человек читает, главный поток стоит — сторож (`watchdog`) на это время на паузе, иначе чтение
+ * окна уходило бы команде отчётом о замирании.
  */
-export function showStartupFailure({ dialog, app, kind, reason = "", log }) {
+export function showStartupFailure({ dialog, app, kind, reason = "", log, watchdog = mainWatchdog }) {
   const language = pickBetaLanguage(app?.getLocale?.());
   try {
     const why = shortReason(reason);
@@ -76,7 +79,7 @@ export function showStartupFailure({ dialog, app, kind, reason = "", log }) {
   }
   const [title, text] = startupFailureWords(language, kind, reason);
   try {
-    dialog.showErrorBox(title, text);
+    watchdog.pauseWhile(() => dialog.showErrorBox(title, text));
   } catch {
     // окно не показалось — запуск всё равно закончится
   }

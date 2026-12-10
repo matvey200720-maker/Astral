@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 const HEAD_BYTES = 4096;
@@ -89,11 +89,30 @@ export async function readExeFileVersion(file) {
 const describeFile = ({ size, mtimeMs }) => ({ bytes: size, modified: new Date(mtimeMs).toISOString() });
 const probeFile = (target) => stat(target).then(describeFile, () => null);
 
+/*
+ * Полосы Astral в штатных пакетах (`update/x64/dlcpacks/<пакет>/dlc<N>.rpf`, N с единицы): у штатных пакетов их нет, значит, каждый такой файл — наш.
+ * Размеры нужны журналу после разбора 09.12.2026: update2.rpf стоял в 45 МБ от потолка формата, а в «Логи» его размера не было.
+ */
+async function laneSizes(gameRoot) {
+  const packs = join(gameRoot, "update", "x64", "dlcpacks");
+  const names = await readdir(packs).catch(() => []);
+  const lanes = [];
+  for (const pack of names.sort()) {
+    const files = (await readdir(join(packs, pack)).catch(() => [])).filter((name) => /^dlc[1-9]\d*\.rpf$/i.test(name)).sort();
+    for (const name of files) {
+      const info = await probeFile(join(packs, pack, name));
+      if (info) lanes.push({ name: `${pack}/${name}`, bytes: info.bytes });
+    }
+  }
+  return lanes;
+}
+
 export async function describeGameFiles(gameRoot) {
   const targets = {
     exe: join(gameRoot, "GTA5.exe"),
     enhancedExe: join(gameRoot, "GTA5_Enhanced.exe"),
     update: join(gameRoot, "update", "update.rpf"),
+    update2: join(gameRoot, "update", "update2.rpf"),
     modsUpdate: join(gameRoot, "mods", "update", "update.rpf"),
   };
   const found = Object.fromEntries(await Promise.all(
@@ -105,6 +124,8 @@ export async function describeGameFiles(gameRoot) {
     exeVersion,
     enhancedExe: found.enhancedExe !== null,
     update: found.update,
+    update2: found.update2,
+    lanes: await laneSizes(gameRoot),
     modsUpdate: found.modsUpdate,
   };
 }
@@ -122,6 +143,8 @@ const LINE_PARTS = [
       : "GTA5.exe absent"
   ),
   (root, facts) => rpfText("update/update.rpf", facts.update),
+  (root, facts) => (facts.update2 ? `update/update2.rpf ${facts.update2.bytes} bytes` : null),
+  (root, facts) => (facts.lanes?.length ? `lanes ${facts.lanes.map((lane) => `${lane.name} ${lane.bytes}`).join(", ")}` : null),
   (root, facts) => rpfText("mods/update/update.rpf", facts.modsUpdate),
   (root, facts) => (facts.enhancedExe ? "GTA5_Enhanced.exe present" : null),
 ];

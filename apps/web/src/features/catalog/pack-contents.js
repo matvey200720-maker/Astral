@@ -6,6 +6,7 @@ import { isMappingPiece, mappingSetOf } from "./mapping-sets.js";
 import { conflictingMods } from "../../utils/catalogConflicts.js";
 import { REDUX_BASE_SLOT, isReduxBase } from "./bundles/component-groups.js";
 import { partKindOf } from "./part-kind.js";
+import { isPrizeGunpack } from "./prize-pack.js";
 
 // Строки таблиц: «ключ:значения через пробел»; пары «a:b» собираются в Map.
 const rowsOf = (lines) => lines.map((line) => line.split(":"));
@@ -42,7 +43,8 @@ const GROUP_OF_SECTION = pairsOf("gunpacks:weapons clothing:clothing");
 const GROUP_OF_CATEGORY = pairsOf("timecycle:sky optimization:optimization world:world");
 // Вид каталога → группа и добавочные имена части по виду — обычные объекты: имя из прототипа даёт значение прототипа.
 const GROUP_OF_KIND = Object.fromEntries(pairsOf("skins:weapons sounds:sounds clothing:clothing effects:effects interface:interface"));
-const EXTRA_NAMES = { vegetation: ["Трава и россыпь", "Трава", "Россыпь"] };
+/* «Без трейсеров» — общая карточка полки «Трейсеры» (слово владельца 05.12.2026): имя — сам вид. */
+const EXTRA_NAMES = { vegetation: ["Трава и россыпь", "Трава", "Россыпь"], tracers: ["Без трейсеров"] };
 // Слоты, которые не указывают на конкретное место в игре.
 const COMMON_SLOTS = new Set(["", "gunpack", "redux-pack", "outfit-pack", "mapping"]);
 
@@ -107,7 +109,8 @@ const pieceContents = (mod, allMods) => {
 };
 
 export const packContents = (mod, allMods = [], language = "ru") => {
-  if (!mod) return [];
+  // состав призового пака не раскрывается: ни плиток стволов, ни перехода на ствол, ни «Изменить состав»
+  if (!mod || isPrizeGunpack(mod)) return [];
   const sounds = soundPackMembers(mod, allMods);
   if (sounds.length > 0) return sounds.map((sound) => ({ mod: sound, separate: false, sound: soundRow(sound) }));
   if (isCatalogBundle(mod)) return bundleContents(mod, allMods);

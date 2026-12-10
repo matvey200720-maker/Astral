@@ -39,6 +39,7 @@ import { filterByKind, kindChips, openingKind } from "../../../features/clothing
 import { isGameBeardItem } from "../../../features/clothing/game-beard-items.js";
 import { photoOff } from "../../../features/clothing/photo-switches.js";
 import SectionChips from "./SectionChips.jsx";
+import ClothingTorsoNotes from "./ClothingTorsoNotes.jsx";
 import { canShootItem, firstColour, gameItemHidden, itemShotsAvailable, realColourCount, shownColours, useAbsentShots, useItemShot, warmItemShots } from "./item-shots.js";
 import { pictureFirst, pictureRank } from "./tile-order.js";
 import {
@@ -848,6 +849,7 @@ export default function ClothingItemGrid({
               {tr("Спрятано вещей другого кроя: {count}").replace("{count}", state.otherCut)}
             </p>
           )}
+          <ClothingTorsoNotes state={state} />
         </div>
       </div>
     );
@@ -941,6 +943,7 @@ export default function ClothingItemGrid({
           {tr("Спрятано вещей другого кроя: {count}").replace("{count}", state.otherCut)}
         </p>
       )}
+      <ClothingTorsoNotes state={state} />
       {!state.many && !pick && (
         <details
           className={`clothing-item-custom${state.current === CUSTOM ? " is-selected" : ""}`}

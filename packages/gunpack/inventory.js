@@ -158,11 +158,40 @@ function variantLabel(key, name) {
   return (lastSegment || name || "").replace(PACK_EXTENSION, "");
 }
 
-function buildVariant({ key, files, dlcpacks, archives }, name) {
+/*
+ * Подписи вариантов одного архива (04.12.2026): подпись — последняя папка, пока у вариантов она разная (прежние id не меняются).
+ * Совпала («нг красный/100%» и «нг синий/100%», «With Visual/…/<папка автора>» и «WithOut Visual/…/<папка автора>») — подпись то,
+ * чем пути различаются: общие папки в начале и в конце отбрасываются. Иначе у вариантов были одни id пака и карточек и одни
+ * ключи кадров: ворота отказывали второму варианту, а съёмка путала стволы вариантов (ганпаки 03.12).
+ */
+function variantLabels(keys, name) {
+  const plain = keys.map((key) => variantLabel(key, name));
+  if (new Set(plain.map((label) => label.toLowerCase())).size === plain.length) return plain;
+  const paths = keys.map((key) => key.split("/").filter(Boolean));
+  const shortest = Math.min(...paths.map((segments) => segments.length));
+  const sameAt = (pick) => paths.every((segments) => pick(segments) === pick(paths[0]));
+  let head = 0;
+  while (head < shortest - 1 && sameAt((segments) => segments[head])) head += 1;
+  let tail = 0;
+  while (tail < shortest - head - 1 && sameAt((segments) => segments.at(-1 - tail))) tail += 1;
+  const labels = paths.map((segments, at) => {
+    const middle = segments.slice(head, segments.length - tail).map((segment) => segment.replace(PACK_EXTENSION, ""));
+    return middle.join(" ") || plain[at];
+  });
+  /* Пути одинаковы до регистра — номер варианта, чтобы подписи не совпали. */
+  const seen = new Map();
+  return labels.map((label) => {
+    const count = (seen.get(label.toLowerCase()) ?? 0) + 1;
+    seen.set(label.toLowerCase(), count);
+    return count > 1 ? `${label} ${count}` : label;
+  });
+}
+
+function buildVariant({ key, files, dlcpacks, archives }, label) {
   const shelves = shelveFiles(files);
   return {
     key,
-    label: variantLabel(key, name),
+    label,
     dlcpacks: [...dlcpacks].sort(),
     archives: [...archives].sort(),
     weapons: recordsOf(shelves.weapons, weaponRecord).sort((a, b) => (
@@ -213,7 +242,9 @@ export function gunpackInventory(files, { name = "" } = {}) {
   const weaponFiles = (files || []).filter((file) => (
     WEAPON_FILE_NAME.test(fileName(file.path)) && WEAPON_FILE.test(file.path)
   ));
-  const variants = draftVariants(weaponFiles).map((draft) => buildVariant(draft, name));
+  const drafts = draftVariants(weaponFiles);
+  const labels = variantLabels(drafts.map((draft) => draft.key), name);
+  const variants = drafts.map((draft, at) => buildVariant(draft, labels[at]));
   return {
     variants,
     weaponFiles: weaponFiles.length,

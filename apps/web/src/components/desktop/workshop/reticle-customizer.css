@@ -49,6 +49,18 @@
   width: min(100%, calc(100cqh * var(--reticle-screen-aspect, 1.7778)));
 }
 
+/* Оптика автора (`SniperAuthorScope.jsx`): холст проигрывателя — экран игры 16:9 целиком, фон у него свой. */
+.reticle-author-screen {
+  margin: 0;
+}
+
+.reticle-author-screen .pv-reticle-gfx-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
 /* Экран без своей рамки и подложки: под прицелом та же матовая поверхность, что и у кадра каркаса, — шва нет. */
 .reticle-live-preview .hud-preview-frame {
   border: 0;

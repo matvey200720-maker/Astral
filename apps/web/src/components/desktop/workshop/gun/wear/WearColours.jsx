@@ -24,15 +24,18 @@ export default function WearColours({ variants, current, onPick }) {
         {variants.map((item, place) => {
           const name = fill(tr("Цвет {n}"), { n: place + 1 });
           const selected = place === index;
+          /* Своей текстуры у расцветки нет (`item.lost`, 09.12.2026): модель показала другую — плитка с пометкой и словами в подсказке, не молча. */
+          const lostNote = item.lost ? tr("своей текстуры у этого цвета нет — на модели другая расцветка") : "";
+          const title = [name, item.setLabel, lostNote].filter(Boolean).join(" · ");
           return (
             <button
               key={item.key}
               type="button"
-              className={`wear-colour${selected ? " is-selected" : ""}`}
+              className={`wear-colour${selected ? " is-selected" : ""}${item.lost ? " is-lost" : ""}`}
               style={colourOf(item.swatch) ? { "--wear-swatch": colourOf(item.swatch) } : undefined}
               aria-pressed={selected}
-              aria-label={name}
-              title={item.setLabel ? `${name} · ${item.setLabel}` : name}
+              aria-label={lostNote ? `${name}: ${lostNote}` : name}
+              title={title}
               onClick={() => onPick(item.letter)}
             >
               <span className={`wear-colour-dot${item.image ? " is-image" : ""}`}>

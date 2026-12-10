@@ -13,6 +13,7 @@ import {
   attachedModelAtlas,
   attachedModelLayout,
   attachedModelPlan,
+  decorationAttachPoint,
   decorationMesh,
   decorationTexture,
   normalizeDecorations,
@@ -95,7 +96,7 @@ async function attachedModel(bytes, decoration, readModel) {
   const plan = attachedModelPlan(model);
   if (!plan.ok)
     throw Object.assign(
-      new Error(`Своя модель на стволе не встанет: у неё ${plan.reasons.map((reason) => (reason.code === "images" ? `больше ${reason.limit} картинок` : `больше ${reason.limit} треугольников`)).join(" и ")}.`),
+      new Error(`Своя модель на стволе не встанет: у неё ${plan.reasons.map((reason) => (reason.code === "images" ? `больше ${reason.limit} картинок` : reason.code === "ktx2" ? "картинки в KTX2" : `больше ${reason.limit} треугольников`)).join(" и ")}.`),
       { code: "DECORATION_MODEL" },
     );
   const layout = attachedModelLayout(model);
@@ -183,7 +184,9 @@ export async function buildDecorationRequest({ model, decorations, images = {}, 
     });
     const file = path.join(staging, `${name}.dds`);
     await fs.writeFile(file, dds);
-    const anchor = toRageAxes(Float32Array.from([decoration.anchor.x, decoration.anchor.y, decoration.anchor.z]));
+    /* Кость — у точки, где деталь держится: свободная своя модель (`stick: false`) — со своим сдвигом от ствола. */
+    const held = decoration.kind === "model" && decoration.stick === false ? decorationAttachPoint(decoration) : [decoration.anchor.x, decoration.anchor.y, decoration.anchor.z];
+    const anchor = toRageAxes(Float32Array.from(held));
     list.push({
       name,
       anchor: Array.from(anchor),

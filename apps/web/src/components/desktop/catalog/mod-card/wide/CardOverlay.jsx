@@ -5,12 +5,11 @@ import { X } from "../../../../ui/icons.jsx";
 import { tr } from "../../../../../locales/ui.js";
 
 /*
- * Два слоя поверх страницы мода (страница-галерея, 21.11.2026): предпросмотр по клику на кадр (`PreviewFrame`) и панель справа «Состав» (`SideDrawer`).
+ * Слой поверх страницы мода (страница-галерея, 21.11.2026): панель справа «Состав» (`SideDrawer`). Предпросмотра поверх страницы больше нет (слово владельца 06.12.2026):
+ * нажатие на кадр запускает вид прямо в кадре галереи (`CardGallery`).
  *
- * Общее у обоих: клавиатура и фокус. Esc закрывает слой и дальше не идёт (страница под ним по Esc не уходит «назад»); щелчок по фону — закрывает; Tab ходит по кругу внутри
- * слоя, фокус не убегает за окно; при закрытии он возвращается на то, чем слой открыли. Крестик — один, в правом углу самой карточки слоя. У предпросмотра он голый (владелец,
- * 22.11.2026): ни плиты, ни рамки, ни тени вокруг — только значок с тонкой тенью на нём самом, мишень шире значка и невидимая, кольцо фокуса только с клавиатуры. У панели «Состав»
- * крестик — квадрат шапки, как в макете. Предпросмотр внутри не листается: другой кадр — только после закрытия.
+ * Клавиатура и фокус: Esc закрывает слой и дальше не идёт (страница под ним по Esc не уходит «назад»); щелчок по фону — закрывает; Tab ходит по кругу внутри слоя, фокус не
+ * убегает за окно; при закрытии он возвращается на то, чем слой открыли. Крестик — квадрат шапки панели, как в макете.
  */
 
 const FOCUSABLE =
@@ -60,61 +59,18 @@ function useOverlayLife(rootRef, closeRef, onClose) {
   }, [closeRef, rootRef]);
 }
 
-const CloseButton = ({ closeRef, label, onClose, bare = false }) =>
-  bare ? (
-    <button
-      ref={closeRef}
-      type="button"
-      className="xw-overlay-x"
-      aria-label={label}
-      title={label}
-      onClick={onClose}
-    >
-      <X aria-hidden="true" />
-    </button>
-  ) : (
-    <Button
-      ref={closeRef}
-      variant="secondary"
-      size="sm"
-      className="xw-overlay-close"
-      icon={<X />}
-      ariaLabel={label}
-      title={label}
-      onClick={onClose}
-    />
-  );
-
-/** Предпросмотр: карточка по центру, крестик в её правом верхнем углу; `label` — имя окна для чтения с экрана. */
-export function PreviewFrame({ label, onClose, className = "", children }) {
-  const rootRef = useRef(null);
-  const closeRef = useRef(null);
-  useOverlayLife(rootRef, closeRef, onClose);
-  return (
-    <DesktopOverlayPortal>
-      <div
-        ref={rootRef}
-        className="xw-overlay is-preview"
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) onClose();
-        }}
-      >
-        <div className={`xw-preview-card${className ? ` ${className}` : ""}`}>
-          {children}
-          <CloseButton
-            bare
-            closeRef={closeRef}
-            label={tr("Закрыть предпросмотр")}
-            onClose={onClose}
-          />
-        </div>
-      </div>
-    </DesktopOverlayPortal>
-  );
-}
+const CloseButton = ({ closeRef, label, onClose }) => (
+  <Button
+    ref={closeRef}
+    variant="secondary"
+    size="sm"
+    className="xw-overlay-close"
+    icon={<X />}
+    ariaLabel={label}
+    title={label}
+    onClick={onClose}
+  />
+);
 
 /** Панель справа: заголовок и подпись, тело листается, низ (`footer`) стоит на месте. */
 export function SideDrawer({

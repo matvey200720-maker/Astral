@@ -30,6 +30,8 @@ import { releaseStalePacks, settleStaleManagedDlc } from "./stale-managed-dlc.js
 import { readPackedManifest } from "./chunk-store.js";
 import { orderForCarriers } from "./carrier-order.js";
 import { pruneEmptySubpackResources } from "./subpack-closure.js";
+import { astralMarkerGone, healPristineShift, originalShifted } from "./pristine-shift.js";
+import { healPristineAstral, originalHasAstral } from "./pristine-astral.js";
 
 /* Отказ возврата: оригинал собирался из кусков и живого архива, а живой архив изменили снаружи. Игра не тронута; `installFailure.js` даёт подсказку на всех языках. */
 export const ORIGINAL_UNAVAILABLE = "ASTRAL_ORIGINAL_UNAVAILABLE";
@@ -119,6 +121,30 @@ export async function restoreTargetBaseline({
     clock.mark("state");
     onProgress?.({ phase: "verify", percent: 20, cancellable: true });
     /*
+     * Копия «до Astral» со сдвигом громкости, вобранным до 10.11 (находка 04.12.2026: у владельца ×9), — до плана возврата лечится по защищённой копии
+     * (`pristine-shift.js`): план сверяет живой архив уже с вылеченной. Сверить не с чем, а след сдвигового слоя есть, — отказ ниже, после приёма
+     * правок снаружи: проверка файлов в лаунчере — чужая правка, её приём снимает копию «до Astral», и возврат идёт к принятой игре.
+     */
+    const updateResource = mode === "original" ? target.resources?.["update/update.rpf"] : null;
+    let shifted = { status: "none" };
+    /* Записи самого Astral в копии «до Astral» (находка 04.12.2026: x64/astral, работы мастерской, реестры) снимаются раньше сдвига (`pristine-astral.js`):
+       снять нечем, а они известны, — отказ ниже, тем же порядком, что у сдвига. */
+    /* Копии «до Astral» нет — возврат взял бы `original`, а он бывает неочищенным (очистка основы не прошла): лечится он, очищенный — новой
+       копией «до Astral», и план ниже сверяет живой архив уже с ней (решение ведущей 04.12.2026). */
+    let astral = { status: "none" };
+    const healAstral = async () => {
+      const result = await healPristineAstral({ target, resource: target.resources?.["update/update.rpf"], paths, targetKey, signal });
+      if (result.status === "healed")
+        clock.mark("pristine-astral", { removed: result.removed.length, restored: result.restored.length, registries: result.registries });
+      if (result.status !== "none") astral = result;
+    };
+    if (updateResource) await healAstral();
+    if (updateResource?.pristine?.exists) {
+      shifted = await healPristineShift({ target, resource: updateResource, paths, targetKey, signal });
+      if (shifted.status === "healed")
+        clock.mark("pristine", { healed: shifted.healed.map((item) => item.entry), from: shifted.from });
+    }
+    /*
      * Что возврату делать незачем (сброс 12.10, `reset-plan.js`): архив уже
      * «до Astral» — ни основы, ни копии; update.rpf собран самим Astral —
      * его правки в основу не принимаются (возврат кладёт копию, снятую до
@@ -151,6 +177,17 @@ export async function restoreTargetBaseline({
         : [];
     /* Принятая сборка человека бывает ровно живым архивом (игру обновили,
        своего в ней нет): возвращать нечего — он уже «до Astral». */
+    /* Принятая правка сменила копию возврата (новый `original`, копия «до Astral» снята): сверяется уже она — до сверки ниже. */
+    if (updateResource && adopted.includes("update/update.rpf")) {
+      astral = { status: "none" };
+      shifted = { status: "none" };
+      await healAstral();
+      if (updateResource.pristine?.exists) {
+        shifted = await healPristineShift({ target, resource: updateResource, paths, targetKey, signal });
+        if (shifted.status === "healed")
+          clock.mark("pristine", { healed: shifted.healed.map((item) => item.entry), from: shifted.from });
+      }
+    }
     for (const relativePath of adopted) {
       const goal = originalRestoreBaseline(target.resources?.[relativePath]);
       const liveSha = plan.live.get(relativePath);
@@ -162,6 +199,20 @@ export async function restoreTargetBaseline({
       skipped: plan.skipAdoption.size,
       adopted: adopted.length,
     });
+    /*
+     * Копию «до Astral» со следом сдвигового слоя сверить не с чем, и приём правок её не снял. Живой update.rpf уже без Astral (проверка файлов в лаунчере
+     * сняла метку папки слоя) — он и есть «без модов»: остаётся как есть, копия не кладётся. Иначе возврат не обещает игру без модов — отказ до всякой перемены.
+     */
+    if (astral.status === "unhealable") {
+      if (!(await astralMarkerGone({ target, signal }))) throw originalHasAstral(astral.entries, astral.reason);
+      if (astral.source === "pristine") delete updateResource.pristine;
+      plan.settled.add("update/update.rpf");
+    }
+    if (shifted.status === "unhealable" && updateResource?.pristine?.exists) {
+      if (!(await astralMarkerGone({ target, signal }))) throw originalShifted(shifted.entries, shifted.reason);
+      delete updateResource.pristine;
+      plan.settled.add("update/update.rpf");
+    }
     /* Оригинал кусками есть, но не собирается (живой архив правили на месте): отказ до
        всякой перемены. Иначе ниже основой стал бы живой архив, а человек получил бы вместо
        «без модов» игру с чужой правкой. Архив, уже равный оригиналу, не собирается вовсе. */
@@ -239,6 +290,12 @@ export async function restoreTargetBaseline({
         if (!affected.some((own) => own.relativePath === relativePath))
           affected.push({ relativePath, livePath: resolveInside(target.gameRoot, relativePath), sourcePath: null });
     clock.mark("bases", { files: affected.length });
+    /* Копия, к которой вернулась игра, — до того, как возврат переложит её в основу: заражена ли она (`restore-residual.js`).
+       Модуль нужен только возврату и грузится здесь, а не на старте главного процесса (потолок исходников старта). */
+    const { restoreCopyWasInfected, restoreResidual } = await import("./restore-residual.js");
+    const infected =
+      updateResource &&
+      restoreCopyWasInfected({ copy: originalRestoreBaseline(updateResource), astral });
     for (const resource of Object.values(target.resources || {}))
       settleResourceAfterRestore(resource, mode);
     for (const archive of Object.values(target.archives || {})) {
@@ -311,6 +368,11 @@ export async function restoreTargetBaseline({
       target.gameRoot,
       affected.map((item) => item.relativePath),
     );
+    /* Заражённая копия: сколько записей по путям функции карты всё ещё не штатные — окно скажет об этом одной строкой (решение ведущей
+       04.12.2026). Молча ничего не снимается; сбой подсчёта возврат не обрывает. */
+    const residual = infected ? await restoreResidual({ target, paths, targetKey, signal }) : null;
+    if (residual)
+      clock.mark("residual", residual.status === "checked" ? { count: residual.count } : { unchecked: residual.reason });
     const timings = clock.report();
     onTimings?.(timings);
     onProgress?.({
@@ -319,7 +381,9 @@ export async function restoreTargetBaseline({
       cancellable: false,
       timings,
     });
-    return result;
+    return residual
+      ? { ...(result || {}), residual: { ...residual, ...(residual.entries ? { entries: residual.entries.slice(0, 300) } : {}) } }
+      : result;
   });
 }
 

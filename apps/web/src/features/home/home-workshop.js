@@ -15,6 +15,7 @@ import {
 import { garmentKindOf } from "@modovik/clothing/garment-kinds";
 import { hasOwnCover } from "../../utils/catalogMedia.js";
 import { partKindOf } from "../catalog/part-kind.js";
+import { accessoryLayerOf } from "../clothing/accessory-layer.js";
 import { openingEditor } from "../catalog/editor-opening.js";
 import { tr } from "../../locales/ui.js";
 
@@ -84,6 +85,15 @@ export function workshopKindOf(mod) {
   return OTHER_KINDS.includes(part) && hasPackage(mod) ? part : "";
 }
 
+/* Вид вещи — раз на запись каталога: подбор идёт дважды (скелеты, пока нет вердикта открывателя, и сами карточки), а проход по 13 000 модам стоит ~18 мс. */
+const kinds = new WeakMap();
+const kindOf = (mod) => {
+  if (mod === null || typeof mod !== "object") return workshopKindOf(mod);
+  let kind = kinds.get(mod);
+  if (kind === undefined) kinds.set(mod, (kind = workshopKindOf(mod)));
+  return kind;
+};
+
 const lowest = (list, seed) => {
   let best = null;
   let bestHash = Infinity;
@@ -98,6 +108,22 @@ const lowest = (list, seed) => {
 };
 
 /**
+ * Первая по возрастанию хеша вещь, которую принял открыватель, — то же, что `lowest` по списку принятых, но вердикт
+ * (`modEditor`, на тысячах вещей это десятки миллисекунд за один расчёт Главной) спрашивается только у вещей по порядку, пока
+ * не найдётся принятая, а не у всех. Равные хеши идут по месту в списке, как у строгого `<` в `lowest`.
+ */
+const lowestAccepted = (list, seed, accepts) => {
+  const first = lowest(list, seed);
+  if (!first || accepts(first)) return first;
+  const order = list
+    .map((mod, at) => [hashOf(mod.id, seed), at])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, at] of order)
+    if (list[at] !== first && accepts(list[at])) return list[at];
+  return null;
+};
+
+/**
  * Верх и его крой. Категория «tshirts» у каталога — весь верх (футболка, худи, куртка), крой называет `garmentKindOf` по названию и хештегам.
  * Броня (`task`), сумки, шапки, перчатки и прочие аксессуары — не верх: пустая строка (вечер 16.11: «бронежилет — не футболка»).
  * Верх, чей крой по словам не узнан, остаётся верхом (`"top"`), но футболкой не считается.
@@ -106,6 +132,8 @@ export function topKindOf(mod) {
   const block = mod?.domain?.clothing || mod?.clothing || {};
   if (block.category !== "tshirts") return "";
   if (block.component && !["jbib", "accs"].includes(block.component)) return "";
+  /* Кобура, цепь, галстук и прочие аксессуары нижнего слоя — не верх (09.12.2026): правило то же, что у полки «Аксессуары» каталога и мастерской. */
+  if (accessoryLayerOf(block, mod)) return "";
   const names = [mod.name, ...(Array.isArray(mod.tags) ? mod.tags : [])];
   return garmentKindOf({ component: "jbib", names }) || "top";
 }
@@ -124,8 +152,8 @@ export function pickWorkshopCards(
   const cloth = { tee: [], top: [] };
   const rest = new Map(OTHER_KINDS.map((kind) => [kind, []]));
   for (const mod of Array.isArray(mods) ? mods : []) {
-    const kind = workshopKindOf(mod);
-    if (!kind || !accepts(mod)) continue;
+    const kind = kindOf(mod);
+    if (!kind) continue;
     if (kind === "clothing") {
       const cut = topKindOf(mod);
       if (cut === "tshirt") cloth.tee.push(mod);
@@ -133,16 +161,21 @@ export function pickWorkshopCards(
     } else if (kind !== "weapon") rest.get(kind).push(mod);
   }
   const picked = [];
-  /* Футболка; нет её — другая вещь верха; нет и верха — места одежды в выборе нет (броня и аксессуары не подходят). */
-  const clothing = lowest(
-    [cloth.tee, cloth.top].find((list) => list.length) || [],
-    seed ^ 0x9e3779b9,
-  );
+  /* Футболка; нет её — другая вещь верха; нет и верха — места одежды в выборе нет (броня и аксессуары не подходят). Вещь, у которой
+     вердикт открывателя «нет», не берётся: футболка берётся, если принята хоть одна, иначе верх. */
+  const clothingSeed = seed ^ 0x9e3779b9;
+  const clothing =
+    lowestAccepted(cloth.tee, clothingSeed, accepts) ||
+    lowestAccepted(cloth.top, clothingSeed, accepts);
   if (clothing) picked.push({ kind: "clothing", mod: clothing });
   const turn = seed % OTHER_KINDS.length;
   for (let k = 0; k < OTHER_KINDS.length; k += 1) {
     const kind = OTHER_KINDS[(turn + k) % OTHER_KINDS.length];
-    const mod = lowest(rest.get(kind), seed ^ (0x85ebca6b + k));
+    const mod = lowestAccepted(
+      rest.get(kind),
+      seed ^ (0x85ebca6b + k),
+      accepts,
+    );
     if (mod) picked.push({ kind, mod });
   }
   return picked;

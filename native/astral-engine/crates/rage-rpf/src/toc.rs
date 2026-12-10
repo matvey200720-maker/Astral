@@ -28,6 +28,9 @@ pub struct Toc {
     pub ng_key_index: Option<usize>,
     pub entries: Vec<RawEntry>,
     pub names: Vec<u8>,
+    /// Сдвиг имён из заголовка: смещение имени в записи — в единицах `2^name_shift`
+    /// байт блока имён. У обычных архивов 0.
+    pub name_shift: u32,
 }
 
 // Поле записи: с какого байта и сколько байт (число младшим байтом вперёд).
@@ -177,6 +180,7 @@ pub enum Encryption {
 struct Layout {
     entries_bytes: usize,
     names_bytes: usize,
+    name_shift: u32,
     marker: u32,
 }
 
@@ -213,7 +217,99 @@ impl Encryption {
 }
 
 const MAX_ENTRIES: u32 = 8_000_000;
-const MAX_NAMES_BYTES: u32 = 268_435_456;
+/// Длина блока имён лежит в младших 28 битах третьего слова заголовка; выше —
+/// сдвиг имён и свободный старший бит.
+pub const NAMES_LEN_MASK: u32 = 0x0fff_ffff;
+const NAME_SHIFT_AT: u32 = 28;
+/// Сдвиг занимает три бита (28–30): `0..=7`.
+pub const NAME_SHIFT_MAX: u32 = 7;
+
+/// Длина блока имён по третьему слову заголовка.
+pub fn names_len_of(field: u32) -> u32 {
+    field & NAMES_LEN_MASK
+}
+
+/// Сдвиг имён по третьему слову заголовка (fiPackHeader7: `m_NameHeapSize : 28`,
+/// `m_NameShift : 3`). Старший бит слова не читается, как и у читателя на JS.
+pub fn name_shift_of(field: u32) -> u32 {
+    (field >> NAME_SHIFT_AT) & NAME_SHIFT_MAX
+}
+
+/// Третье слово заголовка из длины блока имён и сдвига; `None`, если длина не
+/// помещается в 28 бит или сдвиг больше семи.
+pub fn names_field(len: usize, shift: u32) -> Option<u32> {
+    let len = u32::try_from(len).ok().filter(|&len| len <= NAMES_LEN_MASK)?;
+    (shift <= NAME_SHIFT_MAX).then_some(len | shift << NAME_SHIFT_AT)
+}
+
+/// Четыре слова заголовка как есть и то, что из них следует. Общий разбор для
+/// чтения оглавления и для дозаписи.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Header {
+    pub count: u32,
+    /// Третье слово целиком (длина и сдвиг имён).
+    pub names_field: u32,
+    pub marker: u32,
+}
+
+impl Header {
+    /// Слова заголовка; короче шестнадцати байт — недостающие читаются нулями.
+    pub(crate) fn of(head: &[u8]) -> Header {
+        let mut record = [0u8; HEADER_SIZE];
+        let known = head.len().min(HEADER_SIZE);
+        record[..known].copy_from_slice(&head[..known]);
+        let [_, count, names_field, marker] = load_all(&record, &HEADER_SPANS);
+        Header {
+            count,
+            names_field,
+            marker,
+        }
+    }
+
+    pub(crate) fn names_len(&self) -> u32 {
+        names_len_of(self.names_field)
+    }
+
+    pub(crate) fn name_shift(&self) -> u32 {
+        name_shift_of(self.names_field)
+    }
+
+    /// Сколько байт с начала файла занимают заголовок, записи и блок имён.
+    pub(crate) fn span(&self) -> u64 {
+        HEADER_SIZE as u64 + u64::from(self.count) * ENTRY_SIZE as u64 + u64::from(self.names_len())
+    }
+
+    /// То, что стоит в заголовке, словами для текста отказа: по журналу игрока
+    /// сразу видно, что лежит в начале файла.
+    fn facts(&self, total: u64) -> String {
+        format!(
+            "entries {}, names field 0x{:08X} (length {}, shift {}), encryption mark 0x{:08X}, file {total} bytes",
+            self.count,
+            self.names_field,
+            self.names_len(),
+            self.name_shift(),
+            self.marker,
+        )
+    }
+
+    /// Размеры должны быть правдоподобны и помещаться в файл `total`. Отказ — текст
+    /// без имени архива.
+    pub(crate) fn check_size(&self, total: u64) -> std::result::Result<(), String> {
+        if self.count > MAX_ENTRIES {
+            return Err(format!(
+                "the table of contents is implausibly large ({})",
+                self.facts(total)
+            ));
+        }
+        if self.span() > total {
+            return Err(format!(
+                "the table of contents goes beyond the end of the file ({})",
+                self.facts(total)
+            ));
+        }
+        Ok(())
+    }
+}
 
 fn check_header(source: &dyn ByteSource, name: &str) -> Result<Layout> {
     let fail = |msg: &str| RpfError::format(format!("{name}: {msg}"));
@@ -223,29 +319,21 @@ fn check_header(source: &dyn ByteSource, name: &str) -> Result<Layout> {
     }
 
     let head = source.read_vec(0, HEADER_SIZE)?;
-    let [magic, count, names_len, marker] = load_all(&head, &HEADER_SPANS);
+    let [magic, ..] = load_all(&head, &HEADER_SPANS);
     if magic != MAGIC {
         return Err(fail(&format!(
             "The identifier {magic:08X} did not match the expected value of 0x52504637"
         )));
     }
-    if count > MAX_ENTRIES || names_len > MAX_NAMES_BYTES {
-        return Err(fail("the table of contents is implausibly large"));
-    }
+    let header = Header::of(&head);
+    header.check_size(total).map_err(|text| fail(&text))?;
 
-    let entries_bytes = count as usize * ENTRY_SIZE;
-    let reach = HEADER_SIZE as u64 + entries_bytes as u64 + u64::from(names_len);
-    if reach <= total {
-        Ok(Layout {
-            entries_bytes,
-            names_bytes: names_len as usize,
-            marker,
-        })
-    } else {
-        Err(fail(
-            "the table of contents goes beyond the end of the file",
-        ))
-    }
+    Ok(Layout {
+        entries_bytes: header.count as usize * ENTRY_SIZE,
+        names_bytes: header.names_len() as usize,
+        name_shift: header.name_shift(),
+        marker: header.marker,
+    })
 }
 
 pub(crate) const NO_DIRECTORIES: &str =
@@ -268,6 +356,7 @@ pub fn read_toc(source: &dyn ByteSource, name: &str, keys: Option<&KeySet>) -> R
     let Layout {
         entries_bytes,
         names_bytes,
+        name_shift,
         marker,
     } = check_header(source, name)?;
     let records = source.read_vec(HEADER_SIZE as u64, entries_bytes)?;
@@ -278,7 +367,8 @@ pub fn read_toc(source: &dyn ByteSource, name: &str, keys: Option<&KeySet>) -> R
         keys.map(|set| set.ng_key_index(name, source.len())),
         keys.map_or(0, KeySet::ng_key_count),
     );
-    open_with_probes(probes, keys, &records, &names).ok_or_else(|| RpfError::format(NO_DIRECTORIES))
+    open_with_probes(probes, keys, &records, &names, name_shift)
+        .ok_or_else(|| RpfError::format(NO_DIRECTORIES))
 }
 
 // Первая подошедшая проба даёт результат; подошла — значит, в записях есть каталог.
@@ -287,6 +377,7 @@ fn open_with_probes(
     keys: Option<&KeySet>,
     records: &[u8],
     names: &[u8],
+    name_shift: u32,
 ) -> Option<Toc> {
     probes.into_iter().find_map(|probe| {
         if probe.blind {
@@ -304,6 +395,7 @@ fn open_with_probes(
             ng_key_index: probe.key,
             entries,
             names: plain_names.into_owned(),
+            name_shift,
         })
     })
 }
@@ -356,8 +448,11 @@ fn probe_queue(first: Encryption, key_by_name: Option<usize>, key_count: usize) 
 }
 
 impl Toc {
+    /// Имя по смещению из записи: байты блока имён с места `offset << name_shift`
+    /// до нуля.
     pub fn name_at(&self, offset: u32) -> String {
-        let tail = self.names.get(offset as usize..).unwrap_or_default();
+        let at = usize::try_from(u64::from(offset) << self.name_shift).unwrap_or(usize::MAX);
+        let tail = self.names.get(at..).unwrap_or_default();
         let name = tail.split(|&b| b == 0).next().unwrap_or_default();
         String::from_utf8_lossy(name).into_owned()
     }

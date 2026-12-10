@@ -11,7 +11,7 @@ import { plainEffectsName } from "../../../../features/catalog/bundles/component
 import { ownWorkCandidates } from "../../../../features/catalog/bundles/component-works.js";
 import { useOwnWorks } from "../../../../features/catalog/bundles/use-own-works.js";
 import { cardProjectsOf } from "../../../../features/catalog/card-projects.js";
-import { variantOf } from "@modovik/publishing";
+import { variantOf } from "../../../../closed-part/part-17.js";
 import { formatModSize } from "../../../../catalog-utils.js";
 import { packContentsCopy } from "../../../../features/catalog/pack-contents-copy.js";
 import { tr, useTr } from "../../../../locales/ui.js";

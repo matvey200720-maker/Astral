@@ -1,0 +1,169 @@
+/* Палитра сайта и окна лаунчера: тёмная и светлая темы, шрифты, радиусы, движение. */
+
+/* тёмная палитра (основная) */
+.product-onboarding,
+.desktop-app,
+.astral-site,
+.astral-first-run {
+  --astral-accent-wash: radial-gradient(
+    120% 120% at 50% 0%,
+    rgba(244, 244, 245, 0.1) 0%,
+    transparent 65%
+  );
+  --astral-surface-wash: radial-gradient(
+    120% 120% at 50% 0%,
+    var(--astral-surface-raised) 0%,
+    transparent 65%
+  );
+  --astral-void-wash: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    var(--astral-void) 100%
+  );
+  --astral-duration-slow: 220ms;
+  --astral-duration: 180ms;
+  --astral-duration-fast: 160ms;
+  --astral-duration-snap: 100ms;
+  --astral-ease: cubic-bezier(0.22, 0.72, 0.24, 1);
+  --astral-shadow-float: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  --astral-shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --astral-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --astral-scrim-filter: blur(14px) saturate(120%);
+  --astral-scrim: rgba(0, 0, 0, 0.72);
+  --astral-radius-2xl: 28px;
+  --astral-radius-xl: 22px;
+  --astral-radius-lg: 16px;
+  --astral-radius: 12px;
+  --astral-radius-sm: 8px;
+  --astral-radius-xs: 4px;
+  --astral-page-pad-bottom: 64px;
+  --astral-page-pad-top: 28px;
+  --astral-page-pad-x: clamp(18px, 2.2vw, 34px);
+  --astral-series-3: #d9ad5f;
+  --astral-series-2: #a58cf0;
+  --astral-series-1: #7f9cf0;
+  --astral-heart-soft: rgba(var(--astral-heart-rgb), 0.14);
+  --astral-heart-rgb: 232, 70, 79;
+  --astral-heart: #e8464f;
+  --astral-danger-soft: rgba(var(--astral-danger-rgb), 0.12);
+  --astral-danger-rgb: 217, 123, 117;
+  --astral-danger: #d97b75;
+  --astral-warning-soft: rgba(var(--astral-warning-rgb), 0.12);
+  --astral-warning-rgb: 207, 162, 105;
+  --astral-warning: #cfa269;
+  --astral-positive-soft: rgba(var(--astral-positive-rgb), 0.12);
+  --astral-positive-rgb: 115, 166, 142;
+  --astral-positive: #73a68e;
+  --astral-accent-soft: rgba(var(--astral-accent-rgb), 0.12);
+  --astral-accent-rgb: 244, 244, 245;
+  --astral-accent-ink: #0a0a0b;
+  --astral-accent-hover: #ffffff;
+  --astral-accent: #f4f4f5;
+  --astral-ink-faint: #909096;
+  --astral-ink-muted: #a6a6ac;
+  --astral-ink: #f4f4f5;
+  --astral-line-focus: rgba(255, 255, 255, 0.42);
+  --astral-line-strong: rgba(255, 255, 255, 0.14);
+  --astral-line: rgba(255, 255, 255, 0.08);
+  --astral-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --astral-surface-float: #0f0f10;
+  --astral-surface-sunken: rgba(0, 0, 0, 0.5);
+  --astral-surface-strong: #0b0b0c;
+  --astral-surface-hover: rgba(255, 255, 255, 0.065);
+  --astral-surface-raised: rgba(255, 255, 255, 0.045);
+  --astral-surface: rgba(255, 255, 255, 0.028);
+  --astral-bg: #000000;
+  --astral-void: #000000;
+}
+
+/* общие значения: шрифты, кегли, высоты, кривая заголовков */
+:root {
+  --astral-text-micro: 11px;
+  --astral-control-h-sm: 34px;
+  --astral-control-h-xs: 28px;
+  --astral-text-section: 20px;
+  --astral-any-colour: conic-gradient(
+    from 180deg,
+    #ff3b3b,
+    #ffb347,
+    #ffe45c,
+    #3ddc84,
+    #22d3ee,
+    #6b8bff,
+    #c77dff,
+    #ff3b3b
+  );
+  --astral-type-display-weight: 400;
+  --astral-type-display-line: 0.93;
+  --astral-text-title: 17px;
+  --astral-text-body: 13px;
+  --astral-text-strong: 15px;
+  --astral-line-normal: 1.45;
+  --astral-font: Inter, Arial, sans-serif;
+  --astral-font-display: "Russo One", Impact, sans-serif;
+  --astral-text-hero: 28px;
+  --astral-text-small: 12px;
+  --astral-control-h: 44px;
+  --astral-type-display-tracking: -0.025em;
+  --astral-line-tight: 1.2;
+  --astral-text-display: 34px;
+  --astral-text-page: 24px;
+}
+
+/* движение выключено: длительности почти нулевые */
+[data-motion="off"] {
+  --astral-duration: 0.01ms;
+  --astral-duration-slow: 0.01ms;
+  --astral-duration-snap: 0.01ms;
+  --astral-duration-fast: 0.01ms;
+}
+
+/* светлая палитра: свойства с теми же именами */
+html[data-theme="light"] .product-onboarding,
+html[data-theme="light"] .desktop-app,
+html[data-theme="light"] .astral-site,
+.product-onboarding[data-theme="light"],
+.desktop-app[data-theme="light"] {
+  --astral-accent-wash: radial-gradient(
+    120% 120% at 50% 0%,
+    rgba(22, 22, 22, 0.06) 0%,
+    transparent 65%
+  );
+  --astral-void-wash: linear-gradient(
+    180deg,
+    rgba(236, 236, 235, 0) 0%,
+    var(--astral-void) 100%
+  );
+  --astral-shadow-soft: 0 12px 32px rgba(41, 41, 41, 0.1);
+  --astral-shadow: 0 24px 64px rgba(41, 41, 41, 0.14);
+  --astral-scrim-filter: blur(14px) saturate(105%);
+  --astral-scrim: rgba(32, 32, 34, 0.34);
+  --astral-heart-soft: rgba(var(--astral-heart-rgb), 0.1);
+  --astral-heart-rgb: 196, 50, 61;
+  --astral-heart: #c4323d;
+  --astral-danger-soft: rgba(var(--astral-danger-rgb), 0.1);
+  --astral-danger-rgb: 169, 74, 69;
+  --astral-danger: #a94a45;
+  --astral-warning-soft: rgba(var(--astral-warning-rgb), 0.1);
+  --astral-warning-rgb: 138, 95, 33;
+  --astral-warning: #8a5f21;
+  --astral-positive-soft: rgba(var(--astral-positive-rgb), 0.1);
+  --astral-positive-rgb: 60, 103, 83;
+  --astral-positive: #3c6753;
+  --astral-accent-ink: #fbfbfa;
+  --astral-accent-hover: #000000;
+  --astral-accent: #161616;
+  --astral-ink-faint: #6f6f77;
+  --astral-ink-muted: #5e5e66;
+  --astral-ink: #161616;
+  --astral-line-focus: rgba(15, 15, 17, 0.45);
+  --astral-line-strong: rgba(15, 15, 17, 0.2);
+  --astral-line: rgba(15, 15, 17, 0.11);
+  --astral-surface-sunken: rgba(15, 15, 17, 0.05);
+  --astral-surface-strong: #ffffff;
+  --astral-surface-hover: rgba(15, 15, 17, 0.075);
+  --astral-surface-raised: rgba(255, 255, 255, 0.82);
+  --astral-surface: rgba(15, 15, 17, 0.035);
+  --astral-bg: #f6f6f5;
+  --astral-void: #ececeb;
+}

@@ -1010,6 +1010,8 @@ async function readTextures(input, stateDir, tools = {}, meta = {}) {
     }
   }
 
+  /* Листы заранее (07.12, места зон: `scene-textures.js: warmSceneSheets`) — в кэш на диске, без байтов в ответе. */
+  const warm = input?.warm === true;
   const result = [];
   const status = [];
   const answer = (value, state, how = null) => {
@@ -1061,7 +1063,12 @@ async function readTextures(input, stateDir, tools = {}, meta = {}) {
         answer(blocks.value, blocks.state, blocks.how);
         continue;
       }
-      const cached = await readCached(file, "hitsWebp");
+      /* Заранее (`warm`): готовый лист не читается и не отдаётся — он уже на диске. */
+      if (warm && (await fs.stat(file).catch(() => null))?.isFile()) {
+        answer(null, SHEET_STATUS.ok, { kind: "webp", cached: true });
+        continue;
+      }
+      const cached = warm ? null : await readCached(file, "hitsWebp");
       if (cached) {
         answer(asArrayBuffer(cached), SHEET_STATUS.ok, { kind: "webp", cached: true });
         continue;
@@ -1074,7 +1081,7 @@ async function readTextures(input, stateDir, tools = {}, meta = {}) {
       try {
         const bytes = await renderSheetWebp(request, ref);
         await writeCached(file, bytes);
-        answer(asArrayBuffer(bytes), SHEET_STATUS.ok, { kind: "webp", cached: false });
+        answer(warm ? null : asArrayBuffer(bytes), SHEET_STATUS.ok, { kind: "webp", cached: false });
       } catch {
         answer(null, SHEET_STATUS.unavailable);
       }
@@ -1118,16 +1125,42 @@ const acquire = () => {
 const release = () => {
   const next = waiting.shift();
   if (next) next();
-  else running -= 1;
+  else {
+    running -= 1;
+    nextLow();
+  }
+};
+
+/*
+ * Пачки заранее (`warm`, 07.12) — когда кадр ничего не читает: по одной и мимо мест кадра (`READ_SLOTS`). Пачка кадра, что придёт, пока идёт пачка
+ * заранее, её не ждёт — все места кадра свободны; следующая пачка заранее ждёт, пока кадр снова не затихнет.
+ */
+let lowRunning = false;
+const lowWaiting = [];
+const nextLow = () => {
+  if (lowRunning || running > 0 || waiting.length || !lowWaiting.length) return;
+  lowRunning = true;
+  lowWaiting.shift()();
+};
+const acquireLow = () =>
+  new Promise((resolve) => {
+    lowWaiting.push(resolve);
+    nextLow();
+  });
+const releaseLow = () => {
+  lowRunning = false;
+  nextLow();
 };
 
 export async function readWorkshopTextures(input, stateDir, tools = {}) {
   const asked = performance.now();
-  await acquire();
+  const low = input?.warm === true;
+  await (low ? acquireLow() : acquire());
   const queueMs = performance.now() - asked;
   try {
     return await readTextures(input, stateDir, tools, { queueMs });
   } finally {
-    release();
+    if (low) releaseLow();
+    else release();
   }
 }

@@ -24,9 +24,11 @@
  *     успело), он уходит; уходят и брошенные `.astral-stage-*` и
  *     `.astral-restore` (недокопированную копию точки подставлять нельзя).
  *
- * Смотрятся только папки, где Astral подменяет архивы: корень игры и
- * `update`. Своя идущая транзакция в этот момент невозможна: восстановление
- * идёт при запуске, до окна.
+ * Смотрятся только папки, где Astral подменяет архивы: корень игры,
+ * `update` и папки паков (`update/x64/dlcpacks/<пак>`, `x64/dlcpacks/<пак>`) —
+ * там архив собирается рядом с `dlc.rpf`, и оборванная установка оставляла
+ * гигабайтные `.astral-stage-*` (деревья, 28.11.2026). Своя идущая транзакция в
+ * этот момент невозможна: восстановление идёт при запуске, до окна.
  *
  * «До» рядом (`<архив>.astral-before-<точка>`, установка из операций,
  * `restore-point-beside.js`) — не остаток подмены, а копия живой точки: её тут
@@ -47,6 +49,17 @@ const exists = async (file) => {
     return false;
   }
 };
+
+/* Папки паков внутри `dlcpacks`; нет такой папки — паков нет. */
+async function packFolders(directory) {
+  try {
+    return (await fs.readdir(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(directory, entry.name));
+  } catch {
+    return [];
+  }
+}
 
 const STAGE_DIRECTORY = /^\.astral-stage-[0-9a-f-]{8,}$/i;
 const ENGINE_LEFTOVER = /^(.+?\.rpf)\.astral-(old|stage)-[0-9a-f-]{8,}$/i;
@@ -77,7 +90,14 @@ export async function recoverArchiveSwaps(
     const key = path.resolve(root).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    for (const directory of [path.resolve(root), path.join(path.resolve(root), "update")]) {
+    const base = path.resolve(root);
+    const directories = [
+      base,
+      path.join(base, "update"),
+      ...(await packFolders(path.join(base, "update", "x64", "dlcpacks"))),
+      ...(await packFolders(path.join(base, "x64", "dlcpacks"))),
+    ];
+    for (const directory of directories) {
       let entries = [];
       try {
         entries = await fs.readdir(directory, { withFileTypes: true });

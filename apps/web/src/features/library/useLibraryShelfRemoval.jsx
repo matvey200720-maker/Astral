@@ -55,6 +55,9 @@ export function useLibraryShelfRemoval({
   onLibraryChanged,
 }) {
   const [libraryRemoval, setLibraryRemoval] = useState(null);
+  /* Работа открытого редактора (09.12.2026): «Снять из игры» из «⋯» редактора просит то же окно удаления, что строка библиотеки, но у редактора полки нет — карточка его работы
+     лежит здесь, пока окно открыто, и «Удалить и её тоже» находит владельца среди неё. */
+  const [editorScope, setEditorScope] = useState([]);
   /* Карточки, которые уходят из игры прямо сейчас: «Удалить» нажато, а
      удаление ещё идёт. */
   const [removingIds, setRemovingIds] = useState(() => new Set());
@@ -107,6 +110,11 @@ export function useLibraryShelfRemoval({
     ];
   })().filter((entry) => entry.units.length);
 
+  const scoped = [
+    ...entries,
+    ...editorScope.filter((one) => !entries.some((entry) => entry.id === one.id)),
+  ];
+
   const librarySelectionFor = (slot) => {
     const entry = selection.active
       ? entries.find((item) => item.id === slot.id)
@@ -132,8 +140,8 @@ export function useLibraryShelfRemoval({
    * один раз, при открытии окна, и лежит в состоянии: полка перерисовывается
    * часто, а окно по каждому новому запросу спрашивало бы план заново.
    */
-  const requestFor = (ids, extras = []) => {
-    const request = libraryRemovalRequest({ entries, selected: ids });
+  const requestFor = (ids, extras = [], scope = scoped) => {
+    const request = libraryRemovalRequest({ entries: scope, selected: ids });
     const known = new Set(request.units.map((unit) => unit.key));
     const extra = extras.filter((unit) => !known.has(unit.key));
     const units = [...request.units, ...extra];
@@ -168,7 +176,7 @@ export function useLibraryShelfRemoval({
   /* «Удалить и её тоже»: работа, которую нельзя поставить обратно, уходит
      вместе с выбранным — и отмечается на полке, чтобы выбор не врал. */
   const withUnit = (request, unit) => {
-    const owners = entriesCarrying(entries, unit);
+    const owners = entriesCarrying(scoped, unit);
     return requestFor(
       [...new Set([...request.selected, ...owners])],
       owners.length ? request.extras : [...request.extras, unit],
@@ -181,7 +189,7 @@ export function useLibraryShelfRemoval({
       [
         ...new Set([
           ...request.selected,
-          ...entriesCarrying(entries, split.unit),
+          ...entriesCarrying(scoped, split.unit),
         ]),
       ],
       request.extras,
@@ -199,6 +207,43 @@ export function useLibraryShelfRemoval({
     if (request.units.length || request.splits.length)
       setLibraryRemoval(request);
   };
+
+  /*
+   * Работа открытого редактора: карточка слота, чьи установки стоят в игре, — та же, что на полке библиотеки. Слот редактора — плитка или её детальный слот (мини-карта → «Положение»).
+   * Нет такой карточки (работа не стоит в игре, слот без записи) — `null`, и в «⋯» редактора пункта нет.
+   */
+  const editorEntryFor = (slotId) => {
+    if (!slotId) return null;
+    for (const [sectionId, list] of [
+      ["redux", shelves.redux],
+      ["other", shelves.other],
+    ]) {
+      const slot = list().find(
+        (item) => item.id === slotId || slotIdsIn(sectionId, item.id).includes(slotId),
+      );
+      if (!slot) continue;
+      const entry = entryFor(slot, sectionId);
+      return entry.units.length ? entry : null;
+    }
+    return null;
+  };
+
+  /** «Снять из игры» в «⋯» редактора: то же окно, тот же план и тот же откат, что у строки библиотеки. */
+  const askEditorRemoval = (slotId) => {
+    const entry = editorEntryFor(slotId);
+    if (!entry) return;
+    const request = requestFor([entry.id], [], [entry]);
+    if (!request.units.length && !request.splits.length) return;
+    setEditorScope([entry]);
+    setLibraryRemoval(request);
+  };
+
+  /** Что показывает редактор слота: есть ли что снимать и идёт ли снятие (`EditorRemovalContext`). */
+  const editorRemovalFor = (slotId) => ({
+    available: Boolean(editorEntryFor(slotId)),
+    busy: Boolean(libraryRemoval) || removingIds.size > 0,
+    ask: () => askEditorRemoval(slotId),
+  });
 
   /* «Удалить всё» (владелец, 15.11.2026): то же окно со всем, что стоит в игре; выделение на полке не трогается — «Отмена» в окне возвращает его как было. */
   const removeAll = () => {
@@ -254,6 +299,7 @@ export function useLibraryShelfRemoval({
         ]}
         onClose={() => {
           setLibraryRemoval(null);
+          setEditorScope([]);
           setRemovingIds(new Set());
         }}
         onStarted={() => {
@@ -275,6 +321,7 @@ export function useLibraryShelfRemoval({
         onFinished={({ removedCount }) => {
           setInstallUnits(readWorkshopInstallUnits());
           setRemovingIds(new Set());
+          setEditorScope([]);
           selection.stop();
           onLibraryChanged?.();
           if (removedCount)
@@ -310,6 +357,7 @@ export function useLibraryShelfRemoval({
     librarySelectionFor,
     libraryActions,
     askRemoval,
+    editorRemovalFor,
     trash,
     removingIds,
     renderLibraryRemoval,

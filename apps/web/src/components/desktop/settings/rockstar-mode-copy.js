@@ -10,6 +10,8 @@
  * данных записи, `{rel}` — имя архива без пути.
  */
 
+import { EXPOSED, LOG_2811, TEXT_2811 } from "./rockstar-mode-copy-2811.js";
+
 const ORDER = ["ru", "uk", "en", "de", "pl", "fr"];
 
 const pick = (table, language) => {
@@ -24,6 +26,7 @@ const pick = (table, language) => {
 
 /* Журнал: `scope:code` → [ru, uk, en, de, pl, fr]. */
 const LOG = {
+  ...LOG_2811,
   "arm:armed": [
     "Моды подставлены: {rel} ({ms} мс)",
     "Моди підставлено: {rel} ({ms} мс)",
@@ -57,12 +60,12 @@ const LOG = {
     "Impossible de mettre {rel} en place",
   ],
   "arm:game-updated": [
-    "{rel}: игра обновилась, пока моды ждали, — они собраны на старую версию, не ставлю",
-    "{rel}: гра оновилась, поки моди чекали, — вони зібрані на стару версію, не ставлю",
-    "{rel}: the game was updated while the mods waited — they are built for the old version, not putting them in",
-    "{rel}: das Spiel wurde aktualisiert, während die Mods warteten — sie sind für die alte Version gebaut, nicht eingesetzt",
-    "{rel}: gra została zaktualizowana, gdy mody czekały — są zbudowane pod starą wersję, nie podstawiam",
-    "{rel}\u00a0: le jeu a été mis à jour pendant l'attente des mods — ils sont conçus pour l'ancienne version, je ne les mets pas",
+    "{rel}: в игре другой файл, чем тот, на котором собраны моды, — сейчас моды не ставлю, они целы; нажмите «Вернуть» в «Библиотеке», Astral соберёт их на новый файл",
+    "{rel}: у грі інший файл, ніж той, на якому зібрані моди, — зараз моди не ставлю, вони цілі; натисніть «Повернути» в «Бібліотеці», Astral збере їх на новий файл",
+    "{rel}: the game holds a different file than the one the mods were built on — not putting them in now, they are kept; press “Restore” in the Library and Astral will rebuild them on the new file",
+    "{rel}: im Spiel liegt eine andere Datei als die, auf der die Mods gebaut wurden — sie werden jetzt nicht eingesetzt, bleiben aber erhalten; in der Bibliothek „Wiederherstellen“ drücken, Astral baut sie auf der neuen Datei neu auf",
+    "{rel}: w grze jest inny plik niż ten, na którym zbudowano mody — teraz ich nie podstawiam, są zachowane; naciśnij „Przywróć” w Bibliotece, Astral zbuduje je na nowym pliku",
+    "{rel} : le jeu contient un autre fichier que celui sur lequel les mods ont été construits — je ne les mets pas maintenant, ils sont conservés ; cliquez sur « Restaurer » dans la Bibliothèque, Astral les reconstruira sur le nouveau fichier",
   ],
   "arm:mods-torn": [
     "{rel}: архив с модами повреждён или записан не до конца (ждали {expected} байт, на диске {actual}) — в игру не ставлю",
@@ -708,7 +711,13 @@ export function rockstarModeCopyFor(language) {
   const methods = Object.fromEntries(
     Object.entries(METHODS).map(([id, entry]) => [id, pick(entry, language)]),
   );
-  return { ...text, methods, errors: pick(ERRORS, language) };
+  return {
+    ...text,
+    ...pick(TEXT_2811, language),
+    exposedReasons: pick(EXPOSED, language),
+    methods,
+    errors: pick(ERRORS, language),
+  };
 }
 
 const basename = (value) =>
@@ -741,6 +750,11 @@ export function renderModeLogLine(record, language) {
   if (METHODS[data.method])
     data.method = pick(METHODS[data.method], language).title;
   if (Array.isArray(data.files)) data.files = data.files.join(", ");
+  if (EXPOSED[data.reason]) data.reason = pick(EXPOSED, language)[data.reason];
+  if (Number.isFinite(data.size))
+    data.size = Number(data.size).toLocaleString(
+      language === "ru" ? "ru-RU" : language,
+    );
   const text = template
     ? template.replace(/\{(\w+)\}/g, (_, key) =>
         data[key] === undefined || data[key] === null ? "" : String(data[key]),

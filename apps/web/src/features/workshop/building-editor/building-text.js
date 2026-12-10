@@ -35,6 +35,7 @@ import {
   BUILDING_TINT_LIFT,
   buildingGrimeHidden,
   buildingGroupErased,
+  buildingInventory,
   buildingPartSettings,
   buildingSheetPart,
   grimePartOf,
@@ -192,6 +193,58 @@ export function buildingFrameLook(project, place, info, { finishes = {}, composi
  */
 export const BUILDING_ENTRY_ZOOM = Object.freeze({ megamall: 0.5, youtool: 0.55 });
 export const BUILDING_COVER_ZOOM = Object.freeze({ megamall: 0.66, youtool: 0.8 });
+
+/*
+ * Режим снимка обложки здания (решение владельца 05.12.2026: все обложки
+ * «Мегамолла» в одном стиле, как у ALLIANCE V3 Mega Mall): здание из игры
+ * спереди, фасад во весь кадр, камера чуть сверху, тёмный фон. Без земли,
+ * асфальта и парковки (`ground`), мелочи вокруг (`context`) и соседних
+ * построек (`surround`). Только снимок обложки: кадр редактора и плитки
+ * «Готовых видов» остаются прежними.
+ */
+export const BUILDING_COVER_HIDDEN = Object.freeze(["ground", "decals", "grime", "context", "surround"]);
+export const BUILDING_COVER_PITCH = 0.22;
+export const BUILDING_COVER_FACADE_ZOOM = Object.freeze({ megamall: 0.47, youtool: 0.8 });
+export const BUILDING_COVER_SHIFT = Object.freeze({ megamall: -9 });
+
+/** Номера частей сцены, что остаются на обложке здания (всё, кроме земли и окружения). */
+export const buildingCoverParts = (asset) =>
+  (asset?.parts || []).flatMap((part, index) => (BUILDING_COVER_HIDDEN.includes(part?.id) ? [] : [index]));
+
+/* Плиты земли и парковки лежат в частях здания (стены): их прячем по вещам карты — `grounda`, `groundb`, `park_sld` и их наклейки. */
+const COVER_GROUND_MODEL = /ground|park/;
+
+/** Номера вещей сцены, что обложка прячет (земля и парковка внутри частей здания). */
+export function buildingCoverHiddenEntities(place) {
+  const objects = buildingInventory(place)?.scenes?.[0]?.objects;
+  if (!objects) return [];
+  return objects.items.filter(([, model]) => COVER_GROUND_MODEL.test(objects.models[model]?.name || "")).map(([entity]) => entity);
+}
+
+/** Рамка обложки здания: главный фасад прямо, чуть сверху, без земли. */
+export function buildingCoverFrame(place) {
+  const side = buildingSide(place, "front");
+  const normal = side?.normal || [0, -1, 0];
+  return (asset) => {
+    /* Коробка кадра — крыша, отделка и навесы: стены несут и плиты земли, их коробка шире здания и уводит его из центра. */
+    const boxes = asset.parts.filter((item) => ["roof", "trim", "awnings"].includes(item.id) && item.bounds).map((item) => item.bounds);
+    const bounds = boxes.length
+      ? { min: [0, 1, 2].map((axis) => Math.min(...boxes.map((box) => box.min[axis]))), max: [0, 1, 2].map((axis) => Math.max(...boxes.map((box) => box.max[axis]))) }
+      : asset.parts.find((item) => item.id === "walls")?.bounds || asset.bounds;
+    const yaw = Math.atan2(normal[0], -normal[1]);
+    /* Фасад не посередине коробки (на ней крыша со щитом и пристройка): середина кадра сдвинута вбок по линии «вправо» кадра. */
+    const shift = BUILDING_COVER_SHIFT[place] ?? 0;
+    const middle = [0, 1, 2].map((axis) => (bounds.min[axis] + bounds.max[axis]) / 2);
+    return {
+      bounds,
+      centre: [middle[0] + Math.cos(yaw) * shift, middle[1] + Math.sin(yaw) * shift, middle[2]],
+      ground: false,
+      person: false,
+      view: { yaw, pitch: BUILDING_COVER_PITCH, zoom: BUILDING_COVER_FACADE_ZOOM[place] ?? 0.7 },
+      crop: true,
+    };
+  };
+}
 
 /** Вид кадра редактора при входе — здание крупнее, чем «всё в кадре». */
 export const buildingEntryZoom = (place) => BUILDING_ENTRY_ZOOM[place] ?? 0.7;

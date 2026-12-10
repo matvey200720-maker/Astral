@@ -10,8 +10,10 @@ import {
   RETICLE_GFX_ENTRY,
   RETICLE_YTD_ENTRY,
   buildReticlePatch,
+  buildSniperScopePatch,
   verifyReticleBase,
 } from "./reticle-gfx-compiler.js";
+import { carriesAuthorScope } from "./reticle-sniper-transplant.js";
 import { inspectKillMarkerGfx, stripKillMarkerGfx } from "./kill-marker-gfx.js";
 import {
   registerPatchRecomposer,
@@ -57,6 +59,11 @@ import { keysFromDirectory } from "@modovik/rpf7/node";
 import { reloadTimesForGame } from "./reticle-reload-files.js";
 import { readRpfEntriesWithRpf7 } from "./rpf7-entries.js";
 import { callNativeEngine } from "./native-engine.js";
+import {
+  requiredSniperLink,
+  storedSniperDonor,
+  verifiedSniperDonor,
+} from "./reticle-sniper-author.js";
 
 /*
  * Прицел собирается поверх hud_reticle.gfx самого игрока.
@@ -86,7 +93,13 @@ const RETICLE_BASE = Object.freeze({
   /* Знак на килле ставит килл-эффект: база прицела — файл без него, а сам
      знак переносится в сборку из живого файла (`liveKillMarker`). */
   prepare: ({ gfx }) => ({ gfx: stripKillMarkerGfx(gfx) }),
-  verify: ({ gfx }) => verifyReticleBase(gfx),
+  /* Оптика автора, перенесённая Astral, — не штатная основа: основа тогда — резервная копия или память, а оптика переносится в сборку
+     из живого файла (`keptAuthorScope`). */
+  verify: ({ gfx }) => {
+    if (carriesAuthorScope(gfx))
+      throw new Error("в hud_reticle.gfx стоит оптика автора, перенесённая Astral");
+    return verifyReticleBase(gfx);
+  },
   memoryLabel: "проверенный ранее прицел этой игры",
   missing: "в архиве нет hud_reticle.gfx",
   notFound:
@@ -345,11 +358,60 @@ const reloadTimesSummary = (times) =>
       }
     : null;
 
+/*
+ * Оптика автора (часть «Прицел на снайперку», `reticle-sniper-author.js`): ссылка — в настройке снайперки, байты файла — от главного
+ * процесса (`withSniperAuthorFile`) или, при пересборке, из папки прежнего патча; сверяется sha256 по ссылке. У работы из части своего
+ * обычного прицела нет (`scopeOnly`, решение лида 07.12: снайперка ставится отдельно, обычный прицел игрока не меняется) — оптика
+ * ложится на hud_reticle.gfx, что стоит в игре сейчас: сток, свой прицел Astral или прицел другого мода.
+ *
+ * Оптика автора, что уже стоит в игре (её поставила часть «Прицел на снайперку», `carriesAuthorScope`). Сборка обычного прицела без
+ * своей ссылки на оптику её не стирает: кадры оптики переносятся в сборку из живого файла. Так обычный прицел меняется, а оптика
+ * остаётся, в каком бы порядке их ни ставили; снимут оптику — пересборка после перемотки её в игре уже не найдёт.
+ */
+const keptAuthorScope = (live) =>
+  live?.gfx && carriesAuthorScope(live.gfx) ? live.gfx : null;
+
+/* Пакет одной оптики автора: перенос в прицел, что стоит в игре (нет его в архиве — в штатный). Обычный прицел, счётчики и всё
+   остальное в файле игрока не трогаются. */
+async function materializeScopeOnly({ gameRoot, configuration, sniperDonor }, stateDir, tools) {
+  const live = await liveReticleFiles(gameRoot, stateDir, tools);
+  const base = live?.gfx
+    ? null
+    : await resolveReticleBase({ gameRoot, stateDir }, tools);
+  const targetGfx = live?.gfx || (await fs.readFile(base.gfxFile));
+  const generated = await buildSniperScopePatch({
+    targetGfx,
+    sniperDonor,
+    cacheRoot: path.join(stateDir, "reticle-patches"),
+  });
+  await writeRecomposeSidecar(generated.patch, { kind: "reticle", configuration });
+  const damage = normalizeDamageCounter(null);
+  return {
+    ...generated,
+    configuration,
+    gameRoot,
+    base: base
+      ? { source: base.source, label: base.label, gfxSha256: base.gfxSha256 }
+      : { source: "game", label: "hud_reticle.gfx в игре", gfxSha256: null },
+    weapons: { styled: [], skipped: [], restored: [] },
+    ammo: { enabled: false, restored: false },
+    reload: { enabled: false },
+    ammoFile: null,
+    damage: { enabled: false, server: damage.server, named: 0, byStyle: [], unread: false },
+  };
+}
+
 async function materialize(input, stateDir, tools) {
   const gameRoot = requireGameRoot(input);
   const configuration = boundedConfiguration(input.configuration);
+  /* Файл автора проверяется до чтения игры: не тот файл — отказ сразу, игра не тронута. */
+  const link = requiredSniperLink(configuration.sniper);
+  const sniperDonor = link ? verifiedSniperDonor(link, input.sniperDonor) : null;
+  if (link?.scopeOnly)
+    return materializeScopeOnly({ gameRoot, configuration, sniperDonor }, stateDir, tools);
   const base = await resolveReticleBase({ gameRoot, stateDir }, tools);
   const live = await liveReticleFiles(gameRoot, stateDir, tools);
+  const kept = sniperDonor ? null : keptAuthorScope(live);
   const weapons = await weaponReticlePlan(
     { gameRoot, configuration, live },
     stateDir,
@@ -373,6 +435,8 @@ async function materialize(input, stateDir, tools) {
     killMarker: liveKillMarker(live),
     weaponFiles: weapons.files,
     hudGfx: hud.gfx,
+    sniperDonor: sniperDonor || kept,
+    storeDonor: Boolean(sniperDonor),
   });
   /* Записка пересборки: удаляя из библиотеки то, что лежит под прицелом,
      приложение соберёт его заново поверх нового архива (patch-recompose.js). */
@@ -501,6 +565,17 @@ export function reticleReconcileRecords({
   const ammoRecord = Boolean(
     generated.ammo?.enabled || generated.ammo?.restored,
   );
+  /* Одна оптика автора: обычный прицел и счётчики не собирались — запись только о перенесённых кадрах. */
+  if (generated.sniperAuthor?.scopeOnly)
+    return [
+      buildReconcileRecord({
+        ...common,
+        editor: "reticle",
+        chosen: { sniperAuthor: picked(configuration.sniper?.authorFile, ["partId", "version", "sha256"]) },
+        computed: { stage, pixelsPerPoint, scopeOnly: true, copied: generated.sniperAuthor.copied ?? null },
+        written: files(() => true),
+      }),
+    ];
   const reload = normalizeReloadIndicator(input.configuration?.reload);
   const records = [
     buildReconcileRecord({
@@ -650,6 +725,8 @@ export async function applyReticleCustomization(
     ammo: generated.ammo,
     reload: generated.reload,
     damage: generated.damage,
+    /* Оптика автора части «Прицел на снайперку»: перенесена ли (`buildReticlePatch`). */
+    sniperAuthor: generated.sniperAuthor,
     /* Экран игры, под который ставилось, и записи сверки с игрой — по одной на каждую поставленную вещь (массив). */
     gameScreen: rawGameScreenOf(input),
     reconcile:
@@ -663,9 +740,13 @@ export async function applyReticleCustomization(
 
 registerPatchRecomposer(
   "reticle",
-  async ({ sidecar, gameRoot, stateDir, tools = {} }) => {
+  async ({ sidecar, directory, gameRoot, stateDir, tools = {} }) => {
+    /* Оптика автора едет рядом с прежним патчем (`SNIPER_DONOR_FILE`) и сверяется по sha256 ссылки, как при установке. */
+    const sniperDonor = requiredSniperLink(sidecar.configuration?.sniper)
+      ? await storedSniperDonor(directory)
+      : null;
     const generated = await materialize(
-      { gameRoot, configuration: sidecar.configuration },
+      { gameRoot, configuration: sidecar.configuration, sniperDonor },
       stateDir,
       tools,
     );

@@ -10,7 +10,9 @@
  * Пока для режима нет кадров (набор не выложен, нет медиа-хоста, кадр не прошёл проверку), показывается `fallback` — прежняя сцена
  * редактора. Правило поставки (CLAUDE.md): это кадр игры, и подпись называет его кадром игры; рисованная сцена песочницы — нарисованной.
  */
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import FxKillLoopStage from "../../live-loop/FxKillLoopStage.jsx";
+import { useFxLoop } from "../../live-loop/useFxLoop.js";
 import KillEffectStage from "../../../components/desktop/workshop/KillEffectStage.jsx";
 import { StageNote } from "../../../components/ui/StageOverlay.jsx";
 import { prefetchPtfxBase, usePtfxBase } from "../../../components/desktop/workshop/ptfx/ptfx-base-store.js";
@@ -34,9 +36,9 @@ import { useFxScene } from "./useFxScene.js";
  * @param {Function} [props.createStage] — фабрика сцены (тесты подставляют свою)
  * @param {(status: object) => void} [props.onStatus] — `{ shown, drawn, hasRules }`: редактор собирает подпись и переключатель вида
  */
-function FxKillFrameStage({ project, playhead, bypass = false, markerSequence = null, view, fallback = null, source = null, createStage = createFrameStage, onStatus = null }) {
+function FxKillFrameStage({ project, playhead, bypass = false, markerSequence = null, view, fallback = null, source = null, createStage = createFrameStage, onStatus = null, hold = false }) {
   useTr();
-  const scene = useFxScene({ mode: "kill", view, source });
+  const scene = useFxScene({ mode: "kill", view, hold, source });
   const ptfx = usePtfxBase();
   useEffect(() => {
     prefetchPtfxBase();
@@ -124,4 +126,27 @@ function FxKillFrameStage({ project, playhead, bypass = false, markerSequence = 
   );
 }
 
-export default memo(FxKillFrameStage);
+/**
+ * Оболочка: есть живая петля режима `kill` (`docs/fx-loops.md`) — запись из игры, эффект автора включается в миг падения (`FxKillLoopStage`); петли нет (набор не выложен, режим не
+ * записан, петля не открылась) — серия кадров сцены, как раньше. Ракурс ведёт тот же `view`.
+ * @param {object} props — те же, что у серии кадров; плюс `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
+ */
+function FxKillFrameStageShell(props) {
+  const { project, bypass = false, markerSequence = null, view, onStatus = null, source = null, loops, loopSource: loopsSource = null } = props;
+  /* Тесты серии кадров подставляют свой источник сцен: тогда петли не ищем, если не просили. */
+  const wantLoops = loops !== undefined ? Boolean(loops) : !source;
+  const loop = useFxLoop({ mode: "kill", view, enabled: wantLoops, source: loopsSource });
+  const views = loop.choices.views;
+  const report = useCallback(
+    (status) => {
+      /* Ракурсы — по петле: переключатель редактора («Сбоку / От третьего лица») переключает петлю. */
+      onStatus?.({ shown: Boolean(status.shown), drawn: false, hasRules: Boolean(status.hasRules), view: status.view ?? loop.view, views, loop: true });
+    },
+    [onStatus, loop.view, views],
+  );
+  /* Пока читается список петель, серия кадров не качается (14 МБ): есть петля — серию не покажут. */
+  if (loop.status !== "ready") return <FxKillFrameStage {...props} hold={loop.status === "listing"} />;
+  return <FxKillLoopStage project={project} loop={loop} playhead={props.playhead} playback={props.playback} bypass={bypass} markerSequence={markerSequence} controls={false} frameClass="kill-combat fx-kill-frame fx-frame" onStatus={report} source={loopsSource} createStage={props.createLoopStage} createPlayer={props.createLoopPlayer} fallback={<FxKillFrameStage {...props} />} />;
+}
+
+export default memo(FxKillFrameStageShell);

@@ -339,9 +339,23 @@ fn texture_pixel_ranges(areas: &[Vec<u8>; 2], words: &[Word]) -> Vec<std::ops::R
         .collect()
 }
 
+/// Слово `DATA` описания обычной двумерной текстуры: настоящий указатель на пиксели.
+fn is_texture_data_word(areas: &[Vec<u8>; 2], word: &Word) -> bool {
+    word.lane == 0
+        && word
+            .at
+            .checked_sub(texture_at::DATA)
+            .and_then(|start| areas[0].get(start..start + texture_at::END))
+            .is_some_and(|descriptor| is_plain_texture(descriptor) && texture_pixel_bytes(descriptor).is_some())
+}
+
 /// Слова, которые лежат в пикселях текстур, указателями не считаются: в сжатой картинке восемь байт выровненного слова иногда
 /// случайно дают адрес области (блок цвета DXT с нулевыми индексами и двумя цветами `0x6000 + смещение`). Такое «слово» меняло
 /// бы начала блоков и при пересборке переписывалось бы, а пиксели портились.
+///
+/// То же с другой стороны: на пиксели у игры ведёт слово описания, и ведёт в начало листа. Слово из другого места, целящее
+/// в середину пикселей, — не указатель (05.12.2026, `prop_plant_group_04`: копии вершин лежат в системной области, цвет
+/// вершины читался адресом внутри листа, блок пикселей резался, и модель было не пересобрать).
 fn without_pixel_words(areas: &[Vec<u8>; 2], words: Vec<Word>) -> Vec<Word> {
     let pixels = texture_pixel_ranges(areas, &words);
     if pixels.is_empty() {
@@ -349,7 +363,12 @@ fn without_pixel_words(areas: &[Vec<u8>; 2], words: Vec<Word>) -> Vec<Word> {
     }
     words
         .into_iter()
-        .filter(|word| word.lane == 0 || !pixels.iter().any(|range| range.contains(&word.at)))
+        .filter(|word| {
+            let lies_inside = word.lane != 0 && pixels.iter().any(|range| range.contains(&word.at));
+            let lands_inside = word.to.segment == Segment::Graphics
+                && pixels.iter().any(|range| range.start < word.to.offset && word.to.offset < range.end);
+            !lies_inside && (!lands_inside || is_texture_data_word(areas, word))
+        })
         .collect()
 }
 
@@ -2303,6 +2322,40 @@ mod tests {
         assert_eq!(graph.blocks[graph.root().unwrap()].slots.len(), 1);
         let out = flat_identity(&graph);
         assert_eq!(out.graphics[..2048], pixels[..], "пиксели после пересборки те же байты");
+    }
+
+    /// Копия вершины в системной области, чей цвет читается адресом внутри листа, — не указатель; слово `DATA` второго
+    /// описания, чей лист лежит внутри первого, — настоящий указатель и остаётся.
+    #[test]
+    fn a_word_aimed_into_the_middle_of_texture_pixels_is_not_a_pointer() {
+        let build = |second: bool| -> Graph {
+            let descriptor = 0x40;
+            let mut c = Canvas::new(0x200, 0x1000);
+            c.ptr((SYS, 0), (SYS, descriptor)).ptr((SYS, descriptor + 0x70), (GFX, 0));
+            c.system[descriptor + 0x50..descriptor + 0x52].copy_from_slice(&64u16.to_le_bytes());
+            c.system[descriptor + 0x52..descriptor + 0x54].copy_from_slice(&64u16.to_le_bytes());
+            c.system[descriptor + 0x58..descriptor + 0x5c].copy_from_slice(&DXT1.to_le_bytes());
+            c.system[descriptor + 0x5d] = 1;
+            c.fill(GFX, 0..2048, 0x5a);
+            c.ptr((SYS, 0x180), (GFX, 0x400));
+            if second {
+                c.ptr((SYS, 8), (SYS, 0x100)).ptr((SYS, 0x100 + 0x70), (GFX, 0x600));
+                c.system[0x100 + 0x50..0x100 + 0x52].copy_from_slice(&4u16.to_le_bytes());
+                c.system[0x100 + 0x52..0x100 + 0x54].copy_from_slice(&4u16.to_le_bytes());
+                c.system[0x100 + 0x58..0x100 + 0x5c].copy_from_slice(&DXT1.to_le_bytes());
+                c.system[0x100 + 0x5d] = 1;
+            }
+            c.graph(165, 0, 0)
+        };
+        let starts = |graph: &Graph| {
+            graph.segment_blocks(GFX).iter().map(|&block| graph.blocks[block].start).collect::<Vec<_>>()
+        };
+        let alone = build(false);
+        assert_eq!(starts(&alone), [0], "лист не разрезан");
+        let out = flat_identity(&alone);
+        assert!(out.graphics[..2048].iter().all(|&byte| byte == 0x5a));
+        assert_eq!(out.system[0x180..0x188], alone.bytes(SYS)[0x180..0x188], "байты вершины не переписаны");
+        assert_eq!(starts(&build(true)), [0, 0x600], "настоящий указатель описания остаётся, ложный — нет");
     }
 
     #[test]

@@ -16,6 +16,14 @@ export function minimapStateOf(named) {
   return Object.keys(state).length > 0 ? state : null;
 }
 
+/**
+ * Число приближения радара автора (`fExteriorFootZoom` его `minimap.ymt`), которое печь несёт окну полем `radarZoom`: положительное конечное число; иначе null
+ * и поля в запросе нет (охват штатный). Допустимый диапазон окно проверяет само (`minimap-radar-game-look.js: radarGameSpan`).
+ */
+export function minimapRadarZoomOf(value) {
+  return isNumber(value) && value > 0 ? value : null;
+}
+
 /** Место радара `{ x, y, width }` (метры карты мира): три конечных числа и ширина больше нуля, лишних полей нет; иначе null. */
 export function minimapSpotOf(named) {
   if (!named || typeof named !== "object" || Array.isArray(named)) return null;

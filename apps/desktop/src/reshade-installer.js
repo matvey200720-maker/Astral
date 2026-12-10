@@ -588,7 +588,14 @@ function plannedFiles(id, project, pack, cachePath, screenshotPath) {
 
 async function ensureGameClosed(tools) {
   const running = await (tools.runningProcesses || ((names) => runningProcessNames(names)))(["GTA5.exe", "PlayGTAV.exe"]).catch(() => []);
-  if (running.length) throw new Error("Закройте GTA V (и лаунчер проекта) — пока игра запущена, ReShade занят и не ставится.");
+  if (running.length) {
+    const words = await import("./game-running-refusal.js");
+    /* Подставной список процессов (`tools.runningProcesses`) настоящий PowerShell не зовёт; `tools.hung` — подставные сведения о зависшей игре. */
+    throw words.gameRunningError(
+      "Закройте GTA V (и лаунчер проекта) — пока игра запущена, ReShade занят и не ставится." +
+        (tools.runningProcesses === undefined || tools.hung ? await words.hungNote(tools.hung) : ""),
+    );
+  }
 }
 
 /* Чужой файл на нашем месте — в копию, один раз за установку. */

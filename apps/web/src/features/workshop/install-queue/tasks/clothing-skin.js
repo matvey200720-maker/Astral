@@ -114,7 +114,8 @@ export const installClothingPaint = ({
       source: {
         kind: source.kind,
         ...(source.kind === "catalog"
-          ? { modId: source.manifest?.id || "" }
+          ? /* Расцветка вещи каталога (буква; пусто — по умолчанию): окно «Установить комплект» по ней видит, что вещь стоит в игре в другой расцветке (`installedChoice`). */
+            { modId: source.manifest?.id || "", colour: String(source.variant || "") }
           : { slot: source.slot, variant: source.variant, ...(Number.isInteger(source.texture) ? { texture: source.texture } : {}) }),
       },
       targets,

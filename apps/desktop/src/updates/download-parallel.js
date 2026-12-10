@@ -200,7 +200,7 @@ export async function downloadParallel({
     .filter((block) => block.end >= offset)
     .map((block) => {
       const start = Math.max(block.start, offset);
-      return { start, end: block.end, length: block.end - start + 1, filled: 0, buffer: null };
+      return { start, end: block.end, length: block.end - start + 1, filled: 0, buffer: null, done: false };
     });
   const careful = size >= CAREFUL_MIN_BYTES;
   const handle = await fs.open(partial, careful ? carefulWriteFlags("a") : "a");
@@ -241,7 +241,11 @@ export async function downloadParallel({
   const wake = () => waiters.splice(0).forEach((resolve) => resolve());
   stop.addEventListener("abort", wake, { once: true });
 
-  /* Записать готовые блоки с головы: по одному, в файл и в хэш по порядку. */
+  /*
+   * Записать готовые блоки с головы: по одному, в файл и в хэш по порядку. Готов — значит, его соединение отдало блок (`done`), а не только
+   * пришёл последний байт: после него поток ещё закрывается, и запись блока посреди этого оставляла соединению пустой буфер — оно видело
+   * «оборвался раньше конца», шло на повтор и падало на нём (08.12.2026, под нагрузкой).
+   */
   let draining = Promise.resolve();
   const writeOut = async (block, length) => {
     /* Хэш — ломтями между записями: блок целиком держал бы главный поток на десятки миллисекунд. */
@@ -254,7 +258,7 @@ export async function downloadParallel({
   };
   const drain = () =>
     (draining = draining.then(async () => {
-      while (head < blocks.length && blocks[head].buffer && blocks[head].filled === blocks[head].length) {
+      while (head < blocks.length && blocks[head].done && blocks[head].buffer) {
         const block = blocks[head];
         await writeOut(block, block.length);
         freeBuffers.push(block.buffer);
@@ -299,7 +303,10 @@ export async function downloadParallel({
       try {
         const from = block.start + block.filled;
         await receive(await fetchRange(from, block.end, stop), block, from);
-        if (block.filled === block.length) return;
+        if (block.filled === block.length) {
+          block.done = true;
+          return;
+        }
         throw new DownloadError("NO_NETWORK", "поток оборвался раньше конца", { retryable: true });
       } catch (error) {
         const failure = downloadFailure(error, stop);

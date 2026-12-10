@@ -734,6 +734,22 @@ export function createCloudHatPass(gl, blankTexture) {
     return drawn ? buffer.texture : null;
   }
 
+  /**
+   * Доля кадра под облаками после последнего `draw`: средняя альфа своего буфера (альфа — `cover × vertexAlpha × uFade`, ноль — чистое небо,
+   * единица — сплошное облако). Буфера нет — `null`. Нужна выбору шапки обложки (`sparsestCloudHat`), кадру не нужна.
+   */
+  function coveredShare() {
+    if (!target) return null;
+    const { width, height, framebuffer } = target;
+    const pixels = new Float32Array(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let sum = 0;
+    for (let index = 3; index < pixels.length; index += 4) sum += Math.min(Math.max(pixels[index], 0), 1);
+    return sum / (width * height);
+  }
+
   function dispose() {
     releaseGeometry();
     for (const texture of sheets.values()) gl.deleteTexture(texture);
@@ -751,5 +767,5 @@ export function createCloudHatPass(gl, blankTexture) {
     gl.deleteVertexArray(deriveVao);
   }
 
-  return { setHats, setSheet, hasSheet, draw, dispose };
+  return { setHats, setSheet, hasSheet, draw, coveredShare, dispose };
 }

@@ -11,36 +11,45 @@
  */
 
 import { rageGamePath } from "./launcher-game-paths.js";
-import { rpModeKindsOn } from "./rp-mode-channel.js";
+import { findMajestic, rpModeKindsOn } from "./rp-mode-channel.js";
 
 const KEEP_MS = 60_000;
 
 /**
- * @param {{ read?: () => Promise<string|null|undefined>, now?: () => number }} [deps]
- * @returns {{ status: () => Promise<{ found: boolean }> }}
+ * @param {{ read?: () => Promise<string|null|undefined>, majestic?: () => Promise<boolean>, now?: () => number }} [deps]
+ * @returns {{ status: () => Promise<{ found: boolean, majestic?: true }> }}
  */
 export function createRageMpStatus({
   read = () => rageGamePath(),
+  majestic = findMajestic,
   now = Date.now,
   env = process.env,
 } = {}) {
   let kept = null;
+  /* `majestic: true` — для own-pack-majestic (rage-pack.js). */
   /* Режим RP (21.11.2026): какие виды идут контейнером — окну, чтобы не обещать «на GTA 5 RP пока не видна» работе, которая ляжет контейнером. Ключ есть, только если хоть один вид включён: выключен — ответ прежний. */
-  const reply = (found) => {
+  const reply = ({ found, mj }) => {
     const rpMode = rpModeKindsOn(env);
-    return Object.values(rpMode).some(Boolean) ? { found, rpMode } : { found };
+    const out = mj ? { found, majestic: true } : { found };
+    return Object.values(rpMode).some(Boolean) ? { ...out, rpMode } : out;
   };
   return {
     async status() {
-      if (kept && now() - kept.at < KEEP_MS) return reply(kept.found);
+      if (kept && now() - kept.at < KEEP_MS) return reply(kept);
       let found = false;
+      let mj = false;
       try {
         found = Boolean(await read());
       } catch {
         /* реестра нет или нет доступа — RAGE MP считаем не найденным */
       }
-      kept = { at: now(), found };
-      return reply(found);
+      try {
+        mj = (await majestic()) === true;
+      } catch {
+        /* нет папки — не найден */
+      }
+      kept = { at: now(), found, mj };
+      return reply(kept);
     },
   };
 }

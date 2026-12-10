@@ -7,6 +7,23 @@ export const CLOUD_LIGHT = 0.45;
 
 const textOf = (bytes) => (typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes));
 
+/**
+ * Тексты файлов облаков части для кадра квартала: `{ clouds?, cloudKeyframes?, weather? }` (`clouds.xml`, `cloudkeyframes.xml`, `weather.xml`, имя без
+ * учёта регистра) или `null`, если часть их не несёт. Кадр кладёт их на место файлов игры (`block-capture.js`): шапка и её свет — как у игры с
+ * установленной частью. `weather.xml` назначает погодам наборы облаков: без него кадр взял бы набор штатной игры.
+ */
+export function cloudSourcesOf(files) {
+  const pick = (name) => {
+    const file = (files || []).find((item) => String(item?.name ?? "").toLowerCase() === name);
+    return file ? textOf(file.bytes) : "";
+  };
+  const clouds = pick("clouds.xml");
+  const cloudKeyframes = pick("cloudkeyframes.xml");
+  const weather = pick("weather.xml");
+  if (!clouds && !cloudKeyframes && !weather) return null;
+  return { ...(clouds ? { clouds } : {}), ...(cloudKeyframes ? { cloudKeyframes } : {}), ...(weather ? { weather } : {}) };
+}
+
 /** Файлы таймцикла соседней части: `w_*.xml` — небо, `clouds.xml` и `cloudkeyframes.xml` — какие облака разрешены. */
 export function skyProjectOf(files, name = "") {
   const named = (pattern) =>

@@ -14,11 +14,14 @@
  * нельзя, а файлы набора сверены с манифестом. Набор неизменяем (его имя — хэш), поэтому манифест, раз принятый, живёт до перезапуска.
  * Адрес файла несёт его хэш из манифеста (`?sha=`), поэтому кэш — вечный. Нет медиа-хоста или набора — 404, и мастерская остаётся
  * со своим 3D-кадром.
+ *
+ * Большие файлы (серия килла — 13–14 МБ) качаются частями в несколько соединений (`cdn-parts.js`), общих с петлями. Принятый манифест лежит на диске по
+ * своему хэшу и при чтении сверяется с SET: после перезапуска сцена не ждёт сети.
  */
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { MODES, SCENE_ID, WEAPON_CLASSES, isSceneFileName, parseManifest } from "@modovik/fx-scenes/format.js";
+import { createCdnPool, readSetManifest, setHashes, storeCdnFile, sweepSetCache } from "./cdn-parts.js";
 import { cloudMediaOrigin } from "./cloud-media.js";
 import { FX_SCENES_SET } from "./fx-scenes-set.js";
 
@@ -27,35 +30,19 @@ export const FX_SCENE_FILE_MAX_BYTES = 64 * 1024 * 1024;
 /* Манифест — текст на сотни сцен. */
 const MANIFEST_MAX_BYTES = 2 * 1024 * 1024;
 const HEX = /^[0-9a-f]{64}$/;
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const typeOf = (name) => (name.endsWith(".json") ? "application/json" : "image/png");
-
-const failure = (message, status = 502) => Object.assign(new Error(message), { status });
-
-/** Байты ответа с потолком; больше — отказ, не обрезка. */
-async function readBody(response, maxBytes) {
-  if (!response.ok || !response.body) throw failure("CDN не отдал файл сцены.");
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) throw failure("Файл больше потолка.");
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of response.body) {
-    total += chunk.byteLength;
-    if (total > maxBytes) throw failure("Файл больше потолка.");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, total);
-}
 
 /**
  * @param {object} options
  * @param {string} options.origin — медиа-хост (через `cloudMediaOrigin`), пусто — сцен нет
  * @param {string} options.cacheRoot — папка кэша файлов
  * @param {string} [options.set] — sha256 манифеста набора (по умолчанию константа сборки); не 64 знака hex — сцен нет
+ * @param {ReturnType<typeof createCdnPool>} [options.pool] — соединения с CDN (общие с петлями, `server.js`)
  */
-export function createFxScenesHandlers({ origin, cacheRoot, set = FX_SCENES_SET, fetchImpl = fetch, maxBytes = FX_SCENE_FILE_MAX_BYTES }) {
+export function createFxScenesHandlers({ origin, cacheRoot, set = FX_SCENES_SET, fetchImpl = fetch, maxBytes = FX_SCENE_FILE_MAX_BYTES, pool = createCdnPool({ fetchImpl }) }) {
   let manifest = null;
   let manifestPending = null;
+  let swept = Promise.resolve(null);
   const inflight = new Map();
   const fileOf = (hex) => path.join(cacheRoot, hex.slice(0, 2), hex);
   /* Папка набора на CDN: пакет с именем-хэшем манифеста. */
@@ -67,10 +54,9 @@ export function createFxScenesHandlers({ origin, cacheRoot, set = FX_SCENES_SET,
     if (manifest) return manifest;
     manifestPending ??= (async () => {
       try {
-        const response = await fetchImpl(`${base}manifest.json`, { redirect: "error", credentials: "omit" });
-        const bytes = await readBody(response, MANIFEST_MAX_BYTES);
-        if (sha256(bytes) !== set) throw failure("Манифест на CDN не тот, что в сборке.");
-        manifest = parseManifest(bytes.toString("utf8"));
+        manifest = await readSetManifest({ set, file: fileOf(set), url: `${base}manifest.json`, fetchImpl, maxBytes: MANIFEST_MAX_BYTES, parse: parseManifest });
+        /* Кэш — только этот набор: файлы прежних наборов уходят, пока окно идёт своим путём. */
+        swept = sweepSetCache(cacheRoot, setHashes(set, manifest.scenes)).catch(() => null);
       } catch {
         /* сцен нет, пока CDN не отдаст тот манифест, чей хэш в сборке */
       }
@@ -90,27 +76,8 @@ export function createFxScenesHandlers({ origin, cacheRoot, set = FX_SCENES_SET,
     }
   }
 
-  async function fetchAndStore(entry, name, file) {
-    const url = `${base}${entry.path}/${name}`;
-    const bytes = await readBody(await fetchImpl(url, { redirect: "error", credentials: "omit" }), maxBytes);
-    if (bytes.byteLength !== file.bytes) throw failure("Размер файла не сошёлся с манифестом.");
-    if (sha256(bytes) !== file.sha256) throw failure("Хэш файла не сошёлся с манифестом.");
-    const target = fileOf(file.sha256);
-    await mkdir(path.dirname(target), { recursive: true });
-    const temporary = `${target}.${randomUUID()}.tmp`;
-    try {
-      const handle = await open(temporary, "wx");
-      try {
-        await handle.writeFile(bytes);
-      } finally {
-        await handle.close();
-      }
-      await rename(temporary, target);
-    } catch (error) {
-      await rm(temporary, { force: true });
-      throw error;
-    }
-    return target;
+  function fetchAndStore(entry, name, file) {
+    return storeCdnFile(pool, { url: `${base}${entry.path}/${name}`, bytes: file.bytes, sha256: file.sha256, target: fileOf(file.sha256), maxBytes }).promise;
   }
 
   return {
@@ -157,10 +124,13 @@ export function createFxScenesHandlers({ origin, cacheRoot, set = FX_SCENES_SET,
         response.status(404).end();
       });
     },
+
+    /** Итог самоочистки кэша после принятия манифеста (`{ files, bytes }`; для тестов и замеров). */
+    swept: () => swept,
   };
 }
 
 /** Обработчики с медиа-хостом из `ASTRAL_MEDIA_ORIGIN` и кэшем в runtime. */
-export function fxScenesFromEnv(runtimeRoot, env = process.env) {
-  return createFxScenesHandlers({ origin: cloudMediaOrigin(env.ASTRAL_MEDIA_ORIGIN), cacheRoot: path.join(runtimeRoot, "fx-scenes") });
+export function fxScenesFromEnv(runtimeRoot, env = process.env, { pool } = {}) {
+  return createFxScenesHandlers({ origin: cloudMediaOrigin(env.ASTRAL_MEDIA_ORIGIN), cacheRoot: path.join(runtimeRoot, "fx-scenes"), ...(pool ? { pool } : {}) });
 }

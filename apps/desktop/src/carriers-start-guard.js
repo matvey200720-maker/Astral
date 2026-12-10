@@ -18,7 +18,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { carriersEnabled, enabledCarrierIds } from "@modovik/install-engine/carrier-targets.js";
+import { UPDATE_CONTENT_CARRIER_TARGETS, carriersEnabled, enabledCarrierIds } from "@modovik/install-engine/carrier-targets.js";
 import { carrierContainersInToc, carrierContentRegistrations, carrierGuardVerdict } from "@modovik/install-engine/carrier-guard.js";
 
 const firstLine = (error) => String(error?.message || error || "неизвестная ошибка").split(/\r?\n/)[0].slice(0, 200);
@@ -140,16 +140,29 @@ export async function carrierWorkInState({ stateDir, targetId } = {}) {
 /**
  * Проверка носителя на возврат окна в фокус (Н-2): клиент сервера или Steam могли вернуть файлы игры, пока Astral был свёрнут. Не чаще раза в `gapMs`, не во время установки, не пока игра идёт.
  * `run` — сторож по всем играм (`guardCarriersAllGames` из `install-state-ipc.js`).
+ * `gameRunning` — async (`gameProcessRunning`): ответ ждётся. Не ответила (отказ проверки) — считаем, что игра идёт, и сторож не запускается. Флаг «идёт проверка или запуск» стоит ДО ожидания: два фокуса подряд — один запуск.
+ * 26.11.2026: до этого `gameRunning()` не ждался, Promise всегда истинен, и сторож не запускался никогда (внесено 21.11, `0719170d7`).
+ * `changed` (08.12.2026) — сменились ли файлы игры с прошлого прохода (`carrierGuardStale`): без перемен сторож не запускается и список процессов не спрашивается. До этого сторож
+ * читал архивы игры на каждом фокусе (журнал ноутбука 08.12: «Сторож подпакетов …» каждые 2–4 минуты весь сеанс). Отказ проверки — считаем, что сменились.
  */
-export function bootCarrierFocusGuard({ app, run, busy = () => false, gameRunning = () => false, gapMs = 60_000, now = Date.now, log = () => {} }) {
+export function bootCarrierFocusGuard({ app, run, busy = () => false, gameRunning = () => false, changed = () => true, gapMs = 60_000, now = Date.now, log = () => {} }) {
   let last = 0;
   let running = false;
   app.on("browser-window-focus", () => {
-    if (running || busy() || gameRunning() || now() - last < gapMs) return;
+    if (running || busy() || now() - last < gapMs) return;
     running = true;
-    last = now();
     Promise.resolve()
-      .then(() => run())
+      .then(() => changed())
+      .catch(() => true)
+      .then((stale) => (stale ? gameRunning() : "unchanged"))
+      .then(
+        (playing) => {
+          if (playing) return null;
+          last = now();
+          return run();
+        },
+        () => null,
+      )
       .catch((error) => log({ level: "warn", source: "install", message: `Сторож носителя (фокус): ${firstLine(error)}` }))
       .finally(() => {
         running = false;
@@ -157,7 +170,95 @@ export function bootCarrierFocusGuard({ app, run, busy = () => false, gameRunnin
   });
 }
 
-/** Для запуска приложения: все найденные игры; сбой одной не мешает остальным и запуску. */
+/*
+ * Повторы сторожа (08.12.2026). Журнал ноутбука 08.12: на старте сторож шёл дважды подряд (цепочка восстановления и первый фокус окна), потом на каждом фокусе раз в 2–4
+ * минуты, и каждый проход читал архивы игры 0,3–1,5 с. Теперь проход помнит отпечаток файлов, которые читал (`carrierGuardFingerprint`), и повторяется, только если
+ * отпечаток сменился. Отпечаток запоминается лишь за «чистым» проходом (всё прочитано, ничего не чинилось): после починки, отказа чтения или сбоя следующий повод проверит снова.
+ */
+
+/** Итоги, после которых повторный проход с теми же файлами ничего нового не скажет. */
+const SETTLED_STATUSES = new Set(["ok", "off", "orphans"]);
+
+/**
+ * Отпечаток всего, что читает сторож одной игры: размер, время и номер файла у `update.rpf`, `update2.rpf`, у целей включённых носителей, у хозяев подпакетов и у всех
+ * `dlc<N>.rpf` рядом с ними (число подпакетов сторож берёт из хозяина, лишний файл — тоже его забота); файл состояния Astral (работы носителей) и выключатель `ASTRAL_CARRIERS`.
+ * Только `stat` и одно чтение папки на хозяина — без открытия архивов. `null` — отпечаток не снялся (нет доступа): сторож идёт как раньше.
+ */
+export async function carrierGuardFingerprint({ gameRoot, env = process.env, stateFile = null } = {}) {
+  const { CARRIERS, hostCarrierOf } = await import("@modovik/install-engine/carrier-targets.js");
+  const root = String(gameRoot);
+  const ids = enabledCarrierIds(env);
+  const files = new Set(["update/update.rpf", "update/update2.rpf"]);
+  const folders = new Set();
+  for (const id of ids) {
+    const carrier = CARRIERS.find((row) => row.id === id);
+    if (!carrier) continue;
+    files.add(carrier.target);
+    const host = hostCarrierOf(carrier);
+    if (host) {
+      files.add(host.target);
+      folders.add(path.posix.dirname(host.target));
+    }
+  }
+  for (const folder of folders) {
+    let names;
+    try {
+      names = await fs.readdir(path.join(root, ...folder.split("/")));
+    } catch (error) {
+      if (error?.code !== "ENOENT") return null;
+      names = [];
+    }
+    for (const name of names) if (/^dlc\d+\.rpf$/i.test(name)) files.add(`${folder}/${name.toLowerCase()}`);
+  }
+  const stamp = async (file) => {
+    try {
+      const info = await fs.stat(file);
+      return `${info.size}:${info.mtimeMs}:${info.ino}`;
+    } catch (error) {
+      return error?.code === "ENOENT" ? "-" : null;
+    }
+  };
+  const parts = [`env=${ids.join(",")}`];
+  for (const relative of [...files].sort()) {
+    const value = await stamp(path.join(root, ...relative.split("/")));
+    if (value == null) return null;
+    parts.push(`${relative}=${value}`);
+  }
+  if (stateFile) {
+    const value = await stamp(stateFile);
+    if (value == null) return null;
+    parts.push(`state=${value}`);
+  }
+  return parts.join("|");
+}
+
+/** Файл состояния Astral в папке состояния (по нему отпечаток видит, что работы носителей поменялись). */
+export async function carrierStateFile(stateDir) {
+  const { statePaths } = await import("@modovik/install-engine/storage-state.js");
+  return statePaths(stateDir).state;
+}
+
+/**
+ * Есть ли игра, чьи файлы сменились с последнего чистого прохода (для фокуса окна, `bootCarrierFocusGuard({ changed })`). Игр нет — `false`; отпечаток не снялся — `true`.
+ * `memo` — та же `Map` (корень игры → отпечаток), что у `guardCarriersOnStartup`.
+ */
+export async function carrierGuardStale({ discover, stateDirOf, memo, env = process.env, fingerprint = carrierGuardFingerprint }) {
+  const stateFile = stateDirOf ? await carrierStateFile(await stateDirOf()).catch(() => null) : null;
+  for (const game of (await discover().catch(() => [])) || []) {
+    if (!game?.path) continue;
+    const print = await fingerprint({ gameRoot: game.path, env, stateFile }).catch(() => null);
+    if (print == null || memo.get(game.path) !== print) return true;
+  }
+  return false;
+}
+
+/**
+ * Для запуска приложения: все найденные игры; сбой одной не мешает остальным и запуску.
+ * `memo` (`Map` корень игры → отпечаток, 08.12.2026) — проход по игре, чьи файлы не сменились с прошлого чистого прохода, пропускается (итог `{ status: "unchanged" }`).
+ * Без `memo` — как раньше, каждый раз читается всё.
+ * `readSubpackStates` / `readSubpackState` / `readPresence` — чтение архивов (оглавления хозяев, подпакетов и `update2.rpf`); приложение отдаёт его потоку
+ * (`install-state-ipc.js`), чтобы главный поток не стоял на расшифровке оглавлений.
+ */
 export async function guardCarriersOnStartup({
   discover,
   stateDirOf,
@@ -169,18 +270,41 @@ export async function guardCarriersOnStartup({
   guardSubpacks = guardSubpackHosts,
   /* Есть ли у игры работы носителя в состоянии Astral: без них и без выключателя ничего не читается (люди без RP). */
   hasCarrierWork = carrierWorkInState,
+  ownedNames = carrierOwnedNames,
+  memo = null,
+  fingerprint = carrierGuardFingerprint,
+  readSubpackStates = null,
+  readSubpackState = null,
+  readPresence = null,
 }) {
   const results = [];
+  const stateFile = memo ? await carrierStateFile(await stateDirOf()).catch(() => null) : null;
   for (const game of (await discover().catch(() => [])) || []) {
     if (!game?.path) continue;
+    const print = memo ? await fingerprint({ gameRoot: game.path, env, stateFile }).catch(() => null) : null;
+    if (memo && print != null && memo.get(game.path) === print) {
+      results.push({ status: "unchanged" });
+      continue;
+    }
+    /* Чистый ли проход: всё прочитано, ничего не чинилось и не падало. Только за ним отпечаток запоминается. */
+    let settled = true;
+    const note = (list) => {
+      for (const item of [].concat(list || [])) if (!SETTLED_STATUSES.has(item?.status)) settled = false;
+    };
+    const failed = (what) => (error) => {
+      settled = false;
+      log({ level: "warn", source: "install", message: `${what}: ${firstLine(error)}` });
+    };
     /* Штатные пакеты-носители: проверка без записи (регистрация в самом пакете). */
-    if (enabledCarrierIds(env).some((id) => id !== "update2")) await guardPacks({ gameRoot: game.path, env, log }).catch((error) => log({ level: "warn", source: "install", message: `Сторож пакетов-носителей: ${firstLine(error)}` }));
+    if (enabledCarrierIds(env).some((id) => id !== "update2")) await guardPacks({ gameRoot: game.path, env, log }).then(note, failed("Сторож пакетов-носителей"));
     /* Подпакеты хозяев (слово `<хозяин>_s<N>` в `ASTRAL_CARRIERS`): регистрация и число лежат в хозяине, контейнер в `dlc<N>.rpf` — расхождение чинится ДО игры. Без слова — ни чтения, ни записи. */
     if (await subpackWordsOn(env))
       await guardSubpacks({
         gameRoot: game.path,
         env,
         log,
+        ...(readSubpackStates ? { readStates: readSubpackStates } : {}),
+        ...(readSubpackState ? { readState: readSubpackState } : {}),
         readOwned: async ({ targets }) => carrierOwnedNames({ stateDir: await stateDirOf(), targetId: game.id, targets }),
         readParked: async ({ targets }) => carrierParkedNames({ stateDir: await stateDirOf(), targetId: game.id, targets }),
         heal: async ({ presence }) =>
@@ -192,28 +316,38 @@ export async function guardCarriersOnStartup({
             force: true,
             carrierPresence: async () => presence,
           }),
-      }).catch((error) => log({ level: "warn", source: "install", message: `Сторож подпакетов: ${firstLine(error)}` }));
+      }).then(note, failed("Сторож подпакетов"));
     try {
-      if (!carriersEnabled(env) && !(await hasCarrierWork({ stateDir: await stateDirOf(), targetId: game.id, gameRoot: game.path }).catch(() => false))) continue;
-      results.push(
-        await guard({
-          gameRoot: game.path,
-          env,
-          log,
-          readOwned: async () => carrierOwnedNames({ stateDir: await stateDirOf(), targetId: game.id }),
-          heal: async ({ presence }) =>
-            provision({
-              gameRoot: game.path,
-              targetId: game.id,
-              edition: game.edition,
-              stateDir: await stateDirOf(),
-              force: true,
-              carrierPresence: async () => presence,
-            }),
-        }),
-      );
+      if (!carriersEnabled(env) && !(await hasCarrierWork({ stateDir: await stateDirOf(), targetId: game.id, gameRoot: game.path }).catch(() => false))) {
+        if (memo && settled && print != null) memo.set(game.path, print);
+        continue;
+      }
+      const result = await guard({
+        gameRoot: game.path,
+        env,
+        log,
+        ...(readPresence ? { readPresence } : {}),
+        /* Только контейнеры самого update2.rpf (журнал игрока 04–06.12): наличие сторож читает в update2.rpf, а контейнеры полос-подпакетов лежат в
+           своих dlc<N>.rpf (их стережёт `guardSubpacks`). Без `targets` они числились «потерянными» — пересборка update.rpf и ошибка на каждом запуске. */
+        readOwned: async () => ownedNames({ stateDir: await stateDirOf(), targetId: game.id, targets: UPDATE_CONTENT_CARRIER_TARGETS }),
+        heal: async ({ presence }) =>
+          provision({
+            gameRoot: game.path,
+            targetId: game.id,
+            edition: game.edition,
+            stateDir: await stateDirOf(),
+            force: true,
+            carrierPresence: async () => presence,
+          }),
+      });
+      note(result);
+      results.push(result);
     } catch (error) {
-      log({ level: "warn", source: "install", message: `Сторож носителя: ${firstLine(error)}` });
+      failed("Сторож носителя")(error);
+    }
+    if (memo) {
+      if (settled && print != null) memo.set(game.path, print);
+      else memo.delete(game.path);
     }
   }
   return results;
@@ -357,6 +491,24 @@ export async function readSubpackHostState({ gameRoot, host, subpacks = [], keys
   return { ...hostPart, subpacks: files };
 }
 
+/**
+ * Все хозяева разом (08.12.2026; зовётся в потоке, `runOffThread` в `install-state-ipc.js`): ключи читаются один раз на проход, а не на каждый архив.
+ * `hosts` — `[{ host, subpacks }]`; ответ — `Map` id хозяина → состояние (`readSubpackHostState`, `null` — не прочитан).
+ */
+export async function readSubpackHostStates({ gameRoot, hosts = [], keysProvider = null, open = null } = {}) {
+  let keys = null;
+  const load =
+    keysProvider ||
+    (async () => {
+      const rpf7 = await import("@modovik/rpf7/node");
+      return rpf7.keysFromDirectory((await import("./loader-provisioner.js")).archiveSupportDirectory());
+    });
+  const sharedKeys = () => (keys ||= Promise.resolve().then(load));
+  const states = new Map();
+  for (const { host, subpacks } of hosts) states.set(host.id, await readSubpackHostState({ gameRoot, host, subpacks, keysProvider: sharedKeys, open }));
+  return states;
+}
+
 /** Убирает файл подпакета хозяина (только по вердикту «наш мусор»); нет файла — не ошибка. */
 export async function removeSubpackFile({ gameRoot, host, index }) {
   const { subPackFileName } = await import("@modovik/install-engine/carrier-targets.js");
@@ -382,7 +534,18 @@ const numbers = (list) => list.join(", ");
  * не владеет) убирается; чужой файл не трогается никогда — строка в журнал. Нечем прочесть — ничего не меняется.
  * @returns {Promise<Array<{id: string, status: "ok"|"unreadable"|"healed"|"cleaned"|"failed", removed?: number[], foreign?: number[]}>>}
  */
-export async function guardSubpackHosts({ gameRoot, env = process.env, readState = readSubpackHostState, readOwned = async () => [], readParked = async () => [], heal, remove = removeSubpackFile, log = () => {} }) {
+export async function guardSubpackHosts({
+  gameRoot,
+  env = process.env,
+  readState = readSubpackHostState,
+  /* Первое чтение всех хозяев разом (08.12.2026): приложение отдаёт его одному потоку (`readSubpackHostStates`); `Map` id хозяина → состояние. Без него — `readState` по одному. */
+  readStates = null,
+  readOwned = async () => [],
+  readParked = async () => [],
+  heal,
+  remove = removeSubpackFile,
+  log = () => {},
+}) {
   const { CARRIERS, hostCarrierOf, isSubpackCarrier, subpackCarriersOf } = await import("@modovik/install-engine/carrier-targets.js");
   const { subpackGuardVerdict } = await import("@modovik/install-engine/subpack-guard.js");
   const hosts = new Map();
@@ -392,10 +555,16 @@ export async function guardSubpackHosts({ gameRoot, env = process.env, readState
   }
   const say = (level, message) => log({ level, source: "install", message });
   const results = [];
+  /* Прочитанное заранее отдаётся один раз: после починки хозяин перечитывается заново (`readState`). */
+  const early = readStates && hosts.size ? await readStates({ gameRoot, hosts: [...hosts.values()].map((host) => ({ host, subpacks: subpackCarriersOf(host) })) }).catch(() => null) : null;
   for (const host of hosts.values()) {
     const rows = subpackCarriersOf(host);
     const judge = async () => {
-      const state = await readState({ gameRoot, host, subpacks: rows });
+      let state;
+      if (early?.has(host.id)) {
+        state = early.get(host.id);
+        early.delete(host.id);
+      } else state = await readState({ gameRoot, host, subpacks: rows });
       if (!state) return null;
       const targets = rows.map((row) => row.target);
       const stateOwned = (await readOwned({ host, targets }).catch(() => [])) || [];

@@ -89,6 +89,10 @@ export function deliveryFacts(status, target) {
     waiting: Boolean(status?.manualWaiting),
     journal: swap.journal || "idle",
     stale: enabled && Array.isArray(swap.stale) ? swap.stale : [],
+    /* Моды после записи остались в игре, и лаунчер Rockstar их увидит (29.11.2026): архив и причина. */
+    exposed: enabled && Array.isArray(swap.exposed) ? swap.exposed : [],
+    /* Фаза по каждому архиву подмены: `parked`, `live`, `off`, `broken`. */
+    archives: enabled && Array.isArray(swap.archives) ? swap.archives : [],
     hosting: status?.hosting || "off",
   };
 }
@@ -101,6 +105,7 @@ export function deliveryFacts(status, target) {
 export function stateLine(facts) {
   if (!facts.enabled) return { key: "stateOff", tone: "" };
   if (facts.stale.length) return { key: "stateStale", tone: "attention" };
+  if (facts.exposed.length) return { key: "stateExposed", tone: "attention" };
   if (facts.journal === "arming" || facts.journal === "disarming")
     return { key: "journalBusy", tone: "" };
   if (facts.journal === "armed") return { key: "stateArmed", tone: "positive" };

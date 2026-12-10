@@ -18,6 +18,7 @@ export {
 export { useSimulatedProgress } from "./useSimulatedProgress.js";
 export { useWorkInstallFlight } from "./work-flight.js";
 export { useForeignQuestionOpen } from "./foreign-auto-open.js";
+export { useAutoResume } from "./useAutoResume.js";
 export {
   queueRowBytes,
   useInstallProgressBridge,

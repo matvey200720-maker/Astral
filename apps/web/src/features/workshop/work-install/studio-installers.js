@@ -9,6 +9,7 @@ import {
   removeWorldMapInstalls,
 } from "../install-queue/tasks/world-map.js";
 import { recordProjectInstallation } from "../install-queue/project-installs.js";
+import { withAuthorNote } from "./part-author-files.js";
 import { rollBackInstall } from "../../library/retire-previous.js";
 import { WORK_KINDS } from "../works/work-kinds.js";
 import { addStudioWork } from "../works/workshop-works.js";
@@ -39,11 +40,12 @@ const KIND_TABLE = {
 
 // Строки для doneText мини-карты, прицела и большой карты.
 const DONE_TEXT = {
-  minimap({ installed }) {
+  minimap({ installed, authorNote }) {
     const zoom = minimapZoomNote(installed);
     const head = zoom ? `${tr("Мини-карта в игре")}, ${zoom}` : tr("Мини-карта в игре");
     const warnings = minimapWarnings(installed);
-    return warnings.length ? `${head}. ${[warnings].flat().join("; ")}` : head + RESTART_TAIL;
+    const text = warnings.length ? `${head}. ${[warnings].flat().join("; ")}` : head + RESTART_TAIL;
+    return withAuthorNote(text, authorNote);
   },
   reticle: () => tr("Прицел в игре — перезапустите GTA V"),
   "world-map"({ tiles, radar, pauseBlur, island, icons, stock }) {

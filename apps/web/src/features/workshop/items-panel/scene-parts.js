@@ -39,11 +39,22 @@ function viewOf(part) {
   });
 }
 
+// Сцена, по чьим сеткам посчитаны части (тройки «сетка, от, до» — её номера сеток).
+const assetByViews = new WeakMap();
+
 export const scenePartsOf = (asset, key, place = null) => {
   const parts = asset && Number.isInteger(key) ? itemPartsOf(asset, key, place) : [];
   if (parts === null) return null;
-  return parts.length > 1 ? remember(viewsByParts, parts, () => parts.map((part) => viewOf(part))) : [];
+  if (parts.length < 2) return [];
+  return remember(viewsByParts, parts, () => {
+    const views = parts.map((part) => viewOf(part));
+    assetByViews.set(views, asset);
+    return views;
+  });
 };
+
+/** Сцена, по чьим номерам сеток посчитаны части `views` (`scenePartsOf`), или `null`. */
+export const partsSceneOf = (views) => (views && typeof views === "object" ? (assetByViews.get(views) ?? null) : null);
 
 // ── щелчок ──
 

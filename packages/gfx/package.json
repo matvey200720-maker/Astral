@@ -14,7 +14,8 @@
     "./frame-fill": "./frame-fill.js",
     "./map-card": "./map-card.js",
     "./webm": "./webm.js",
-    "./blank-frame": "./blank-frame.cjs"
+    "./blank-frame": "./blank-frame.cjs",
+    "./player": "./player/index.js"
   },
   "dependencies": {
     "fflate": "0.8.3"

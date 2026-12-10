@@ -13,7 +13,7 @@ import path from "node:path";
 import { assertInstallRuntimeSafe } from "./install-safety.js";
 import { createArenaCustomizerService } from "./arena-customizer.js";
 import { createArenaHallProvider } from "./arena-hall-model.js";
-import { readArenaModHall } from "./arena-mod-hall.js";
+import { answerArenaModHall } from "./arena-mod-hall.js";
 import { extractRpfEntries, inspectYtd } from "./rpf-composer.js";
 import { callNativeEngine } from "./native-engine.js";
 import { provisionArchiveSupport } from "./loader-provisioner.js";
@@ -138,26 +138,23 @@ export function registerArenaIpc({
    * Зал арены мода для редактора (25.10.2026): пакет арены качается доверенным путём каталога (подпись, sha256, хосты), зал
    * собирается из файлов мода поверх зала игры — окну уходят сцена и листы (`arena-mod-hall.js`). Игра нужна: зал — её модели.
    */
+  /*
+   * Ответ окну (27.11.2026): проверки до чтения — каталог, игра, ключи — и отказ с кодом причины (`answerArenaModHall` в `arena-mod-hall.js`). Окно, которое просит `refusals: "result"`
+   * (предпросмотр каталога), получает отказ значением `{ refused: { code, message } }`, остальные — ошибку со словами, как раньше.
+   */
   handleIpc(IPC.WORKSHOP_ARENA_MOD_HALL, (event, input) =>
-    trusted(event, async () => {
-      if (!catalogPackages) throw new Error("Каталог недоступен в этой сборке.");
-      const storage = await installOptions();
-      const trust = catalogPackages();
-      const game = (await discoverGames()).find((item) => item?.path);
-      /* Зал Majestic — из папки сервера: игра ему не нужна (`arena-mod-hall.js`). */
-      if (!game && safeInput(input)?.server !== "majestic") throw new Error("Установка GTA V не найдена.");
-      const support = await provisionArchiveSupport({ stateDir: storage.stateDir });
-      return readArenaModHall(safeInput(input), nativeContext(), {
-        stateDir: storage.stateDir,
-        downloadsDir: storage.downloadsDir,
-        publicKey: await trust.publicKey(),
-        allowedHosts: trust.allowedHosts,
-        allowInsecureLocalhost: trust.allowInsecureLocalhost,
-        source: { root: game?.path || "", keys: support.directory },
-        cacheRoot: path.join(storage.stateDir, "arena-editor", "mod-hall"),
-      });
-    }),
+    trusted(event, () =>
+      answerArenaModHall(safeInput(input), {
+        catalogPackages,
+        installOptions,
+        discoverGames,
+        provisionArchiveSupport,
+        context: nativeContext,
+      }),
+    ),
   );
+
+  /* Предпросмотр мест части в окне каталога — свой ленивый модуль `place-preview-ipc.js`. */
 
   /* Папка с файлами арены, вынутыми из игры, — источник самого зала, а не
      мода: её выбирают, чтобы УВИДЕТЬ арену, а не чтобы её установить. Поэтому

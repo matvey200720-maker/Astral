@@ -35,9 +35,45 @@ export const APP_LOG_LEVELS = Object.freeze(["error", "warn", "info"]);
  */
 export const APP_LOG_WINDOW_KINDS = Object.freeze(["hud-reconcile"]);
 
+/*
+ * Фоновая подготовка игры наткнулась на идущую работу мастерской (журнал 28.11.2026: «prepare-game: Мастерская уже применяет изменения»
+ * шла `[error]` со стеком каждую минуту, 34 раза у одного человека). Это не сбой, а «подготовка подождёт»: уровень `info`, без стека, и
+ * одна строка на период занятости — пока та же подготовка не пройдёт успешно (тогда занятость кончилась), повторы только считаются.
+ * Отказ по действию человека (кнопка «Применить» посреди работы) кода не имеет и пишется как раньше.
+ */
+export const WORKSHOP_BUSY_BACKGROUND_CODE = "ASTRAL_WORKSHOP_BUSY_BACKGROUND";
+/*
+ * Выдача ссылки на скачивание (`grant-pacer.js`): фоновый запрос (наведение на плитку, съёмка плиток без обложки) слота прямо сейчас не получил — штатный отказ без повтора, окно его не
+ * показывает, а выбор человека спросит заново сам. Журнал владельца 09.12.2026: 14 строк `[error] cloud-download-grant: GRANT_SKIPPED` со стеком за 20 минут установки — похоже на сбой, им не
+ * был. Коды — те же, что в `GrantSkippedError` и `GrantCancelledError` (строки, не импорт: журнал грузится на старте раньше всего).
+ */
+export const GRANT_SKIPPED_CODE = "GRANT_SKIPPED";
+export const GRANT_CANCELLED_CODE = "GRANT_CANCELLED";
+const QUIET_REFUSAL_CODES = new Set([WORKSHOP_BUSY_BACKGROUND_CODE, GRANT_SKIPPED_CODE, GRANT_CANCELLED_CODE]);
+
+/* Отказ, который человек уже читает в окне, — предупреждение с кодом, без стека. «Игра запущена» и «лаунчер обновляет игру» (журнал игрока 27.11.2026: 34 отказа подготовки по `[error]` со стеком за час) и «мало места» — из их числа. «Урезанная сборка игры» (`game-trimmed.js`: в update.rpf нет мини-карты или звуков — журнал тестера 27.11.2026, семь `[error]` со стеком за минуту) — тоже: это файлы игры, а не сбой Astral. */
 export const EXPECTED_REFUSAL_CODES = Object.freeze(
-  new Set(["GAME_ITEM_SHOT", "CLOTHING_PLACEHOLDER", "ANIMATION_EMPTY", "CLOTHING_REPLACE_MAJESTIC_PACK", "PROJECT_OFFLINE"])
+  new Set([
+    "GAME_ITEM_SHOT",
+    "CLOTHING_PLACEHOLDER",
+    "ANIMATION_EMPTY",
+    "CLOTHING_REPLACE_MAJESTIC_PACK",
+    "PROJECT_OFFLINE",
+    "ASTRAL_GAME_RUNNING",
+    "ASTRAL_GAME_UPDATE_RUNNING",
+    "ASTRAL_INSUFFICIENT_SPACE",
+    "ASTRAL_GAME_TRIMMED",
+    /* Windows не дала записать файл настроек (Защитник, «Только чтение» не снялось): человек читает, что сделать, в окне. */
+    "ASTRAL_SETTINGS_ACCESS_DENIED",
+    WORKSHOP_BUSY_BACKGROUND_CODE,
+    GRANT_SKIPPED_CODE,
+    GRANT_CANCELLED_CODE,
+  ])
 );
+
+/* Одинаковый ожидаемый отказ одного канала не пишется чаще, чем раз в минуту: девять нажатий «Применить» за 50 секунд — одна строка, а число пропущенных — в следующей. */
+export const REPEATED_REFUSAL_MS = 60_000;
+const repeatedRefusals = new WeakMap();
 
 const SOURCE_FIELD_CAP = 32;
 const REPLAY_BACKLOG_CAP = 200;
@@ -424,7 +460,11 @@ export function createAppLog(options = {}) {
 }
 
 // ---- appLog: журнал-одиночка на процесс (до start записи копятся в очереди) ----
-const processLog = { journal: null, backlog: [] };
+/* `sources` — источники выгрузки, зарегистрированные до старта (04.12.2026): режим Rockstar регистрирует свои при загрузке
+   главного процесса, задолго до `start`, и раньше они молча пропадали — в выгрузках людей не было ни состояния режима, ни его
+   журнала. Теперь они ждут здесь и подключаются при старте. */
+const processLog = { journal: null, backlog: [], sources: new Map() };
+let pendingSourceSeq = 0;
 
 // Методы — обычные перезаписываемые поля (game-read-worker подменяет record пересылкой в главный
 // процесс); current только для чтения. Внутренние вызовы идут через этот же объект.
@@ -440,6 +480,8 @@ export const appLog = Object.defineProperties(
         const fresh = createAppLog(options);
         processLog.journal = fresh;
         for (const entry of processLog.backlog.splice(0)) fresh.record(entry);
+        for (const pending of processLog.sources.values()) pending.unregister = fresh.registerSource(pending.source);
+        processLog.sources.clear();
         return fresh;
       },
     },
@@ -457,7 +499,17 @@ export const appLog = Object.defineProperties(
       enumerable: true,
       writable: true,
       configurable: true,
-      value: (source) => (processLog.journal ? processLog.journal.registerSource(source) : () => {}),
+      value(source) {
+        if (processLog.journal) return processLog.journal.registerSource(source);
+        /* До старта — в очередь; отписка снимает из очереди или, если старт уже был, из журнала. */
+        const key = (pendingSourceSeq += 1);
+        const pending = { source, unregister: null };
+        processLog.sources.set(key, pending);
+        return () => {
+          processLog.sources.delete(key);
+          pending.unregister?.();
+        };
+      },
     },
     current: {
       enumerable: true,
@@ -470,6 +522,7 @@ export const appLog = Object.defineProperties(
       value() {
         processLog.journal = null;
         processLog.backlog = [];
+        processLog.sources = new Map();
       },
     },
   }
@@ -513,6 +566,10 @@ function noteWorkers(trail) {
 }
 
 function noteSuccess(trail) {
+  /* Подготовка прошла — занятость мастерской кончилась: следующий такой отказ снова заслуживает строки. */
+  const seen = repeatedRefusals.get(trail.log);
+  const prefix = `${trail.name}\n${WORKSHOP_BUSY_BACKGROUND_CODE}\n`;
+  if (seen) for (const key of [...seen.keys()]) if (key.startsWith(prefix)) seen.delete(key);
   if (!trail.tracked) return;
   const spent = Math.max(0, trail.clock() - trail.startedAt);
   const paths = routeSummary(trail.session);
@@ -525,7 +582,8 @@ function noteSuccess(trail) {
 
 function noteFailure(trail, err) {
   const code = err?.code;
-  const expected = typeof code === "string" && EXPECTED_REFUSAL_CODES.has(code);
+  /* Обрыв установки запуском игры посреди работы (`install-safety.js: watchInstallRuntime`) — сбой, а не отказ перед началом, хоть код тот же. */
+  const expected = typeof code === "string" && EXPECTED_REFUSAL_CODES.has(code) && !err?.interruptedInstall;
   const exiting = !expected && trail.leaving();
   /* Отмена — не сбой (журнал 17.11.2026: отмена окна шла `[error]` со стеком, как падение): событие без стека. Выход из приложения называется точнее и важнее. */
   const cancelled = !expected && !exiting && isCancellation(err);
@@ -533,12 +591,31 @@ function noteFailure(trail, err) {
   const paths = trail.tracked ? routeSummary(trail.session) : "";
   const suffix = paths ? ` · ${paths}` : "";
 
+  /* Тот же ожидаемый отказ того же канала подряд: строка уже есть, повторы считаем и скажем числом в следующей. */
+  const quiet = expected && QUIET_REFUSAL_CODES.has(code);
+  let repeats = 0;
+  if (expected) {
+    const seen = repeatedRefusals.get(trail.log) || new Map();
+    repeatedRefusals.set(trail.log, seen);
+    const key = `${trail.name}\n${code}\n${text}`;
+    const before = seen.get(key);
+    const at = trail.clock();
+    if (before && (quiet || at - before.at < REPEATED_REFUSAL_MS)) {
+      before.skipped += 1;
+      return;
+    }
+    repeats = before?.skipped || 0;
+    seen.set(key, { at, skipped: 0 });
+    if (seen.size > 64) seen.delete(seen.keys().next().value);
+  }
+  const again = repeats ? ` · такой же отказ был ещё ${repeats} раз` : "";
+
   const message = exiting
     ? `${trail.name}: прервано выходом из приложения — ${text}${suffix}`
     : cancelled
       ? `${trail.name}: отменено${suffix}`
-      : `${trail.name}: ${text}${expected ? ` (${code})` : ""}${suffix}`;
-  const level = expected ? "warn" : exiting || cancelled ? "info" : "error";
+      : `${trail.name}: ${text}${expected && !quiet ? ` (${code})` : ""}${again}${suffix}`;
+  const level = quiet ? "info" : expected ? "warn" : exiting || cancelled ? "info" : "error";
   const stack = expected || exiting || cancelled ? "" : err && err.stack ? err.stack : "";
 
   trail.log.record({ level, source: trail.tracked ? "install" : "ipc", message, detail: stack });

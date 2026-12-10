@@ -1,7 +1,7 @@
 import { Check } from "../../../components/ui/icons.jsx";
 import { normalizeColourEffect } from "@modovik/climb-contract/recolor/colour-effects";
 import ListGroup, { ListRow } from "../../../components/ui/ListGroup.jsx";
-import { ZONES_LIMITS, ZONES_MOD_LOOKS, ZONES_MOD_SHAPE, ZONES_NEON_GLOW } from "@modovik/climb-contract/recolor/zones";
+import { ZONES_LIMITS, ZONES_MOD_LOOKS, ZONES_MOD_SHAPE, ZONES_NEON_GLOW, ZONES_RISE_LIMITS, zoneKindHasRise } from "@modovik/climb-contract/recolor/zones";
 import Slider from "../../../components/ui/Slider.jsx";
 import { createElement as h, useState } from "react";
 import { fill, findZoneItem, glowText } from "./zones-text.js";
@@ -327,6 +327,58 @@ const Panes = {
     );
   },
 
+  // Свечение вверх (06.12.2026): шторка света над зоной — выключатель, цвет, высота, яркость, движение.
+  Rise({ project, kind, onGroup }) {
+    const tr = useTr();
+    if (!zoneKindHasRise(kind)) return null;
+    const rise = project[kind].rise;
+    const send = (patch, step) => onGroup(kind, { rise: { ...rise, ...patch } }, step);
+    const toggle = h(SwitchLine, {
+      checked: rise.enabled,
+      label: tr("Свечение вверх"),
+      onChange: (value) => send({ enabled: value }, value ? tr("Свечение вверх включено") : tr("Свечение вверх выключено")),
+    });
+    const rows = rise.enabled
+      ? [
+          h(ColourRow, {
+            key: "colour",
+            title: tr("Цвет свечения"),
+            value: rise.colour,
+            auto: "Как у зоны",
+            colours: ZONES_SWATCHES,
+            onChange: (colour) => send({ colour }, tr("Цвет свечения")),
+            onClear: () => send({ colour: null }, tr("Цвет свечения как у зоны")),
+            clearLabel: tr("как у зоны"),
+          }),
+          sliderOf({
+            key: "height",
+            label: tr("Высота свечения"),
+            value: rise.height,
+            range: ZONES_RISE_LIMITS.height,
+            step: 0.1,
+            format: metresText,
+            onChange: (height) => send({ height }, "Высота свечения"),
+          }),
+          sliderOf({
+            key: "brightness",
+            label: tr("Яркость свечения"),
+            value: rise.brightness,
+            range: ZONES_RISE_LIMITS.brightness,
+            step: 1,
+            format: percentText,
+            onChange: (brightness) => send({ brightness }, "Яркость свечения"),
+          }),
+          h(SwitchLine, {
+            key: "motion",
+            checked: rise.motion,
+            label: tr("Движение вверх"),
+            onChange: (value) => send({ motion: value }, value ? tr("Движение вверх включено") : tr("Движение вверх выключено")),
+          }),
+        ]
+      : [];
+    return h(ListGroup, { plain: true, label: tr("Свечение вверх") }, toggle, ...rows);
+  },
+
   // Кнопка возврата к форме мода: есть, только пока форма изменена.
   Stock({ project, kind, onGroup }) {
     const tr = useTr();
@@ -412,7 +464,7 @@ const Panes = {
 
 const PANE_SETS = new Map([
   ["look", [Panes.Look]],
-  ["shape", [Panes.Shape, Panes.Stock]],
+  ["shape", [Panes.Shape, Panes.Rise, Panes.Stock]],
   ["zone", [Panes.Zone, Panes.Rows]],
   ["zones", [Panes.Zone, Panes.Rows]],
 ]);

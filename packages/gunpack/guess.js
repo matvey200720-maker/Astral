@@ -50,6 +50,31 @@ export function guessRenamed(files, channel) {
   return new Map([...models, ...textures]);
 }
 
+/*
+ * Опечатка автора — приставка ствола дважды: «w_sr_w_sr_precisionrifle_reh_mag1.ydr» (пак «702 v2 gp», 04.12.2026).
+ * Игра ищет файл по имени модели и такой не загрузит, а опись считает его незнакомой моделью — в пак он не входил.
+ * Пары «исходный путь — имя без повтора» или null. Если рядом уже лежит файл с исправленным именем, автор положил
+ * оба — этот файл не трогаем.
+ */
+const DOUBLED_PREFIX = /^(w_[a-z]{2}_)\1(.+\.(?:ydr|ytd|yft))$/i;
+
+export function typoRenamed(files) {
+  const described = (files || []).map(describeFile);
+  const taken = new Set(described.map((file) => file.text.toLowerCase()));
+  const renames = new Map();
+  for (const file of described) {
+    const match = DOUBLED_PREFIX.exec(file.name);
+    if (!match) continue;
+    const target = `${match[1]}${match[2]}`;
+    const folder = file.text.slice(0, Math.max(file.text.lastIndexOf("/"), 0));
+    const full = (folder ? `${folder}/${target}` : target).toLowerCase();
+    if (taken.has(full)) continue;
+    taken.add(full);
+    renames.set(file.path, target);
+  }
+  return renames.size ? renames : null;
+}
+
 function renamedEntry(entry, rename) {
   const target = rename.get(entry.path);
   if (!target) return entry;

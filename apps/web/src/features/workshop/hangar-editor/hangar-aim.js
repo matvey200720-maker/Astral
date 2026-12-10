@@ -46,6 +46,8 @@ function classify(info, partId) {
   if (!info) return null;
   const structure = STRUCTURE_OF_PART[partId] || (info.group === "lamps" ? "lamps" : null);
   if (structure) return { tool: "structure", element: structure };
+  /* Крыша домика — шесть треугольников гофры «Снаружи» в своей сетке сцены (`house: "roof"`): вкладка «Дом». `roof` — чтобы подсветка взяла цвет крыши, а не стен дома. */
+  if (info.house === "roof") return { tool: "inside", element: "house", roof: true };
   const overlay = SIDE_OF_OVERLAY[info.overlay];
   if (overlay) {
     /* Ржавые подтёки на стенах красит «Ржавчина» той же стороны. */
@@ -91,11 +93,20 @@ export function hangarAimLabel(target, translate = (word) => word) {
 /**
  * Что даёт наведение: описание подсветки с подписью (`labelled`) или `null`; `surface` — текущий цвет домика (`hangarHouseSurface`). Одно место для кадра и проверок: кадр отдаёт его общему кадру подсветки как `aimTarget`.
  */
-export function hangarAimHover(asset, hit, translate, surface = "") {
+export function hangarAimHover(asset, hit, translate, surface = "", roofSurface = "") {
   const target = hangarAimTarget(asset, hit);
   if (!target) return null;
-  const spec = hangarAimSpec(asset, target.tool, target.tool === "structure" || target.element === "house" ? target.element : "", surface);
+  /* Под курсором крыша: контур должен читаться на цвете крыши, а не стен домика. */
+  const spec = hangarAimSpec(asset, target.tool, target.tool === "structure" || target.element === "house" ? target.element : "", target.roof && roofSurface ? roofSurface : surface);
   return labelled(spec, hangarAimLabel(target, translate));
+}
+
+/**
+ * Цвет крыши домика сейчас, на котором подсветка должна быть видна: «Свой цвет» «Крыши» — он, иначе штатный цвет листа гофры (без своего цвета крыша красится со стенами «Снаружи», этот цвет — оценка по штатному листу).
+ */
+export function hangarHouseRoofSurface(project) {
+  const paint = project?.house?.paint?.roof;
+  return hangarHouseActive(project?.house, "roof") && paint?.colour ? paint.colour : HANGAR_HOUSE_COLOURS.roof;
 }
 
 /**

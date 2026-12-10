@@ -11,6 +11,7 @@ import {
 } from "./items-model.js";
 import Button from "../../../components/ui/Button.jsx";
 import { partTitles, partWords } from "./part-names.js";
+import { sceneMaterialElement } from "./item-elements.js";
 import NavRow from "../../../components/ui/NavRow.jsx";
 import { trFill } from "../../../locales/tr-fill.js";
 import ActionRows from "../../../components/ui/ActionRows.jsx";
@@ -69,6 +70,7 @@ const PANEL_DEFAULTS = {
   partsOf: null,
   onPiece: null,
   partNote: null,
+  pieceSheets: false,
   elementsOf: null,
   onElement: null,
   elementNote: null,
@@ -137,7 +139,7 @@ function hoverHandlers(onHover, keys, removedSet) {
 function describeRow(adapter, group) {
   const lead = group.keys.length > 1 ? countText(group.keys.length) : tr("один");
   const tail = group.gone ? trFill("убрано {0}", group.gone) : "";
-  return joinDots(lead, adapter.originOf(group.model), tail);
+  return joinDots(lead, adapter.originOf(group.model), adapter.rawNameOf?.(group.model) || "", tail);
 }
 
 function countInRoom(adapter, objects, model, room) {
@@ -429,21 +431,40 @@ function allHintOf(props, facts) {
   );
 }
 
-// Что взято внутри вещи: лист (материал) или часть.
+// Листы части: имена листов её сеток (тройки «сетка, от, до» — номера сеток сцены).
+function sheetsOfPiece(asset, piece) {
+  const names = new Set();
+  const spans = piece.own || piece.runs || [];
+  for (let at = 0; at + 2 < spans.length; at += 3) {
+    const mesh = asset?.meshes?.[spans[at]];
+    const name = mesh ? sceneMaterialElement(asset, mesh.material) : null;
+    if (name) names.add(name);
+  }
+  return names;
+}
+
+// Что взято внутри вещи: лист (материал) или часть. С `pieceSheets` (интерьеры серверов) часть модели-набора — предмет (табличка в модели
+// коридора), и её детали — листы этой части, а не всей модели (ТЗ владельца 03.12.2026).
 function digInto(props) {
   const key = props.item.key;
   const selection = props.selection;
-  const elements = (props.onElement && props.elementsOf?.(key)) || [];
-  const split = elements.length > 1;
+  const pieceNo = Number.isInteger(selection.piece) ? selection.piece : null;
+  const chosen = pieceNo === null ? null : props.parts?.[pieceNo] || null;
+  let elements = (props.onElement && props.elementsOf?.(key)) || [];
+  const narrow = Boolean(props.pieceSheets && chosen && props.onElement);
+  if (narrow) {
+    const names = sheetsOfPiece(props.asset, chosen);
+    elements = elements.filter((entry) => names.has(entry.texture));
+  }
+  const split = narrow ? elements.length > 0 : elements.length > 1;
   let elementAt = -1;
   if (split && selection.material) {
     elementAt = elements.findIndex((entry) => entry.texture === selection.material);
   }
   const element = elements[elementAt] ?? null;
-  let pieceAt = null;
-  if (!split && Number.isInteger(selection.piece)) pieceAt = selection.piece;
-  const piece = pieceAt === null ? null : props.parts?.[pieceAt] || null;
-  return { elements, split, elementAt, element, pieceAt, piece };
+  const pieceAt = narrow || !split ? pieceNo : null;
+  const piece = pieceAt === null ? null : chosen;
+  return { elements, split, elementAt, element, pieceAt, piece, narrow };
 }
 
 function makeLevel(name, index, total, go, up) {
@@ -454,13 +475,17 @@ function levelFrom(props, dig, pieceName) {
   const key = props.item.key;
   if (dig.element) {
     const list = dig.elements;
-    return makeLevel(
+    /* Лист внутри части: листается среди листов части, а вверх — к самой части. */
+    const go = dig.narrow ? (at) => props.onElement(key, list[at].texture, dig.pieceAt) : (at) => props.onElement(key, list[at].texture);
+    const level = makeLevel(
       dig.element.label,
       dig.elementAt,
       list.length,
-      (at) => props.onElement(key, list[at].texture),
-      () => props.onElement(key, null),
+      go,
+      () => (dig.narrow ? props.onPiece(key, dig.pieceAt) : props.onElement(key, null)),
     );
+    /* Имя листа, не вошедшее в заголовок части, — второй строкой шапки. */
+    return { ...level, sheetName: dig.element.sheetName || "" };
   }
   if (!dig.piece) return null;
   return makeLevel(
@@ -489,8 +514,20 @@ function useDrill(props) {
 }
 
 function levelRowsFor(props, dig) {
-  if (dig.level) return [];
   const key = props.item.key;
+  /* Страница части модели-набора: строки — её листы (деталь — следующий шаг). */
+  if (dig.narrow && !dig.element) {
+    return dig.elements.map((entry) =>
+      levelRow(
+        entry.texture,
+        entry.label,
+        props.elementNote?.(key, entry.texture) || null,
+        entry.colour || null,
+        () => props.onElement(key, entry.texture, dig.pieceAt),
+      ),
+    );
+  }
+  if (dig.level) return [];
   if (dig.split) {
     return dig.elements.map((entry) =>
       levelRow(
@@ -527,16 +564,18 @@ function pagerFor(tr, level, stepping, near, step) {
 }
 
 function headingFor(tr, props, facts, level, note) {
+  /* Внутреннее имя модели, если вместо него в заголовке слово (`adapter.rawNameOf`): только мелкой второй строкой. */
+  const raw = props.adapter.rawNameOf?.(props.model) || "";
   if (!level) {
     return {
       label: facts.titleText,
-      note: note || null,
+      note: joinDots(note, raw) || null,
       backLabel: tr(props.backLabel),
       onBack: props.onBack,
     };
   }
   const title = facts.titleText;
-  return Object.assign({ label: level.name }, { note: title, backLabel: title, onBack: level.up });
+  return Object.assign({ label: level.name }, { note: joinDots(level.sheetName, raw || title), backLabel: title, onBack: level.up });
 }
 
 function goneRow(tr, adapter) {
@@ -598,7 +637,12 @@ function editorNode(props, facts, dig) {
   args.model = props.model;
   args.live = facts.live;
   args.part = dig.part;
-  args.element = dig.element && { texture: dig.element.texture, label: dig.element.label };
+  /* Часть модели-набора с одним листом — сразу его страница; с несколькими — её листы (`sheets`), деталь выбирают строкой ниже. */
+  const only = dig.narrow && !dig.element && dig.elements.length === 1 ? dig.elements[0] : null;
+  if (dig.narrow)
+    args.part = { ...(dig.part || {}), label: dig.pieceName, sheets: dig.elements.map((entry) => entry.texture), runs: dig.piece?.own || dig.piece?.runs || null };
+  const element = dig.element || only;
+  args.element = element && { texture: element.texture, label: element.label };
   return props.renderEditor(args);
 }
 
@@ -612,6 +656,8 @@ function itemBody(tr, props, facts, dig, rows, actions) {
   if (!gone && rows.length > 1) {
     slots.push(h(LevelRows, { rows, kind: dig.split ? "element" : "part" }));
   }
+  /* Вещь, которую убрать нельзя, говорит почему там, где стояло бы «Удалить». */
+  if (!gone && !dig.level && facts.deletion?.note) slots.push(h("p", { className: "fx-hint", "data-items-removal-note": "" }, facts.deletion.note));
   slots.push(h(ActionRows, { label: tr("Действия с предметом"), actions }));
   return slots;
 }

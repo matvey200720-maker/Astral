@@ -41,7 +41,7 @@
    ходит между людьми с разными языками интерфейса. Таблица живёт в
    договоре каталога (`@modovik/publishing`, work.js): по ней же сервер
    принимает работу мастерской как мод каталога. */
-import { WORK_CODE_KINDS } from "@modovik/publishing";
+import { WORK_CODE_KINDS } from "../../../closed-part/part-17.js";
 
 export { WORK_CODE_KINDS };
 
@@ -70,10 +70,48 @@ const LEGACY_CLOUD_KIND = Object.freeze({
    лимиту запросов не набрать. */
 export const SHORT_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const SHORT_CODE_LENGTH = 10;
+const SHORT_ID = new RegExp(`^[${SHORT_CODE_ALPHABET}]{${SHORT_CODE_LENGTH}}$`);
+
+/*
+ * КАК ЧЕЛОВЕК ПИШЕТ АДРЕС (владелец 09.12.2026: код вставляют из описания TikTok, ретипят с экрана).
+ *
+ *   • «ASTRAL» и десять знаков — между ними дефис, пробел, перенос строки или тире другого вида: мессенджер
+ *     рвёт строку по дефису, а редакторы заменяют «-» на «–»;
+ *   • регистр любой;
+ *   • без «ASTRAL-» — только если во всём тексте нет ничего, кроме десяти знаков (поле «Вставить код»): в
+ *     середине фразы десять букв без приставки — просто слово.
+ *
+ * ПОХОЖИЕ ЗНАКИ. В алфавите нет 0, 1, O и I, их путают с 0↔O и 1↔I↔l, поэтому адрес их не содержит. Всё, что
+ * алфавит позволяет разобрать честно, — единица и «I» вместо «L»: «L» в алфавите есть, а «1» и «I» нет, и
+ * больше на них не похожа ни одна буква. «0» и «O» разобрать нечем: рядом стоят «D» и «Q», и угадывать
+ * между ними значило бы слать на сервер два десятка чужих адресов вместо одного. Такой код — не код.
+ */
+/* Разделитель: пробел и перенос, дефис, «_», «:» и тире — U+2010…U+2015, минус U+2212, малый U+FE63 и широкий U+FF0D дефисы
+   (в классе стоят самими знаками: набрать их кодом инструмент записи не даёт). */
+const SEPARATOR = String.raw`[\s\-_:‐-―−﹣－]`;
 const SHORT = new RegExp(
-  `(?<![A-Za-z0-9_-])ASTRAL-([${SHORT_CODE_ALPHABET}]{${SHORT_CODE_LENGTH}})(?![A-Za-z0-9_-])`,
-  "i",
+  `(?<![A-Za-z0-9_-])ASTRAL${SEPARATOR}{1,4}([A-Za-z0-9]{${SHORT_CODE_LENGTH}})(?![A-Za-z0-9_-])`,
+  "gi",
 );
+const BARE_SHORT = new RegExp(
+  String.raw`^[^\p{L}\p{N}]*([A-Za-z0-9]{${SHORT_CODE_LENGTH}})[^\p{L}\p{N}]*$`,
+  "u",
+);
+
+/* Знаки как есть → адрес в алфавите; `null` — на адрес не похоже. */
+function shortId(raw) {
+  const id = raw.toUpperCase().replace(/[1I]/g, "L");
+  return SHORT_ID.test(id) ? id : null;
+}
+
+function findShort(text, bare) {
+  for (const match of text.matchAll(SHORT)) {
+    const id = shortId(match[1]);
+    if (id) return id;
+  }
+  const alone = bare ? BARE_SHORT.exec(text) : null;
+  return alone ? shortId(alone[1]) : null;
+}
 
 const CURRENT = new RegExp(
   `ASTRAL-(${Object.values(WORK_CODE_KINDS).join("|")})(\\d{1,3})-`,
@@ -156,7 +194,7 @@ function payloadCandidates(tail) {
  * `short` — адрес записи на сервере (вид станет известен, когда запись скачают,
  * и `kind` у такой находки пустой; `id` — десять знаков адреса).
  */
-export function findWorkCode(input) {
+export function findWorkCode(input, { bare = false } = {}) {
   const text = String(input ?? "")
     .slice(0, MAX_INPUT)
     .replace(INVISIBLE, "");
@@ -194,11 +232,9 @@ export function findWorkCode(input) {
       code: `${word}-${cloud[2].toUpperCase()}`,
     };
   }
-  const short = SHORT.exec(text);
-  if (short) {
-    const id = short[1].toUpperCase();
+  const id = findShort(text, bare);
+  if (id)
     return { kind: "", format: "short", version: 0, id, code: `ASTRAL-${id}` };
-  }
   return null;
 }
 

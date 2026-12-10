@@ -6,6 +6,7 @@ import {
   MINIMAP_VITAL_STYLE_IMAGE,
   MINIMAP_VITAL_THICKNESS,
   VITAL_NUMBER_DIGIT,
+  clampMinimapWidgetCenter,
   minimapIconRect,
   minimapIconSizeUnits,
   minimapIconWidgetSize,
@@ -360,4 +361,143 @@ export function isDoubleRing(config) {
 export function doubleRingMinimumSize(minimum, thickness) {
   const preset = vitalDoubleRingPreset({ thickness });
   return Math.ceil(minimum / preset.innerScale);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------------------------- */
+/* Выключение двойного кольца                                                                                                                 */
+/* ---------------------------------------------------------------------------------------------------------------------------------------- */
+
+/*
+ * Выключатель «Двойное кольцо» (09.12.2026, владелец: «включается и больше не выключается»). Включение — `applyDoubleRing`; выключение возвращает то, что оно изменило.
+ * Что именно: вид обоих значков, их коробки и видимость, места обоих чисел и общий кегль цифр (`applyDoubleRing` не трогает больше ничего: толщина кольца у заготовки та же, что была).
+ * «Как было» помнит окно на время сессии (`createDoubleRingMemory`), а не проект: формат проекта и сборка для игры не меняются. Нет снимка (проект открыли уже с двойным
+ * кольцом) — кольца разносятся рядом (`splitDoubleRing`).
+ */
+
+/** Какие поля значка меняет заготовка. */
+const ICON_FIELDS = Object.freeze(["x", "y", "width", "height", "visible"]);
+const NUMBER_FIELDS = Object.freeze(["x", "y", "visible"]);
+const NUMBER_IDS = Object.freeze(["healthNumber", "armorNumber"]);
+
+const pickFields = (widget, fields) => Object.fromEntries(fields.map((field) => [field, widget?.[field]]));
+
+/**
+ * Снимок того, что «Двойное кольцо» меняет в раскладке. Копия, не ссылка: проект после этого правят дальше.
+ * @param {object} config конфигурация мини-карты до включения
+ */
+export function doubleRingSnapshot(config) {
+  const { widgets } = config.layout;
+  return {
+    styles: { healthIconStyle: config.effects.healthIconStyle, armorIconStyle: config.effects.armorIconStyle },
+    icons: { healthIcon: pickFields(widgets.healthIcon, ICON_FIELDS), armorIcon: pickFields(widgets.armorIcon, ICON_FIELDS) },
+    numbers: { healthNumber: pickFields(widgets.healthNumber, NUMBER_FIELDS), armorNumber: pickFields(widgets.armorNumber, NUMBER_FIELDS) },
+    numberSize: config.effects.numberSize,
+  };
+}
+
+/**
+ * Память окна «как было до двойного кольца». Снимок привязан к центру собранного кольца: другой проект или кольцо, собранное в другом месте, чужой снимок не подхватит.
+ * Размер кольца ползунком центр не двигает, поэтому снимок живёт, пока кольцо стоит на месте.
+ */
+export function createDoubleRingMemory() {
+  let saved = null;
+  return {
+    /** @param {object} before конфигурация до включения; @param {object} ring она же после `applyDoubleRing` */
+    remember(before, ring) {
+      const { x, y } = ring.layout.widgets.armorIcon;
+      saved = { before: doubleRingSnapshot(before), x, y };
+    },
+    /** Снимок для этого кольца или `null`. */
+    recall(config) {
+      if (!saved) return null;
+      const { x, y } = config.layout.widgets.armorIcon;
+      return Math.abs(x - saved.x) <= SAME * 10 && Math.abs(y - saved.y) <= SAME * 10 ? saved.before : null;
+    },
+    forget() {
+      saved = null;
+    },
+  };
+}
+
+/** Зазор между разнесёнными кольцами — доля размера кольца. */
+const SPLIT_GAP = 0.3;
+
+/**
+ * Число стоит там, куда его ставила заготовка: HP — по центру внутреннего кольца, броня — справа от внешнего, на его линии. Руками двигали — нет.
+ * Точное место числа брони зависит от ширины цифр, а окно пересчитывает её по кеглю при каждой записи (`syncLegacyMinimapFields`), поэтому у неё сверяем «справа от кольца на его
+ * линии», а не точку.
+ */
+function numberAtRingSpot(config, numberId) {
+  const { widgets } = config.layout;
+  const number = widgets[numberId];
+  if (numberId === "healthNumber") {
+    const spot = vitalNumberSpot(widgets.healthIcon, number, "ring");
+    return Math.abs(number.x - spot.x) < SAME * 10 && Math.abs(number.y - spot.y) < SAME * 10;
+  }
+  const box = minimapIconRect(widgets.armorIcon);
+  return Math.abs(number.y - box.y) < SAME * 10 && number.x >= box.x + box.width / 2 - SAME * 10;
+}
+
+/** Вернуть то, что снял `applyDoubleRing`, по снимку. Числа, которые человек уже двигал сам, остаются где стоят. */
+function restoreBeforeDoubleRing(config, before) {
+  const { widgets } = config.layout;
+  const placed = {
+    ...widgets,
+    healthIcon: { ...widgets.healthIcon, ...before.icons.healthIcon },
+    armorIcon: { ...widgets.armorIcon, ...before.icons.armorIcon },
+  };
+  let numberSize = config.effects.numberSize;
+  for (const numberId of NUMBER_IDS) {
+    const was = before.numbers[numberId];
+    /* Заготовка двигала только видимые числа; скрытое не трогаем, как и она. */
+    if (!was?.visible || !widgets[numberId].visible || !numberAtRingSpot(config, numberId)) continue;
+    placed[numberId] = { ...widgets[numberId], x: was.x, y: was.y };
+    /* Кегль тоже менялся только при видимом числе HP — вместе с его местом. */
+    if (numberId === "healthNumber") numberSize = before.numberSize;
+  }
+  return {
+    ...config,
+    effects: { ...config.effects, ...before.styles, numberSize },
+    layout: { ...config.layout, widgets: placed },
+  };
+}
+
+/**
+ * Снимка нет: два кольца одного размера (как внешнее) рядом — HP слева, броня справа, зазор — доля размера, пара стоит вокруг прежнего центра и целиком в кадре. Числа — по правилам
+ * вида «кольцо» (`placeNumberInside`: число каждого кольца — по его центру), кегль — по отверстию; числа не лежат друг на друге, потому что у каждого своё кольцо.
+ */
+function splitDoubleRing(config) {
+  const { widgets } = config.layout;
+  const numbers = [widgets.healthNumber.visible, widgets.armorNumber.visible && config.effects.lossDisplay !== "combined"];
+  /* Число внутри кольца читается с `VITAL_RING_MIN_SIZE`: оба кольца берут размер сразу, чтобы потом не вырасти одно и не наехать на второе. */
+  const size = Math.max(minimapIconSizeUnits(widgets.armorIcon), numbers.some(Boolean) ? VITAL_RING_MIN_SIZE : 0);
+  const box = minimapIconWidgetSize(size);
+  const pitch = box.width * (1 + SPLIT_GAP);
+  const pair = clampMinimapWidgetCenter({ width: box.width * (2 + SPLIT_GAP), height: box.height, rotation: 0 }, widgets.armorIcon.x, widgets.armorIcon.y);
+  const round = (value) => Math.round(value * 1e6) / 1e6;
+  let next = {
+    ...config,
+    layout: {
+      ...config.layout,
+      widgets: {
+        ...widgets,
+        healthIcon: { ...widgets.healthIcon, ...box, x: round(pair.x - pitch / 2), y: round(pair.y) },
+        armorIcon: { ...widgets.armorIcon, ...box, x: round(pair.x + pitch / 2), y: round(pair.y) },
+      },
+    },
+  };
+  next = placeNumberInside(next, "healthNumber");
+  if (config.effects.lossDisplay !== "combined") next = placeNumberInside(next, "armorNumber");
+  return next;
+}
+
+/**
+ * Выключить «Двойное кольцо». Со снимком (`doubleRingSnapshot`) — вернуть значки и числа как были до включения; без него — разнести кольца рядом. Раскладка, что двойным кольцом
+ * не стоит, возвращается как есть: выключать нечего.
+ * @param {object} config
+ * @param {ReturnType<typeof doubleRingSnapshot> | null} [before]
+ */
+export function removeDoubleRing(config, before = null) {
+  if (!isDoubleRing(config)) return config;
+  return before ? restoreBeforeDoubleRing(config, before) : splitDoubleRing(config);
 }

@@ -6,7 +6,8 @@
  * `code` и `params` окно переводит само, `text` — русская строка для журнала поддержки и отчёта.
  */
 import path from "node:path";
-import { rageMpRootFromPath } from "./client-logs.js";
+import { CLIENT_MODULE_NAME, rageMpRootFromPath } from "./client-logs.js";
+import { describeException } from "./exceptions.js";
 
 export const WHERE_LABELS = Object.freeze({
   sp: "GTA V (одиночная игра)",
@@ -32,10 +33,12 @@ const paths = (wer) => [wer?.appPath, wer?.modulePath, wer?.module].filter(Boole
  * Где упало. `companions` — процессы, замеченные рядом с игрой, пока лаунчер следил за ней (`ragemp_v.exe`);
  * `rageMpPresent` — на компьютере стоит RAGE MP (без других улик «просто GTA V» тогда нельзя утверждать).
  */
-export function classifyWhere({ wer, majestic, companions = [], rageMpPresent = false } = {}) {
+export function classifyWhere({ wer, majestic, rage, companions = [], rageMpPresent = false } = {}) {
   const names = paths(wer);
   if (majestic || MAJESTIC_HINT.test(names)) return "majestic";
   if (MAJESTIC_MODULE.test(path.win32.basename(String(wer?.module || "")))) return "majestic";
+  /* Строку `SE EXCEPTION_…` со стеком пишет только сам клиент RAGE MP (формат снят на живом журнале 09.12.2026): это GTA 5 RP и без события Windows. */
+  if (rage?.seh) return "gta5rp";
   /* GTA 5 RP — только по событию Windows (процесс/модуль/путь RAGE MP) или по процессу RAGE MP рядом: журнал клиента сам место не определяет. */
   if (RAGE_HINT.test(names) || RAGE_MODULE.test(String(wer?.module || "")) || RAGE_PROCESS.test(String(wer?.name || ""))) return "gta5rp";
   if (companions.some((name) => RAGE_PROCESS.test(String(name)))) return "gta5rp";
@@ -83,6 +86,11 @@ export function buildReason({ wer, majestic, rage, where }) {
   if (wer?.kind === "hang") {
     return { code: "hang", params: {}, text: `${prefix}игра перестала отвечать и была закрыта Windows (зависание)` };
   }
+  /* Отчёт Windows «исчерпание ресурсов» (корзина RADAR_PRE_LEAK_64): процесс занял слишком много памяти. Это предупреждение, а не падение: 08.12.2026 Astral принял такой отчёт ragemp_v.exe за «падение, причина не записана». */
+  if (wer?.kind === "leak") {
+    return { code: "memory-leak", params: {}, text: `${prefix}Windows предупредила, что процесс занял слишком много памяти (отчёт об исчерпании ресурсов ${wer.bucket || "RADAR_PRE_LEAK"}); это предупреждение, а не падение: закрылась ли игра, отчёт не говорит` };
+  }
+  if (rage?.seh) return sehReason(rage.seh, prefix);
   if (majestic?.crashed && majestic.fatalText) {
     return { code: "client-fatal", params: { line: majestic.fatalText }, text: `${prefix}клиент записал критическую ошибку: «${majestic.fatalText}»${tail}` };
   }
@@ -96,4 +104,24 @@ export function buildReason({ wer, majestic, rage, where }) {
     return { code: "unknown", params: { hex: exception.hex, module: wer.module || "" }, text: `${prefix}${exception.text}${tail}` };
   }
   return { code: "unknown", params: {}, text: `${prefix}игра завершилась аварийно, причина не записана` };
+}
+
+/**
+ * Причина по собственной остановке клиента RAGE MP: что за исключение, в каком модуле, какая операция и кто вызвал. Файл мода по такому стеку не назвать (в нём модули, а не ассеты),
+ * поэтому текст говорит это прямо и называет модуль-«владельца» (`multiplayer.dll` — сам клиент RAGE MP).
+ */
+export function sehReason(seh, prefix = "") {
+  const reading = describeException(seh.exception);
+  const owner = seh.owner || null;
+  const ownerName = owner?.module || seh.faultModule;
+  const ownerIsClient = CLIENT_MODULE_NAME.test(ownerName);
+  const where = `${seh.faultModule}${seh.faultSymbol ? ` (${seh.faultSymbol})` : ""}`;
+  const operation = seh.operation ? `, ${seh.operation.kind} по адресу ${seh.operation.address}` : "";
+  const uptime = Number.isFinite(seh.atMs) ? `, через ${Math.round(seh.atMs / 1000)} с после старта клиента` : "";
+  const via = owner && owner.module !== seh.faultModule ? `; в цепочке вызовов первым стоит ${owner.module}+${owner.offset}${ownerIsClient ? " (сам клиент RAGE MP, не файл мода)" : ""}` : "";
+  return {
+    code: "client-exception",
+    params: { exception: seh.exception, module: ownerName, fault: seh.faultModule, operation: seh.operation?.kind || "", address: seh.operation?.address || "", uptimeSec: Number.isFinite(seh.atMs) ? Math.round(seh.atMs / 1000) : null },
+    text: `${prefix}клиент RAGE MP записал свою аварийную остановку: ${reading.text} в ${where}${operation}${uptime}${via}; файл мода по такому стеку не назвать`,
+  };
 }

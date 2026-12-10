@@ -14,6 +14,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { normalizeException } from "./exceptions.js";
 import { scrubLine } from "./scrub.js";
 
 export const TAIL_BYTES = 96 * 1024;
@@ -199,6 +200,104 @@ export function rageLineTime(line, mtimeMs) {
   return lineTime([Number(h), Number(mi), Number(s), 0], mtimeMs);
 }
 
+/*
+ * Аварийная остановка самого клиента RAGE MP (формат СНЯТ НА ЖИВОМ ЖУРНАЛЕ 09.12.2026, GTA 5 RP, `multiplayer.dll`): клиент ловит исключение сам и пишет в свой журнал
+ * строку с метрикой в миллисекундах от старта процесса (не часы), потом операцию и стек модулей — Windows при этом события 1000/1001 может не записать совсем:
+ *
+ *   [129858] SE EXCEPTION_ACCESS_VIOLATION (0xc0000005) at address 0x… (0xc660) thread 16392 inside C:\Games\GTA5RP\RageMP\VCRUNTIME140.dll loaded at base address 0x…
+ *   Invalid operation: read at address 0xdc92ddb840
+ *
+ *   0xC660 (memmove) at C:\Games\GTA5RP\RageMP\VCRUNTIME140.dll 0x00007FF8FEA60000
+ *   0x1D31EA at C:\Games\GTA5RP\RageMP\multiplayer.dll 0x00007FF82C4F0000
+ *   0x13E8732 at C:\Games\GTA5RP\RageMP\GTA5.exe 0x00007FF689020000
+ *
+ * Метки нет часов, поэтому время падения считается от даты изменения файла: файл дописывается до выхода процесса, то есть `t ≈ mtime − (последняя метка − метка падения)`.
+ */
+const RAGE_SEH = /\bSE (EXCEPTION_[A-Z0-9_]+) \(0x([0-9a-f]{1,8})\) at address 0x([0-9a-f]+) \(0x([0-9a-f]+)\)(?: thread (\d+))? inside (.+?) loaded at base address 0x([0-9a-f]+)/i;
+const RAGE_SEH_OPERATION = /^Invalid operation:\s*([a-z ]+?) at address 0x([0-9a-f]+)/i;
+const RAGE_SEH_FRAME = /^0x([0-9a-f]+)(?: \(([^)]*)\))? at (.+?) 0x([0-9a-f]+)\s*$/i;
+const RAGE_MS_STAMP = /^\[+(\d{1,9})\]/;
+const SEH_FRAMES = 24;
+/** Библиотеки среды выполнения и системы: «виновный» модуль в стеке — первый, кто не из них. */
+const RUNTIME_MODULE = /^(?:vcruntime\d*|msvcp\d*|msvcr\d*|ucrtbase|ntdll|kernel32|kernelbase|win32u|user32|gdi32|combase|ole32|rpcrt4|ws2_32|vcomp\d*)\.dll$/i;
+/** Имена модулей самого клиента RAGE MP и игры: файлом мода Astral не бывают. */
+export const CLIENT_MODULE_NAME = /^(?:multiplayer|ragemp[\w-]*|rage-?mp[\w-]*|gta5[\w]*|playgtav|socialclub|steam_api\d*)\.(?:dll|exe)$/i;
+
+const basenameOf = (file) => path.win32.basename(String(file || "").trim());
+const hexNumber = (digits) => `0x${String(digits).replace(/^0+(?=.)/, "")}`;
+
+/**
+ * Разбор журнала RAGE MP (строки хвоста): последняя `SE EXCEPTION_…` со стеком. `null` — такой строки нет. Чистая функция.
+ * `atMs` — метка падения, `lastMs` — последняя метка того же запуска (метка идёт вверх; уменьшилась — файл продолжили уже новым запуском, и время падения
+ * по дате файла считать нельзя: `sessionEnded`).
+ */
+export function parseRageMpSeh(lines) {
+  const list = Array.isArray(lines) ? lines : String(lines || "").split(/\r?\n/);
+  let at = -1;
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    if (RAGE_SEH.test(list[index])) {
+      at = index;
+      break;
+    }
+  }
+  if (at < 0) return null;
+  const head = RAGE_SEH.exec(list[at]);
+  const [, name, code, address, offset, thread, modulePath, base] = head;
+  const atMs = Number(RAGE_MS_STAMP.exec(list[at].trimStart())?.[1]);
+  let operation = null;
+  const frames = [];
+  let lastMs = atMs;
+  let sessionEnded = false;
+  for (let index = at + 1; index < list.length; index += 1) {
+    const text = list[index].trim();
+    const stamp = RAGE_MS_STAMP.exec(text);
+    if (stamp) {
+      const ms = Number(stamp[1]);
+      if (Number.isFinite(lastMs) && ms < lastMs) {
+        sessionEnded = true;
+        break;
+      }
+      lastMs = ms;
+      continue;
+    }
+    const op = RAGE_SEH_OPERATION.exec(text);
+    if (op && !operation) {
+      operation = { kind: op[1].toLowerCase(), address: hexNumber(op[2]) };
+      continue;
+    }
+    const frame = RAGE_SEH_FRAME.exec(text);
+    if (frame && frames.length < SEH_FRAMES) frames.push({ offset: `0x${frame[1].toUpperCase()}`, symbol: frame[2] || "", module: basenameOf(frame[3]), path: frame[3], base: `0x${frame[4].toUpperCase()}` });
+  }
+  const faultModule = basenameOf(modulePath);
+  /* Первый кадр стека — место исключения; «владелец» — первый кадр не из библиотек среды выполнения и системы: у memmove из VCRUNTIME140 это тот, кто его вызвал. */
+  const owner = frames.find((frame) => !RUNTIME_MODULE.test(frame.module)) || null;
+  return {
+    name,
+    exception: normalizeException(code),
+    address: hexNumber(address),
+    offset: hexNumber(offset),
+    thread: thread ? Number(thread) : null,
+    faultModule,
+    faultPath: modulePath,
+    faultBase: hexNumber(base),
+    faultSymbol: frames[0] && frames[0].module.toLowerCase() === faultModule.toLowerCase() ? frames[0].symbol : "",
+    operation,
+    frames,
+    owner,
+    atMs: Number.isFinite(atMs) ? atMs : NaN,
+    lastMs: Number.isFinite(lastMs) ? lastMs : NaN,
+    sessionEnded,
+  };
+}
+
+/** Строки улики по разбору: заголовок, операция и стек модулей (путь — до имени файла, имя пользователя в пути в папке RAGE MP не бывает, но вычистка идёт всё равно). */
+export function rageMpSehEvidence(seh, { limit = EVIDENCE_LINES } = {}) {
+  if (!seh) return [];
+  const lines = [`SE ${seh.name} (0x${seh.exception}) в ${seh.faultModule}${seh.faultSymbol ? ` (${seh.faultSymbol})` : ""}${seh.operation ? `; ${seh.operation.kind} по адресу ${seh.operation.address}` : ""}${seh.thread ? `; поток ${seh.thread}` : ""}`];
+  for (const frame of seh.frames) lines.push(`${frame.module}+${frame.offset}${frame.symbol ? ` (${frame.symbol})` : ""}`);
+  return lines.slice(0, limit).map((line) => scrubLine(line));
+}
+
 /**
  * Возможные корни RAGE MP: переменная ASTRAL_RAGEMP_DIR, C:\RAGEMP…H:\RAGEMP, C:\Games\GTA5RP\RageMP…H:\Games\GTA5RP\RageMP (сюда ставит свой клиент
  * лаунчер GTA 5 RP: у тестера 17.11.2026 корень был такой, а выгрузка «Журнал RAGE MP» — пуста, потому что искалась только `C:\RAGEMP`), профиль,
@@ -259,14 +358,20 @@ export async function readRageMpCrashes({ roots, sinceMs = 0, fsImpl = fs.promis
             .filter((line) => RAGE_CRASH_WORDS.test(line))
             .map((line) => ({ t: rageLineTime(line, info.mtimeMs), line }))
             .filter((hit) => Number.isFinite(hit.t));
+          /* Собственная остановка клиента (`SE EXCEPTION_…` со стеком): формат снят на живом журнале, это падение само по себе. Время — от даты файла (см. выше). */
+          const parsed = parseRageMpSeh(lines);
+          const seh = parsed
+            ? { ...parsed, t: !parsed.sessionEnded && Number.isFinite(parsed.atMs) && Number.isFinite(parsed.lastMs) ? Math.round(info.mtimeMs - (parsed.lastMs - parsed.atMs)) : NaN, evidenceLines: rageMpSehEvidence(parsed) }
+            : null;
           found.push({
             source: "ragemp-log",
             file: path.join(sub, name),
             mtimeMs: info.mtimeMs,
-            crashed: hits.length > 0,
-            hits: hits.slice(-6).map((hit) => ({ t: hit.t, line: scrubLine(hit.line) })),
+            crashed: hits.length > 0 || Boolean(seh),
+            hits: [...hits.slice(-6).map((hit) => ({ t: hit.t, line: scrubLine(hit.line) })), ...(seh && Number.isFinite(seh.t) ? [{ t: seh.t, line: seh.evidenceLines[0] || "" }] : [])],
             hitLines: hits.slice(-4).map((hit) => scrubLine(hit.line)),
             lastLines: rows.slice(-EVIDENCE_LINES).map((row) => scrubLine(row.text)),
+            seh,
           });
         } catch {
           // файл занят или исчез
@@ -344,9 +449,16 @@ const stubTime = (line) => {
 /** Предел «быстрого» выхода: игра, закрывшаяся раньше, до меню толком не дошла. */
 export const QUICK_EXIT_MS = 3 * 60 * 1000;
 
+/* Что запускает stub: «Launching '<путь>' with arguments: …». Строку с не-латиницей в пути или аргументах он записать не может («Error while logging: Illegal byte sequence») — тогда её нет. */
+const STUB_TARGET = /\] Launching '(.+?)' with arguments/;
+/* Игра — это Rockstar Launcher (`Launcher.exe` живёт, пока идёт игра) или exe GTA V. Прочее (`Redistributables\Rockstar-Games-Launcher.exe` и другие установщики) — не игра. */
+const STUB_GAME_TARGET = /(?:^|[\\/])(?:Launcher|PlayGTAV|GTAVLauncher|GTA5(?:_Enhanced)?)\.exe$/i;
+
 /**
  * Запуски игры через Rockstar Launcher (`stub.log`, строки «Launching…» и «Application exited with code N»), закрывшиеся быстро и без аварии: Windows о таких не пишет
  * (код 0 — не падение), а выглядят они как собственное окно ошибки игры (ERR_…) или закрытие человеком. Тестер beta.103 14.11 (66 с, код 0, отчёта нет) — образец.
+ * У GTA V из Epic Games stub перед игрой молча запускает установщик Rockstar Launcher и ждёт его: код 0 через доли секунды — выход установщика, а не игры
+ * (03.12.2026: 9 ложных «закрылась через 0 с» за день у человека, который в это время играл). Такой выход не считается, срок игры идёт после него.
  * @returns {Promise<{ t: number, startedAt: number, seconds: number, code: number }[]>} новые сверху (`t` — выход, `startedAt` — запуск); пусто, если файла нет
  */
 export async function readQuickGameExits({ env = process.env, sinceMs = 0, fsImpl = fs.promises } = {}) {
@@ -360,12 +472,33 @@ export async function readQuickGameExits({ env = process.env, sinceMs = 0, fsImp
   }
   const found = [];
   let started = null;
+  let notGame = false; // последним stub запустил не игру
+  let counted = false; // выход этого запуска stub уже лежит в found
   for (const line of String(text).split(/\r?\n/)) {
-    if (/\] Launching\.\.\./.test(line)) started = stubTime(line);
+    if (/\] Launching\.\.\./.test(line)) {
+      started = stubTime(line);
+      notGame = counted = false;
+    }
+    const target = STUB_TARGET.exec(line);
+    if (target) notGame = !STUB_GAME_TARGET.test(target[1]);
+    /* Epic: игра запускается только после этой строки. Выход до неё был установщика — даже когда строку с его путём stub записать не смог. */
+    if (/\] Preparing Epic launch/.test(line)) {
+      if (counted) found.pop();
+      started = stubTime(line);
+      notGame = counted = false;
+    }
     const exit = /\] Application exited with code (-?\d+)/.exec(line);
     if (!exit || started === null) continue;
     const ended = stubTime(line);
-    if (ended !== null && ended - started <= QUICK_EXIT_MS && ended >= sinceMs && Number(exit[1]) === 0) found.push({ t: ended, startedAt: started, seconds: Math.round((ended - started) / 1000), code: 0 });
+    if (notGame) {
+      notGame = false;
+      started = ended; // игру stub запускает после установщика
+      continue;
+    }
+    if (ended !== null && ended - started <= QUICK_EXIT_MS && ended >= sinceMs && Number(exit[1]) === 0) {
+      found.push({ t: ended, startedAt: started, seconds: Math.round((ended - started) / 1000), code: 0 });
+      counted = true;
+    }
     started = null;
   }
   return found.sort((a, b) => b.t - a.t);

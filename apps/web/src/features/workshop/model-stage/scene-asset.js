@@ -150,6 +150,7 @@ export function decodeSceneParts(input) {
     ...(Array.isArray(header.uvClips) && header.uvClips.length ? { uvClips: header.uvClips } : {}),
     textures: header.textures || [],
     ...(Array.isArray(header.lamps) && header.lamps.length ? { lamps: header.lamps } : {}),
+    ...(header.lampStats && typeof header.lampStats === "object" ? { lampStats: header.lampStats } : {}),
     ...(header.neutralLight === true ? { neutralLight: true } : {}),
     ...(header.vertexAmbient && Number.isInteger(header.vertexAmbient.channel) && header.vertexAmbient.mean > 0 ? { vertexAmbient: header.vertexAmbient } : {}),
     meshes,
@@ -234,18 +235,36 @@ export function ringTwins(parts) {
   const ring = new Set(ids.flatMap((id, index) => (id === SURROUND_PART ? [index] : [])));
   const twins = new Set();
   if (!ring.size) return twins;
+  const materials = parts.materials || [];
+  /* Сетки места по числу треугольников. Запись — одна сетка или (ниже) пара «остаток + отделённая часть». */
   const hall = new Map();
-  parts.meshes.forEach((mesh, index) => {
-    if (ring.has(mesh.part) || mesh.instance) return;
-    const triangles = mesh.indices.length / 3;
-    (hall.get(triangles) || hall.set(triangles, []).get(triangles)).push(index);
+  const put = (triangles, entry) => (hall.get(triangles) || hall.set(triangles, []).get(triangles)).push(entry);
+  const ofHall = (mesh) => !ring.has(mesh.part) && !mesh.instance;
+  parts.meshes.forEach((mesh) => {
+    if (ofHall(mesh)) put(mesh.indices.length / 3, [mesh]);
   });
+  /*
+   * Часть сетки места, отделённая в свой материал (`material.house`: крыша домика ангара, 25.11.2026 — шесть треугольников гофры стен «Снаружи» ушли в свою сетку, чтобы краситься отдельно): круг мира хранит
+   * здание целиком, поэтому его сетка равна не остатку, а сумме «остаток + отделённая часть» (880 = 874 + 6, габариты объединения). Пара — только у сеток с пометкой в материале и их остатка того же листа и
+   * группы; остальные сетки и сцены без пометок узнаются, как раньше, по одной.
+   */
+  parts.meshes.forEach((piece) => {
+    const mark = materials[piece.material]?.house;
+    if (!mark || !ofHall(piece)) return;
+    const own = materials[piece.material];
+    for (const rest of parts.meshes) {
+      const other = materials[rest.material];
+      if (rest === piece || !ofHall(rest) || rest.part !== piece.part || !other || other.house || other.sheet !== own.sheet || other.group !== own.group || other.texture !== own.texture) continue;
+      put((rest.indices.length + piece.indices.length) / 3, [rest, piece]);
+    }
+  });
+  const unite = (meshes) => meshes.map(boxOf).reduce((sum, box) => sum.map((value, axis) => (axis < 3 ? Math.min(value, box[axis]) : Math.max(value, box[axis]))));
   parts.meshes.forEach((mesh, index) => {
     if (!ring.has(mesh.part) || mesh.instance) return;
     const candidates = hall.get(mesh.indices.length / 3);
     if (!candidates) return;
     const box = boxOf(mesh);
-    if (candidates.some((other) => boxOf(parts.meshes[other]).every((value, axis) => Math.abs(value - box[axis]) <= TWIN_TOLERANCE))) twins.add(index);
+    if (candidates.some((entry) => unite(entry).every((value, axis) => Math.abs(value - box[axis]) <= TWIN_TOLERANCE))) twins.add(index);
   });
   return twins;
 }
@@ -363,6 +382,12 @@ function decodeOffThread(buffer, footprint = false) {
     worker.postMessage({ id, buffer, footprint }, [buffer]);
   });
 }
+
+/**
+ * Разбор сцены в потоке мимо кэша окна (07.12, места зон заранее: `zones-world.js`): сцена, которую ещё не показывают, не вытесняет из кэша
+ * показанные (`ASSET_LIMIT`). Буфер уходит в поток; без потока — разбор здесь же, ответ всё равно обещание.
+ */
+export const decodeSceneBuffer = async (buffer) => decodeOffThread(buffer, false);
 
 /*
  * Поле контура для сцены, что уже в кэше без него (её первой взяла обложка полки или «мир» за окнами зала): поток

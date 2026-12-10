@@ -33,8 +33,10 @@ const WORDS = {
         "Поверх модов каталога лежат работы мастерской, которые нельзя временно снять: удаление модов сотрёт их. Удалите сначала эти работы.",
       "backup-missing":
         "Резервной копии архива под этой работой уже нет — Astral убрал её из кэша, когда поверх легли другие изменения. Снять работу отдельно нельзя: верните штатный вид в её редакторе и примените.",
-      space: (size, root) =>
-        `Не хватает места на диске ${root}: для удаления нужно ${size} свободного места.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Не хватает места на диске ${root}: для удаления нужно ${size}, свободно ${free}.`
+          : `Не хватает места на диске ${root}: для удаления нужно ${size} свободного места.`,
     },
     natives: {
       "game-updated":
@@ -68,8 +70,10 @@ const WORDS = {
         "Поверх модів каталогу лежать роботи майстерні, які не можна тимчасово зняти: видалення модів зітре їх. Спершу видаліть ці роботи.",
       "backup-missing":
         "Резервної копії архіву під цією роботою вже немає — Astral прибрав її з кешу, коли поверх лягли інші зміни. Зняти роботу окремо не можна: поверніть штатний вигляд у її редакторі й застосуйте.",
-      space: (size, root) =>
-        `Бракує місця на диску ${root}: для видалення потрібно ${size} вільного місця.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Бракує місця на диску ${root}: для видалення потрібно ${size}, вільно ${free}.`
+          : `Бракує місця на диску ${root}: для видалення потрібно ${size} вільного місця.`,
     },
     natives: {
       "game-updated":
@@ -103,8 +107,10 @@ const WORDS = {
         "Workshop edits sit on top of the catalog mods and cannot be taken off for a moment: removing the mods would erase them. Remove those edits first.",
       "backup-missing":
         "The archive backup under this edit is gone — Astral cleared it from the cache once other changes were applied on top. It cannot be removed on its own: restore the stock look in its editor and apply.",
-      space: (size, root) =>
-        `Not enough space on ${root}: removal needs ${size} free.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Not enough space on ${root}: removal needs ${size}, ${free} free.`
+          : `Not enough space on ${root}: removal needs ${size} free.`,
     },
     natives: {
       "game-updated":
@@ -138,8 +144,10 @@ const WORDS = {
         "Über den Katalog-Mods liegen Werkstatt-Arbeiten, die sich nicht vorübergehend abnehmen lassen: Das Entfernen der Mods würde sie löschen. Entferne zuerst diese Arbeiten.",
       "backup-missing":
         "Die Archivsicherung unter dieser Arbeit gibt es nicht mehr — Astral hat sie aus dem Cache entfernt, als weitere Änderungen darübergelegt wurden. Einzeln entfernen geht nicht: Stelle im Editor den Originalzustand her und wende ihn an.",
-      space: (size, root) =>
-        `Nicht genug Speicherplatz auf ${root}: Zum Entfernen werden ${size} frei benötigt.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Nicht genug Speicherplatz auf ${root}: Zum Entfernen werden ${size} benötigt, frei sind ${free}.`
+          : `Nicht genug Speicherplatz auf ${root}: Zum Entfernen werden ${size} frei benötigt.`,
     },
     natives: {
       "game-updated":
@@ -173,8 +181,10 @@ const WORDS = {
         "Nad modami z katalogu leżą prace warsztatu, których nie da się chwilowo zdjąć: usunięcie modów je zetrze. Najpierw usuń te prace.",
       "backup-missing":
         "Kopii zapasowej archiwum pod tą pracą już nie ma — Astral usunął ją z pamięci podręcznej, gdy nałożono kolejne zmiany. Nie da się jej zdjąć osobno: przywróć domyślny wygląd w jej edytorze i zastosuj.",
-      space: (size, root) =>
-        `Za mało miejsca na dysku ${root}: do usunięcia potrzeba ${size} wolnego miejsca.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Za mało miejsca na dysku ${root}: do usunięcia potrzeba ${size}, wolne ${free}.`
+          : `Za mało miejsca na dysku ${root}: do usunięcia potrzeba ${size} wolnego miejsca.`,
     },
     natives: {
       "game-updated":
@@ -208,8 +218,10 @@ const WORDS = {
         "Des créations de l’atelier recouvrent les mods du catalogue et ne peuvent pas être retirées temporairement\u00a0: la suppression des mods les effacerait. Supprimez d’abord ces créations.",
       "backup-missing":
         "La sauvegarde de l’archive sous cette création n’existe plus — Astral l’a supprimée du cache lorsque d’autres modifications ont été appliquées par-dessus. Impossible de retirer la création seule\u00a0: rétablissez l’aspect d’origine dans son éditeur, puis appliquez.",
-      space: (size, root) =>
-        `Espace insuffisant sur le disque ${root}\u00a0: la suppression nécessite ${size} d’espace libre.`,
+      space: (size, root, free = "") =>
+        free
+          ? `Espace insuffisant sur le disque ${root}\u00a0: la suppression nécessite ${size}, ${free} libres.`
+          : `Espace insuffisant sur le disque ${root}\u00a0: la suppression nécessite ${size} d’espace libre.`,
     },
     natives: {
       "game-updated":
@@ -251,6 +263,7 @@ export function removalProblemText(problem, language) {
     return words.space(
       formatSize(problem.requiredBytes, language),
       problem.root || "",
+      problem.freeBytes > 0 ? formatSize(problem.freeBytes, language) : "",
     );
   return words[problem?.code] || problem?.message || "";
 }

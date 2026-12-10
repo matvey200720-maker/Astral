@@ -90,15 +90,16 @@
 @import "../components/desktop/clothing/clothing-tattoo-grid.css" layer(overrides);
 @import "../components/desktop/clothing/colour-rule.css" layer(overrides);
 @import "../components/desktop/catalog/mod-model-preview.css" layer(overrides);
+/* Полоска голоса — единственный вид звука (05.12.2026): страница мода, карточки, подборки, входящие, мастерская звука. Раньше листов,
+   что её раскладывают по месту (`mod-sounds.css` и др.): при равной точности правило места идёт позже и побеждает. */
+@import "../components/ui/voice-strip/voice-strip.css" layer(overrides);
 @import "../components/desktop/catalog/mod-sounds.css" layer(overrides);
+@import "../closed-part/part-13.css" layer(overrides);
 /* Страница мода (`mod-card/mod-card.css`) — ленивым листом с самой
    страницей (16.10); «Что внутри» — здесь, после листов каталога. */
 @import "../components/desktop/catalog/mod-card/mod-contents.css" layer(overrides);
 /* Установленный редукс на новом пути под «Установлено» части: состояние, «Выключить / Включить / Освободить место», отказ словами. */
 @import "../features/catalog/redux-layer/redux-layer.css" layer(overrides);
-/* Паки каталога (16.10): звук пака на карточке; звуки пака на его
-   странице — окном «Компоненты» (ленивый лист `mod-card/components-split.css`). */
-@import "../components/desktop/catalog/catalog-packs.css" layer(overrides);
 
 @import "../desktop.css" layer(desktop-app);
 @import "../ios.css" layer(desktop-app);
@@ -106,10 +107,10 @@
 @import "../loader-setup.css" layer(components);
 @import "../vanilla-guard.css" layer(components);
 @import "../build-passport.css" layer(components);
-@import "../publisher-wizard.css" layer(components);
-@import "../features/publishing/frames/frame-studio.css" layer(components);
-@import "../features/publishing/intake/intake.css" layer(components);
-@import "../features/publishing/inbox/inbox.css" layer(components);
+@import "../closed-part/part-15.css" layer(components);
+@import "../closed-part/part-09.css" layer(components);
+@import "../closed-part/part-12.css" layer(components);
+@import "../closed-part/part-11.css" layer(components);
 @import "../desktop-game-selector.css" layer(components);
 @import "../product-onboarding.css" layer(components);
 @import "../regional-settings.css" layer(components);
@@ -175,6 +176,8 @@
 @import "../features/library/library-waiting.css" layer(overrides);
 /* Корзина загрузок: значок на карточке, кнопка в рейке, окно списка. */
 @import "../features/cart/cart.css" layer(overrides);
+/* «Витрина недели»: кнопка в рейке над корзиной (страница — свой ленивый лист). */
+@import "../features/weekly/weekly-rail.css" layer(overrides);
 @import "../features/library/library-work-card.css" layer(overrides);
 /* «Мои работы» — та же карточка мастерской в своей сетке. */
 @import "../features/workshop/works/workshop-works.css" layer(overrides);
@@ -191,6 +194,8 @@
 @import "../features/workshop/busstops-editor/busstops-editor.css" layer(overrides);
 @import "../features/workshop/atms-editor/atms-editor.css" layer(overrides);
 @import "../features/workshop/project-interiors-editor/project-interiors-editor.css" layer(overrides);
+@import "../features/workshop/server-interiors/server-interiors.css" layer(overrides);
+@import "../features/workshop/server-interiors/server-interiors-crash.css" layer(overrides);
 @import "../features/workshop/majestic-interiors-editor/majestic-interiors-editor.css" layer(overrides);
 @import "../features/workshop/roads-editor/roads-editor.css" layer(overrides);
 @import "../components/desktop/workshop/kill-effect-customizer.css"
@@ -223,6 +228,9 @@
 @import "../features/workshop/animals-editor/animals-editor.css" layer(overrides);
 /* «Дым из-под колёс» — машина на матовом полу и строки целей (ТЗ 11.10.2026, вечер). */
 @import "../features/workshop/wheel-smoke-editor/wheel-smoke-editor.css" layer(overrides);
+/* Деревья, раздел «Листопад» — формы листьев плитками (26.11.2026). */
+@import "../features/workshop/trees-editor/leaves/leaves-section.css" layer(overrides);
+@import "../features/workshop/trees-editor/trees-editor.css" layer(overrides);
 /* Шрифты — плоский кадр экрана игры и плитки шаблонов поверх раскладки перекраски. */
 @import "../features/workshop/fonts-editor/fonts-editor.css" layer(overrides);
 /* Листы редактора большой карты (`world-map-customizer.css`, `world-map/

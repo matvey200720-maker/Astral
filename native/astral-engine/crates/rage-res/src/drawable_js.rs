@@ -37,6 +37,8 @@ pub struct Mesh {
     pub colours1: Option<Vec<f32>>,
     pub indices: Vec<u16>,
     pub shader_index: usize,
+    /// Номер модели уровня, которой принадлежит геометрия (`mesh.model` JS): счёт по действительным моделям уровня, с нуля.
+    pub model: usize,
     /// Номер кости, к которой привязана модель; `None` — у кожи.
     pub bone_index: Option<u8>,
     /// В вершинах есть веса кожи.
@@ -316,11 +318,43 @@ fn read_level(
     if models.is_empty() {
         return Ok(None);
     }
-    let per_model = models
-        .iter()
-        .map(|&model| model_meshes(res, model, matrices))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Some(per_model.into_iter().flatten().collect()))
+    let mut meshes = Vec::new();
+    for (number, &model) in models.iter().enumerate() {
+        for mut mesh in model_meshes(res, model, matrices)? {
+            mesh.model = number;
+            meshes.push(mesh);
+        }
+    }
+    Ok(Some(meshes))
+}
+
+/// Смещение байта маски отрисовки в модели уровня.
+const MODEL_MASK: usize = 0x2c;
+/// Бит маски «модель рисуется в кадре».
+const MASK_IN_VIEW: u8 = 0x01;
+
+/// Маски отрисовки моделей уровня (`modelRenderMasks` JS, `apps/desktop/src/world-place-scene.js`) — по порядку `Mesh::model`. Байт модели `+0x2C` говорит,
+/// в каких проходах игра её рисует: у настоящей модели дерева `0xFD`, у теневой копии `0xE2`, у копий для отражений `0xE4…0xFC`. Нет уровня или его списка
+/// моделей — пусто; байт за концом данных — ноль.
+pub fn model_render_masks(res: &Resource, drawable_at: usize, lod: Option<Lod>) -> Vec<u8> {
+    let Some(lod) = lod else {
+        return Vec::new();
+    };
+    level_models(res, drawable_at, lod)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|model| {
+            res.bytes(model + MODEL_MASK, 1)
+                .ok()
+                .and_then(|bytes| bytes.first().copied())
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+/// Рисует ли игра модель с такой маской в кадре (`modelInView` JS): нужен первый бит; ноль («маска не записана»: образцы, свои модели) и «маски нет» — рисует.
+pub fn model_in_view(mask: Option<u8>) -> bool {
+    mask.is_none_or(|mask| mask == 0 || mask & MASK_IN_VIEW != 0)
 }
 
 /// Модель по смещению: сначала запрошенный уровень, потом остальные по порядку, пока не найдётся уровень с частями.

@@ -357,7 +357,7 @@ export default Object.freeze({
     },
     {
       tex: "fr_mj_fsb_wall_enter4",
-      label: "Стены у входа",
+      label: "Зажимы стеклянных ограждений",
       width: 1024,
       height: 1024,
       files: ["fr_mj_cas_det_txd.ytd"],

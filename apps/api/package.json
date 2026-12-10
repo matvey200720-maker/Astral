@@ -18,6 +18,7 @@
     "@modovik/catalog": "*",
     "@modovik/clothing": "*",
     "@modovik/contracts": "*",
+    "@modovik/fx-loops": "*",
     "@modovik/fx-scenes": "*",
     "@modovik/game-discovery": "*",
     "@modovik/gunpack": "*",

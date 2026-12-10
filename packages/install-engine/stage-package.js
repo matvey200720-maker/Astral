@@ -10,6 +10,7 @@ import {
 import { ASTRAL_UPDATE_TARGET, composeDirectDlcRegistry, touchesCarrierRegistry } from "./registry-composers.js";
 import { adoptFreshUpdateBase, inspectModsShadow, MODS_SHADOW_ARCHIVE } from "./astral-layer.js";
 import { forgetSupersededParked } from "./parked-mods.js";
+import { claimInstallSeq } from "./container-order.js";
 import { assertNotWaitingSameVersion, recordStockUnderLayers } from "./stock-guard.js";
 import { FAST_WEAPON_DLC_NAME, fastWeaponHostReady as checkFastWeaponHostReady } from "./fast-weapon-dlc.js";
 import { CLOTHING_DLC_NAME, clothingHostReady as checkClothingHostReady } from "./clothing-dlc.js";
@@ -24,6 +25,7 @@ import {
   slidesUnderMerges,
 } from "./merge-compatibility.js";
 import {
+  derivesFromBuild,
   locallyTrusted,
   mayCarryNestedRpf,
   mayMaskEntries,
@@ -284,6 +286,7 @@ export async function stagePackage(
     targetKey,
     detector: foreignDetector,
     signal,
+    derivedFromBuild: trusted && derivesFromBuild(_internalTrust),
   });
   /* Остальные архивы игры (звук, штатные пакеты дополнений): правку,
      сделанную в них после Astral, пересборка больше не стирает —
@@ -404,6 +407,8 @@ export async function stagePackage(
     (withoutDirectRights && emptied.length > 0)
   )
     await rebaseDirectUpdateIfNeeded({ target, root, paths, targetKey, contentXmlProvider, dlcListProvider, signal });
+  /* Номер установки — до вытеснения: тот же id и вытесняемая часть того же поста (пересборка `-v2`) остаются на своём месте, часть стоящей сборки встаёт выше чужого, поставленного после неё (`container-order.js`). */
+  const installSeq = claimInstallSeq(target, parsed.id, supersededIds);
   if (supersededIds.size)
     dlcRegistryChanged = supersedeInstalled(target, supersededIds, ownPaths);
   const layers = [];
@@ -557,6 +562,8 @@ export async function stagePackage(
     targetId: targetKey,
     resources: layers,
     installedAt: new Date().toISOString(),
+    /* «Что поставил позже, то главнее» (слово владельца 27.11.2026): порядок регистрации контейнеров в content.xml. Записи до правки поля не несут (ранг 0). */
+    ...(installSeq > 0 ? { installSeq } : {}),
     mode: "transactional",
     /* Нужна ли этой работе пара загрузчиков (`loader-need.js`): по ней пара уходит, когда не нужна никому. */
     needsLoader: parsed.needsLoader === true,

@@ -78,13 +78,14 @@ import {
   atomicWrite,
   catalogClothingFiles,
   catalogMoreFiles,
-  catalogPicture,
+  catalogColourPicture,
   chooseGameTexture,
   clothingArchiveTools,
   clothingGameRoot,
   clothingSource,
   facesWritten,
   componentOfModelFile,
+  pickPackageModel,
   gameHash,
   listGameClothing,
   placeOfItem,
@@ -216,6 +217,21 @@ export const ON_MODEL_BASE = Object.freeze(["head", "hair", "bareTorso", "underw
 export const ON_MODEL_BASE_FEMALE = Object.freeze(["head", "hair", "bareTorso", "bra", "underwear", "flipFlops"]);
 const ON_MODEL_BODY = Object.freeze(["head", "hair", "flipFlops"]);
 
+/*
+ * Карточка «Тела» с моделью части тела (01.12.2026, жалоба из Discord: «на женском персонаже туловище пропадает — видны голова, косы, маска, ступни и шлёпанцы»). В слоте тату вещь мода
+ * считалась облегающей сеткой торса (тело — из неё, у тела только голова, причёска и шлёпанцы). У «Spiderman Body · вещи» и «Addon for Full Black Body» модели пакета — головы `head_NNN_r`:
+ * от шеи до щиколоток не было ничего. Такая вещь встаёт вместо своей части тела, остальное — основа в белье. Часть — по модели пакета того пола, что у фигуры.
+ */
+export const TATTOO_ITEM_PARTS = Object.freeze({ head: Object.freeze(["head"]) });
+
+/** Часть тела, которую заменяет вещь каталога слота тату (`"head"`), или пусто: облегающая сетка тату, пакет без модели. */
+export function tattooItemPart(manifest, gender = "male") {
+  const sources = (manifest?.files || []).filter((file) => file?.source && file.action !== "delete").map((file) => String(file.source));
+  const model = pickPackageModel(sources, pedGender(gender));
+  const component = model ? componentOfModelFile(model) : "";
+  return Object.hasOwn(TATTOO_ITEM_PARTS, component) ? component : "";
+}
+
 /* Тело тату (`tattoo-body.js`): голова, торс с руками, боксёры, стопы — без
    причёски, тату головы под ней не видно. */
 export const TATTOO_BODY_PARTS = Object.freeze([
@@ -271,14 +287,16 @@ export const ON_MODEL_REPLACES = Object.freeze({
  * Части тела «На модельке»: вещь `slot` и вещи `others`, что человек правил. `style` — `{ gender, hair, face }` (ТЗ 29.10.2026-e); без него —
  * прежний мужской набор.
  */
-export function onModelOutfit(slot, others = [], style = null, { bare = false } = {}) {
+export function onModelOutfit(slot, others = [], style = null, { bare = false, part = "" } = {}) {
   if (!Object.hasOwn(CHARACTER_OUTFITS, slot))
     throw refusal("CLOTHING_CHARACTER_SLOT", "Эту категорию на персонаже Astral не показывает.");
   /* Слот без вещи (`bare`): на персонаже только вещи других слотов, своя часть тела остаётся. */
   const worn = [...(bare ? [] : [slot]), ...others].filter((item) => item !== "tattoos");
   const replaced = new Set(worn.flatMap((item) => ON_MODEL_REPLACES[item] || []));
   const base = style && pedGender(style.gender) === "female" ? ON_MODEL_BASE_FEMALE : ON_MODEL_BASE;
-  const names = (slot === "tattoos" ? ON_MODEL_BODY : base).filter((name) => !replaced.has(name));
+  /* Вещь тату — часть тела (`part`, голова): тело в белье без этой части; иначе — облегающая сетка, тело из неё. */
+  const own = slot === "tattoos" && Object.hasOwn(TATTOO_ITEM_PARTS, part) ? TATTOO_ITEM_PARTS[part] : null;
+  const names = (slot === "tattoos" && !own ? ON_MODEL_BODY : base).filter((name) => !replaced.has(name) && !own?.includes(name));
   const table = characterPartsFor(style);
   return names.map((name) => table[name]);
 }
@@ -322,7 +340,7 @@ export const OUTFIT_REPLACES = Object.freeze({
  * Части тела к вещи категории; `others` — категории вещей комплекта.
  * Неизвестная категория — отказ словами.
  */
-export function characterOutfit(slot, others = [], style = null) {
+export function characterOutfit(slot, others = [], style = null, { part = "" } = {}) {
   const outfit = Object.hasOwn(CHARACTER_OUTFITS, slot)
     ? CHARACTER_OUTFITS[slot]
     : null;
@@ -333,7 +351,9 @@ export function characterOutfit(slot, others = [], style = null) {
     );
   const replaced = new Set(others.flatMap((other) => OUTFIT_REPLACES[other] || []));
   const table = characterPartsFor(style);
-  const names = outfit.filter((name) => !replaced.has(name));
+  /* Вещь тату — часть тела (голова): своя часть тела под ней не надевается. */
+  const own = slot === "tattoos" && Object.hasOwn(TATTOO_ITEM_PARTS, part) ? TATTOO_ITEM_PARTS[part] : [];
+  const names = outfit.filter((name) => !replaced.has(name) && !own.includes(name));
   /* Верх комплекта садится на голый торс: под ним нет майки «для вида», а в вырез видна грудь. */
   if (others.includes("tshirts") && !names.includes("bareTorso")) names.push("bareTorso");
   return names.map((name) => table[name]);
@@ -411,8 +431,10 @@ export function outfitAnswer(others, worn, covered) {
  * доверия вещам из `others`) и без их частей тела; такие файлы по ключу вещей не отличить, поэтому сборка новая. c7 (01.11.2026): под перчатками нет рук тела, у мода без весов они появились (`body-fit.js`). c8 (02.11.2026): под верхом голый торс, а не одни руки. c11 (03.11.2026): чернила блэкворка одинаковы во всех разделах — на кожаной руке перчаток и на ногах под штанами (`inkParts`). c12 (03.11.2026): под перчатками со своей кистью кисти тела нет целиком —
  * пальцы тела торчали кусками сквозь пальцы перчаток (`withHandMarks`). c13 (05.11.2026): чернила ног — только треугольники на поверхности голой ноги, без подола и тона текстуры (`body-ink.js`): бежевые шорты получали пятна на ткани.
  * c14 (14.11.2026): причёска и борода — вещи комплекта; у волос и бород с вырезом по альфе цвет затекает в прозрачные точки листа (`cutout-bleed.js`).
+ * c16 (09.12.2026): лист с прозрачным фоном больше не шахматка (`looksLikeChecker`) — персонажи с белой расцветкой, собранной на соседней тёмной, лежат в кэше под c15.
+ * c15 (01.12.2026): вещь каталога слота тату с головой в пакете стоит вместо головы на теле в белье (`TATTOO_ITEM_PARTS`), у пакета с обеими фигурами — модель пола фигуры; прежние такие персонажи были без туловища.
  */
-const CHARACTER_BUILD = "c14";
+const CHARACTER_BUILD = "c16";
 const MAX_CHARACTER_BYTES = 96 * 1024 * 1024;
 
 /*
@@ -901,14 +923,15 @@ function catalogItem(input, stance, context, deps, fit) {
   const letter = /^[a-z]$/.test(String(input?.colour || "")) ? String(input.colour) : "";
   const key = ["catalog", gameHash(fit.gameRoot), fit.style.gender, input.manifest?.id, input.manifest?.version, letter, ...stanceKey(stance)].join("|");
   return itemInMemory(key, async () => {
-    const piece = await readCatalogItem(input, stance, context, deps);
+    const piece = await readCatalogItem(input, stance, context, deps, fit.style.gender);
     return phase(deps.tools, "fit", () => fittedToBody(piece, stance, fit.style, fit.gameRoot, deps.tools, context, fit.work));
   });
 }
 
 /* Этапы вещи каталога для стенда `wear-catalog.mjs` (16.11.2026, «смена вещи каталога на персонаже ~5 с»): файлы пакета (выдача и скачивание — `download` у инструментов), модель `.ydd`, текстура `.ytd`. */
-async function readCatalogItem(input, stance, context, deps) {
-  const found = await phase(deps.tools, "catalog-files", () => catalogClothingFiles(input, context, deps, { first: true }));
+async function readCatalogItem(input, stance, context, deps, gender = "male") {
+  /* Модель пакета — пола фигуры (01.12.2026): у пакета с обеими фигурами на женщину шла мужская. */
+  const found = await phase(deps.tools, "catalog-files", () => catalogClothingFiles(input, context, deps, { first: true, gender }));
   const { model, textures, colours } = found;
   /* Выбранная расцветка (буква пакета): на персонаже — именно она; нет такой буквы — первая, как у вещи без выбора. */
   const letter = /^[a-z]$/.test(String(input?.colour || "")) ? String(input.colour) : "";
@@ -918,14 +941,16 @@ async function readCatalogItem(input, stance, context, deps) {
       skin: wantsSkin(stance),
     }),
   );
-  const pictureOf = async () => (letter && colours?.get(letter) && (await catalogPicture([colours.get(letter)]))) || (await catalogPicture(textures));
-  let picture = await phase(deps.tools, "ytd", pictureOf);
+  const pictureOf = () => catalogColourPicture({ letter, colours, textures });
+  let chosen = await phase(deps.tools, "ytd", pictureOf);
   /* Первая текстура — заглушка (или нечитаема): докачиваются остальные расцветки пакета, лицо вещи ищется среди них, как прежде. */
-  if (!picture && found.more) {
-    await phase(deps.tools, "catalog-files", () => catalogMoreFiles(input, context, deps));
-    picture = await phase(deps.tools, "ytd", pictureOf);
+  if (!chosen.picture && found.more) {
+    await phase(deps.tools, "catalog-files", () => catalogMoreFiles(input, context, deps, { gender }));
+    chosen = await phase(deps.tools, "ytd", pictureOf);
   }
-  return headItem({ drawable, picture, component: componentOfModelFile(model) });
+  const picture = chosen.picture;
+  /* Не та расцветка, что просили (`catalogColourPicture`): вещь возвращает `colourLost` — персонаж не уходит в кэш, окно метит плитку, главный процесс пишет в журнал. */
+  return headItem({ drawable, picture, component: componentOfModelFile(model), ...(chosen.lost ? { colourLost: chosen.lost } : {}) });
 }
 
 /**
@@ -1005,13 +1030,15 @@ export async function readClothingCharacter(input, context, deps) {
   /* «Тело» на модельке — само тело тату с зонами (части — без закрытых
      вещами), а не вещь игры: модели у тату игры нет. */
   const tattooBody = onModel && slot === "tattoos" && !input?.manifest;
+  /* Вещь каталога слота тату с моделью части тела (голова «Тела», `TATTOO_ITEM_PARTS`): встаёт вместо этой части, тело остаётся. */
+  const itemPart = slot === "tattoos" && input?.manifest ? tattooItemPart(input.manifest, gender) : "";
   /* Части тела под вещами комплекта: считаются по тем вещам, что правда встали на персонажа (31.10.2026) — не прочиталась вещь, и её часть тела остаётся, а не дыра на месте ног. */
   const outfitOf = (worn) =>
     tattooBody
       ? []
       : onModel
-        ? onModelOutfit(slot, worn.map((other) => other.slot), style, { bare })
-        : characterOutfit(slot, worn.map((other) => other.slot), style);
+        ? onModelOutfit(slot, worn.map((other) => other.slot), style, { bare, part: itemPart })
+        : characterOutfit(slot, worn.map((other) => other.slot), style, { part: itemPart });
   const gameRoot = clothingGameRoot(input);
   const catalog = Boolean(input?.manifest);
   const variant = Number(input?.variant);
@@ -1047,6 +1074,8 @@ export async function readClothingCharacter(input, context, deps) {
   const wornOthers = [];
   /* Какая-то вещь комплекта не прочиталась: персонаж без неё — не тот, что просили, и «навсегда» (кэш) он не станет. */
   let degraded = false;
+  /* Расцветки, что на персонаже не те, что просили (`{ slot, id, letter, why }`): такой персонаж в кэш не идёт, окно метит плитки, журнал называет причину. */
+  const colourLost = [];
   let bytes = await fs.readFile(cached).catch(() => null);
   const fromCache = Boolean(bytes);
   if (!bytes) {
@@ -1104,6 +1133,7 @@ export async function readClothingCharacter(input, context, deps) {
         if (other.slot === "hair" && coversHair) continue;
         try {
           const piece = await loads[index];
+          if (piece.colourLost) colourLost.push({ slot: other.slot, id: other.catalog?.manifest?.id, ...piece.colourLost });
           /* Пустышка вещи у игры — один четырёхугольник в стороне от тела
              (маска №1115 лежала плоскостью на полу): в комплект не идёт. */
           const meshes = (piece.drawable?.meshes || []).filter(
@@ -1138,13 +1168,14 @@ export async function readClothingCharacter(input, context, deps) {
         : bare || hiddenHair
           ? { drawable: { meshes: [] }, picture: null, component: null }
           : await mainLoad;
+      if (item.colourLost) colourLost.push({ slot, id: input?.manifest?.id, ...item.colourLost });
       if (!bare && !hiddenHair && !item.drawable?.meshes?.length)
         throw refusal("CLOTHING_CHARACTER_ITEM", "У вещи нет модели — надевать нечего.");
       /* Проп головы лежит в пространстве кости головы — кость в позе несёт его с собой; прочее — скинингом в позу. */
       let worn = isHeadProp(item.component) ? onHead(item.drawable, stance) : inStance(!bare && COVERS_SKIN.has(slot) ? withHandMarks(item.drawable) : item.drawable, stance);
       if (!bare && COVERS_SKIN.has(slot)) covers.push(worn);
-      /* Тату-вещь — рисунок поверх кожи: кожа здесь — само тело. */
-      if (slot === "tattoos" && !tattooBody) {
+      /* Тату-вещь — рисунок поверх кожи: кожа здесь — само тело. Часть тела (голова) — сплошная модель, не рисунок. */
+      if (slot === "tattoos" && !tattooBody && !itemPart) {
         const shown = tattooShowcase(worn);
         worn = {
           ...shown,
@@ -1181,7 +1212,7 @@ export async function readClothingCharacter(input, context, deps) {
       const glb = await phase(resolved, "glb", () => clothingModelGlb(combined, null, { name: `character-${slot}`, encodePng: encode, ...(rig ? { skeleton: stance.skeleton } : {}) }));
       bytes = Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength);
       /* На диск — следом: человек ждёт персонажа, а не запись 30 МБ. */
-      if (!degraded) rememberCharacter(cached, bytes);
+      if (!degraded && !colourLost.length) rememberCharacter(cached, bytes);
     } finally {
       await Promise.allSettled(started);
       await fs.rm(work, { recursive: true, force: true }).catch(() => {});
@@ -1197,6 +1228,8 @@ export async function readClothingCharacter(input, context, deps) {
     outfit: outfitAnswer(others, fromCache ? others : wornOthers, coversHair),
     /* Вещи комплекта, что не встали, и почему (`{ slot, id, stage, code }`); поля нет, когда всё встало: ответ прежний байт в байт. */
     ...(failed.length ? { failed: failed.slice(0, MAX_OUTFIT) } : {}),
+    /* Только когда подмена была: ответ без неё прежний байт в байт. */
+    ...(colourLost.length ? { colourLost: colourLost.slice(0, MAX_OUTFIT) } : {}),
     tattoos,
     gender,
     hair: choice.hair,

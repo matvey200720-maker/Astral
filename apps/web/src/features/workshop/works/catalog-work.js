@@ -1,6 +1,7 @@
 import { tr } from "../../../locales/ui.js";
 import { requestWorkOpen } from "./work-open-request.js";
 import { humanFailure } from "../../../utils/installFailure.js";
+import { normalizePartOrigin } from "./part-origin.js";
 
 // Тяжёлые соседи грузятся по требованию, каждый, когда до него дошло дело.
 const lazy = {
@@ -59,16 +60,23 @@ export async function openCatalogWork(mod) {
   }
   const memory = openedMemory();
   const { listWorkshopWorks } = await lazy.works();
-  const shelf = listWorkshopWorks().map((work) => work.key);
+  const shelf = listWorkshopWorks();
+  const link = normalizePartOrigin(mod.partOrigin);
   const known = memory.keyOf(mod.id);
-  if (known && shelf.includes(known)) {
+  const standing = known ? shelf.find((work) => work.key === known) : null;
+  /* Работа, открытая по прошлой версии части, не подходит: файлы автора с тех пор обновились, часть надо открыть заново.
+     Работа без ссылки (открыта до большого режима) остаётся как есть — правки человека не теряются. */
+  const outdated = Boolean(standing?.partOrigin && link && standing.partOrigin.version !== link.version);
+  if (standing && !outdated) {
     return requestOpen(known);
   }
 
   const templates = await templatesOf(mod);
   const { addWorkTemplates } = await lazy.transfer();
   const [first] = await addWorkTemplates(
-    Array.from(templates, (template) => Object.assign({}, template, { name: mod.name || template.name })),
+    Array.from(templates, (template) =>
+      Object.assign({}, template, { name: mod.name || template.name }, link ? { partOrigin: link } : {}),
+    ),
   );
   if (!first) {
     throw new Error("Работа из кода не открылась.");

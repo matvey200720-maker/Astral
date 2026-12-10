@@ -1,6 +1,5 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { MINIMAP_VITAL_STYLES, MINIMAP_VITAL_STYLE_IMAGE, MINIMAP_ICON_SIZE_LIMITS, minimapIconSizeUnits } from "@modovik/minimap-contract";
-import Button from "../../../ui/Button.jsx";
 import { ImageSquare } from "../../../ui/icons.jsx";
 import Slider from "../../../ui/Slider.jsx";
 import { tr, useTr } from "../../../../locales/ui.js";
@@ -11,8 +10,10 @@ import {
   VITAL_RING_MIN_SIZE,
   anyVitalIcon,
   applyDoubleRing,
+  createDoubleRingMemory,
   doubleRingMinimumSize,
   isDoubleRing,
+  removeDoubleRing,
   usesThickness,
   vitalIconShown,
   vitalIconStyle,
@@ -77,9 +78,12 @@ export function VitalStylePicker({ side, value, onChange }) {
  * @param {(next: object, label: string, property?: string) => void} props.commit
  * @param {number} props.level запас в кадре, 0…100
  * @param {(percent: number) => void} props.onLevel
+ * @param {ReturnType<typeof createDoubleRingMemory> | null} [props.doubleRingMemory] память окна «как было до двойного кольца»; без неё — своя, на время панели
  */
-export default function VitalScaleControls({ config, patchEffects, commit, level, onLevel }) {
+export default function VitalScaleControls({ config, patchEffects, commit, level, onLevel, doubleRingMemory = null }) {
   useTr();
+  const [ownMemory] = useState(createDoubleRingMemory);
+  const memory = doubleRingMemory ?? ownMemory;
   const { effects } = config;
   if (!anyVitalIcon(config)) return null;
   const shown = ["health", "armour"].filter((side) => vitalIconShown(config, side));
@@ -138,12 +142,19 @@ export default function VitalScaleControls({ config, patchEffects, commit, level
         unit=" %"
         onChange={(vitalTrackOpacity) => patchEffects({ vitalTrackOpacity }, tr("Изменена подложка шкалы"))}
       />
-      <div className="mmc-vital-preset">
-        <Button variant="secondary" size="sm" onClick={() => commit(applyDoubleRing(config), tr("Собрано двойное кольцо"), "layout")}>
-          {tr("Двойное кольцо")}
-        </Button>
-        <p className="mmc-section-hint">{tr("Броня снаружи, HP внутри, общий центр: два обычных кольца, сложенные вместе.")}</p>
-      </div>
+      {/* Включил — значки собрались в двойное кольцо, выключил — вернулись как были (снимок «до» помнит окно, `createDoubleRingMemory`); сдвинули значок сами — выключатель просто стоит «выкл.». */}
+      <Toggle
+        label={tr("Двойное кольцо")}
+        checked={double}
+        onChange={(on) => {
+          if (on) {
+            const ring = applyDoubleRing(config);
+            memory.remember(config, ring);
+            commit(ring, tr("Собрано двойное кольцо"), "layout");
+          } else commit(removeDoubleRing(config, memory.recall(config)), tr("Выключено двойное кольцо"), "layout");
+        }}
+      />
+      <p className="mmc-section-hint">{tr("Броня снаружи, HP внутри, общий центр: два обычных кольца, сложенные вместе.")}</p>
       {double && (
         <Slider
           editable

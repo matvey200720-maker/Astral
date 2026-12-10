@@ -11,6 +11,7 @@ import {
   readWorldMapIsland,
   readWorldMapTiles,
 } from "../../../api.js";
+import { pickLegacy } from "../../../features/workshop/install-queue/game-root.js";
 import { blipIconAssets } from "@modovik/vector-map/blip-icons";
 import {
   atlasFromTiles,
@@ -272,13 +273,9 @@ export function worldMapIsStock(config) {
 // ---------------------------------------------------------------------------
 // Поиск игры игрока
 
+/* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
 async function legacyInstallPath() {
-  return detectInstallations().then((installs) => {
-    const legacy = installs.find(
-      (item) => item.path && String(item.edition || "Legacy").toLowerCase() === "legacy",
-    );
-    return legacy ? legacy.path : null;
-  });
+  return detectInstallations().then((installs) => pickLegacy(installs)?.path || null);
 }
 
 function knownGameRoot(gameRoot) {

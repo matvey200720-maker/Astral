@@ -30,11 +30,21 @@ import {
 } from "./splash-words.js";
 import { WAKE_FLY_MS, wakeFrames, wakeLayout } from "./wake-model.js";
 import { markLanding } from "./landing.js";
+import { getSeason } from "../../seasonal/season.js";
 import { startupFlow as flow } from "./startup-flow.js";
 import { WAKE_QA_MS } from "./startup-flow-qa.js";
 import "./splash-contour.css";
 
 const SplashFailure = lazy(() => import("./SplashFailure.jsx"));
+// Зимний слой заставки (с 1 декабря по 14 января): снег, иней, гирлянда, сугроб. Вне сезона слой не запрашивается совсем.
+const SplashWinter = lazy(() => import("../../seasonal/SplashWinter.jsx"));
+function Winter() {
+  return getSeason().on ? (
+    <Suspense fallback={null}>
+      <SplashWinter />
+    </Suspense>
+  ) : null;
+}
 const loadEngine = () => import("./contour-engine.js");
 const loadHost = () => import("./contour-host.js");
 const LEAVE_MS = 180;
@@ -162,6 +172,7 @@ function ContourSplash() {
       ref={rootRef}
     >
       <div className="ss-veil" ref={veilRef} />
+      <Winter />
       <div className="ss-halo" />
       <div className="ss-mark">
         <Star>
@@ -280,6 +291,10 @@ function WakeSplash() {
         fadeOut(capRef.current, 260),
         fadeOut(chromeRef.current, 300, 150),
         fadeOut(veilRef.current, 450, 150),
+        // зимний слой (снег, иней, гирлянда) уходит вместе с вуалью
+        ...[...root.querySelectorAll(".xw-splash")].map((node) =>
+          fadeOut(node, 450, 120),
+        ),
       ];
       // знак ложится на место, под ним возвращается настоящий — и слой тает
       const landed = fadeOut(coreRef.current, 160, WAKE_FLY_MS);
@@ -319,6 +334,7 @@ function WakeSplash() {
       role="status"
     >
       <div className="ss-veil ss-wake-veil" ref={veilRef} />
+      <Winter />
       <div className="ss-wake-chrome" ref={chromeRef} aria-hidden="true">
         <i className="a" />
         <i className="b" />

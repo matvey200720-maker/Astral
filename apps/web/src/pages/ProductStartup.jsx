@@ -13,20 +13,31 @@ import { preparationLine } from "../components/desktop/shell-notices.js";
 
 /* «Закрыть зависшую GTA V» (26.11.2026): сама показывается, только когда игра и правда зависла; куском по запросу. */
 const HungGameClose = lazy(() => import("../features/downloads/HungGameClose.jsx"));
+/* «Игра запущена не из папки с модами» (27.11.2026): плашка над строкой дока; куском по запросу, сама молчит, пока всё в порядке. */
+const LauncherPathNotice = lazy(() => import("../features/launchers/LauncherPathNotice.jsx"));
 
-export function PreparationDock({ state, language, onOpenSettings }) {
+export function PreparationDock({ state, language, onOpenSettings, gameId = "" }) {
   useTr();
   const [open, setOpen] = useState(() => state?.status === "running");
   useEffect(() => {
     if (state?.status === "running") setOpen(true);
   }, [state?.status]);
-  if (!state || state.status === "idle") return null;
+  /* Плашка «игра запущена не из папки с модами» стоит рядом с доком, а не внутри: сам док скрыт (`product-v5.css`), а плашка нужна и когда подготовка не идёт.
+     Она всегда первый потомок, чтобы при смене состояния дока не пересоздаваться: у неё свои опрос и ожидание закрытия Majestic. */
+  const launcherNotice = gameId ? (
+    <Suspense fallback={null}>
+      <LauncherPathNotice gameId={gameId} preparationStatus={state?.status || ""} />
+    </Suspense>
+  ) : null;
+  if (!state || state.status === "idle") return <>{launcherNotice}</>;
   /* Слова дока — из словаря окна, в нём все шесть языков (22.11.2026): прежние таблицы по языкам в главном куске дублировали словарь и весили около 250 Б gzip. */
   const dockCopy = [tr("GTA V готова"), tr("Нужно завершить настройку"), tr("Подготовка GTA V"), tr("Открыть мастер настройки")];
   const finished = state.status === "ready";
   const needsAction =
     state.status === "needs-action" || state.status === "error";
   return (
+    <>
+    {launcherNotice}
     <aside
       className={`preparation-dock ${open ? "open" : "collapsed"} ${state.status}`}
     >
@@ -85,6 +96,7 @@ export function PreparationDock({ state, language, onOpenSettings }) {
         </div>
       )}
     </aside>
+    </>
   );
 }
 

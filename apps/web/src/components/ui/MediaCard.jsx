@@ -50,6 +50,22 @@ const swallow = (event) => {
   event.stopPropagation();
 };
 
+/*
+ * Значок в углу карточки (сердце, корзина) зажат — карточка стоит, а не «проваливается» общим `:active` кнопок (`favorite-heart.css`, `data-like-press`).
+ * Метку снимает окно при отпускании где угодно. Корзина пользуется тем же (слово владельца 05.12.2026: «такое же нажатие, как у сердечка»).
+ */
+export function holdCardStill(event) {
+  event.stopPropagation();
+  const card = event.currentTarget.closest(".ui-media-card");
+  if (!card) return;
+  card.setAttribute("data-like-press", "");
+  const release = () => {
+    card.removeAttribute("data-like-press");
+    PRESS_ENDS.forEach((type) => window.removeEventListener(type, release, true));
+  };
+  PRESS_ENDS.forEach((type) => window.addEventListener(type, release, true));
+}
+
 // Жесты на сердце остаются на нём; зажатое сердце метит карточку, а окно снимает метку при отпускании где угодно.
 function heartGestures(onFavorite) {
   const choose = (event) => {
@@ -58,16 +74,7 @@ function heartGestures(onFavorite) {
     onFavorite();
   };
   return {
-    onPointerDown(event) {
-      event.stopPropagation();
-      const card = event.currentTarget.parentElement;
-      card.setAttribute("data-like-press", "");
-      const release = () => {
-        card.removeAttribute("data-like-press");
-        PRESS_ENDS.forEach((type) => window.removeEventListener(type, release, true));
-      };
-      PRESS_ENDS.forEach((type) => window.addEventListener(type, release, true));
-    },
+    onPointerDown: holdCardStill,
     onPointerUp: swallow,
     onMouseDown: swallow,
     onMouseUp: swallow,

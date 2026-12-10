@@ -25,6 +25,21 @@ import { composeDraft, importNotice, readPortable, savedNotice } from "./build-d
 // Действия страницы сборок: шаги с ожиданием. Состояние и обратные вызовы страницы
 // приходят параметрами (значения текущей отрисовки), своего состояния здесь нет.
 
+// Снимки картинок работ сборки: ложатся при создании и уходят вместе со сборкой (`build-own-covers.js`). Модуль тяжелее страницы, поэтому
+// грузится по требованию; сбой тут сборку не трогает.
+function keepCovers(works) {
+  void import("../../../features/builds/build-own-covers.js")
+    .then((own) => own.keepBuildWorkCovers(works))
+    .catch(() => {});
+}
+
+function dropCovers(removed, remaining) {
+  if (!removed?.works?.length) return;
+  void import("../../../features/builds/build-own-covers.js")
+    .then((own) => own.forgetBuildWorkCovers(removed, remaining))
+    .catch(() => {});
+}
+
 // Создание: черновик, ответ хозяина, запись в список, итог.
 export async function createFlow(input, words, calls) {
   const { copy, worksCopy, language, onNotice } = words;
@@ -37,7 +52,10 @@ export async function createFlow(input, words, calls) {
     let entry = given;
     if (draft.works && !given.works?.length) entry = withWorks(given, draft.works);
     let stored = true;
-    if (entry.works?.length) stored = rememberBuildWorks(entry.id, entry.works);
+    if (entry.works?.length) {
+      stored = rememberBuildWorks(entry.id, entry.works);
+      keepCovers(entry.works);
+    }
     setProfiles(appendEntry(entry));
     finishCreation();
     onNotice(savedNotice(copy, worksCopy, stored));
@@ -122,17 +140,18 @@ export async function installFlow(event, shown, calls) {
   announce(worksCopy.installSummary(summary));
 }
 
-// Копирование кода сборки: сжатая запись, буфер обмена, тост или заметка. Отдаёт `{ code, short }` — что легло в буфер.
+// Копирование кода сборки: сжатая запись, буфер обмена, тост или заметка. Отдаёт `{ code, short, note, copied }` — что легло в буфер и легло ли.
+// Короткий код тостом не объявляется: его крупно показывает окно «Скопировано» (`ShortCodeDialog`), которое открывает зовущий.
 export async function copyFlow(profile, toast, speech) {
   const { copy, onNotice } = speech;
   const encoded = encodePortableBuild(profile);
   const shortened = await shortenCode(encoded);
   const { code, note } = shortened;
   const copied = await copyBuildCode(code);
-  if (copied) toast.showCopiedBuild(profile.id);
-  else onNotice(copy.copyFailed);
+  if (!copied) onNotice(copy.copyFailed);
+  else if (!shortened.short) toast.showCopiedBuild(profile.id);
   if (note) onNotice(note);
-  return shortened;
+  return { ...shortened, copied };
 }
 
 // Снятие работ сборки из мастерской.
@@ -158,6 +177,7 @@ export async function deleteFlow(given, words, calls) {
   forgetBuildWorks(target.id);
   forgetBuildChoices(target.id);
   forgetFromCode(target.id);
+  dropCovers(target, without(profiles, target.id));
   setProfiles(without(profiles, target.id));
   const wasOpened = opened?.id === target.id;
   if (wasOpened) setOpened(null);

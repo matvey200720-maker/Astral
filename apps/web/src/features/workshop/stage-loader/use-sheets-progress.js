@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { stageMark, stageMarksOn } from "../model-stage/stage-marks.js";
 
 /*
@@ -49,9 +49,15 @@ const IDLE = Object.freeze({ pending: false, done: 0, total: 0 });
  * `{ pending, done, total }` для сцены `asset` кадра `stageRef`; у волны листов, что началась после первого «готово», — ещё `wave: true`.
  * `onSeen(asset)` — первый взгляд на листы этой сцены сделан, и его итог уже отдан (тем же проходом эффектов, что и итог): до него счёт принадлежит прежней сцене,
  * и заставка не знает, едут ли листы новой (`ModelStage.jsx`: кадр, закрытый до прихода сцены, не открывается в этот промежуток).
+ * `onDone({ asset, over, stalled })` — первая загрузка листов этой сцены кончилась (в тот же миг заставка отпускает холст): листы ответили и легли на материалы либо опрос сдался (`stalled` — молчание читателя, `over` — потолок `LIMIT_MS`).
+ * Один раз на сцену; волны после «готово» не сообщаются, а сцена, что сменилась раньше, не сообщается вовсе. Зовёт `ModelStage.jsx` для `onMissingSheets`; без `onDone` хук работает как прежде.
+ * `awaitLooks` (необязательный, `ModelStage` с `strictFirstLoad`): первая загрузка не кончается, пока кадр говорит, что облик на сцену ещё не наложен (`looked === false`), — но не дольше `LOOKS_MS`.
  */
-export function useSheetsProgress(stageRef, asset, onSeen = undefined) {
+export function useSheetsProgress(stageRef, asset, onSeen = undefined, onDone = undefined, awaitLooks = false) {
   const [state, setState] = useState(IDLE);
+  /* Последний обработчик, а не зависимость эффекта: его смена сцену заново не опрашивает. */
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
   useEffect(() => {
     if (!asset) {
       setState(IDLE);
@@ -94,7 +100,8 @@ export function useSheetsProgress(stageRef, asset, onSeen = undefined) {
         /* Ждём, пока листы едут и пока пришедшие не легли на материалы (`flushing`): сцена целиком — когда есть и то, и другое. */
         const waiting =
           (counted.total > 0 && counted.done < counted.total) ||
-          Boolean(counted.flushing);
+          Boolean(counted.flushing) ||
+          (awaitLooks && !wave && counted.looked === false && now - started < LOOKS_MS);
         /* Первый взгляд на листы сцены: всё уже на месте и лежит на материалах (сцена из кэша, листы в кэше окна) — ждать нечего, спокойные шаги не нужны. */
         const instant = !seen && counted.total > 0 && !waiting;
         if (counted.total > 0) seen = true;
@@ -129,6 +136,8 @@ export function useSheetsProgress(stageRef, asset, onSeen = undefined) {
           /* Листов не было и не просили — следить дальше нечем; были — ещё несколько шагов на «следующую пачку». */
           if (over || stalled || seen || now - started >= LOOKS_MS) {
             idle = true;
+            /* Первая загрузка сцены кончилась — один раз; волна после «готово» об этом не сообщает. */
+            if (!wave) doneRef.current?.({ asset, over, stalled });
             return;
           }
         } else
@@ -156,6 +165,6 @@ export function useSheetsProgress(stageRef, asset, onSeen = undefined) {
       clearTimeout(timer);
       unsubscribe?.();
     };
-  }, [stageRef, asset, onSeen]);
+  }, [stageRef, asset, onSeen, awaitLooks]);
   return state;
 }

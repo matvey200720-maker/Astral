@@ -6,13 +6,13 @@ import ClothingInstallDialog from "../../../catalog/ClothingInstallDialog.jsx";
 import ReplacePairRow from "../../../clothing/ReplacePairRow.jsx";
 import TattooPaintParts from "../../../catalog/TattooPaintParts.jsx";
 import { TattooRetiredNote } from "../../../catalog/TattooPaintDialog.jsx";
-import GameItemPicture from "../../../clothing/GameItemPicture.jsx";
+import OutfitTargetPicture from "./OutfitTargetPicture.jsx";
 import { useTattooPartChoices } from "../../../../../features/clothing/tattoo-parts.js";
 import { shownTargetName } from "../../../../../features/clothing/item-title.js";
 import { currentUiLanguage, tr, useTr } from "../../../../../locales/ui.js";
 import { pluralWord } from "../../../../../plural.js";
 import { count, fill, trKey } from "../gun-copy.js";
-import { outfitInstalls, outfitPending } from "./wear-outfit.js";
+import { initialChoices, outfitInstalls, outfitPending, writeOutfitChoice } from "./wear-outfit.js";
 import "./wear-studio.css";
 
 /*
@@ -62,12 +62,14 @@ function OutfitTattoos({ tattoos, gameRoot, onChoice }) {
   );
 }
 
-export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", mods, onClose, onInstall }) {
+export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", mods, storage = globalThis.localStorage, onClose, onInstall }) {
   useTr();
   /* Части тела: пока окно их не прочитало, выбора нет. */
   const [tattooChoice, setTattooChoice] = useState(() => ({ picks: [], retired: [], pending: Boolean(tattoos), waiting: 0 }));
   const { picks: tattooPicks, retired: tattooRetired, pending: tattoosReading, waiting: tattoosWaiting } = tattooChoice;
-  const [choices, setChoices] = useState({});
+  /* Вещи открываются с выбором, который окно помнит: что человек выбирал раньше и не поставил (`row.draft`, черновик комплекта), иначе — нынешняя замена вещи, стоящей в игре (`row.installed`, `installedChoice`).
+     Выбранное считается выбранным, человек меняет его по желанию, а «осталось N» — только про те, у которых места ещё нет. */
+  const [choices, setChoices] = useState(() => initialChoices(rows));
   const [selections, setSelections] = useState({});
   const [skipped, setSkipped] = useState(() => new Set());
   const [picking, setPicking] = useState("");
@@ -85,7 +87,10 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
 
   /* Занятые вещи: «Применить» окна выбора отдаёт согласие заменить (`replace`) — оно едет в установку вместе с выбором. */
   const confirmPick = (choice) => {
-    setChoices((current) => ({ ...current, [picking]: { targets: choice.targets || [], server: choice.server, replace: choice.replace || [] } }));
+    const next = { targets: choice.targets || [], server: choice.server, replace: choice.replace || [] };
+    setChoices((current) => ({ ...current, [picking]: next }));
+    /* Выбор переживает закрытие окна и перезапуск: в черновик комплекта, под ключом вещи. */
+    if (open?.draftKey) writeOutfitChoice(storage, open.draftKey, next);
     setPicking("");
   };
 
@@ -136,6 +141,10 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
           {rows.map((row) => {
             const chosen = choices[row.slot]?.targets?.[0] || null;
             const skip = skipped.has(row.slot);
+            /* Выбор не тронут: он тот самый, что стоит в игре (`row.installed`). Сменили вещь в окне выбора — пометка уходит. */
+            const inGame = Boolean(chosen && row.installed && choices[row.slot]?.targets === row.installed.targets);
+            /* Выбор тот самый, что человек делал раньше и не поставил (`row.draft`): пометка, чтобы было видно, что он не новый. */
+            const remembered = Boolean(chosen && !inGame && row.draft && choices[row.slot]?.targets === row.draft.targets);
             return (
               <ReplacePairRow
                 key={row.slot}
@@ -154,10 +163,7 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
                 chosen={Boolean(chosen)}
                 from={
                   chosen ? (
-                    <GameItemPicture
-                      game={{ gender: row.wear?.gender || "male", component: chosen.component, folder: chosen.folder, drawable: chosen.drawable }}
-                      fallback={<TShirt aria-hidden="true" />}
-                    />
+                    <OutfitTargetPicture chosen={chosen} gender={row.wear?.gender || "male"} />
                   ) : null
                 }
                 fromLabel={
@@ -168,7 +174,21 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
                 fromTitle={chosen ? shownTargetName(chosen) : tr("Выбрать вещь GTA, на место которой встанет заменёнка")}
                 onPick={() => setPicking(row.slot)}
                 to={row.cover ? <img src={row.cover} alt="" loading="lazy" decoding="async" /> : <TShirt aria-hidden="true" />}
-                meta={row.reason ? tr(row.reason) : skip ? tr("Не ставим") : chosen ? shownTargetName(chosen) : tr("Заменяемая вещь не выбрана")}
+                meta={
+                  row.reason ? (
+                    tr(row.reason)
+                  ) : skip ? (
+                    tr("Не ставим")
+                  ) : chosen ? (
+                    <>
+                      {shownTargetName(chosen)}
+                      {inGame ? <small>{row.installed.recolour ? tr("Уже стоит в игре · расцветка меняется") : tr("Уже стоит в игре")}</small> : null}
+                      {remembered ? <small>{tr("Выбрано раньше")}</small> : null}
+                    </>
+                  ) : (
+                    tr("Заменяемая вещь не выбрана")
+                  )
+                }
               />
             );
           })}
@@ -188,7 +208,8 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
             base: open.base,
             names: open.names,
             shape: null,
-            own: [],
+            /* Прежний пакет этой же вещи окно выбора не считает чужой заменёнкой на её же месте (как у одиночного «Применить»: `own`). */
+            own: open.installed?.own || [],
             tattoo: false,
             selection: selections[open.slot] || null,
             onSelection: (next) => setSelections((current) => ({ ...current, [open.slot]: next })),

@@ -6,6 +6,7 @@ import {
   rememberedValue,
 } from "../../../section-memory.js";
 import { currentStudioProjectId } from "./studio-current.js";
+import { partOriginField } from "./part-origin.js";
 import {
   EFFECTS_PART_KINDS,
   WORK_KINDS,
@@ -182,7 +183,10 @@ export function effectsPartsOf(state) {
       : []),
     ...(Object.values(project.environment || {}).some(
       (family) => family?.enabled,
-    )
+    ) ||
+    /* Вылет и вспышка выстрела — часть «Огня и взрывов». */
+    (project.muzzle?.bursts || []).length > 0 ||
+    (project.muzzle?.flashes || []).length > 0
       ? ["environment"]
       : []),
   ];
@@ -514,12 +518,24 @@ export function workStateFor(kind, state) {
   if (!parsed || typeof parsed !== "object") return null;
   const spec = WORK_KINDS[kind];
   if (!spec) return null;
-  if (spec.type === "effects")
+  if (spec.type === "effects") {
+    /* Вылет и вспышку выстрела правят в «Огне и взрывах» и носят вместе с ним. */
+    const bursts = spec.part === "environment" ? parsed.muzzle?.bursts : null;
+    const flashes = spec.part === "environment" ? parsed.muzzle?.flashes : null;
     return JSON.stringify({
       ...(parsed.schema !== undefined ? { schema: parsed.schema } : {}),
       name: text(parsed.name),
       [spec.part]: parsed[spec.part] ?? null,
+      ...(bursts?.length || flashes?.length
+        ? {
+            muzzle: {
+              ...(flashes?.length ? { flashes } : {}),
+              ...(bursts?.length ? { bursts } : {}),
+            },
+          }
+        : {}),
     });
+  }
   if (spec.type === "timecycle") return JSON.stringify(roundSkyNumbers(parsed));
   return JSON.stringify(parsed);
 }
@@ -543,6 +559,8 @@ function normalizeWork(raw) {
        они не попадают. Держатся, пока на них ссылается запись установки. */
     savedAt: text(raw.savedAt),
     origin: text(raw.origin),
+    /* Часть каталога, из которой работу открыли («Редактировать»): по ней ставятся нетронутые файлы автора. */
+    ...partOriginField(raw.partOrigin),
     appliedAt: text(raw.appliedAt),
     state: typeof raw.state === "string" ? unpackWorkState(raw.state) : null,
   };
@@ -858,7 +876,7 @@ export function saveEditorWorkToWorks(
  * трогается: человек добавил шаблон, а не открыл его.
  */
 export function addTemplateWork(
-  { kind, name = "", state },
+  { kind, name = "", state, partOrigin = null },
   storage = globalThis.localStorage,
 ) {
   const spec = WORK_KINDS[kind];
@@ -877,6 +895,7 @@ export function addTemplateWork(
     updatedAt: stamp,
     savedAt: stamp,
     origin: "code",
+    ...partOriginField(partOrigin),
     appliedAt: "",
     state: snapshot,
   };
@@ -1301,6 +1320,7 @@ export function listWorkshopWorks(storage = globalThis.localStorage) {
       workKind: kind,
       projectId: project.id,
       sourceModId: text(project.sourceModId),
+      ...partOriginField(project.partOrigin),
       name: text(project.name),
       createdAt: text(project.createdAt),
       updatedAt: text(project.updatedAt) || text(project.createdAt),
@@ -1334,6 +1354,7 @@ export function listWorkshopWorks(storage = globalThis.localStorage) {
       workKind: kind,
       workId: work.id,
       name: work.name,
+      ...partOriginField(work.partOrigin),
       createdAt: work.createdAt,
       updatedAt: work.updatedAt,
       savedAt: work.savedAt,

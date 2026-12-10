@@ -1284,6 +1284,9 @@ function sectionIsStock(id, item) {
   return item.mode === "standard";
 }
 
+/** Раздел в стандартном виде? Для расчёта «видно / не видно» на GTA 5 RP (`arena-rp-preview.js`). */
+export const arenaSectionIsStock = (id, item) => sectionIsStock(id, item);
+
 /**
  * «Стандарт»: у выбранного сервера всё как в игре (GTA5RP) или как на
  * сервере (Majestic), эмблемы нет — ставить нечего, «Применить» снимает

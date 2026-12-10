@@ -782,6 +782,19 @@
   position: static;
 }
 
+/* «Основа» и оптимизация без своей обложки (08.12.2026): значок программы посередине плитки, как в «Составе» редукса. */
+.desktop-app .ui-media-card-frame.is-part-sign {
+  display: grid;
+  place-items: center;
+  color: var(--astral-ink);
+}
+
+.desktop-app .ui-media-card-frame.is-part-sign > svg {
+  width: 34%;
+  height: auto;
+  max-height: 60%;
+}
+
 /* «Собрать в мастерской» внутри пустого раздела (`EmptyState`, 17.10.2026):
    ряд карточек под фразой, как полка витрины — картинка, имя, что делает. */
 .desktop-app .ui-empty .public-catalog-routes {

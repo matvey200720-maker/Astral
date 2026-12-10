@@ -12,7 +12,8 @@
    * Плитка каталога «2.0» (доска Cat, 13.11.2026): обложка одного размера 16:9 сверху, под ней имя и строка «N стволов · @автор»,
    * сердечко на обложке справа вверху — одинаково во всех разделах. Только сетка каталога (`.public-catalog-grid`): плитки на главной,
    * на странице автора и в «Похожих» остаются афишей. У внешнего блока нет `overflow: hidden` — сверху могут встать шапки сезонного набора;
-   * обрезает углы сама обложка. Строка фактов (загрузки, вес) в плитке не выезжает: вес и скачивания — на странице мода.
+   * обрезает углы сама обложка. Строка фактов (загрузки, вес) в покое скрыта и выезжает на низ обложки под курсором (слово владельца
+   * 05.12.2026, правило ниже).
    */
   .desktop-app .public-catalog-grid .ui-media-card.is-store.is-poster {
     --poster-ink: var(--astral-ink);
@@ -83,15 +84,85 @@
     white-space: nowrap;
   }
 
+  /*
+   * Наведение (слово владельца 05.12.2026: «более динамичные карточки… такую же аккуратную плавность»): под курсором и по фокусу
+   * на низ обложки плавно выезжает строка фактов — сколько скачали и сколько весит (у пака звуков и набора — сколько внутри), над
+   * ней темнеет низ обложки, чтобы строка читалась на любом кадре. Курсор ушёл — тем же ходом назад. Данные те же, что были у афиши
+   * (`cornerOf`, CatalogModCard.jsx), новых с сервера нет.
+   * Цена прокрутки та же, что у афиши (`catalog-poster.css`): в покое строки в раскладке нет (`display: none`), она встаёт только у
+   * карточки под курсором; ход — `opacity` и `transform` на композиторе, `display` в списке переходов держит строку до конца ухода.
+   * Слой строки — тоже только под курсором, у сетки постоянных слоёв нет (docs/3D.md, «Заголовки не отрываются»).
+   * Строка — во всю обложку, а не полоской снизу: подложка растворяется вместе с ней и не вылезает под имя, пока строка едет.
+   * Обложка — 16:9 по ширине карточки (`container-type: inline-size` у `.is-store`), поэтому высота — `100cqw * 9 / 16`.
+   */
   .desktop-app
     .public-catalog-grid
     .ui-media-card.is-store.is-poster
-    > .ui-media-card-trailing,
+    > .ui-media-card-trailing {
+    inset: 0 0 auto;
+    block-size: calc(100cqw * 9 / 16);
+    align-items: flex-end;
+    padding: 0 14px 11px;
+    border-radius: var(--astral-radius) var(--astral-radius) 0 0;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.42) 76%, rgba(0, 0, 0, 0.74) 100%);
+    transform: none;
+    transition:
+      opacity var(--astral-duration) var(--astral-ease),
+      display var(--astral-duration) allow-discrete;
+  }
+
+  .desktop-app
+    .public-catalog-grid
+    .ui-media-card.is-store.is-poster
+    > .ui-media-card-trailing
+    > .poster-fact {
+    transform: translateY(8px);
+    transition: transform var(--astral-duration) var(--astral-ease);
+  }
+
   .desktop-app
     .public-catalog-grid
     .ui-media-card.is-store.is-poster:is(:hover, :focus-visible, :focus-within)
-    > .ui-media-card-trailing {
-    display: none;
+    > .ui-media-card-trailing
+    > .poster-fact {
+    transform: none;
+  }
+
+  @starting-style {
+    .desktop-app
+      .public-catalog-grid
+      .ui-media-card.is-store.is-poster:is(:hover, :focus-visible, :focus-within)
+      > .ui-media-card-trailing
+      > .poster-fact {
+      transform: translateY(8px);
+    }
+  }
+
+  /*
+   * Вход в раздел (тот же образец): сетка встаёт сразу с подписями на тёмных плитках, а фото проявляются плавно и вразнобой, а не
+   * выскакивают разом. Ожидание первого экрана и потолок — прежние (`screen-ready.js`, `assembly-motion.css`): пока плиты первого
+   * экрана не готовы, у сетки `data-screen="wait"`; здесь в нём видно всё, кроме самой обложки (на её месте стоит серая плита).
+   * На готовности каждая плита гаснет чуть дольше и со своей задержкой: пять ступеней по месту в сетке (`--reveal-row/col`,
+   * useAssemblyOrder.js) — соседние карточки на разных ступенях, а `display` плит сбрасывается не в каждом кадре, а пятью пачками.
+   * Только `opacity` плиты (композитор), ни состояния React, ни таймеров. Плиты прокрученной сетки нет вовсе (`data-virtual-scrolled`),
+   * карточка, чьё фото было готово до первого кадра, встаёт без перехода — их это не задевает.
+   */
+  .desktop-app
+    .public-catalog-grid[data-screen="wait"]
+    > .ui-media-card
+    > :is(.ui-media-card-copy, .ui-media-card-like, .cart-card-button) {
+    visibility: visible;
+  }
+
+  .desktop-app
+    .public-catalog-grid
+    > .ui-media-card
+    > .ui-media-card-frame
+    > .ui-skeleton[data-loaded] {
+    /* Мягкий разгон, а не общий резкий `--astral-ease`: проявление должно читаться, а не мелькнуть за первые 100 мс. */
+    transition-duration: var(--astral-duration-slow), var(--astral-duration-slow);
+    transition-timing-function: cubic-bezier(0.33, 0, 0.2, 1);
+    transition-delay: calc(mod(var(--reveal-row, 0) * 2 + var(--reveal-col, 0) * 3, 5) * 55ms);
   }
 
   /* Три плитки в ряд (доска Cat); на очень широком окне — четыре, на узком — две и одна. */

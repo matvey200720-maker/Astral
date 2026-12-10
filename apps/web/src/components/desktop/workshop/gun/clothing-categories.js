@@ -18,7 +18,7 @@ export const CLOTHING_CATEGORIES = Object.freeze([
   { id: "masks", title: trKey("Маски"), hint: "", group: "wear" },
   { id: "beards", title: trKey("Борода"), hint: "", group: "wear" },
   { id: "gloves", title: trKey("Перчатки"), hint: "", group: "wear" },
-  { id: "accessories", title: trKey("Аксессуары"), hint: trKey("очки"), group: "wear" },
+  { id: "accessories", title: trKey("Аксессуары"), hint: trKey("цепи, кобуры"), group: "wear" },
   { id: "armor", title: trKey("Бронежилеты"), hint: "", group: "wear" },
   { id: "bags", title: trKey("Сумки"), hint: trKey("рюкзаки"), group: "wear" },
 ]);

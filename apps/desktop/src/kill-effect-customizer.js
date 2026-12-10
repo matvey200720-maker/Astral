@@ -68,6 +68,7 @@ import {
   registerPatchRecomposer,
   writeRecomposeSidecar,
 } from "./patch-recompose.js";
+import { extractBatchTolerant } from "./rpf-batch-tolerant.js";
 import { extractRpfEntries, setYtdTextureFamily } from "./rpf-composer.js";
 import { rememberTimecycleOverlay } from "./workshop-overlays.js";
 
@@ -147,14 +148,20 @@ async function readBases(input, stateDir, tools, { reticle = false } = {}) {
     ...(reticle ? [RETICLE_GFX_ENTRY, RETICLE_YTD_ENTRY] : []),
   ];
   try {
-    const result = await extract({
-      archivePath: path.join(gameRoot, "update", "update.rpf"),
-      archiveTarget: "update/update.rpf",
-      entries,
-      outputDirectory: directory,
-      gameRoot,
-      edition: "Legacy",
-    });
+    /* Партия терпимо (`rpf-batch-tolerant.js`, 03.12.2026): движок ронял все четыре файла, когда в update.rpf нет одного, и
+       обещанное выше «отсутствие — состояние» не выполнялось — окно получало сырой отказ вместо причины словами. */
+    const result = await extractBatchTolerant(
+      extract,
+      {
+        archivePath: path.join(gameRoot, "update", "update.rpf"),
+        archiveTarget: "update/update.rpf",
+        entries,
+        outputDirectory: directory,
+        gameRoot,
+        edition: "Legacy",
+      },
+      { origin: "kill-effect" },
+    );
     const files = new Map(
       (result?.extracted || []).map((item) => [
         normalizeEntry(item.entry),
@@ -185,13 +192,17 @@ const release = (bases) =>
     ? fs.rm(bases.directory, { recursive: true, force: true }).catch(() => {})
     : null;
 
+/* Чтение живых `timecycle_mods_4.xml` и `visualsettings.dat` для пересборки неба с файлами автора: она узнаёт по ним, стоит ли
+   килл-эффект (`part-author-files.js`, `standingKillKeys`). Закрыть — `releaseKillBases`. */
+export { readBases as readKillBases, release as releaseKillBases };
+
 /*
  * Файл таймцикла, испорченный чужим модом (бета 14.10, shelo4: «7:13:
  * unexpected close tag.» — в первом модификаторе не закрыто поле), —
  * словами с именем файла и строкой. Окно узнаёт этот текст
  * (`installFailure.js`, семейство «timecycle-broken») и говорит на своём
- * языке. Разбор остаётся строгим: прощать ли такие файлы, как игра, решает
- * владелец таймцикла.
+ * языке. Лишний закрывающий тег разбор терпит, как игра (`compile.js`,
+ * 27.11.2026); незакрытое поле и прочие поломки — по-прежнему сюда.
  */
 const XML_POSITION = /^(\d+):(\d+):\s*([\s\S]+)$/;
 

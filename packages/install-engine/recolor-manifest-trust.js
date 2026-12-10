@@ -105,6 +105,14 @@ function captZoneFiles() {
   return [...CAPT_ZONE_IDS.map((id) => `astral_capt_${id}.ydr`), "astral_captzones.ytyp", "astral_captzones.ymap", "_manifest.ymf"];
 }
 
+/* Словари клипов свечения вверх у зон (06.12.2026): `<модель>_rise.ycd` у каждой модели набора, чьё имя годится клипу
+   развёртки (строчные латинские буквы, цифры, «_» — `CLIP_MODEL_NAME` в `recolor-zone-shapes.js`, совпадение держит тест). */
+function zonesRiseClipFiles() {
+  return (RECOLOR_SET_FILES.zones || [])
+    .filter((name) => /^[a-z0-9][a-z0-9_]{0,56}.ydr$/.test(name))
+    .map((name) => name.replace(/.ydr$/, "_rise.ycd"));
+}
+
 /* Имена «Расписания»: модель на размер табло сервера (у описи их три, четвёртая
    — запас), типы, карта, манифест (копия договора `schedule.js` — нарочно
    здесь, совпадение держит тест). */
@@ -124,6 +132,14 @@ function airshipFiles() {
     "_manifest.ymf",
   ];
 }
+
+/*
+ * Типы игры с архетипами моделей надписи Вайнвуда (04.12.2026): вблизи, LOD и SLOD1, свечение. Игра отсекает вещь по рамке
+ * архетипа, а не по сетке: увеличенный логотип выше штатной рамки пропадал целиком, когда она уходила из кадра. Сборщик
+ * расширяет рамки (`recolor-vinewood.js`, копия имён — там же, совпадение держит тест). На GTA 5 RP они не кладутся
+ * (`rpOmit`): типы игры из контейнера `update.rpf` перекрывать не умеем — там всё как без них.
+ */
+export const VINEWOOD_TYPE_FILES = Object.freeze(["cityhills_02_metadata_003.ytyp", "cityhills_02_metadata_004.ytyp", "cityhills_02_metadata_019_strm.ytyp"]);
 
 /*
  * Свои модели мест (ТЗ 11.10.2026, вечер, задача 1): до шестнадцати моделей
@@ -176,7 +192,7 @@ export const RECOLOR_SETS = Object.freeze(
       /* Зоны — зелёные, запретные, бизвар, ВЗХ и порт одним набором
          (ТЗ 17.10.2026, задача 12): самая тяжёлая модель — половина обвода
          бизвара, ~0,7 МБ; предел — с запасом на пересборку эффектом. */
-      zones: { name: "Запретные зоны Astral", maxBytes: 8 * MiB },
+      zones: { name: "Запретные зоны Astral", maxBytes: 8 * MiB, extra: zonesRiseClipFiles() },
       /* Завод везёт ещё плашку эмблемы (модель, типы, карту и манифест) и
          листы своего дальнего вида из основной игры. */
       factory: {
@@ -309,7 +325,10 @@ export const RECOLOR_SETS = Object.freeze(
           "astral_vinewood_marks_map.ymap",
           "astral_vinewood_marks_map_lod.ymap",
           "_manifest.ymf",
+          ...VINEWOOD_TYPE_FILES,
         ],
+        overrides: VINEWOOD_TYPE_FILES,
+        rpOmit: VINEWOOD_TYPE_FILES,
       },
       /* «Остановки» — штатные модели остановок игры (листы зашиты в
          фрагмент) и их словари высокой чёткости с правленными листами, у

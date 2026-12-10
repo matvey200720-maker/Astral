@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./dev-env.js";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -32,11 +32,11 @@ import {
   replyTicket,
 } from "@modovik/admin-store";
 import { createSessionToken, verifySessionToken } from "./session-token.js";
-import { createTracerPublisher } from "./tracer-publisher.js";
-import { createPreparedPublisher } from "./prepared-publisher.js";
+import { createTracerPublisher } from "./closed-part/part-06.js";
+import { createPreparedPublisher } from "./closed-part/part-03.js";
 import { createPtfxCoreRelease } from "./ptfx-core-release.js";
-import { createModelikSupabaseRouter } from "./modelik-supabase.js";
-import { createModelikModCatalog } from "./modelik-mod-catalog.js";
+import { createModelikSupabaseRouter } from "./closed-part/part-02.js";
+import { createModelikModCatalog } from "./closed-part/part-01.js";
 import { createStarterMods } from "./trusted-catalog.js";
 import { isAdminUser } from "./access-control.js";
 import { createAnalyticsRouter } from "./routes/analytics.js";
@@ -46,13 +46,15 @@ import { createWorkshopProjectsRouter } from "./routes/workshop-projects.js";
 import { runtimeRouter } from "./routes/system.js";
 import { createTicketsRouter } from "./routes/tickets.js";
 import { createModsRouter } from "./routes/mods.js";
-import { createAdminPublishingRouter } from "./routes/admin-publishing.js";
+import { createAdminPublishingRouter } from "./closed-part/part-05.js";
 import "./catalog-domains.js";
 import { desktopSecurityMiddleware } from "./security-middleware.js";
 import { apiRateLimit } from "./rate-limit.js";
 import { cloudClipFromEnv } from "./cloud-clip.js";
 import { cloudMediaFromEnv, newsMediaFromEnv } from "./cloud-media.js";
-import { fxScenesFromEnv } from "./fx-scenes.js";
+import { mountFxRoutes } from "./fx-routes.js";
+import { createCdnPool } from "./cdn-parts.js";
+import { cdnGate, cdnPartsOn } from "@modovik/install-engine/cdn-gate.js";
 import { mountGuardedWebInterface } from "./guarded-web.js";
 import { createLocalGuard } from "./local-guard.js";
 
@@ -233,18 +235,22 @@ app.use(
   }),
 );
 // Облачный каталог v2 по хэшу (cloud-media.js) — раньше статики /api/media.
-app.get("/api/media/cloud/:sha256", cloudMediaFromEnv(runtimeRoot));
+// Один потолок соединений с CDN на картинки, ролики, сцены и петли FX (cdn-parts.js): прогрев FX уступает всем им.
+// В собранном Astral API живёт в главном процессе: шлюз процесса (cdn-gate.js) общий ещё и с «Загрузками» и «Интерьерами серверов».
+const cdnParts = cdnPartsOn();
+const cdn = createCdnPool({ gate: cdnParts ? cdnGate() : null });
+const viaCdn = { fetchImpl: cdn.share() };
+// Крупные объекты (модели маппинга) и ролики — частями в несколько соединений (cloud-media.js, cloud-clip.js); ASTRAL_CDN_PARTS=0 — одним запросом.
+app.get("/api/media/cloud/:sha256", cloudMediaFromEnv(runtimeRoot, process.env, { ...viaCdn, pool: cdnParts ? cdn : null }));
 // Ролики со звуком (media.clip, до 256 МиБ) — свой маршрут: поток на диск, а не в память (cloud-clip.js).
-const cloudClip = cloudClipFromEnv(runtimeRoot);
+const cloudClip = cloudClipFromEnv(runtimeRoot, process.env, { ...viaCdn, parts: cdnParts });
 app.get("/api/media/clip/:sha256", cloudClip);
 // Почему ролик не отдан в последний раз (`{ error, code }` или 204): `<video>` тела отказа не читает, окно спрашивает отдельно.
 app.get("/api/media/clip/:sha256/reason", cloudClip.reason);
 // Картинки новостей из бота Telegram (ТЗ 05.10, задача 12) — тем же путём.
 app.get("/api/news/media/:sha256", newsMediaFromEnv(runtimeRoot));
-// Кадры GTA V с глубиной для предпросмотра эффектов (docs/fx-scenes.md): с CDN, по манифесту и хэшу (fx-scenes.js).
-const fxScenes = fxScenesFromEnv(runtimeRoot);
-app.get("/api/fx-scenes/manifest", fxScenes.manifest);
-app.get("/api/fx-scenes/file/:mode/:weaponClass/:id/:name", fxScenes.file);
+// Кадры GTA V с глубиной и живые петли для предпросмотра эффектов: с CDN, по манифесту и хэшу (fx-routes.js).
+mountFxRoutes(app, runtimeRoot, { pool: cdn });
 app.use(
   "/api/media",
   express.static(mediaRoot, {

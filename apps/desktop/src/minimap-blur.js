@@ -3,7 +3,13 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { BLOCK_FORMATS, encodeDds } from "@modovik/dds";
-import { MINIMAP_BLUR_TEXTURES, minimapMaskLevel, minimapRadarMaskBox } from "@modovik/minimap-contract";
+import {
+  MINIMAP_BLUR_TEXTURES,
+  minimapMaskLevel,
+  minimapRadarMaskBox,
+  minimapShapeActive,
+  minimapShapeMask,
+} from "@modovik/minimap-contract";
 import { UPDATE_ARCHIVE } from "./game-scaleform-base.js";
 import { callNativeEngine } from "./native-engine.js";
 import { preAstralUpdateArchive } from "./pre-astral-base.js";
@@ -90,8 +96,12 @@ const normalizeEntry = (value) =>
  * маска, уже прошедшая через Astral, даёт тот же результат, а не темнеет с
  * каждой установкой. Альфа остаётся 255, как в самих масках: игра читает
  * яркость, а не прозрачность.
+ *
+ * Форма карты (`shape`, 07.12.2026, `packages/minimap-contract/contour.js`): скруглённая или круглая карта — площадка
+ * той же яркости строится по форме, а не по маске игрока, и ложится на радар фильма (`fit`). Край отвесный, сглаженный
+ * в одну точку маски, — тот же скруглённый прямоугольник, что видит окно (`minimapShapeClipPath`). Ореола у формы нет.
  */
-export function shapeMinimapMask({ width, height, rgba }, { sharpen = true, opacity = null, fit = null } = {}) {
+export function shapeMinimapMask({ width, height, rgba }, { sharpen = true, opacity = null, fit = null, shape = null } = {}) {
   let peak = 0;
   for (let offset = 0; offset < rgba.length; offset += 4)
     if (rgba[offset] > peak) peak = rgba[offset];
@@ -100,6 +110,16 @@ export function shapeMinimapMask({ width, height, rgba }, { sharpen = true, opac
   const level = opacity === null || opacity === undefined ? peak : minimapMaskLevel(opacity);
   const edge = peak * MINIMAP_MASK_THRESHOLD;
   const out = new Uint8ClampedArray(width * height * 4);
+  if (fit && minimapShapeActive(shape)) {
+    const brightness = minimapShapeMask({ width, height, box: fit, level }, shape);
+    for (let at = 0; at < brightness.length; at += 1) {
+      out[at * 4] = brightness[at];
+      out[at * 4 + 1] = brightness[at];
+      out[at * 4 + 2] = brightness[at];
+      out[at * 4 + 3] = 255;
+    }
+    return { width, height, peak, level, fitted: true, shaped: true, rgba: out };
+  }
   const source = sharpen && fit ? fittedPlateau({ width, height, rgba }, edge, fit) : null;
   for (let offset = 0; offset < out.length; offset += 4) {
     const value = sharpen
@@ -213,7 +233,7 @@ export function maskLayout(texture) {
  * план установки скажет об этом прямо.
  */
 export async function prepareMinimapBlurMask(
-  { gameRoot, workDirectory, context = null, hide = false, sharpen = true, opacity = null, stateDir = null },
+  { gameRoot, workDirectory, context = null, hide = false, sharpen = true, opacity = null, shape = null, stateDir = null },
   tools = {},
 ) {
   const resolved = { ...defaultTools(), ...tools };
@@ -221,7 +241,7 @@ export async function prepareMinimapBlurMask(
   await fs.mkdir(directory, { recursive: true });
   let result;
   try {
-    result = await patchedGraphics(gameRoot, directory, resolved, context, { hide, sharpen, opacity, stateDir });
+    result = await patchedGraphics(gameRoot, directory, resolved, context, { hide, sharpen, opacity, shape, stateDir });
   } catch (error) {
     result = { unavailable: error.message || String(error) };
   }
@@ -256,7 +276,7 @@ async function baselineGraphics(gameRoot, directory, tools, stateDir) {
   );
 }
 
-async function patchedGraphics(gameRoot, directory, tools, context, { hide = false, sharpen = true, opacity = null, stateDir = null } = {}) {
+async function patchedGraphics(gameRoot, directory, tools, context, { hide = false, sharpen = true, opacity = null, shape = null, stateDir = null } = {}) {
   const extracted = await tools.extract({
     archivePath: path.join(gameRoot, "update", "update.rpf"),
     archiveTarget: UPDATE_ARCHIVE,
@@ -346,8 +366,14 @@ async function patchedGraphics(gameRoot, directory, tools, context, { hide = fal
     const dds = sharpBlurMaskDds(
       { width: info.width, height: info.height, rgba: data },
       layout,
-      /* Малую маску — ровно на радар фильма; у развёрнутой место радара другое и не мерено: её край как был. */
-      { sharpen, opacity, fit: name === "radarmasksm" ? minimapRadarMaskBox(layout) : null },
+      /* Малую маску — ровно на радар фильма; у развёрнутой место радара другое и не мерено: её край как был. Форма карты
+         (скругление, круг) — тоже только у малой: развёрнутый радар остаётся прямоугольным, как в игре. */
+      {
+        sharpen,
+        opacity,
+        fit: name === "radarmasksm" ? minimapRadarMaskBox(layout) : null,
+        shape: name === "radarmasksm" ? shape : null,
+      },
     );
     const file = path.join(directory, `${name}.dds`);
     await fs.writeFile(file, dds);

@@ -15,6 +15,8 @@
  * `dlclist.xml` из него: регистрация цела — файл не трогаем, пересборка двух гигабайт без причины ни к чему.
  */
 
+import fs from "node:fs/promises";
+import path from "node:path";
 import { getClothingRegistrationStatus } from "@modovik/install-engine";
 import { liveClothingRegistration } from "./clothing-registration-check.js";
 import { assertInstallRuntimeSafe } from "./install-safety.js";
@@ -44,6 +46,28 @@ const firstLine = (error) =>
     .split(/\r?\n/)[0]
     .slice(0, 200);
 
+/*
+ * Сверка `dlclist.xml` по отпечатку `update.rpf` (08.12.2026). У человека, чей update.rpf «менялся снаружи» (клиент сервера, Steam), отпечаток Astral не совпадает
+ * никогда, и каждый возврат окна в фокус выгружал запись из двух гигабайт движком (журнал ноутбука 08.12). Тот же файл (размер, время, номер) — тот же ответ;
+ * запоминается только прочитанный ответ, после починки файл другой — сверка идёт заново.
+ */
+const liveChecks = new Map();
+export async function rememberedLiveCheck(
+  gameRoot,
+  { check = liveClothingRegistration, stat = fs.stat } = {},
+) {
+  const info = await stat(
+    path.join(String(gameRoot), "update", "update.rpf"),
+  ).catch(() => null);
+  const stamp = info ? `${info.size}:${info.mtimeMs}:${info.ino}` : null;
+  const known = liveChecks.get(gameRoot);
+  if (stamp && known?.stamp === stamp) return known.result;
+  const result = await check(gameRoot);
+  if (stamp && result?.checked) liveChecks.set(gameRoot, { stamp, result });
+  else liveChecks.delete(gameRoot);
+  return result;
+}
+
 /**
  * Одна игра: сверить и, если нужно, вернуть регистрацию.
  * `outcome`: `none` (одежды Astral в игре нет) | `intact` (регистрация на месте) | `restored` (вернули) | `skipped` (игра запущена; сеанс без модов; игра удерживается) | `failed` (не вышло) | `unsupported`.
@@ -52,7 +76,7 @@ export async function healClothingRegistration({
   game,
   stateDir,
   status = getClothingRegistrationStatus,
-  liveCheck = liveClothingRegistration,
+  liveCheck = rememberedLiveCheck,
   /* Подготовка DLC тяжёлая — грузится по вызову, не на старте (main-startup-imports.test.js). */
   provision = async (options) =>
     (
@@ -171,6 +195,17 @@ export function healLogEntry(result, label = "") {
   }
 }
 
+async function healTreeCopies(options) {
+  if (!options.stateDir) return { outcome: "none" };
+  const records = await fs
+    .readdir(path.join(options.stateDir, "tree-dlcpatch"))
+    .catch(() => []);
+  if (!records.some((name) => name.endsWith(".json")))
+    return { outcome: "none" };
+  const job = await import("./tree-dlcpatch-heal.js");
+  return job.healTreeDlcPatch(options);
+}
+
 /**
  * Страж регистрации: одна проверка за раз, для всех найденных игр. Зависимости — данные главного процесса (`clothing-registration-boot.js`):
  * `discoverGames()`, `stateDir()`, `busy()` (идёт установка или работа мастерской), `gameRunning(game)`, `record(entry)` (журнал), `report(result)` (окну — только `restored` и `failed`).
@@ -188,6 +223,8 @@ export function createClothingRegistrationKeeper({
     (await import("./clothing-pack-heal.js")).healClothingPacks(options),
   packLog = async (result, label) =>
     (await import("./clothing-pack-heal.js")).packHealLogEntry(result, label),
+  /* Копии архивов паков под деревьями (`tree-dlcpatch-heal.js`, 04.12.2026): пак обновился — копия пересобирается или снимается. Без записи о копиях модуль не грузится. */
+  healTrees = healTreeCopies,
   now = Date.now,
   focusGapMs = 30_000,
 }) {
@@ -195,6 +232,39 @@ export function createClothingRegistrationKeeper({
   let lastRunAt = -Infinity;
   const lastLogged = new Map();
   const lastPackLogged = new Map();
+
+  /*
+   * Копии архивов паков под деревьями. Окну — только если свои листья на GTA 5 RP вернуть не вышло (деревья называются);
+   * удачная пересборка и сбой записи идут в журнал.
+   */
+  async function checkTrees(game, folder, label) {
+    if (busy()) return { outcome: "skipped", why: "busy" };
+    const trees = await healTrees({
+      game,
+      stateDir: folder,
+      gameRunning,
+      installBusy: busy,
+    }).catch((error) => ({
+      outcome: "failed",
+      reason: firstLine(error),
+      models: [],
+    }));
+    if (["rebuilt", "removed", "failed"].includes(trees.outcome))
+      record({
+        source: "install",
+        level: trees.outcome === "rebuilt" ? "info" : "warn",
+        message: `Деревья${label ? ` ${label}` : ""}: копии архивов паков после обновления — ${trees.outcome}${trees.models?.length ? `; без своих листьев на GTA 5 RP: ${trees.models.join(", ")}` : ""}${trees.reason ? ` (${trees.reason})` : ""}`,
+      });
+    if (["removed", "failed"].includes(trees.outcome) && trees.models?.length)
+      report({
+        outcome: "failed",
+        cause: "tree-leaves",
+        models: trees.models,
+        gameId: game.id,
+        at: new Date().toISOString(),
+      });
+    return trees;
+  }
 
   async function run(trigger, only) {
     if (busy()) {
@@ -316,6 +386,11 @@ export function createClothingRegistrationKeeper({
             gameId: game.id,
             at: new Date().toISOString(),
           });
+        const trees = await checkTrees(game, folder, label);
+        if (trees.outcome !== "none")
+          results.push({ gameId: game.id, part: "trees", ...trees });
+        if (trees.outcome === "skipped")
+          deferred = trees.why === "busy" ? "busy" : deferred || "game-running";
       }
     }
     return { deferred, results };

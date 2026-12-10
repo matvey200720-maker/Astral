@@ -103,3 +103,18 @@ export function dayHourAt(progress, startHour = DAY_CLIP.startHour) {
   const span = cumulative[low + 1] - cumulative[low] || 1;
   return (startHour + ((low + (target - cumulative[low]) / span) * 24) / steps) % 24;
 }
+
+/**
+ * Обратная к `dayHourAt`: доля ролика ∈ [0, 1), на которой небо стоит на часе `hour` (прогон суток, что начинают не с полудня, а с
+ * 14:00, как обложка части). Тот же ход времени и та же таблица: `dayHourAt(dayShareAt(h)) === h` с точностью до шага таблицы.
+ * Час, равный `startHour`, — доля 0; любое число приводится в сутки (25 — это 1:00); не число — 0.
+ */
+export function dayShareAt(hour, startHour = DAY_CLIP.startHour) {
+  if (!Number.isFinite(hour)) return 0;
+  const cumulative = cumulativeOf(startHour);
+  const steps = cumulative.length - 1;
+  const place = ((((hour - startHour) % 24) + 24) % 24) * (steps / 24);
+  const low = Math.min(Math.floor(place), steps - 1);
+  const target = cumulative[low] + (place - low) * (cumulative[low + 1] - cumulative[low]);
+  return target / cumulative[steps];
+}

@@ -15,6 +15,7 @@ import * as decorations from "./weapon-decorations.js";
 import * as gunpackPaint from "./gunpack-paint.js";
 import * as provisioner from "./weapon-dlc-provisioner.js";
 import { appWeaponUpdateRoute } from "./weapon-update-install.js";
+import { ensureUpdateRoom, withUpdateRoom } from "./update-room.js";
 
 const FILE_LIMIT = 64 * 1024 * 1024;
 const MODELS_LIMIT = 160;
@@ -719,7 +720,14 @@ async function installBuilt(spec) {
   const plan = hostNeeded ? await engine.planLocalGunpackPackage(base) : { conflicts: [] };
   const replaceModIds = spec.catalog ? await catalogCopyReplaced(plan, spec.catalog.replaceModIds, stateDir, targetId) : conflictModIds(plan);
   const options = { replaceModIds, assertRuntimeSafety: safety, onProgress: dependencies.onProgress, ...(route ? { weaponUpdateRoute: route } : {}), ...(spec.origin ? { origin: spec.origin } : {}) };
-  const installed = await engine.installLocalGunpackPackage(Object.assign({}, base, composersOf(tools), options));
+  /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): ствол в контейнер сверяется заранее по размерам файлов; не влезает —
+     дороги и растительность молча уезжают в полосы, и ганпак встаёт. Движок всё же отказал «архив за пределом» — то же и установка ещё раз. */
+  const room = { stateDir, targetId, gameRoot, assertRuntimeSafety: safety, onStage: (stage) => dependencies.onProgress?.({ dependent: { ...stage, base: "room" } }) };
+  if (route) {
+    const wantedBytes = (built.manifest?.files || []).reduce((sum, file) => sum + (Number(file?.size) || 0), 0);
+    await (dependencies.ensureUpdateRoom || ensureUpdateRoom)({ ...room, wantedBytes, releasedModIds: replaceModIds });
+  }
+  const installed = await (dependencies.withUpdateRoom || withUpdateRoom)(() => engine.installLocalGunpackPackage(Object.assign({}, base, composersOf(tools), options)), room);
   return { installed, replaceModIds };
 }
 

@@ -21,7 +21,8 @@
   background-color: var(--astral-glass-bg-strong);
   padding-block: 6px;
   padding-inline: 10px;
-  max-width: 240px;
+  /* Строка не переносится: потолок — ширина окна с отступами, иначе длинное слово вылезало за рамку подсказки (05.12). Внутрь окна её ставит `FocusTip.jsx: keepInside`. */
+  max-width: calc(100vw - 16px);
   z-index: 9999;
   position: fixed;
   pointer-events: none;

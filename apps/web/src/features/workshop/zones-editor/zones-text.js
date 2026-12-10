@@ -13,6 +13,7 @@ import {
   ZONE_KIND_LABELS,
   ZONE_KIND_SHORT,
   zoneLook,
+  zoneRise,
   zoneShape,
 } from "@modovik/climb-contract/recolor/zones";
 import { effectFinish } from "../colour-effects/effect-texture.js";
@@ -225,5 +226,7 @@ export function shapeCaption(project, kind) {
   if (shape.width !== null) parts.push(fill("ширина {0}", metresText(shape.width)));
   if (shape.height > 0) parts.push(fill("стенка {0}", metresText(shape.height)));
   if (shape.neon) parts.push(fill("неон {0}", glowText(shape.glow)));
+  const rise = zoneRise(project, kind);
+  if (rise) parts.push(fill("свечение вверх {0}", metresText(rise.height)));
   return parts.length ? fill("Форма: {0}.", parts.join(", ")) : "";
 }

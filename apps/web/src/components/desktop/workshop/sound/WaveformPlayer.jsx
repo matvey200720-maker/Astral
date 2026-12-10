@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play } from "../../../ui/icons.jsx";
-import { waveformPeaks } from "./sound-model.js";
-import { tr, useTr } from "../../../../locales/ui.js";
+import VoiceStrip, { STRIP_BARS } from "../../../ui/voice-strip/VoiceStrip.jsx";
+import { wavePeaks } from "../../../ui/voice-strip/strip-peaks.js";
+import { silenceSounds } from "../../../../hooks/useSoundPlayer.js";
+import { tr } from "../../../../locales/ui.js";
 
 /*
  * Плеер с настоящей волной.
@@ -86,7 +87,7 @@ export function stopPlayback() {
  * в окне — в инспекторе, на карточке — обрывал текущую дорожку обхода, обход
  * принимал это за её конец, включал следующую и глушил только что нажатое.
  */
-export function playBuffer(buffer, { onEnded, maxSeconds = 0 } = {}) {
+export function playBuffer(buffer, { onEnded, maxSeconds = 0, offset = 0 } = {}) {
   const context = audioContext();
   if (!context || !buffer) return () => {};
   stopPlayback();
@@ -99,8 +100,11 @@ export function playBuffer(buffer, { onEnded, maxSeconds = 0 } = {}) {
     const natural = voices.delete(source);
     onEnded?.({ interrupted: !natural });
   };
-  if (maxSeconds > 0 && buffer.duration > maxSeconds)
-    source.start(0, 0, maxSeconds);
+  /* `offset` — пауза полоски голоса: звук идёт дальше с того места, где встал. */
+  const from = Math.min(Math.max(0, offset), buffer.duration);
+  if (maxSeconds > 0 && buffer.duration - from > maxSeconds)
+    source.start(0, from, maxSeconds);
+  else if (from > 0) source.start(0, from);
   else source.start();
   voices.add(source);
   return () => {
@@ -232,142 +236,83 @@ export function resolveColor(value, node) {
   return live || String(token[2] || "").trim() || "#ffffff";
 }
 
-export default function WaveformPlayer({
-  buffer,
-  label = "",
-  accent = "var(--astral-accent)",
-  disabled = false,
-}) {
-  useTr();
-  const canvasRef = useRef(null);
-  const stopRef = useRef(null);
-  const [playing, setPlaying] = useState(false);
-  /* Смена темы меняет значение переменной, но не перерисовывает холст сама:
-     нарисованное однажды белым так и осталось бы белым на светлой теме. */
-  const [themeStamp, setThemeStamp] = useState(0);
-  /*
-   * Размер холста — тот, которым он стоит на экране, а не выдуманный.
-   *
-   * Холст был 440×56 при ширине на экране в 234 пикселя: браузер сжимал
-   * картинку в 1.88 раза, и столбики в один пиксель размазывались в серую
-   * дымку — её и видно как «градиент». Тот же размер плюс плотность экрана
-   * даёт столбик ровно в пиксель устройства, без сглаживания.
-   */
-  const [box, setBox] = useState({ width: 0, height: 0, ratio: 1 });
-  /*
-   * Столбик в два пикселя и пропуск в один.
-   *
-   * На «столбик через пиксель» рисунок превращался в ровную серую заливку:
-   * половина пикселей закрашена, половина нет, и с расстояния это читается
-   * как градиент, а не как звук. Три пикселя на столбик — первая плотность,
-   * на которой видно сами столбики.
-   */
-  const columns = Math.max(16, Math.round(box.width / 3));
-  const peaks = useMemo(
-    () => (buffer && box.width ? waveformPeaks(buffer, columns) : []),
-    [buffer, box.width, columns],
+/*
+ * Дорожка буфера для полоски: играет, пауза (запоминает место), дальше с того же места. Любой другой ▶ окна (`stopPlayback`) снимает
+ * её в покой; своя пауза и свой перезапуск — нет: у каждого запуска свой номер, конец чужого запуска не считается.
+ */
+function useBufferTrack(buffer) {
+  const [track, setTrack] = useState({ buffer, state: "idle" });
+  const run = useRef({ stop: null, startedAt: 0, offset: 0, turn: 0 });
+  const state = track.buffer === buffer ? track.state : "idle";
+
+  const position = useCallback(() => {
+    const current = run.current;
+    const now = audioContext()?.currentTime ?? current.startedAt;
+    return Math.min(buffer?.duration || 0, current.offset + Math.max(0, now - current.startedAt));
+  }, [buffer]);
+
+  /* Смена буфера или уход полоски — звук снят, место забыто. */
+  useEffect(
+    () => () => {
+      const current = run.current;
+      current.turn += 1;
+      current.stop?.();
+      Object.assign(current, { stop: null, offset: 0 });
+    },
+    [buffer],
   );
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const themed = canvas.closest("[data-theme]") || document.documentElement;
-    const observer = new MutationObserver(() => setThemeStamp((n) => n + 1));
-    observer.observe(themed, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const measure = () => {
-      const ratio = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
-      const width = Math.round(canvas.clientWidth);
-      const height = Math.round(canvas.clientHeight);
-      setBox((current) =>
-        current.width === width &&
-        current.height === height &&
-        current.ratio === ratio
-          ? current
-          : { width, height, ratio },
-      );
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !box.width || !box.height) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    const { width, height, ratio } = box;
-    if (canvas.width !== width * ratio) canvas.width = width * ratio;
-    if (canvas.height !== height * ratio) canvas.height = height * ratio;
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    if (!peaks.length) return;
-    const middle = height / 2;
-    const column = width / peaks.length;
-    context.fillStyle = resolveColor(accent, canvas);
-    for (const [index, [low, high]] of peaks.entries()) {
-      /* Столбик прибит к сетке пикселей устройства: полупиксельный край —
-         это и есть размытая полоса вместо чёткой. */
-      const x = Math.round(index * column * ratio) / ratio;
-      const top = middle + high * middle * 0.92;
-      const bottom = middle + low * middle * 0.92;
-      const bar = Math.max(1 / ratio, column - 1 / ratio);
-      context.fillRect(
-        x,
-        Math.min(top, bottom),
-        bar,
-        Math.max(1 / ratio, Math.abs(top - bottom)),
-      );
-    }
-  }, [peaks, accent, themeStamp, box]);
-
-  const stop = useCallback(() => {
-    stopRef.current?.();
-    stopRef.current = null;
-    setPlaying(false);
-  }, []);
-
-  useEffect(() => stop, [buffer, stop]);
-
-  const toggle = () => {
-    if (playing) {
-      stop();
-      return;
-    }
-    if (!buffer) return;
-    stopRef.current = playBuffer(buffer, {
+  const start = (offset) => {
+    const current = run.current;
+    silenceSounds();
+    current.turn += 1;
+    const turn = current.turn;
+    current.offset = offset;
+    current.startedAt = audioContext()?.currentTime ?? 0;
+    current.stop = playBuffer(buffer, {
+      offset,
       onEnded: () => {
-        stopRef.current = null;
-        setPlaying(false);
+        if (current.turn !== turn) return;
+        Object.assign(current, { stop: null, offset: 0 });
+        setTrack({ buffer, state: "idle" });
       },
     });
-    setPlaying(true);
+    setTrack({ buffer, state: "playing" });
   };
 
+  const pause = () => {
+    const current = run.current;
+    const at = position();
+    current.turn += 1;
+    current.stop?.();
+    Object.assign(current, { stop: null, offset: at });
+    setTrack({ buffer, state: "paused" });
+  };
+
+  const toggle = () => {
+    if (!buffer) return;
+    if (state === "playing") pause();
+    else start(state === "paused" ? run.current.offset : 0);
+  };
+
+  const clockOf = useCallback(
+    () => (buffer ? { duration: buffer.duration, currentTime: state === "playing" ? position() : run.current.offset } : null),
+    [buffer, state, position],
+  );
+  return { state, toggle, clockOf };
+}
+
+/*
+ * Звук мастерской — та же полоска голоса, что у звуков каталога (`ui/voice-strip/`, владелец 05.12.2026: «все звуки в одном стиле»):
+ * 64 столбика по громкости буфера, нажатие — играть, второе — пауза, третье — дальше с того же места. Играет Web Audio тем же
+ * буфером, что поедет в обработку; звук проигрывателя окна (каталог, страница мода) при этом снимается — звук в окне один.
+ */
+export default function WaveformPlayer({ buffer, label = "", disabled = false }) {
+  const peaks = useMemo(() => (buffer ? wavePeaks(buffer, STRIP_BARS) : null), [buffer]);
+  const { state, toggle, clockOf } = useBufferTrack(buffer);
   return (
     <div className="snd-player">
-      <button
-        type="button"
-        onClick={toggle}
-        disabled={disabled || !buffer}
-        aria-label={playing ? tr("Пауза") : `${tr("Прослушать")} ${label}`.trim()}
-        title={playing ? tr("Пауза") : tr("Прослушать")}
-      >
-        {playing ? <Pause /> : <Play />}
-      </button>
-      {/* Размер задаётся листом и снимается с экрана — см. `box` выше. */}
-      <canvas ref={canvasRef} aria-hidden="true" />
+      <VoiceStrip peaks={peaks} state={state} clockOf={clockOf} onToggle={toggle} label={label} disabled={disabled || !buffer} className="snd-player-strip" />
       {label && <small>{label}</small>}
     </div>
   );

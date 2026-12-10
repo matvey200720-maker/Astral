@@ -15,6 +15,15 @@
  *
  * Слои-патчи (`merge`), записи нашего контейнера `x64/astral/`, реестры (`content.xml`, `dlclist.xml`) и целые вложенные архивы (`*.rpf`) не проверяются:
  * патчи движок сам кладёт поверх новой основы по именам, контейнеры игре обновление не меняет, реестры собирает он же.
+ *
+ * Обновление игры — это новый исполняемый файл (каждое обновление Legacy приносит новый GTA5.exe, `direct-base-cleanup.js`), а не любая подмена update.rpf
+ * (тикет 03.12.2026, release 1.0.15, Epic, GTA5.exe 1.0.3889.0 весь день). Человек поставил таймцикл и эффекты поверх чужих файлов в своём update.rpf («заменить»):
+ * отпечаток под слоем запомнил чужой файл. Потом архив сменился мимо движка при той же игре, сверка увидела под слоями другой файл и решила «Rockstar изменили
+ * штатный» — моды ушли в «ждут новой версии», а пакет каталога с тем же файлом получал отказ `waiting-same-version`, пока человек не сделал «Вернуть как было».
+ * Поэтому рядом с отпечатком записи лежит отпечаток исполняемого файла игры (`stock.game`), и смена записи при той же игре — не обновление Rockstar: мод остаётся,
+ * отпечаток переписывается на нынешний вид записи (`stockChangedLayers`, `sameGame`). Слой, записанный до этого (без `stock.game`), сверяется по времени: exe не
+ * новее установки мода — игра с тех пор не обновлялась. Уже застрявшие так моды отпускаются: при установке (`assertNotWaitingSameVersion`) и при перебазировании
+ * (`releaseFalseWaiting`). Нет exe (сказать нечем) — всё как раньше.
  */
 
 import fs from "node:fs/promises";
@@ -26,6 +35,7 @@ import { ASTRAL_CONTAINER_ROOT } from "./astral-paths.js";
 import { ensureStoredFile } from "./chunk-store.js";
 import { resolveBaseTools } from "./direct-base-cleanup.js";
 import { fingerprintSha256 } from "./file-fingerprint.js";
+import { traceNote } from "./install-trace.js";
 import { resolveInside } from "./manifest.js";
 import { ownRecordValue } from "./state-record.js";
 
@@ -50,6 +60,46 @@ const lower = (value) => String(value || "").toLowerCase();
  * до ~2 ГБ нужна отмена — `signal` установки и принятия обновления игры прерывает её.
  */
 const exists = (file, signal = null) => ensureStoredFile(file, { signal });
+
+/* Исполняемый файл игры, по которому видно её обновление: у Enhanced — свой. */
+const GAME_EXECUTABLES = Object.freeze(["GTA5.exe", "GTA5_Enhanced.exe"]);
+
+/**
+ * Отпечаток исполняемого файла игры цели: `{ exe, size, mtimeMs }`; `null` — файла нет, сказать, обновлялась ли игра, нечем. Время — целые миллисекунды:
+ * значение уходит в состояние и сравнивается равенством.
+ */
+export async function gameBuildOf(target) {
+  const root = target?.gameRoot;
+  if (!root) return null;
+  const order = /enhanced/i.test(String(target.edition || "")) ? [...GAME_EXECUTABLES].reverse() : GAME_EXECUTABLES;
+  for (const exe of order) {
+    const stat = await fs.stat(path.join(root, exe)).catch(() => null);
+    if (stat?.isFile()) return { exe, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+  }
+  return null;
+}
+
+/**
+ * Игра не обновлялась с тех пор, как запомнили штатное под слоем: `stock.game` — тот же исполняемый файл (имя, размер, время). У слоя без `stock.game`
+ * (записан до 03.12.2026) — по времени установки мода `installedAt`: exe не новее её. Сказать нечем (нет exe, нет времени) — `false`, защита как раньше.
+ */
+export function sameGameSince(build, { stock, installedAt } = {}) {
+  if (!build) return false;
+  const was = stock?.game;
+  if (was && typeof was === "object") return was.exe === build.exe && was.size === build.size && was.mtimeMs === build.mtimeMs;
+  const at = Date.parse(String(installedAt || ""));
+  return Number.isFinite(at) && build.mtimeMs <= at;
+}
+
+/* Время установки стоящих модов по их записи (`installed`); у снятых оно в `parked[].record` (`parkedWholeLayers`). */
+function installedAtOf(target) {
+  const out = new Map();
+  for (const item of Array.isArray(target?.installed) ? target.installed : []) if (item?.modId && item.installedAt) out.set(item.modId, item.installedAt);
+  return out;
+}
+
+const stockOf = (sha256, build) => ({ sha256, ...(build ? { game: { ...build } } : {}) });
+
 /** Слой кладёт запись целиком и её штатный файл есть смысл помнить. */
 export function isWholeLayer(entry, layer) {
   if (!layer || layer.merge || layer.astralContent === true) return false;
@@ -110,7 +160,7 @@ export function parkedWholeLayers(target, archiveTarget = UPDATE_ARCHIVE) {
     for (const { archive, entry, layers } of item.entries || [])
       if (lower(archive) === lower(archiveTarget))
         for (const layer of layers || [])
-          if (layer?.modId === item.modId && isWholeLayer(entry, layer)) out.push({ modId: item.modId, entry, key: lower(entry), layer, parked: true });
+          if (layer?.modId === item.modId && isWholeLayer(entry, layer)) out.push({ modId: item.modId, entry, key: lower(entry), layer, parked: true, installedAt: item.record?.installedAt });
   }
   return out;
 }
@@ -137,10 +187,12 @@ export async function recordStockUnderLayers({ target, modId, archiveTarget = UP
   }
   /* Запись, которую основа вобрала нашей же нативной правкой (работа мастерской на той же записи), в основе уже не штатная: штатный вид — `prior` этого шага. */
   const priors = await ownAbsorbedPriors(base, own.map((item) => item.key));
+  /* Под какой игрой запомнено: смена записи при той же игре потом не считается обновлением Rockstar (`stockChangedLayers`). */
+  const build = await gameBuildOf(target);
   let recorded = 0;
   for (const item of own) {
     if (!prints.has(item.key)) continue;
-    item.layer.stock = { sha256: priors.has(item.key) ? priors.get(item.key) : prints.get(item.key) };
+    item.layer.stock = stockOf(priors.has(item.key) ? priors.get(item.key) : prints.get(item.key), build);
     recorded += 1;
   }
   return recorded;
@@ -173,11 +225,15 @@ async function ownAbsorbedPriors(base, keys) {
 
 /**
  * Сверка слоёв «целиком» с новой основой при принятии обновления игры. `previous` — прежняя основа (`compositionBase` до перебазирования), `baseline` —
- * новая. Ответ: `{ changed: [{ modId, entry, was, now, from }], unchecked: [{ modId, entry }], modIds }`. `from` — откуда `was`: `"layer"` (отпечаток при
- * установке) или `"previous-base"` (запись в прежней основе).
+ * новая. Ответ: `{ changed: [{ modId, entry, was, now, from }], unchecked: [{ modId, entry }], sameGame: [{ modId, entry, was, now }], modIds }`. `from` — откуда
+ * `was`: `"layer"` (отпечаток при установке) или `"previous-base"` (запись в прежней основе).
+ *
+ * `sameGame` — запись под слоем сменилась, а игра нет (тот же исполняемый файл, `sameGameSince`): архив подменили мимо движка — лаунчер сервера вернул свою
+ * копию, проверка файлов убрала чужой мод из-под нашего, перемотка, — это не обновление Rockstar, и мод не ждёт новой версии. Отпечаток такого слоя переписывается
+ * на нынешний вид записи под нынешней игрой: следующее настоящее обновление сверяется уже с ним. `build` — отпечаток exe (`gameBuildOf`), по умолчанию — читается.
  */
-export async function stockChangedLayers({ target, archiveTarget = UPDATE_ARCHIVE, previous, baseline, stateDir, tools = resolveBaseTools(), signal = null }) {
-  const result = { changed: [], unchecked: [], modIds: [] };
+export async function stockChangedLayers({ target, archiveTarget = UPDATE_ARCHIVE, previous, baseline, stateDir, tools = resolveBaseTools(), signal = null, build }) {
+  const result = { changed: [], unchecked: [], sameGame: [], modIds: [] };
   const layers = [...wholeLayers(target, archiveTarget), ...parkedWholeLayers(target, archiveTarget)];
   if (!layers.length || !tools || !baseline?.path || !(await exists(baseline.path, signal))) return result;
   const common = { archiveTarget, tools, gameRoot: target.gameRoot, edition: target.edition, stateDir, signal };
@@ -186,6 +242,8 @@ export async function stockChangedLayers({ target, archiveTarget = UPDATE_ARCHIV
   const bare = layers.filter((item) => item.layer.stock === undefined);
   const oldBase = previous?.exists && previous.path && (await exists(previous.path, signal)) ? previous.path : null;
   const was = oldBase && bare.length ? await fingerprintEntries({ ...common, archivePath: oldBase, entries: bare.map((item) => item.entry) }) : new Map();
+  const game = build === undefined ? await gameBuildOf(target) : build;
+  const liveAt = installedAtOf(target);
   for (const item of layers) {
     const stock = item.layer.stock;
     const before = stock ? (stock.sha256 ?? null) : was.has(item.key) ? was.get(item.key) : undefined;
@@ -194,10 +252,52 @@ export async function stockChangedLayers({ target, archiveTarget = UPDATE_ARCHIV
       continue;
     }
     const after = now.has(item.key) ? now.get(item.key) : null;
-    if (before !== after) result.changed.push({ modId: item.modId, entry: item.entry, was: before, now: after, from: stock ? "layer" : "previous-base", ...(item.parked ? { parked: true } : {}) });
+    if (before === after) continue;
+    if (sameGameSince(game, { stock, installedAt: item.parked ? item.installedAt : liveAt.get(item.modId) })) {
+      result.sameGame.push({ modId: item.modId, entry: item.entry, was: before, now: after });
+      item.layer.stock = stockOf(after, game);
+      continue;
+    }
+    result.changed.push({ modId: item.modId, entry: item.entry, was: before, now: after, from: stock ? "layer" : "previous-base", ...(item.parked ? { parked: true } : {}) });
   }
   result.modIds = [...new Set(result.changed.map((item) => item.modId))];
   return result;
+}
+
+/**
+ * Моды, застрявшие в «ждут новой версии» без обновления игры (до 03.12.2026 подмена update.rpf при той же игре уводила туда моды, `stockChangedLayers`), снова
+ * становятся обычными «снятыми» (`replaced`): «Установить снова» их возвращает, а установка из каталога не получает отказа. Ждущий отпускается, если у каждого его
+ * слоя на ждущих записях игра та же, что при записи отпечатка (`sameGameSince`). Состояние цели меняется на месте; ответ — id отпущенных.
+ */
+export async function releaseFalseWaiting(target, { archiveTarget = UPDATE_ARCHIVE, build } = {}) {
+  const parked = Array.isArray(target?.parked) ? target.parked : [];
+  if (!parked.some((item) => item?.reason === WAITING_FOR_VERSION)) return [];
+  const game = build === undefined ? await gameBuildOf(target) : build;
+  if (!game) return [];
+  const released = [];
+  for (const item of parked) {
+    if (item?.reason !== WAITING_FOR_VERSION || !falselyWaiting(item, game, archiveTarget)) continue;
+    item.reason = "replaced";
+    delete item.waiting;
+    delete item.refusedRelease;
+    released.push(item.modId);
+  }
+  if (released.length) traceNote("ожидание новой версии снято", `${released.join(", ")}: игра не обновлялась (${game.exe} тот же)`);
+  return released;
+}
+
+/* Ждущий без обновления игры: на всех ждущих записях его слои записаны под нынешней игрой. Ждущих записей или слоёв на них нет — сказать нечем, ждёт дальше. */
+function falselyWaiting(item, game, archiveTarget = UPDATE_ARCHIVE, keys = null) {
+  const waiting = new Set((item?.waiting || []).map((row) => lower(row?.entry)).filter(Boolean));
+  const wanted = keys ? [...keys].filter((key) => waiting.has(key)) : [...waiting];
+  if (!wanted.length) return false;
+  return wanted.every((key) => {
+    const layers = (item.entries || [])
+      .filter((row) => lower(row?.archive) === lower(archiveTarget) && lower(row?.entry) === key)
+      .flatMap((row) => row.layers || [])
+      .filter((layer) => layer?.modId === item.modId);
+    return layers.length > 0 && layers.every((layer) => sameGameSince(game, { stock: layer.stock, installedAt: item.record?.installedAt }));
+  });
 }
 
 /**
@@ -240,7 +340,8 @@ async function sameLayerFile(oldLayer, newPath, newSha256) {
  * Заслон установки (А10, решение ведущей 11.11.2026): мод ждёт новой версии, а пакет, который ставят, несёт на ждущей записи тот же файл целиком, что и снятый слой.
  * Так бывает, пока склад не пересобрал пакет под новую игру: каталог отдаёт прежний файл под новым номером релиза, и «Обновить» положило бы его поверх нового штатного.
  * Пакет, где запись стала слоем-патчем (`merge`), удалена или несёт другой файл, проходит (запись «снятых» уходит как обычно). Вызывается до любой записи в состояние
- * и в игру; отказ — `WaitingSameVersionError`.
+ * и в игру; отказ — `WaitingSameVersionError`. Ждущий без обновления игры (`releaseFalseWaiting`: игра та же, что при записи отпечатка) отказа не получает: Rockstar
+ * ничего не меняли, тот же файл и есть нужная версия (тикет 03.12.2026).
  */
 export async function assertNotWaitingSameVersion({ target, parsed, sourceRoot, origin = null, archiveTarget = UPDATE_ARCHIVE }) {
   if (parsed?.adapter !== "rpf-entry") return;
@@ -263,7 +364,13 @@ export async function assertNotWaitingSameVersion({ target, parsed, sourceRoot, 
     const newPath = resolveInside(sourceRoot, file.source);
     if (await sameLayerFile(before, newPath, await fingerprintSha256(newPath))) same.push(file.entry);
   }
-  if (same.length) throw new WaitingSameVersionError({ modId: parsed.id, entries: same, releaseId: releaseOf(origin) });
+  if (!same.length) return;
+  const game = await gameBuildOf(target);
+  if (game && falselyWaiting(item, game, archiveTarget, same.map(lower))) {
+    traceNote("ожидание новой версии снято", `${parsed.id}: игра не обновлялась (${game.exe} тот же), тот же файл ставится`);
+    return;
+  }
+  throw new WaitingSameVersionError({ modId: parsed.id, entries: same, releaseId: releaseOf(origin) });
 }
 
 /**

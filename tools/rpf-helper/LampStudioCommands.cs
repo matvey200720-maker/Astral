@@ -91,11 +91,19 @@ internal sealed record LampStudioLodRule(
 /// <summary>Точка частиц: смещение в пространстве кости и тег кости лампы.</summary>
 internal sealed record LampStudioPoint(float X, float Y, float Z, int Bone = 0);
 
+/// <summary>
+/// Расширение частиц архетипа. Обычное — свои точки и вероятность. С
+/// <c>ReplaceFx</c> — замена метки: у архетипа штатное расширение с этой меткой
+/// (у деревьев игры — <c>AMB_FALLING_LEAVES_*</c>) получает метку <c>FxName</c>;
+/// его точки, смещение и цвет остаются игры, вероятность меняется, только если
+/// задана (<c>Probability</c> 1–100, иначе — как в игре).
+/// </summary>
 internal sealed record LampStudioExtension(
     string Archetype,
-    IReadOnlyList<LampStudioPoint> Points,
+    IReadOnlyList<LampStudioPoint>? Points,
     string FxName,
-    int Probability);
+    int Probability = 0,
+    string? ReplaceFx = null);
 
 internal static class LampStudioCommands
 {
@@ -801,7 +809,17 @@ internal static class LampStudioCommands
         RpfManager.IsGen9 = false;
         var bytes = await File.ReadAllBytesAsync(input);
         var ytyp = OpenYtyp(bytes, Path.GetFileName(input));
-        var originalXml = StripOurs(MetaXml.GetXml(ytyp, out _), tag);
+        // Замены меток: пара «архетип, штатная метка». Их расширения уходят под
+        // нашу метку, и сверка «изменено только наше» снимает именно эти пары с
+        // обеих сторон; те же метки у остальных архетипов файла обязаны совпасть
+        // как есть — порча соседа не пройдёт незамеченной.
+        var replaced = wanted
+            .Where(item => !string.IsNullOrWhiteSpace(item.ReplaceFx))
+            .Select(item => (
+                JenkHash.GenHash((item.Archetype ?? string.Empty).Trim().ToLowerInvariant()),
+                item.ReplaceFx!.Trim().ToLowerInvariant()))
+            .ToHashSet();
+        var originalXml = StripOurs(MetaXml.GetXml(ytyp, out _), tag, replaced);
         bool Ours(MetaWrapper wrapper) =>
             wrapper is MCExtensionDefParticleEffect particle &&
             (particle.fxName ?? string.Empty).StartsWith(tag, StringComparison.OrdinalIgnoreCase);
@@ -814,7 +832,9 @@ internal static class LampStudioCommands
             byHash[archetype.Hash.Hash] = archetype;
         }
         var added = 0;
+        var retagged = 0;
         var missing = new List<string>();
+        var unreplaced = new List<string>();
         foreach (var request in wanted)
         {
             var name = (request.Archetype ?? string.Empty).Trim().ToLowerInvariant();
@@ -823,6 +843,44 @@ internal static class LampStudioCommands
             var fx = (request.FxName ?? string.Empty).Trim().ToLowerInvariant();
             if (!fx.StartsWith(tag, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Particle tag must start with {tag}: {request.FxName}");
+            if (!string.IsNullOrWhiteSpace(request.ReplaceFx))
+            {
+                // Замена метки: только имя (и, если задана, вероятность) штатного расширения.
+                var stockFx = request.ReplaceFx.Trim().ToLowerInvariant();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(stockFx, "^[a-z0-9_]{1,64}$") ||
+                    stockFx.StartsWith(tag, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"{name}: replaced particle tag is invalid: {request.ReplaceFx}");
+                if (request.Probability is not (0 or (>= 1 and <= 100)))
+                    throw new InvalidDataException($"{name}: probability must be 1-100.");
+                if (!byHash.TryGetValue(JenkHash.GenHash(name), out var stockArchetype))
+                {
+                    missing.Add(name);
+                    continue;
+                }
+                var present = (stockArchetype.Extensions ?? []).ToList();
+                var targets = present
+                    .OfType<MCExtensionDefParticleEffect>()
+                    .Where(item => string.Equals(item.fxName, stockFx, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (targets.Count == 0)
+                {
+                    unreplaced.Add(name);
+                    continue;
+                }
+                foreach (var item in targets)
+                {
+                    item.fxName = fx;
+                    if (request.Probability > 0)
+                    {
+                        var data = item._Data;
+                        data.probability = request.Probability;
+                        item._Data = data;
+                    }
+                    retagged++;
+                }
+                SetExtensions(stockArchetype, present.ToArray());
+                continue;
+            }
             if (request.Points is null || request.Points.Count is < 1 or > 4)
                 throw new InvalidDataException($"{name}: 1-4 particle points are required.");
             if (request.Probability is < 1 or > 100)
@@ -864,13 +922,13 @@ internal static class LampStudioCommands
         var outputBytes = ytyp.Save();
         var reopened = OpenYtyp(outputBytes, Path.GetFileName(output));
         var reopenedXml = MetaXml.GetXml(reopened, out _);
-        if (StripOurs(reopenedXml, tag) != originalXml)
+        if (StripOurs(reopenedXml, tag, replaced) != originalXml)
             throw new InvalidDataException("Archetype file changed outside the Astral particle extensions.");
         var landed = (reopened.AllArchetypes ?? [])
             .SelectMany(item => item.Extensions ?? [])
             .Count(Ours);
-        if (landed != added)
-            throw new InvalidDataException($"Archetype file carries {landed} Astral particles, expected {added}.");
+        if (landed != added + retagged)
+            throw new InvalidDataException($"Archetype file carries {landed} Astral particles, expected {added + retagged}.");
         await WriteAtomic(output, outputBytes);
         return new
         {
@@ -881,8 +939,52 @@ internal static class LampStudioCommands
             outputSha256 = Sha256(outputBytes),
             archetypes = reopened.AllArchetypes?.Length ?? 0,
             added,
+            retagged,
             missing,
+            unreplaced,
             validation = new { reopened = true, onlyAstralParticlesChanged = true },
+        };
+    }
+
+    /// <summary>
+    /// Частицы описания пропов, только чтение: у каждого архетипа (или только у
+    /// названных в <c>extensions[].Archetype</c>) — метка, вероятность и смещение
+    /// каждого расширения. Нужен проверке замены метки на настоящих файлах игры.
+    /// </summary>
+    public static async Task<object> ListYtypParticlesAsync(string? inputFile, IReadOnlyList<LampStudioExtension>? extensions)
+    {
+        var input = RequireFile(inputFile);
+        RpfManager.IsGen9 = false;
+        var bytes = await File.ReadAllBytesAsync(input);
+        var ytyp = OpenYtyp(bytes, Path.GetFileName(input));
+        var wanted = (extensions ?? [])
+            .Select(item => JenkHash.GenHash((item.Archetype ?? string.Empty).Trim().ToLowerInvariant()))
+            .ToHashSet();
+        var particles = new List<object>();
+        foreach (var archetype in ytyp.AllArchetypes ?? [])
+        {
+            if (wanted.Count > 0 && !wanted.Contains(archetype.Hash.Hash)) continue;
+            foreach (var particle in (archetype.Extensions ?? []).OfType<MCExtensionDefParticleEffect>())
+            {
+                var data = particle._Data;
+                particles.Add(new
+                {
+                    archetype = archetype.Hash.Hash,
+                    fxName = particle.fxName,
+                    probability = (int)data.probability,
+                    x = Finite(data.offsetPosition.X),
+                    y = Finite(data.offsetPosition.Y),
+                    z = Finite(data.offsetPosition.Z),
+                });
+            }
+        }
+        return new
+        {
+            status = "ready",
+            mode = "lamp-studio-ytyp-list",
+            sha256 = Sha256(bytes),
+            archetypes = ytyp.AllArchetypes?.Length ?? 0,
+            particles,
         };
     }
 
@@ -910,17 +1012,70 @@ internal static class LampStudioCommands
         }
     }
 
-    private static string StripOurs(string xml, string tag)
+    private static string StripOurs(string xml, string tag, ISet<(uint Archetype, string Fx)>? replaced = null)
     {
         var document = XDocument.Parse(xml, LoadOptions.None);
         var ours = document
             .Descendants("Item")
             .Where(item =>
                 (string?)item.Attribute("type") == "CExtensionDefParticleEffect" &&
-                ((string?)item.Element("fxName") ?? string.Empty).StartsWith(tag, StringComparison.OrdinalIgnoreCase))
+                (((string?)item.Element("fxName") ?? string.Empty).StartsWith(tag, StringComparison.OrdinalIgnoreCase) ||
+                 IsReplacedPair(item, replaced)))
             .ToList();
         foreach (var item in ours) item.Remove();
         return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    /* Расширение заменяемой метки именно у запрошенного архетипа: Item(архетип) > extensions > Item(расширение). */
+    private static bool IsReplacedPair(XElement extension, ISet<(uint Archetype, string Fx)>? replaced)
+    {
+        if (replaced is null || replaced.Count == 0) return false;
+        var archetype = extension.Parent?.Parent;
+        var name = (string?)archetype?.Element("name");
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        name = name.Trim();
+        uint hash;
+        if (name.StartsWith("hash_", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!uint.TryParse(name.AsSpan(5), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hash))
+                return false;
+        }
+        else
+        {
+            hash = JenkHash.GenHash(name.ToLowerInvariant());
+        }
+        var fx = ((string?)extension.Element("fxName") ?? string.Empty).ToLowerInvariant();
+        return replaced.Contains((hash, fx));
+    }
+
+    /// <summary>
+    /// Самопроверка сверки «изменено только наше» при замене метки: пара «запрошенный
+    /// архетип, штатная метка» снимается с обеих сторон, а порча соседа (другая метка,
+    /// пропавшее расширение, лишняя наша метка) сверку не проходит.
+    /// </summary>
+    internal static bool SelfTestRetag()
+    {
+        static string Doc(string fxA, string fxB, bool withB = true) =>
+            "<CMapTypes><archetypes>" +
+            "<Item type=\"CBaseArchetypeDef\"><name>tree_a</name><extensions>" +
+            $"<Item type=\"CExtensionDefParticleEffect\"><name>tree_a</name><fxName>{fxA}</fxName></Item>" +
+            "</extensions></Item>" +
+            (withB
+                ? "<Item type=\"CBaseArchetypeDef\"><name>tree_b</name><extensions>" +
+                  $"<Item type=\"CExtensionDefParticleEffect\"><name>tree_b</name><fxName>{fxB}</fxName></Item>" +
+                  "</extensions></Item>"
+                : "<Item type=\"CBaseArchetypeDef\"><name>tree_b</name></Item>") +
+            "</archetypes></CMapTypes>";
+        const string Stock = "AMB_FALLING_LEAVES_PALM";
+        var requested = new HashSet<(uint, string)> { (JenkHash.GenHash("tree_a"), "amb_falling_leaves_palm") };
+        var original = StripOurs(Doc(Stock, Stock), "astral_tree_", requested);
+        // Верно: у запрошенного архетипа метка наша, сосед нетронут.
+        var good = StripOurs(Doc("astral_tree_fx_s", Stock), "astral_tree_", requested) == original;
+        // Порча соседа: другая штатная метка, расширение пропало, на соседе оказалась наша метка.
+        var neighbourChanged = StripOurs(Doc("astral_tree_fx_s", "AMB_FALLING_LEAVES_L"), "astral_tree_", requested) != original;
+        var neighbourLost = StripOurs(Doc("astral_tree_fx_s", Stock, withB: false), "astral_tree_", requested) != original;
+        var neighbourRetagged = StripOurs(Doc("astral_tree_fx_s", "astral_tree_fx_s"), "astral_tree_", requested) != original;
+        return good && neighbourChanged && neighbourLost && neighbourRetagged;
     }
 
     /* ---------- общее ---------- */

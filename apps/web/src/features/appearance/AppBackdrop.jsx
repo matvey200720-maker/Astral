@@ -12,8 +12,8 @@ import { drawStream, drawWater, startBackdropCanvas } from "./backdrop-canvas.js
 /** Холст с рисунком; `still` — миниатюра: один кадр, цикл не заводится. Цвет рисунка — акцент пользователя. */
 function CanvasArt({ draw, still }) {
   const ref = useRef(null);
-  const { accent } = look.useLook();
-  const rgb = look.accentOf(accent).rgb;
+  const { accent, own } = look.useLook();
+  const rgb = look.accentOf(accent, own).rgb;
   useEffect(() => startBackdropCanvas(ref.current, draw, rgb, still), [draw, rgb, still]);
   return <canvas aria-hidden="true" className="astral-canvas" ref={ref} />;
 }

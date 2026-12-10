@@ -749,6 +749,59 @@ export function readGrassInstances(bytes, visit) {
   return instances ? { raw, resource, instances } : null;
 }
 
+/**
+ * Пачки травы карты целиком (для сцены места): `{ view, batches }` или `null`. Пачка (`fwGrassInstanceListDef`, 96 байт):
+ * `min`/`max` — рамка (x, y, z), `scale` — разброс размера (+32), `archetype` — хеш модели травинки (+48), `lodDist` — дальность (+52), `fadeStart` и
+ * `fadeLength` — затухание (+56, +60), `orient` — наклон к земле (+64), `itemsAt` и `count` — экземпляры в `view` (+72, +80).
+ */
+export function readGrassBatches(bytes) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const resource = openResourceWith(raw, inflateRaw);
+  const { view } = resource;
+  const { rootAt, resolve } = openMeta(resource);
+  if (rootAt < 0) return null;
+  const listAt = resolve(view.getBigUint64(rootAt + 208, true));
+  const count = view.getUint16(rootAt + 216, true);
+  if (listAt < 0 || !count) return null;
+  const batches = [];
+  for (let batch = 0; batch < count; batch += 1) {
+    const at = listAt + batch * 96;
+    const itemsAt = resolve(view.getBigUint64(at + 72, true));
+    const items = view.getUint16(at + 80, true);
+    if (itemsAt < 0 || !items) continue;
+    batches.push({
+      min: [view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true)],
+      max: [view.getFloat32(at + 16, true), view.getFloat32(at + 20, true), view.getFloat32(at + 24, true)],
+      scale: [view.getFloat32(at + 32, true), view.getFloat32(at + 36, true), view.getFloat32(at + 40, true)],
+      archetype: view.getUint32(at + 48, true) >>> 0,
+      lodDist: view.getUint32(at + 52, true),
+      fadeStart: view.getFloat32(at + 56, true),
+      fadeLength: view.getFloat32(at + 60, true),
+      orient: view.getFloat32(at + 64, true),
+      itemsAt,
+      count: items,
+    });
+  }
+  return batches.length ? { view, batches } : null;
+}
+
+/** Экземпляр пачки: место в рамке, нормаль (x, y — байтами от −1 до 1, z из них), цвет, размер и затенение (0…1). */
+export function grassInstanceAt(view, batch, item) {
+  const at = batch.itemsAt + item * 16;
+  const unit = (index) => view.getUint16(at + index * 2, true) / 65535;
+  const nx = (view.getUint8(at + 6) / 255) * 2 - 1;
+  const ny = (view.getUint8(at + 7) / 255) * 2 - 1;
+  return {
+    x: batch.min[0] + unit(0) * (batch.max[0] - batch.min[0]),
+    y: batch.min[1] + unit(1) * (batch.max[1] - batch.min[1]),
+    z: batch.min[2] + unit(2) * (batch.max[2] - batch.min[2]),
+    normal: [nx, ny, Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny))],
+    colour: [view.getUint8(at + 8), view.getUint8(at + 9), view.getUint8(at + 10)],
+    size: view.getUint8(at + 11) / 255,
+    shade: view.getUint8(at + 12) / 255,
+  };
+}
+
 /* Лист травинки, если модели нет в описи: средняя зелень листов `ng_ip_*`. */
 export const DEFAULT_BLADE = Object.freeze({ sheet: [0.36, 0.42, 0.22], mean: [0.45, 0.46, 0.35] });
 

@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { tr, useTr } from "../../locales/ui.js";
 import * as look from "./look.js";
+import { OwnColour } from "../../components/ui/ColorSwatches.jsx";
 import HomePreview from "./HomePreview.jsx";
 import SegmentedControl from "../../components/ui/SegmentedControl.jsx";
 import AppIconPicker from "./AppIconPicker.jsx";
@@ -18,6 +20,16 @@ export default function AppearanceLook({ mods = [], onSaved = null, language = "
     if (onSaved) onSaved(() => look.setLook(undo));
   }
   const choose = (field, value) => view[field] !== value && change({ [field]: value }, { [field]: view[field] });
+
+  // Свой акцент: палитра шлёт правки потоком, «Отменить» возвращает вид до первой правки пачки, а не на кадр назад.
+  const burst = useRef(null);
+  function chooseOwn(colour) {
+    if (!burst.current) burst.current = { accent: view.accent, own: view.own };
+    const before = burst.current;
+    clearTimeout(burst.current.timer);
+    burst.current.timer = setTimeout(() => (burst.current = null), 1500);
+    change({ accent: look.CUSTOM_ACCENT, own: colour }, before);
+  }
 
   // Строка настроек: слева подпись с пояснением, справа орган управления
   const line = (name, note, control) => (
@@ -59,6 +71,10 @@ export default function AppearanceLook({ mods = [], onSaved = null, language = "
       />
     );
   });
+  // Своя плитка стоит в ряду последней: палитра Astral, цвет светлеет до допустимого (look.js), тёмного акцента не бывает.
+  const ownAccent = (
+    <OwnColour key="own" label={tr("Акцент")} value={view.own || look.accentOf(view.accent).hex} lit={view.accent === look.CUSTOM_ACCENT} onChange={chooseOwn} />
+  );
   const resetVisible = Boolean(resetLabel) && !look.isDefaultLook(view);
   const resetButton = resetVisible ? (
     <button
@@ -101,6 +117,7 @@ export default function AppearanceLook({ mods = [], onSaved = null, language = "
               role="radiogroup"
             >
               {swatches}
+              {ownAccent}
             </span>,
           )}
           {segmented("backdrop", "Фон", "Что видно за окнами", backdropPairs)}

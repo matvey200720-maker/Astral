@@ -22,6 +22,7 @@ import { STAGE_IDLE, startStageLoop } from "../stage-loop.js";
 
 import { createDecalBaker } from "./gun-decals.js";
 import { createDecorationLayer } from "./gun-decoration-layer.js";
+import { createDecorationGizmo } from "./gun-decoration-gizmo.js";
 import { perfMark } from "./gun-scene-pure.js";
 import { createTextureCache, textureReusePlugin } from "./gun-texture-cache.js";
 import { STAGE_LIGHTING, createStudioEnvironment } from "./lighting.js";
@@ -205,6 +206,8 @@ function startLoop(ctx) {
   ctx.warmup.warm();
   ctx.controls.addEventListener("change", ctx.requestRender);
   ctx.decorations = createDecorationLayer({ requestRender: ctx.requestRender });
+  /* Ручки своей модели на стволе (задача 4 владельца 07.12.2026). */
+  ctx.gizmo = createDecorationGizmo(ctx);
 }
 
 // Оси камеры в мировых координатах — столбцы её матрицы.

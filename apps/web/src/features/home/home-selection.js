@@ -55,7 +55,11 @@ export function seededRandom(seed) {
   };
 }
 
-const indexById = (list) => new Map(Array.from(list, (m) => [m.id, m]));
+const indexById = (list) => {
+  const index = new Map();
+  for (const m of list) index.set(m.id, m);
+  return index;
+};
 
 // Порядок по кодовым единицам строки id нужен лишь повторимости подборки: localeCompare и
 // Intl.Collator убраны 30-31.10.2026, на тысячах модов они в разы дороже простого сравнения.

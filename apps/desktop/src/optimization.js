@@ -24,6 +24,7 @@ import {
   hardwareLossChecks,
 } from "./optimization-losses.js";
 import { normalizeProbe, PROBE_COMMAND } from "./optimization-probe.js";
+import { copyBackup, copyOverSettings } from "./settings-file-guard.js";
 
 const execFileDefault = promisify(execFileCallback);
 const PLAN_TTL_MS = 5 * 60 * 1000;
@@ -1043,7 +1044,8 @@ export function createOptimizationService({
   const rollbackAction = async (action, directory) => {
     if (action.kind === "gta-settings") {
       const backup = path.join(directory, "settings.before.xml");
-      await fs.copyFile(backup, await resolvedSettingsFile());
+      /* Откат поверх «Только чтение» (игроки так держат графику): атрибут снимается на копию и возвращается (`settings-file-guard.js`). */
+      await copyOverSettings(backup, await resolvedSettingsFile());
       return;
     }
     if (action.kind === "power-plan" && action.before?.guid) {
@@ -1154,7 +1156,8 @@ export function createOptimizationService({
           }
         } else if (action.kind === "gta-settings") {
           const file = await resolvedSettingsFile();
-          await fs.copyFile(file, path.join(directory, "settings.before.xml"));
+          /* Копия «до» не наследует «Только чтение» файла игры: иначе откат из неё и следующая копия падают EPERM. */
+          await copyBackup(file, path.join(directory, "settings.before.xml"));
           action.beforeHash = await sha256File(file);
           await applyGameSettingsPreset(
             { id: action.presetId },

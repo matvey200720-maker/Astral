@@ -1,5 +1,5 @@
 /*
- * Места на GTA 5 RP частью (21.11.2026): что из набора мест едет контейнером `update.rpf`, а что нет. Обобщение арены (`arena-rp-parts.js`) на здания: завод, маппинг, Мегамолл, Ашан / Икея.
+ * Места на GTA 5 RP частью (21.11.2026): что из набора мест едет контейнером `update.rpf`, а что нет. Обобщение арены (`arena-rp-parts.js`) на здания: завод, маппинг, Мегамолл, Ашан / Икея; с 05.12.2026 — интерьеры (`shops`), ангар — нет (его модель и коллизия — файлы сетевой карты).
  *
  * Набор здания = (а) файлы игры под своими именами, перекрашенные (модели, словари, дальние планы) — едут по имени, как стена арены; (б) плашки (эмблемы, надписи, стороны, логотипы, щиты) со своими
  * типами, картой и манифестом: ничего не перекрывают; (в) свои модели `astral_<набор>_m1…m16` с клипами; (г) копии вещей (`astral_<набор>_item_N`, `_cNNN`, `_tNN`, копии дальних планов под своим именем,
@@ -52,7 +52,18 @@ export const PLACES_RP_SEEN_GROUPS = Object.freeze([
   "plates",
   "models",
 ]);
-export const PLACES_RP_HIDDEN_GROUPS = Object.freeze(["items", "far"]);
+export const PLACES_RP_HIDDEN_GROUPS = Object.freeze([
+  "items",
+  "far",
+  "network",
+]);
+
+/*
+ * Файлы сетевой карты, что не перекрытия (05.12.2026, интерьеры): `hei_` районов mpheist (кроме пропов) и `mNN_` дополнений карты (`m24_1_mp2024_…`). Игра включает их наборами
+ * `GROUP_MAP` после старта, а контейнер `update.rpf` грузится на старте: так 12.10.2026 у ангара пропала коллизия и игрок падал сквозь пол (`places-dlc.js`). В контейнер они не идут
+ * никогда — группа «не видно» `network`. У завода, маппинга, Мегамолла и Ашана / Икеи все такие файлы — среди перекрытий, их состав не меняется.
+ */
+const NETWORK_MAP_NAME = /^(?:hei_(?!prop_)|m\d{2}_)/;
 
 const rulesCache = new Map();
 
@@ -69,19 +80,28 @@ function rulesOf(setId) {
   const copyName = new RegExp(
     `^${own}(?:item_\\d+\\.(?:ydr|yft|ytd)|c\\d{3}\\.(?:ydr|yft|ytd)|t\\d+\\.ytd|local\\.ytyp)$`,
   );
-  const isCopy = (name) =>
-    copyName.test(name) ||
-    (name.startsWith(own) &&
-      (lod.has(name) || local.has(name) || element.has(name)));
   const plates = new RegExp(
     `^${own}(?:emblem|mark|logo|wall|side|bill|cover|title)`,
   );
   const models = new RegExp(`^${own}(?:m\\d+|models)`);
+  /* Интерьеры (05.12.2026): копии вещей помещения и колонок станций — `astral_shops_<помещение>_<модель>` (`recolor-shops.js`, `recolor-shops-outside.js`).
+   * Сущности помещения наводит на них перекрытие типов игры (`v_int_N.ytyp`, `astral_shops_local.ytyp`): без него копия стоит без дела. Свои имена набора, кроме плашек и своих моделей, — копии. */
+  const roomCopy = (name) =>
+    setId === "shops" &&
+    name.startsWith(own) &&
+    !plates.test(name) &&
+    !models.test(name);
+  const isCopy = (name) =>
+    copyName.test(name) ||
+    roomCopy(name) ||
+    (name.startsWith(own) &&
+      (lod.has(name) || local.has(name) || element.has(name)));
   const rules = {
     own,
     /** Группа «не видно» файла или `null`, если он едет. */
     hidden(name) {
-      if (!overrides.has(name) && !isCopy(name)) return null;
+      if (!overrides.has(name) && !isCopy(name))
+        return NETWORK_MAP_NAME.test(name) ? "network" : null;
       return lod.has(name) && !local.has(name) && !copyName.test(name)
         ? "far"
         : "items";
@@ -104,6 +124,12 @@ export function placesRpNeverByContainer(setId, name) {
   if (setId === ARENA_SET) return arenaRpNeverByContainer(name);
   if (setId === BILLBOARDS_SET) return billboardsRpNeverByContainer(name);
   return rulesOf(setId).hidden(lower(name)) !== null;
+}
+
+/** Группа «не видно» снятого файла здания (`items`, `far`, `network`) или `null` — файл едет контейнером. У арены и билбордов групп по файлу здесь нет. */
+export function placesRpGroupOf(setId, name) {
+  if (setId === ARENA_SET || setId === BILLBOARDS_SET) return null;
+  return rulesOf(setId).hidden(lower(name));
 }
 
 /**

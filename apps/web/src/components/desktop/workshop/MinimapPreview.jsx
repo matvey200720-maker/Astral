@@ -23,9 +23,13 @@ import {
   MINIMAP_PLAYER_POINT,
   MINIMAP_RADAR_ASPECT,
   minimapBarAnimated,
+  minimapContourActive,
   minimapDamageImageBox,
   minimapFillActive,
+  minimapMapShape,
   minimapOverlayBox,
+  minimapShapeActive,
+  minimapShapeClipPath,
   minimapTierColor,
   minimapTierFills,
   minimapTierOf,
@@ -37,9 +41,12 @@ import {
   minimapBigViewConfig,
 } from "./minimap-big-view.js";
 import { DEMO_ARMOR_MAX, DEMO_HEALTH_MAX } from "./minimap-demo.js";
+import { MinimapContourBars, MinimapShapeOutline } from "./MinimapContour.jsx";
 import { MINIMAP_RADAR_FIELD } from "./hud-preview/hud-map-field.js";
 import { BLIP_GLYPH_ART } from "./blips/blips-art.js";
 import { getWorkshopAsset } from "./workshop-assets.js";
+import { playerMarkerModeOf } from "./minimap-unpicked.js";
+import { GAME_ARROW_SCALE, GAME_NORTH_SCALE, GAME_PLAYER_POINT, MARKER_SCENE_HEIGHT } from "./minimap-game-arrow.js";
 import FillCanvas, { useFillVideoImage } from "./minimap-fill/FillCanvas.jsx";
 import AuthoredVitals from "./MinimapAuthored.jsx";
 import { VitalGauge } from "./minimap-tools/VitalShape.jsx";
@@ -95,8 +102,7 @@ const OTHERS_SCENE_SIDE = 13;
    Рамка обрезана по самой стрелке. */
 const PLAYER_ARROW_PATH = BLIP_GLYPH_ART.arrow[0];
 const PLAYER_ARROW_BOX = "22 20 56 60";
-/* Высота штатной стрелки — 16 точек сцены. */
-const MARKER_SCENE_HEIGHT = 16;
+/* Высота штатной стрелки, её доля в игре и точка игрока на строгом пути печи — `minimap-game-arrow.js` (по ним же выбирается место радара автора). */
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -214,6 +220,12 @@ export function vitalIconUrl(config, isHealth, assetUrls) {
   const preset = isHealth
     ? config.effects.healthIconPreset
     : config.effects.armorIconPreset;
+  /* «Свой» без загруженной картинки — шаблон по умолчанию, как и при установке (`minimap-unpicked.js`). */
+  const own = isHealth
+    ? config.effects.healthIconAssetId
+    : config.effects.armorIconAssetId;
+  if (preset === "custom" && !own)
+    return builtInIconUrl(isHealth ? "health" : "armor", isHealth ? "heart" : "shield");
   return preset === "custom"
     ? assetUrls?.[isHealth ? "healthIcon" : "armorIcon"]
     : builtInIconUrl(isHealth ? "health" : "armor", preset);
@@ -743,6 +755,59 @@ function IconLayer({ id, rect, url, color, zIndex, opacity = 1 }) {
 }
 
 /*
+ * Символ игры из `minimap.gfx` автора (`look.marks`): слои фигуры по порядку рисования, точками сцены. Центр рамки символа стоит в точке (left, top),
+ * размер — точки сцены окна радара, умноженные на scale. Рисуется только на строгом пути печи (`gameMarks`).
+ */
+function GameMark({ mark, className, left, top, scale, zIndex }) {
+  const [x0, y0, x1, y1] = mark.box;
+  return (
+    <svg
+      className={className}
+      viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`}
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        zIndex,
+        left,
+        top,
+        width: sceneUnits((x1 - x0) * scale),
+        height: sceneUnits((y1 - y0) * scale),
+        transform: "translate(-50%, -50%)",
+        pointerEvents: "none",
+        overflow: "visible",
+      }}
+    >
+      {mark.layers.map((layer, at) => (
+        <path key={at} d={layer.d} fill={layer.color} fillOpacity={layer.alpha} fillRule="evenodd" />
+      ))}
+    </svg>
+  );
+}
+
+/*
+ * Вспышка урона из `minimap.gfx` (`look.hit`) на пике: слой по окну `box` (точки сцены) с пиком из файла. Сплошная заливка — цвет, уже окрашенный; картинка — готовый
+ * растр `src` (окрашен окном). Над радаром, под цифрами: у игры `healthHitMC` над полосами и под `minimapFlashMC`.
+ */
+function GameHit({ hit, src }) {
+  const [x0, y0, x1, y1] = hit.box;
+  const place = {
+    position: "absolute",
+    zIndex: 5,
+    left: pointsX(x0),
+    top: pointsY(y0),
+    width: pointsX(x1 - x0),
+    height: pointsY(y1 - y0),
+    opacity: hit.alpha,
+    pointerEvents: "none",
+  };
+  return hit.texture ? (
+    <img className="mmc-game-hit" src={src} alt="" draggable="false" style={{ ...place, objectFit: "fill" }} />
+  ) : (
+    <i className="mmc-game-hit" aria-hidden="true" style={{ ...place, background: hit.color }} />
+  );
+}
+
+/*
  * Карта дальше штатной: тот же квартал, уменьшенный во столько же раз, и его
  * зеркальные копии вокруг — улицы сходятся на стыках, и видно, сколько
  * города ляжет на радар. Это мерка дальности, а не другой район: картинка
@@ -812,6 +877,13 @@ export default function MinimapPreview({
   /* Вид полос из самого `minimap.gfx` мода (обложка части редукса, `MinimapAuthored.jsx`): вместо
      полос редактора и штатной ленты — прямоугольники файла, цифры и буква N как у автора. */
   look: rawLook = null,
+  /* Стрелка игрока и значок севера слоями из `minimap.gfx` автора (`look.marks`) вместо своих: только строгий путь печи обложек. */
+  gameMarks = false,
+  /* Кадр «в момент попадания» (маршрут «Цвета HUD» печи): вспышка урона из `minimap.gfx` (`look.hit`) поверх радара; `hitSrc` — её картинка из словаря игры, уже окрашенная. */
+  hitFlash = false,
+  hitSrc = "",
+  /* Контуры цифр шрифта игры (`minimap-digit-glyphs.js`): цифры вида из файла мода рисуются ими; без них — текстом окна. */
+  digitGlyphs = null,
   /* Вид карты: «small» — малая, «big» — развёрнутая («большая карта»): радар 115×120 в (38, 8), элементы — по
      правилу `@modovik/minimap-contract/big-map`. Только просмотр: тянуть там нечего. */
   view = "small",
@@ -836,17 +908,22 @@ export default function MinimapPreview({
   const radar = big ? MINIMAP_BIG_RADAR : MINIMAP_RADAR;
   const atX = (x) => `${((radar.x + x * radar.width) / MINIMAP_SCENE.width) * 100}%`;
   const atY = (y) => `${((radar.y + y * radar.height) / MINIMAP_SCENE.height) * 100}%`;
-  /* Где стоит игрок на радаре: малый радар — точка контракта (измерено H2 14.11.2026, ниже центра), развёрнутый — центр, как был:
-     у него точку игрока не измеряли (разбирается отдельно). */
-  const player = big ? { x: 0.5, y: 0.5 } : MINIMAP_PLAYER_POINT;
   const atWidth = (width) => `${((width * radar.width) / MINIMAP_SCENE.width) * 100}%`;
   const atHeight = (height) => `${((height * radar.height) / MINIMAP_SCENE.height) * 100}%`;
+  const markerMode = playerMarkerModeOf(effects);
   const markerSize = sceneUnits(MARKER_SCENE_HEIGHT * effects.playerMarkerScale);
   /* Вид из файла мода заменяет полосы редактора целиком (лента, подложки, полосы,
      цифры, значки на полосах); в редакторе его нет. */
   const look = rawLook?.version === 1 && !onWidgetPointerDown ? rawLook : null;
   /* Штатную ленту и подложки под радаром большой карты не рисуем: у неё свои места, а лента — часть малой сцены. */
   const strip = !look && !big && minimapBarsUseStockStrip(config);
+  /* Символы игры из файла: только с признаком печи и когда описание их несёт. */
+  const marks = gameMarks && look?.marks ? look.marks : null;
+  /* Где стоит игрок на радаре: малый радар — точка контракта (измерено H2 14.11.2026, ниже центра), на строгом пути с игровыми отметками — замер по кадрам игры,
+     развёрнутый — центр, как был: у него точку игрока не измеряли (разбирается отдельно). */
+  const player = big ? { x: 0.5, y: 0.5 } : marks ? GAME_PLAYER_POINT : MINIMAP_PLAYER_POINT;
+  /* Вспышка урона на пике: только с признаком кадра попадания, на карте не скрытой; картинке нужен её растр. */
+  const hit = hitFlash && look?.hit && !(layout.map?.hidden === true) && (!look.hit.texture || hitSrc) ? look.hit : null;
   /* «Скрыть карту» (задача 8): ни карты, ни стрелки, ни N, ни обводки —
      в игре на месте радара мир. В редакторе остаётся пунктир, чтобы было
      видно, откуда считаются полосы. */
@@ -862,17 +939,27 @@ export default function MinimapPreview({
     layout.map?.opacity === null || layout.map?.opacity === undefined
       ? 1
       : Math.min(1, layout.map.opacity / MINIMAP_GAME_MAP_OPACITY);
-  const outline = mapHidden
-    ? []
-    : big
-      ? minimapOutlineRects(config.frame, MINIMAP_BIG_RADAR, MINIMAP_BIG_SCALE)
-      : minimapOutlineRects(config.frame);
+  /* Форма карты (07.12.2026, `contour.js`): малая карта видна в скруглённом прямоугольнике или круге — та же форма
+     уходит маской в graphics.ytd. Развёрнутая карта прямоугольная. Полосы по контуру — тоже только у малой. */
+  const mapShape = big || mapHidden ? null : minimapMapShape(config);
+  const shaped = minimapShapeActive(mapShape);
+  const contourBars = !look && !big && minimapContourActive(config);
+  const outline =
+    mapHidden || shaped
+      ? []
+      : big
+        ? minimapOutlineRects(
+            config.frame,
+            MINIMAP_BIG_RADAR,
+            MINIMAP_BIG_SCALE,
+          )
+        : minimapOutlineRects(config.frame);
   const outlineColor = minimapColorWithOpacity(
     config.frame.outline.color,
     config.frame.outline.opacity,
   );
   const barIcons =
-    effects.barIcons && !look
+    effects.barIcons && !look && !contourBars
       ? ["healthBar", "armorBar"].filter((id) => layout.widgets[id].visible)
       : [];
   const zoomFactor = Number(config.zoom?.[zoomState]) || 1;
@@ -907,7 +994,17 @@ export default function MinimapPreview({
       <div
         className={`mmc-radar${mapHidden ? " is-hidden" : mapOpacity < 1 ? " is-translucent" : ""}`}
         ref={radarRef}
-        style={mapOpacity < 1 && !mapHidden ? { "--mmc-map-opacity": mapOpacity } : undefined}
+        style={
+          (mapOpacity < 1 && !mapHidden) || shaped
+            ? {
+                ...(mapOpacity < 1 && !mapHidden
+                  ? { "--mmc-map-opacity": mapOpacity }
+                  : {}),
+                ...(shaped ? { clipPath: minimapShapeClipPath(mapShape) } : {}),
+              }
+            : undefined
+        }
+        data-shape={shaped ? mapShape.rounding : undefined}
         {...(mapHidden && !still
           ? { role: "img", "aria-label": tr("Карта скрыта: в игре здесь только HP и броня") }
           : {})}
@@ -972,7 +1069,20 @@ export default function MinimapPreview({
           }}
         />
       ))}
-      {effects.showNorth && !mapHidden && (look ? look.north : true) && (
+      {shaped && config.frame.outline.enabled && (
+        <MinimapShapeOutline shape={mapShape} outline={config.frame.outline} />
+      )}
+      {marks && effects.showNorth && !mapHidden && marks.north && (
+        <GameMark
+          mark={marks.north}
+          className="mmc-game-north"
+          left={atX(0.5)}
+          top={atY(0.075)}
+          scale={GAME_NORTH_SCALE}
+          zIndex={4}
+        />
+      )}
+      {!marks && effects.showNorth && !mapHidden && (look ? look.north : true) && (
         <b
           className="mmc-north-marker"
           aria-hidden="true"
@@ -991,7 +1101,17 @@ export default function MinimapPreview({
           N
         </b>
       )}
-      {effects.playerMarkerMode === "stock" && !mapHidden && (
+      {marks?.arrow && markerMode === "stock" && !mapHidden && (
+        <GameMark
+          mark={marks.arrow}
+          className="mmc-game-arrow"
+          left={atX(player.x)}
+          top={atY(player.y)}
+          scale={GAME_ARROW_SCALE}
+          zIndex={3}
+        />
+      )}
+      {!marks?.arrow && markerMode === "stock" && !mapHidden && (
         <svg
           className="mmc-player-marker is-stock"
           viewBox={PLAYER_ARROW_BOX}
@@ -1065,7 +1185,7 @@ export default function MinimapPreview({
         onSelect={onOverlaySelect}
         big={big}
       />
-      {look && <AuthoredVitals look={look} demo={demo} />}
+      {look && <AuthoredVitals look={look} demo={demo} digitGlyphs={digitGlyphs} />}
       {/* Плашка под HP и бронёй (21.11.2026): под значками и цифрами; вид и цвет — из проекта. Вид из файла мода рисует свои полосы и плашки не знает. */}
       {!look && (
         <VitalPlate
@@ -1078,7 +1198,16 @@ export default function MinimapPreview({
           big={big}
         />
       )}
-      {(look ? [] : MINIMAP_WIDGET_IDS).map((id) => (
+      {/* Полосы по контуру карты: ленты вместо прямых полос малой карты — под значками и цифрами. */}
+      {contourBars && (
+        <MinimapContourBars config={config} demo={demo} still={still} />
+      )}
+      {(look
+        ? []
+        : contourBars
+          ? MINIMAP_WIDGET_IDS.filter((id) => minimapWidgetKind(id) !== "bar")
+          : MINIMAP_WIDGET_IDS
+      ).map((id) => (
         <VitalWidget
           key={id}
           id={id}
@@ -1136,6 +1265,7 @@ export default function MinimapPreview({
             }
           />
         ))}
+      {hit && <GameHit hit={hit} src={hitSrc} />}
       {!still && <FloatingNumbers floats={demo.floats} config={config} big={big} />}
       {(demo.flash || holdFlash) && effects.damageFlash && !mapHidden && (
         <div

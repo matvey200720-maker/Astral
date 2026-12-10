@@ -12,12 +12,13 @@ import StageLoadOverlay from "../stage-loader/StageLoadOverlay.jsx";
 /**
  * @param {object} props
  * @param {{ known: boolean, done: number, total: number }} props.progress — `useFxScene().progress`
+ * @param {string} [props.title] — русский ключ словаря вместо «Загружаем кадр игры…» (у петли — «Загружаем живой кадр игры…»)
  */
-export default function FxSceneWait({ progress }) {
+export default function FxSceneWait({ progress, title = "Загружаем кадр игры…" }) {
   useTr();
   return (
     <div className="fx-scene-wait" data-fx-scene-wait="">
-      <StageLoadOverlay active kit="scene" dim={false} title={tr("Загружаем кадр игры…")} progress={progress.known && progress.total > 0 ? { done: progress.done, total: progress.total } : null} />
+      <StageLoadOverlay active kit="scene" dim={false} title={tr(title)} progress={progress.known && progress.total > 0 ? { done: progress.done, total: progress.total } : null} />
     </div>
   );
 }

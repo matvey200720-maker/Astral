@@ -1,0 +1,830 @@
+/*
+ * Зимняя система окна (22.11.2026): один свет, один масштаб, одна палитра — окно стоит на морозе.
+ * Лист ленивый, как `seasonal.css`: грузится слоем `SeasonLayer.jsx` и заставкой (`SplashWinter.jsx`) только в сезон.
+ * Правила: свет идёт сверху слева (поэтому тени снега и сосулек падают вниз вправо), линии инея и снежинок — 1 px, снег везде
+ * одного холодного белого, тёплые огни гирлянды — только контрастом, скупо. Ничего не ловит клики и не сдвигает раскладку.
+ * Кегли, радиусы и длительности — из токенов (`verify-design-tokens.js`).
+ */
+@layer overrides {
+  :root[data-season="xmas"] {
+    /* снег: от света к тени (лунный, чуть синий — чистый белый на чёрном выглядит ватой) */
+    --xw-snow-hi: #fbfdff;
+    --xw-snow: #eef4fc;
+    --xw-snow-mid: #d3e0f2;
+    --xw-snow-lo: #aec2e0;
+    /* лёд и иней */
+    --xw-ice: 214, 232, 255;
+    --xw-moon: 190, 214, 255;
+    --xw-shadow: 10, 20, 52;
+    --xw-berry: 224, 65, 76;
+    --xw-line: 1px;
+  }
+
+  /* ---------- холодный свет окна ---------- */
+
+  /* Лунное пятно сверху слева и синева у нижнего правого угла: один источник света на окно. Лежит под страницами. */
+  .xw-ambient {
+    position: fixed;
+    inset: 40px 0 0 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        980px 560px at 16% -10%,
+        rgba(var(--xw-moon), 0.085),
+        transparent 72%
+      ),
+      radial-gradient(
+        760px 520px at 104% 112%,
+        rgba(112, 150, 232, 0.07),
+        transparent 72%
+      ),
+      linear-gradient(180deg, rgba(120, 160, 235, 0.03), transparent 38%);
+  }
+
+  /* ---------- иней ---------- */
+
+  /* Два угла с ледяным узором (верхний левый — сильнее) и светлая кромка по верху и слева: на неё падает свет. Рамка и
+     скругление — хозяина. */
+  .xw-frost {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    pointer-events: none;
+    color: rgb(var(--xw-ice));
+    background:
+      radial-gradient(
+        64px 46px at 0 0,
+        rgba(var(--xw-moon), 0.13),
+        transparent 72%
+      ),
+      radial-gradient(
+        52px 38px at 100% 100%,
+        rgba(var(--xw-moon), 0.08),
+        transparent 72%
+      );
+    box-shadow:
+      inset 1px 1px 0 rgba(var(--xw-ice), 0.16),
+      inset 0 0 0 1px rgba(var(--xw-ice), 0.06);
+  }
+
+  .xw-frost.is-strong {
+    background:
+      radial-gradient(
+        96px 68px at 0 0,
+        rgba(var(--xw-moon), 0.17),
+        transparent 72%
+      ),
+      radial-gradient(
+        72px 52px at 100% 100%,
+        rgba(var(--xw-moon), 0.1),
+        transparent 72%
+      );
+  }
+
+  .xw-frost-corner {
+    position: absolute;
+    display: block;
+    overflow: visible;
+    opacity: 0.55;
+  }
+
+  /* верхние углы ниже и глубже: на кромке лежит шапка снега, узор не должен прятаться под её губой */
+  .xw-frost-corner.is-tl {
+    top: 9px;
+    left: 8px;
+  }
+
+  .xw-frost-corner.is-br {
+    right: 1px;
+    bottom: 1px;
+    opacity: 0.34;
+    transform: scale(-0.8);
+  }
+
+  .xw-frost-corner.is-tr {
+    top: 9px;
+    right: 8px;
+    opacity: 0.4;
+    transform: scaleX(-0.9) scaleY(0.9);
+  }
+
+  .xw-frost-corner.is-bl {
+    bottom: 1px;
+    left: 1px;
+    opacity: 0.4;
+    transform: scaleX(0.9) scaleY(-0.9);
+  }
+
+  .xw-frost.is-strong .xw-frost-corner {
+    opacity: 0.62;
+  }
+
+  /* ---------- снежинки ---------- */
+
+  .xw-flake {
+    display: inline-block;
+    flex: none;
+    overflow: visible;
+    vertical-align: middle;
+    color: rgb(var(--xw-ice));
+  }
+
+  /* Разделитель: линия с мягкими концами и снежинкой посередине. */
+  .xw-rule {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: rgb(var(--xw-ice));
+    pointer-events: none;
+  }
+
+  .xw-rule > i {
+    flex: 1;
+    block-size: var(--xw-line);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(var(--xw-ice), 0.34) 40%,
+      rgba(var(--xw-ice), 0.34) 60%,
+      transparent
+    );
+  }
+
+  .xw-rule > i:first-child {
+    transform: scaleX(-1);
+  }
+
+  /* ---------- заставка запуска и пробуждение ---------- */
+
+  /* Слой лежит между вуалью и знаком заставки: снег идёт за знаком и словами. Знак — в центре на 40,5 % высоты (запуск) или 44 %
+     (пробуждение); венец из шести снежинок на расстоянии около радиуса знака. */
+  .xw-splash {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /* Иней по углам окна крупнее, чем на карточках: экран во всё окно. */
+  .xw-splash .xw-frost-corner {
+    inline-size: 128px;
+    block-size: 128px;
+    stroke-width: 0.55;
+  }
+
+  .xmas-garland-splash {
+    position: absolute;
+    top: 39px;
+    left: 0;
+  }
+
+  .xw-splash-drift {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    block-size: 30px;
+    opacity: 0.85;
+  }
+
+  .xw-splash-crown {
+    --crown: calc(var(--ss-w) * 0.8);
+    position: absolute;
+    left: 50%;
+    top: 40.5%;
+    inline-size: 0;
+    block-size: 0;
+  }
+
+  .startup-splash[data-mode="wake"] .xw-splash-crown {
+    --crown: calc(min(14vw, 22vh) * 0.95);
+    top: 44%;
+  }
+
+  .xw-splash-flake {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0.68;
+    translate: -50% -50%;
+    transform: rotate(var(--turn)) translateY(calc(var(--crown) * -1))
+      rotate(calc(var(--turn) * -1));
+  }
+
+  /* ---------- экраны обновления ---------- */
+
+  /* Снег на кольце знака: тот же рисунок 208 × 208, что и у кольца, поверх него; кольцо и знак не двигаются. */
+  .xw-orbit-snow {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    pointer-events: none;
+    filter: drop-shadow(1px 2px 2px rgba(var(--xw-shadow), 0.5));
+  }
+
+  /* Замок обновления: холст идёт за самим окном (подложка — хозяин холста), окно лежит выше. */
+  .xmas-snow.xmas-snow-back {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    opacity: 0.85;
+  }
+
+  .updates-lock-backdrop > .ui-dialog {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Само окно замка прозрачное: сквозь него видна главная, и это устраивает (владелец 25.11), а вот тонкая светлая кромка
+     инея поверх карточек главной читалась обводкой окна — у этого окна её нет, иней в углах остаётся. */
+  :root[data-season="xmas"] .updates-lock > .xw-frost {
+    box-shadow: none;
+  }
+
+  /* ---------- снежинка у заголовков страниц ---------- */
+
+  /* Маленькая снежинка после заголовка страницы: тот же рисунок, что у значков (`flake-geometry.js`, «звезда»), цвет — холодный иней.
+     Рисунок — маска, поэтому цвет берётся из фона; строка заголовка не меняется, кроме 24 px справа от текста. */
+  :root[data-season="xmas"]
+    :is(
+      .public-catalog-page h1,
+      .dl-head h1,
+      .astral-home-section-head h2:not(#astral-home-continue-title)
+    )::after {
+    content: "";
+    display: inline-block;
+    inline-size: 14px;
+    block-size: 14px;
+    margin-inline-start: 10px;
+    vertical-align: 0.06em;
+    background: rgba(var(--xw-ice), 0.72);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M0 0L0 -10M0 -3.6L-1.9 -4.7M0 -3.6L1.9 -4.7M0 -6.4L-2.8 -8M0 -6.4L2.8 -8M0 -10L-1.1 -8.9M0 -10L1.1 -8.9M0 0L8.7 -5M3.1 -1.8L3.1 -4M3.1 -1.8L5 -0.7M5.5 -3.2L5.5 -6.4M5.5 -3.2L8.3 -1.6M8.7 -5L7.1 -5.4M8.7 -5L8.2 -3.5M0 0L8.7 5M3.1 1.8L5 0.7M3.1 1.8L3.1 4M5.5 3.2L8.3 1.6M5.5 3.2L5.5 6.4M8.7 5L8.2 3.5M8.7 5L7.1 5.4M0 0L0 10M0 3.6L1.9 4.7M0 3.6L-1.9 4.7M0 6.4L2.8 8M0 6.4L-2.8 8M0 10L1.1 8.9M0 10L-1.1 8.9M0 0L-8.7 5M-3.1 1.8L-3.1 4M-3.1 1.8L-5 0.7M-5.5 3.2L-5.5 6.4M-5.5 3.2L-8.3 1.6M-8.7 5L-7.1 5.4M-8.7 5L-8.2 3.5M0 0L-8.7 -5M-3.1 -1.8L-5 -0.7M-3.1 -1.8L-3.1 -4M-5.5 -3.2L-8.3 -1.6M-5.5 -3.2L-5.5 -6.4M-8.7 -5L-8.2 -3.5M-8.7 -5L-7.1 -5.4'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M0 0L0 -10M0 -3.6L-1.9 -4.7M0 -3.6L1.9 -4.7M0 -6.4L-2.8 -8M0 -6.4L2.8 -8M0 -10L-1.1 -8.9M0 -10L1.1 -8.9M0 0L8.7 -5M3.1 -1.8L3.1 -4M3.1 -1.8L5 -0.7M5.5 -3.2L5.5 -6.4M5.5 -3.2L8.3 -1.6M8.7 -5L7.1 -5.4M8.7 -5L8.2 -3.5M0 0L8.7 5M3.1 1.8L5 0.7M3.1 1.8L3.1 4M5.5 3.2L8.3 1.6M5.5 3.2L5.5 6.4M8.7 5L8.2 3.5M8.7 5L7.1 5.4M0 0L0 10M0 3.6L1.9 4.7M0 3.6L-1.9 4.7M0 6.4L2.8 8M0 6.4L-2.8 8M0 10L1.1 8.9M0 10L-1.1 8.9M0 0L-8.7 5M-3.1 1.8L-3.1 4M-3.1 1.8L-5 0.7M-5.5 3.2L-5.5 6.4M-5.5 3.2L-8.3 1.6M-8.7 5L-7.1 5.4M-8.7 5L-8.2 3.5M0 0L-8.7 -5M-3.1 -1.8L-5 -0.7M-3.1 -1.8L-3.1 -4M-5.5 -3.2L-8.3 -1.6M-5.5 -3.2L-5.5 -6.4M-8.7 -5L-8.2 -3.5M-8.7 -5L-7.1 -5.4'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  /* ---------- главная: лента карточек ---------- */
+
+  /* У карточки ленты свой overflow: hidden (он только скруглял углы), и шапка снега, лежащая над кромкой, обрезалась бы. Снимаем его в
+     сезон: углы теперь скругляют сами слои внутри карточки. Окно ленты (padding-top 13 px) снег выше кромки не режет. */
+  :root[data-season="xmas"] .astral-home-card {
+    overflow: visible;
+  }
+
+  :root[data-season="xmas"] .astral-home-card::after,
+  :root[data-season="xmas"] .astral-home-card .astral-home-card-art {
+    border-radius: inherit;
+  }
+
+  /* Узор у карточки — один угол и тише; у окон — два угла, тише. */
+  .xw-frost.is-sparse .xw-frost-corner {
+    opacity: 0.4;
+  }
+
+  .xw-frost.is-quiet .xw-frost-corner {
+    opacity: 0.34;
+  }
+
+  /* Кромка без узоров: панели, у кромки которых лежит текст. */
+  .xw-frost.is-rim {
+    background: radial-gradient(
+      72px 40px at 0 0,
+      rgba(var(--xw-moon), 0.1),
+      transparent 72%
+    );
+  }
+
+  /* Украшения лежат в чужих контейнерах (flex, grid, правила вида `.карточка > * { position: relative }`): положение у них не должно
+     зависеть от соседних правил, иначе шапка встаёт в поток и двигает содержимое. */
+  :root[data-season="xmas"] :is(.xmas-snowcap, .xw-frost, .xw-bank) {
+    position: absolute !important;
+  }
+
+  /* ---------- снег по контуру карточки ---------- */
+
+  /* Пласт ложится по настоящей кромке блока вместе с дугами углов (`Snowbank.jsx`): абсолютный слой поверх, мимо мыши. */
+  .xw-bank {
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  .xw-bank > svg {
+    display: block;
+    overflow: visible;
+    fill: none;
+    stroke: none;
+  }
+
+  /* линия прилегания не рисуется: по ней сторож окна меряет, что снег лежит по контуру */
+  .xw-cap-base {
+    fill: none;
+    stroke: none;
+  }
+
+  .xw-cap-contact {
+    fill: none;
+    stroke: rgba(4, 10, 26, 0.3);
+    stroke-linecap: round;
+    stroke-width: 1.6;
+    transform: translateY(1.2px);
+  }
+
+  .xw-cap-drop {
+    fill: rgba(4, 10, 26, 0.26);
+    transform: translate(0.6px, 1.5px);
+  }
+
+  .xw-cap-shade {
+    fill: rgba(108, 140, 196, 0.23);
+  }
+
+  /* Фактура v4 (27.11): на свисах зерно тела лежит поверх градиента свиса вполсилы; у полосы календаря нет тени-черты на лице: на
+     светлой «ледяной» полосе она читалась серой планкой — швом под снегом. */
+  .xw-cap-relief.is-lobe {
+    opacity: 0.5;
+  }
+
+  .xmas-strip > .xw-bank .xw-cap-contact {
+    display: none;
+  }
+
+  /* Белой обводки по верхнему краю шапки нет (27.11): штрих в 0,9 точки при 82 % белого над тёмным фоном — серая линия 209 перед
+     белым телом, «наклейка»; у v4 край мягкий белый, без контура. */
+
+  .xw-cap-shine {
+    fill: none;
+    stroke: #fff;
+    stroke-linecap: round;
+    stroke-opacity: 0.72;
+    stroke-width: 0.8;
+  }
+
+  .xw-cap-spark {
+    fill: #fff;
+  }
+
+  /* ---------- слои падающего снега по глубине ---------- */
+
+  /* Корень окна — свой контекст наложения: дальний слой снега (z-index −1) лежит поверх фона окна, но под страницей. */
+  :root[data-season="xmas"] .desktop-app {
+    isolation: isolate;
+  }
+
+  .xmas-snow.xmas-snow-screen.is-back {
+    z-index: -1;
+  }
+
+  /* ---------- гирлянды местами, ёлки, срывающийся снег ---------- */
+
+  .xw-strand {
+    position: absolute !important;
+    z-index: 5;
+    pointer-events: none;
+  }
+
+  .xw-strand.is-top {
+    top: -3px;
+    left: 0;
+  }
+
+  .xw-strand.is-bottom {
+    bottom: 4px;
+    left: 0;
+  }
+
+  /* Разделитель с подписью посередине: нить уходит выше строки, чтобы лампочки и провод не резали буквы. */
+  .xw-divider > .xw-strand.is-top {
+    top: -33px;
+  }
+
+  /* Гирлянда рейки: спираль вокруг линии между кнопками и страницей (`RailSpiral.jsx`). Задние дуги тусклее и уходят под стержень,
+     передние идут поверх него с тенью и бликом. Свет, как везде, сверху слева. */
+  .xw-rail-strand {
+    position: absolute;
+    top: 0;
+    z-index: 6;
+    pointer-events: none;
+  }
+
+  .xw-spiral svg {
+    overflow: visible;
+  }
+
+  .xw-spiral-rod {
+    fill: rgba(var(--xw-ice), 0.2);
+  }
+
+  .xw-spiral-wire,
+  .xw-spiral-shadow,
+  .xw-spiral-gleam {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .xw-spiral-front .xw-spiral-wire {
+    stroke: #5f606b;
+    stroke-width: 1.4px;
+  }
+
+  .xw-spiral-back .xw-spiral-wire {
+    stroke: #34353e;
+    stroke-width: 1.1px;
+  }
+
+  .xw-spiral-shadow {
+    stroke: rgba(3, 6, 14, 0.78);
+    stroke-width: 2.2px;
+    transform: translate(0.8px, 1.5px);
+  }
+
+  .xw-spiral-gleam {
+    stroke: rgba(226, 236, 255, 0.34);
+    stroke-width: 0.6px;
+    transform: translate(-0.4px, -0.5px);
+  }
+
+  .xw-spiral-back .xw-spiral-bulb {
+    opacity: 0.66;
+  }
+
+  .xw-spiral-back .xg-glow circle {
+    fill-opacity: 0.55;
+  }
+
+  /* поднятая в слой окон: над затемнением и панелью у рейки; окно, открытое поверх панели, ложится выше (тот же уровень, позже
+     в слое) */
+  .xw-rail-strand.is-lifted {
+    z-index: 240;
+  }
+
+  /* ---------- гирлянда не уходит под окна (владелец 25.11) ---------- */
+
+  /* Гирлянда нигде не видна наполовину. У панелей у рейки (корзина, настройки) обе гирлянды стоят поверх целиком; под любым
+     другим окном с затемнением гирлянды окна и рейки гаснут целиком, видна только гирлянда самого окна. */
+  .desktop-overlay-host:has(> .cart-drawer-backdrop:not(.is-kept))
+    > .xmas-garland-window {
+    z-index: 241;
+  }
+
+  .xmas-garland-window,
+  .xw-rail-strand {
+    transition:
+      opacity var(--astral-duration-fast) var(--astral-ease),
+      visibility var(--astral-duration-fast);
+  }
+
+  .desktop-app[data-holds~="xw-modal-open"]
+    :is(.xmas-garland-window, .xw-rail-strand) {
+    visibility: hidden;
+    opacity: 0;
+  }
+
+  /* нить окна, поверх которого открыто ещё одно (открытка над календарём), гаснет: верхнее окно резало бы её */
+  .desktop-overlay-host
+    > .ui-dialog-backdrop:has(~ .ui-dialog-backdrop:not(.is-kept))
+    .xmas-garland {
+    visibility: hidden;
+    opacity: 0;
+  }
+
+  /* нити на блоках страницы под любым окном и панелью гаснут: край окна резал бы их, а затемнение гасило бы часть */
+  .desktop-app[data-holds~="xw-window-open"] .desktop-content .xmas-garland {
+    visibility: hidden;
+    opacity: 0;
+  }
+
+  /* ---------- редакторы мастерской (`EditorWinter.jsx`) ---------- */
+
+  /* Боковые колонки кончаются над своей полосой снега: сугроб не ложится ни на кнопку, ни на подпись. */
+  :root[data-season="xmas"]
+    .desktop-app
+    .ui-editor-shell
+    > .ui-editor-body
+    > :is(.ui-editor-tools, .ui-editor-rail, .ui-editor-inspector) {
+    margin-block-end: var(--xw-zone-drift);
+  }
+
+  :root[data-season="xmas"] {
+    --xw-zone-drift: 24px;
+  }
+
+  .xw-editor-zone {
+    position: absolute;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .xw-zone-snow {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* ---------- «DLSS 5»: подписи кадра ниже гирлянды ---------- */
+
+  /* У большого кадра подписи «без/с» и состояние стоят у самой верхней кромки, прямо под гирляндой окна: лампочки ложились
+     на буквы. Пока гирлянда включена, они опускаются под неё. */
+  :root[data-season="xmas"][data-xmas-garland="on"]
+    .desktop-app
+    .reshade-cinema-hero
+    :is(.optimization-shots-tag, .reshade-shots-state) {
+    margin-block-start: 28px;
+  }
+
+  /* ---------- выезд панелей ---------- */
+
+  /* Панель в зимнем окне выезжает целиком из-за своей кромки — вместе с гирляндой и снегом на ней (владелец 25.11: «чтобы
+     не было такого перехода резкого, чтобы гирлянда как-то выдвигалась»), а не проявляется на месте. Корзина выходит из-за
+     рейки: подложка начинается у её кромки и режет то, что ещё не выехало; гирлянда рейки лежит поверх. */
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-season="xmas"]
+      .desktop-app
+      > .desktop-overlay-host
+      > .cart-drawer-backdrop {
+      overflow: hidden;
+    }
+
+    :root[data-season="xmas"] .cart-drawer.ui-dialog {
+      animation-name: xw-drawer-from-left;
+    }
+
+    :root[data-season="xmas"] .pf-drawer.ui-dialog {
+      animation-name: xw-drawer-from-right;
+    }
+  }
+
+  @keyframes xw-drawer-from-left {
+    from {
+      transform: translateX(-100%);
+    }
+
+    to {
+      transform: none;
+    }
+  }
+
+  @keyframes xw-drawer-from-right {
+    from {
+      transform: translateX(100%);
+    }
+
+    to {
+      transform: none;
+    }
+  }
+
+  /* ---------- зимний набор окна и выезжающей панели (`WindowKit.jsx`) ---------- */
+
+  .xw-window-strand {
+    position: absolute;
+    top: -3px;
+    right: 0;
+    left: 0;
+    z-index: 4;
+    block-size: 58px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .xw-window-strand > .xmas-garland {
+    position: absolute;
+    top: 0;
+  }
+
+  /* место под нить: заголовок и крестик стоят ниже лампочек */
+  :root[data-season="xmas"] .ui-dialog[data-xw-window] > header {
+    padding-block-start: 32px;
+  }
+
+  /* подвал стоит на сугробе, а не под ним */
+  :root[data-season="xmas"] .ui-dialog[data-xw-window] > footer {
+    position: relative;
+    z-index: 2;
+    padding-block-end: 26px;
+  }
+
+  :root[data-season="xmas"] .cart-drawer.ui-dialog[data-xw-window] > footer {
+    padding-block-end: 30px;
+  }
+
+  /* у панели настроек профиля своя шапка и свой низ */
+  :root[data-season="xmas"] .pf-drawer.ui-dialog[data-xw-window] .pf-dh {
+    block-size: 84px;
+    padding-block-start: 20px;
+  }
+
+  :root[data-season="xmas"]
+    .pf-drawer.ui-dialog[data-xw-window]
+    > .ui-dialog-body {
+    padding-block-end: 24px;
+  }
+
+  /* выбор цели установки: название и крестик ниже нити, «Установить» на сугробе */
+  :root[data-season="xmas"]
+    .clothing-install-dialog.ui-dialog[data-xw-window]
+    .showcase-head {
+    margin-block-start: 12px;
+  }
+
+  :root[data-season="xmas"]
+    .clothing-install-dialog.ui-dialog[data-xw-window]
+    .showcase-close {
+    top: 34px;
+  }
+
+  :root[data-season="xmas"]
+    .clothing-install-dialog.ui-dialog[data-xw-window]
+    .showcase-foot {
+    position: relative;
+    z-index: 2;
+    padding-block-end: 28px;
+  }
+
+  /* строка «Откат в один клик» под сценой стоит над сугробом, а не в нём */
+  :root[data-season="xmas"]
+    .clothing-install-dialog.ui-dialog[data-xw-window]
+    .showcase-scene {
+    padding-block-end: 36px;
+  }
+
+  /* открытка дня без шапки: нить над лентой, сугроб под временем и «Закрыть» */
+  :root[data-season="xmas"] .ui-dialog.xmas-card[data-xw-window] {
+    padding-block: 24px 14px;
+  }
+
+  /* ---------- ёлки белым контуром ---------- */
+
+  .xw-line-fir,
+  .xw-line-grove {
+    display: block;
+    overflow: visible;
+    pointer-events: none;
+    filter: drop-shadow(1px 2px 2px rgba(var(--xw-shadow), 0.85));
+  }
+
+  .xw-line-fir path,
+  .xw-line-grove path {
+    fill: none;
+    stroke: var(--xw-snow-hi);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .xw-line-fir-body {
+    stroke-width: 1.5px;
+    stroke-opacity: 0.9;
+  }
+
+  .xw-line-fir-marks {
+    stroke-width: var(--xw-line);
+    stroke-opacity: 0.52;
+  }
+
+  .xw-line-fir-star {
+    stroke-width: 1.2px;
+    stroke-opacity: 0.95;
+  }
+
+  .xw-line-ground {
+    stroke-width: 1.3px;
+    stroke-opacity: 0.66;
+  }
+
+  /* концы волны сугроба уходят в ничто */
+  .xw-line-grove {
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 7%,
+      #000 93%,
+      transparent
+    );
+  }
+
+  .xw-line-speck {
+    fill: var(--xw-snow-hi);
+  }
+
+  /* Герой главной: ёлки, линия сугроба и нарисованные снежинки под подписью и мимо мыши; куда встать — считает
+     `hero-firs-layout.js`. На слайде с картинкой во весь герой слой гаснет. */
+  .xw-hero-firs {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+    transition:
+      opacity 420ms var(--astral-ease),
+      visibility 420ms;
+  }
+
+  .xw-hero-firs.is-off {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .xw-hero-firs > .xw-line-grove {
+    position: absolute;
+    animation: xw-fir-in var(--home-banner-duration) var(--astral-ease) both;
+    /* землю под группами рисует общая линия: гасить концы рисунка не нужно */
+    mask-image: none;
+  }
+
+  /* вторая группа — дальше: тише первой */
+  .xw-hero-firs > .xw-line-grove.is-second {
+    --xw-fir-far: 0.78;
+  }
+
+  .xw-hero-ground {
+    position: absolute;
+    inset: 0;
+    display: block;
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 5%,
+      #000 95%,
+      transparent
+    );
+  }
+
+  .xw-hero-ground path {
+    fill: none;
+    stroke: var(--xw-snow-hi);
+    stroke-width: 1.3px;
+    stroke-opacity: 0.55;
+    stroke-linecap: round;
+  }
+
+  /* снежинки той же линией, что ёлки */
+  .xw-hero-firs > .xw-hero-flake {
+    position: absolute;
+    color: var(--xw-snow-hi);
+    opacity: 0.62;
+    filter: drop-shadow(1px 2px 2px rgba(var(--xw-shadow), 0.85));
+    animation: xw-flake-in var(--home-banner-duration) var(--astral-ease) both;
+  }
+
+  .xw-hero-flake path {
+    stroke-width: 1.15px;
+    vector-effect: non-scaling-stroke;
+  }
+
+  @keyframes xw-flake-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 0.62;
+    }
+  }
+
+  @keyframes xw-fir-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: var(--xw-fir-far, 1);
+    }
+  }
+
+  .xw-line-grove.xw-firs-corner {
+    position: absolute;
+    right: 20px;
+    bottom: 16px;
+    z-index: 1;
+    opacity: 0.92;
+  }
+
+  .xw-line-fir.xw-fir-empty {
+    position: absolute;
+    top: -10px;
+    left: calc(50% + 124px);
+    inline-size: 76px;
+    block-size: auto;
+    opacity: 0.8;
+  }
+
+  /* Ком снега, сорвавшийся с шапки: белый мягкий шар, падает перед карточкой и тает. */
+  .xw-clump {
+    position: absolute;
+    z-index: 4;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 38% 32%,
+      #ffffff,
+      #e6eefb 56%,
+      #b7c9e7 84%,
+      rgba(160, 184, 224, 0) 100%
+    );
+    filter: drop-shadow(0 1px 1.5px rgba(var(--xw-shadow), 0.6));
+    pointer-events: none;
+  }
+}

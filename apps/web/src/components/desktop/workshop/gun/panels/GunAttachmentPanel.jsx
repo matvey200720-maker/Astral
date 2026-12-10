@@ -182,6 +182,26 @@ function PlacePanel({ attachments, row }) {
   );
 }
 
+// ---------------------------------------------------------------- места донора
+
+/*
+ * Модель другого ствола на этом («Выбрать из другого ганпака», `gun-attachments.js`): обвесы этого ствола вешаются на кости её скелета, и места, которых
+ * у неё нет, панель не показывает — обвес на них повис бы в воздухе. Здесь они названы словами, как и то, что будет в игре.
+ */
+function absentNote(attachments) {
+  const absent = attachments.absent ?? [];
+  if (!attachments.donorName || absent.length === 0) return null;
+  const list = absent.map((point) => tr(pointLabel(point))).join(", ");
+  return h(
+    "p",
+    { className: "gun-hint", role: "note" },
+    fill(tr("У модели «{name}» нет мест для: {list}. Эти обвесы на неё не встают ни в кадре, ни при установке. В игре такой обвес лучше не покупать: ему не на что встать."), {
+      name: attachments.donorName,
+      list,
+    }),
+  );
+}
+
 // ---------------------------------------------------------------- секция
 
 function Section({ attachments, openBone, onOpen, outline, pending }) {
@@ -214,8 +234,9 @@ function Section({ attachments, openBone, onOpen, outline, pending }) {
       ),
     ),
     h(SectionHeading, { help }),
+    absentNote(attachments),
     places.length === 0
-      ? h("p", { className: "gun-hint" }, tr("У этого ствола обвесов в игре нет."))
+      ? h("p", { className: "gun-hint" }, attachments.donorName ? tr("Ни одного обвеса этого ствола у этой модели повесить некуда.") : tr("У этого ствола обвесов в игре нет."))
       : h(
           Fragment,
           null,

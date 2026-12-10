@@ -6,7 +6,7 @@ import {
   installHitSounds,
   removeHitSounds,
 } from "../../components/desktop/workshop/sound/sound-kit-apply.js";
-import { locateLegacyTarget } from "../workshop/install-queue/game-root.js";
+import { locateLegacyTarget, preferLinkedCopy } from "../workshop/install-queue/game-root.js";
 import { enqueueWorkshopInstall } from "../workshop/install-queue/index.js";
 import {
   SOUND_HIT_SLOTS,
@@ -48,13 +48,13 @@ export async function planSoundHitsSplit({ parts }) {
   return { status: "ready", keep };
 }
 
-/* Игра — та, что выбрана в оболочке: её библиотека показывает, её и правит. */
+/* Игра — та, что выбрана в оболочке: её библиотека показывает, её и правит; у оригинала со второй папкой Rockstar — вторая, как у установки (`preferLinkedCopy`). */
 async function gameFor(targetId) {
   if (targetId) {
     const installations = await detectInstallations().catch(() => []);
-    const found = (Array.isArray(installations) ? installations : []).find(
-      (item) => item?.id === targetId && item.path,
-    );
+    const list = Array.isArray(installations) ? installations : [];
+    const chosen = list.find((item) => item?.id === targetId && item.path);
+    const found = chosen ? preferLinkedCopy(list, chosen) : null;
     if (found) return { path: found.path, id: found.id };
   }
   return locateLegacyTarget();

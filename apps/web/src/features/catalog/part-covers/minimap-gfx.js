@@ -29,7 +29,8 @@ import { tr } from "../../../locales/ui.js";
 import { readMinimapScript } from "./minimap-script.js";
 
 export const MINIMAP_LOOK_VERSION = 1;
-export const MINIMAP_LOOK_STATE = Object.freeze({ health: 75, armor: 0 });
+/* Полное здоровье и половина брони — как на кадре игры (решение владельца 29.11; было 75 и 0). */
+export const MINIMAP_LOOK_STATE = Object.freeze({ health: 100, armor: 50 });
 
 /*
  * Состояние кадра обложки: демо `MINIMAP_LOOK_STATE`, а у стороны, которую назвала заявка (`domain.minimap.state`), — её число по шкале 0…100.
@@ -143,9 +144,27 @@ const hexOf = (rgb) => `#${RGB.map((i) => byteHex(rgb[i])).join("")}`;
 
 const tint = (rgba, cx) =>
   rgba.map((v, i) => squeeze(v * (cx?.mult?.[i] ?? 1) + (cx?.add?.[i] ?? 0), 0, 255));
+/*
+ * Покраска игры у цели, чей цвет код не создал (`minimap-script.js`): RGB-часть преобразования цвета остаётся из размещения, а `Colourise` ставит `_alpha = 100`
+ * (множитель прозрачности 1). Кадры игры, 28.11.2026: Sakura — заполненная часть полосы #c589c8, пустая #848484 (`HG-mm-sakura/radar2-foot`).
+ */
+const KEPT = "kept";
+const opaque = (cx) => (cx ? { ...cx, mult: [cx.mult?.[0] ?? 1, cx.mult?.[1] ?? 1, cx.mult?.[2] ?? 1, 1] } : cx);
 // Закраска кодом: цвет прибавляется к фигуре, из суммы вычитается белый.
 const dye = (rgba, rgb) =>
   RGB.map((i) => squeeze(rgba[i] + rgb[i] - 255, 0, 255)).concat(rgba[3]);
+// Та же закраска преобразованием цвета: прозрачность не трогается.
+const dyeing = (rgb) => ({ mult: [1, 1, 1, 1], add: [...RGB.map((i) => rgb[i] - 255), 0] });
+// Два преобразования подряд (сначала `inner`) одним: множители перемножаются, сдвиг внутреннего идёт через внешний множитель.
+const chained = (inner, outer) => {
+  const mult = (cx, i) => cx?.mult?.[i] ?? 1;
+  const add = (cx, i) => cx?.add?.[i] ?? 0;
+  const channels = [0, 1, 2, 3];
+  return {
+    mult: channels.map((i) => mult(inner, i) * mult(outer, i)),
+    add: channels.map((i) => add(inner, i) * mult(outer, i) + add(outer, i)),
+  };
+};
 // Первые span каналов преобразование цвета не трогает.
 const untouched = (cx, span) =>
   [0, 1, 2, 3]
@@ -325,8 +344,9 @@ function openAtlas(gfx) {
     const spot = named(parent, name);
     if (!spot) return null;
     const under = toneOf(spot.characterId);
-    const lit = rgb && !under.picture ? dye(under.rgba, rgb) : tint(under.rgba, spot.cxform);
-    return { rgba: tint(lit, outer), inner: under.rgba, picture: under.picture };
+    const paint = rgb === KEPT ? opaque(spot.cxform) : rgb && !under.picture ? dyeing(rgb) : spot.cxform;
+    /* `cxform` — та же покраска одним преобразованием: кадры играющей полосы (`minimap-clip.js`) рисуются по нему, а не голым клипом. */
+    return { rgba: tint(tint(under.rgba, paint), outer), inner: under.rgba, picture: under.picture, cxform: chained(paint, outer) };
   };
 
   const measure = (id, frame, depth) => {
@@ -395,6 +415,14 @@ function openAtlas(gfx) {
     anon,
     somewhere,
     toneOf,
+    fillTypeOf: (id) => {
+      const tag = defs.get(id);
+      return isShape(tag) ? ((shapeOf(tag)?.fills ?? []).find(Boolean)?.type ?? null) : null;
+    },
+    fillOf: (id) => {
+      const tag = defs.get(id);
+      return isShape(tag) ? ((shapeOf(tag)?.fills ?? []).find(Boolean) ?? null) : null;
+    },
     toneClip,
     boxOf,
     outlines,
@@ -510,8 +538,8 @@ const stripeOf = (rig, name, rgba, xscale) => {
   return rect && { rect, id: spot.characterId, box };
 };
 
-// Играющая полоса получает описание петли.
-const withMotion = (rig, { rect, id, box }) => {
+// Играющая полоса получает описание петли; `cxform` — покраска полосы, как у её ровного цвета (размещение автора или код, потом контейнер).
+const withMotion = (rig, { rect, id, box }, cxform = null) => {
   const { atlas, gfx } = rig;
   const moving = atlas.motion(id);
   if (!moving) return rect;
@@ -525,13 +553,15 @@ const withMotion = (rig, { rect, id, box }) => {
       fps: rate,
       box: asCorners(box),
       whole: asCorners(atlas.boxOf(id, EVERY_FRAME) ?? box),
+      ...(cxform ? { cxform } : {}),
     },
   };
 };
 
 const barOf = (rig, row) => {
-  const got = stripeOf(rig, row.bar, rig[row.tone]?.rgba, row.barPull(rig));
-  return got ? { side: row.side, ...withMotion(rig, got) } : null;
+  const tone = rig[row.tone];
+  const got = stripeOf(rig, row.bar, tone?.rgba, row.barPull(rig));
+  return got ? { side: row.side, ...withMotion(rig, got, tone?.cxform) } : null;
 };
 
 const troughOf = (rig, row) =>
@@ -544,6 +574,168 @@ const ribbonOf = ({ atlas, hub }) => {
   if (!box) return null;
   const rgba = tint(atlas.toneOf(spot.characterId).rgba, spot.cxform);
   return dressed(stageRect(box, inPoints(spot.matrix)), rgba);
+};
+
+// Окно радара на сцене: фигура, чьи стороны лежат в пределах этой погрешности (точки сцены) от сторон `MINIMAP_RADAR`, — вуаль окна.
+const WINDOW_SLACK = 1.5;
+const onRadarWindow = ([x0, y0, x1, y1]) =>
+  [
+    x0 - MINIMAP_RADAR.x,
+    y0 - MINIMAP_RADAR.y,
+    x1 - (MINIMAP_RADAR.x + MINIMAP_RADAR.width),
+    y1 - (MINIMAP_RADAR.y + MINIMAP_RADAR.height),
+  ].every((gap) => Math.abs(gap) <= WINDOW_SLACK);
+
+// Вуаль окна радара: безымянные фигуры контейнера на кадре 0 по окну радара, снизу вверх по глубине. В штатном фильме — белая, альфа 12 из 255 (символ 335).
+// Не сплошная заливка (градиент, картинка) в вуали не идёт — о ней число `unread` (в список потерь редактора не пишется: это про обложку,
+// а не про редактор, и строка там видна игроку); нет фигур — вуали на обложке нет.
+const radarVeilsOf = ({ atlas, gfx, hub }) => {
+  const spots = displayList(gfx, hub.id, 0).filter(
+    (spot) => isDrawn(spot) && !spot.name && atlas.fillTypeOf(spot.characterId) !== null,
+  );
+  const onWindow = spots.flatMap((spot) => {
+    const box = atlas.boxOf(spot.characterId, 0);
+    const placed = box && warp(box, inPoints(spot.matrix));
+    return placed && onRadarWindow(placed) ? [spot] : [];
+  });
+  const solid = onWindow.filter((spot) => atlas.fillTypeOf(spot.characterId) === "solid");
+  const veils = solid.flatMap((spot) => {
+    const rgba = tint(atlas.toneOf(spot.characterId).rgba, spot.cxform);
+    return seen(rgba) ? [{ color: hexOf(rgba), alpha: rgba[3] / 255 }] : [];
+  });
+  return { veils, unread: onWindow.length - solid.length };
+};
+
+/* ---------- вспышка урона (`healthHitMC`) ---------- */
+
+/* Цвет урона по умолчанию — `HUD_COLOUR_DAMAGE` из `hudcolor.dat` игры (194, 80, 80); в палитре игры минимап-скрипта его нет, полосам он не нужен. */
+const DAMAGE_DEFAULT = Object.freeze([194, 80, 80]);
+
+/*
+ * Вспышка урона на пике: клип `healthHitMC` над окном радара (в штатном фильме глубина 35, под `minimapFlashMC`). Внутри один кадр и одна фигура; код фильма красит её
+ * (`Colourise(healthHitMC, цвет урона)`: к фигуре прибавляется цвет − 255) и ставит пик `_alpha = 75`, потом твин гасит её.
+ * Заливка фигуры в штатном файле — картинка `health_hit` из внешнего словаря (растра в фильме нет, есть имя экспорта): тогда `texture` — это имя, `color` — цвет
+ * покраски, а пиксели красит и кладёт окно. Заливка сплошная — `texture: null`, `color` — уже окрашенный цвет фигуры. Цвет покраски, пик или клип не прочитаны,
+ * заливка не сплошная и не картинка — `null` (вспышка не выдумывается). `box` — точки сцены, `alpha` — пик (0…1).
+ */
+const hitOf = ({ atlas, gfx, hub, script }) => {
+  const spot = atlas.named(hub.id, "healthHitMC");
+  const peak = script?.flashPeak;
+  if (!spot || !(peak > 0)) return null;
+  const child = atlas.places(spot.characterId).find((p) => p.characterId);
+  const fill = child ? atlas.fillOf(child.characterId) : null;
+  const inner = atlas.boxOf(spot.characterId, 0);
+  const rgb = script.damage ? (script.damage.rgb ?? (script.damage.hud === "HUD_COLOUR_DAMAGE" ? DAMAGE_DEFAULT : null)) : null;
+  if (!fill || !inner || !rgb) return null;
+  const box = warp(inner, inPoints(spot.matrix)).map(snap);
+  const shown = (spot.cxform?.mult?.[3] ?? 1) * (peak / 100);
+  if (fill.type === "bitmap") {
+    const name = [...gfx.exports].find(([, id]) => id === fill.bitmapId)?.[0];
+    return name && shown > 0 ? { box, color: hexOf(rgb), alpha: snap(squeeze(shown, 0, 1)), texture: name } : null;
+  }
+  if (fill.type !== "solid") return null;
+  const rgba = tint(dye(fill.color, rgb), spot.cxform);
+  return seen(rgba) ? { box, color: hexOf(rgba), alpha: snap(squeeze((rgba[3] / 255) * (peak / 100), 0, 1)), texture: null } : null;
+};
+
+/* ---------- стрелка игрока и значок севера (`radar_centre`, `radar_north`) ---------- */
+
+const MARK_NEST = 6;
+const flatTwips = (v) => String(Math.round(v * 100) / 100 + 0);
+const reversedEdge = (e) => ({ ...e, x0: e.x1, y0: e.y1, x1: e.x0, y1: e.y0 });
+const edgeKey = (x, y) => `${x},${y}`;
+
+// Замкнутые цепочки рёбер одной заливки: ребро идёт как есть по fill1 и вспять по fill0 (чётно-нечётное правило рисует так же, как печь).
+const contoursOf = (edges, index) => {
+  const pieces = edges.flatMap((e) =>
+    e.fill0 === e.fill1 ? [] : [...(e.fill1 === index ? [e] : []), ...(e.fill0 === index ? [reversedEdge(e)] : [])],
+  );
+  const starts = new Map();
+  pieces.forEach((p) => {
+    const key = edgeKey(p.x0, p.y0);
+    starts.set(key, [...(starts.get(key) ?? []), p]);
+  });
+  const used = new Set();
+  return pieces.flatMap((first) => {
+    if (used.has(first)) return [];
+    used.add(first);
+    const chain = [first];
+    let next = (starts.get(edgeKey(first.x1, first.y1)) ?? []).find((p) => !used.has(p));
+    while (next) {
+      used.add(next);
+      chain.push(next);
+      next = (starts.get(edgeKey(next.x1, next.y1)) ?? []).find((p) => !used.has(p));
+    }
+    return [chain];
+  });
+};
+
+// Путь SVG в точках сцены (кривые SWF — квадратичные Безье) и концы рёбер для рамки.
+const pathOfContours = (contours, m) => {
+  const at = (x, y) => mapPoint(m, x / TWIPS, y / TWIPS);
+  const xy = ([x, y]) => `${flatTwips(x)} ${flatTwips(y)}`;
+  const ends = [];
+  const d = contours
+    .map((chain) => {
+      const head = at(chain[0].x0, chain[0].y0);
+      ends.push(head);
+      const body = chain.map((e) => {
+        const to = at(e.x1, e.y1);
+        ends.push(to);
+        return e.cx === undefined ? `L${xy(to)}` : `Q${xy(at(e.cx, e.cy))} ${xy(to)}`;
+      });
+      return `M${xy(head)}${body.join("")}Z`;
+    })
+    .join("");
+  return { d, ends };
+};
+
+// Фигуры символа со своими матрицей (в точках сцены) и цветовыми преобразованиями размещений, от ближнего к фигуре к внешнему.
+const markParts = (rig, id, matrix, tints, depth) => {
+  const tag = rig.atlas.tagOf(id);
+  if (!tag || depth > MARK_NEST) return [];
+  if (SHAPE_CODES.has(tag.code)) return [{ tag, matrix, tints }];
+  return displayList(rig.gfx, id, 0)
+    .filter(isDrawn)
+    .flatMap((e) => markParts(rig, e.characterId, multiply(matrix, inPoints(e.matrix)), [e.cxform, ...tints], depth + 1));
+};
+
+// Символ игры из фильма: слои сплошных заливок снизу вверх с цветом размещений. Не сплошные заливки и обводки не читаются — их число в unread.
+// hidden — слои, что есть, но цветовое преобразование размещения свело альфу к нулю (автор спрятал символ).
+const markOf = (rig, name) => {
+  const empty = { mark: null, unread: 0, hidden: 0 };
+  const id = rig.gfx.exports.get(name);
+  if (id === undefined) return empty;
+  const tally = { ...empty };
+  const layers = [];
+  const ends = [];
+  try {
+    markParts(rig, id, FLAT, [], 0).forEach(({ tag, matrix, tints }) => {
+      const shape = readShape(rig.gfx.bytes, tag);
+      tally.unread += (shape.edges ?? []).some((e) => e.line >= 0) ? 1 : 0;
+      shape.fills.forEach((fill, index) => {
+        if (!fill) return;
+        if (fill.type !== "solid") {
+          tally.unread += 1;
+          return;
+        }
+        const rgba = tints.reduce((acc, cx) => tint(acc, cx), [...fill.color]);
+        if (!seen(rgba)) {
+          tally.hidden += 1;
+          return;
+        }
+        const contours = contoursOf(shape.edges ?? [], index);
+        if (!contours.length) return;
+        const path = pathOfContours(contours, matrix);
+        layers.push({ color: hexOf(rgba), alpha: snap(rgba[3] / 255), d: path.d });
+        ends.push(...path.ends);
+      });
+    });
+  } catch {
+    return empty;
+  }
+  const box = hull(ends.map(([x, y]) => [x, y, x, y]));
+  return { ...tally, mark: layers.length && box ? { box: box.map(snap), layers } : null };
 };
 
 // Подложки bar_bg: по слою на каждый замкнутый контур кадра (в сети — второго).
@@ -601,6 +793,9 @@ const digitOf = (rig, row) => {
       x0: snap(m.a * info.bounds.xmin + m.tx),
       x1: snap(m.a * info.bounds.xmax + m.tx),
       y: snap(top + size * DIGIT_MIDLINE),
+      /* Верх текста в поле и отступ поля по бокам (точки сцены): по ним цифры шрифта игры встают на базовую линию (`MinimapAuthored.jsx`). */
+      top: snap(top),
+      pad: snap(FLASH_FIELD_PAD * Math.abs(m.a)),
       size: snap(size),
       align: info.align,
       color: hexOf(tint(info.color, text.cx)),
@@ -619,14 +814,33 @@ function buildLook(rig) {
   ].filter(Boolean);
   const texts = SIDES.map((row) => digitOf(rig, row));
   const northId = rig.gfx.exports.get("radar_north");
+  const veiled = radarVeilsOf(rig);
+  const arrowRead = markOf(rig, "radar_centre");
+  const northRead = markOf(rig, "radar_north");
+  const markUnread = arrowRead.unread + northRead.unread;
+  /* Спрятанный цветовым преобразованием размещения N (все слои с нулевой альфой) на обложке не рисуется. */
+  const northHidden = northRead.mark === null && northRead.hidden > 0 && northRead.unread === 0;
   return {
     look: {
       version: MINIMAP_LOOK_VERSION,
       state: rig.lookState,
       layers,
+      /* Вуали окна радара (снизу вверх): печь кладёт их поверх радара; пустой список — у автора вуали нет. Читают только строгий радар печи. */
+      radarVeils: veiled.veils,
+      /* Сколько фигур окна не прочитано (заливка не сплошная): их на обложке нет. Поле есть, только когда такие нашлись. */
+      ...(veiled.unread ? { radarVeilsUnread: veiled.unread } : {}),
+      /* Вспышка урона на пике (`healthHitMC`); кадр «в момент попадания» (признак `hitFlash`, маршрут «Цвета HUD») кладёт её поверх радара. null — клипа нет или его цвет не прочитан. */
+      hit: hitOf(rig),
       bars,
       digits: texts.map((t) => t.digit).filter(Boolean),
-      north: northId === undefined || displayList(rig.gfx, northId, 0).length > 0,
+      north: northId === undefined || (displayList(rig.gfx, northId, 0).length > 0 && !northHidden),
+      /* Стрелка игрока и значок севера слоями фигур автора (точки сцены, снизу вверх); null — символа нет или он скрыт. Читает только строгий путь печи (`gameMarks`).
+         unread — сколько заливок и обводок не сплошные и не прочитаны; в список потерь редактора не пишется (его видит игрок). */
+      marks: {
+        arrow: arrowRead.mark,
+        north: northRead.mark,
+        ...(markUnread ? { unread: markUnread } : {}),
+      },
     },
     words: texts.map((t) => t.word).filter(Boolean),
   };
@@ -747,12 +961,18 @@ const emptyReport = () => ({
   detected: { layout: false, colors: false, numbers: false },
 });
 
+// Чем красит полосу код: «оставить цвет размещения» (член не создан, в режиме автора тоже: `Colourise` сбрасывает прозрачность и там), цвет члена или «как нарисовал автор».
+const paintOf = (spec, author) => {
+  if (spec?.created === false) return KEPT;
+  return author && spec?.hud ? undefined : spec?.rgb;
+};
+
 // Всё, что нужно этапам: фильм, контейнер и код мода.
-const openRig = (gfx, author, lookState = { ...MINIMAP_LOOK_STATE }) => {
+const openRig = (gfx, author, lookState = { ...MINIMAP_LOOK_STATE }, hud = null) => {
   const atlas = openAtlas(gfx);
   const hub = locateHub(atlas, gfx);
   if (!hub) return null;
-  const script = readMinimapScript(gfx);
+  const script = readMinimapScript(gfx, hud);
   const barsId = hub.placed.characterId;
   const outer = hub.placed.cxform;
   return {
@@ -764,7 +984,7 @@ const openRig = (gfx, author, lookState = { ...MINIMAP_LOOK_STATE }) => {
     lookState,
     barsId,
     outer,
-    paintFor: (spec) => (author && spec?.hud ? undefined : spec?.rgb),
+    paintFor: (spec) => paintOf(spec, author),
     frame: inPoints(hub.placed.matrix),
     stretch: script?.armourScale || MINIMAP_ARMOUR_RUNTIME_SCALE,
     faces: lazily(() => importedNames(gfx)),
@@ -786,7 +1006,8 @@ const withTones = (rig) => {
 // Цвета, потери и вид: код мода не задал цвет — только слово об этом.
 const readBody = (bare) => {
   const { script } = bare;
-  if (script && !(script.health?.rgb && script.armour?.rgb)) {
+  const spoken = (spec) => Boolean(spec?.rgb) || spec?.created === false;
+  if (script && !(spoken(script.health) && spoken(script.armour))) {
     return { fx: {}, lost: [SAY.noCode], look: null };
   }
   const rig = withTones(bare);
@@ -805,7 +1026,7 @@ export const animationOf = (gfx, id, depth = 0) => openAtlas(gfx).motion(id, dep
 
 export function inspectMinimapGfx(bytes, options = {}) {
   const author = options.palette === "author";
-  const rig = openRig(readGfx(bytes), author, lookStateOf(options.state));
+  const rig = openRig(readGfx(bytes), author, lookStateOf(options.state), options.hud);
   if (!rig) return emptyReport();
   const { fx, lost, look } = readBody(rig);
   const numbers = readNumbers(rig, look);
@@ -849,7 +1070,7 @@ const showDigits = (draft, nums) => {
 
 export function minimapProjectFromGfx(bytes, opts = {}) {
   const name = opts.name;
-  const inspected = inspectMinimapGfx(bytes, { palette: opts.palette, state: opts.state });
+  const inspected = inspectMinimapGfx(bytes, { palette: opts.palette, state: opts.state, hud: opts.hud });
   const base = createDefaultMinimapLayout();
   const effects = Object.assign(
     {},

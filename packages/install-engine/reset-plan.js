@@ -52,6 +52,7 @@ async function ownUpdateArchive({ target, resource, live }) {
       base?.liveSha256,
       resource.original?.sha256,
       resource.pristine?.sha256,
+      resource.pristine?.healedFrom,
     ],
     live,
   });

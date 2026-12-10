@@ -3,8 +3,8 @@
  *
  * Редактор в окне ничего не знает про архивы. Он присылает проект неба — вид
  * и прежние точечные правки, — а этот модуль достаёт из игры настоящие файлы
- * (все семнадцать погод, weather.xml, cloudkeyframes.xml, clouds.xml и
- * наборы бликов объектива `lensflare*.xml`),
+ * (все семнадцать погод, weather.xml, cloudkeyframes.xml, clouds.xml, наборы
+ * бликов объектива `lensflare*.xml` и файлы снежных частиц),
  * собирает из них патч и отдаёт его тому же нативному установщику, который
  * ставит прицел и мини-карту.
  *
@@ -33,6 +33,7 @@ import {
   LENS_FLARE_FILES,
   LOOK_WEATHERS,
   PREVIEW_WEATHER,
+  SNOW_PARTICLE_FILES,
   appliedMoonBody,
   normalizeLook,
   parseKeyframeXml,
@@ -53,9 +54,18 @@ import {
   provisionArchiveSupport,
 } from "./loader-provisioner.js";
 import { callNativeEngine } from "./native-engine.js";
+import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
+import {
+  authorFilesReport,
+  readAuthorFiles,
+  readKillProject,
+  skyAuthorPatch,
+  standingKillKeys,
+} from "./part-author-files.js";
 import { gameSourceMissing } from "./game-source-missing.js";
 import { setSkyRainbow } from "./sky-rainbow.js";
 import { setSkyDome } from "./sky-moon-body.js";
+import { inspectSkyGroundSnow, setSkyGroundSnow, snowGroundTarget } from "./snow-ground-customizer.js";
 import { listSkySources, takeSkySource } from "./sky-sources.js";
 
 /*
@@ -69,6 +79,7 @@ const defaultTools = () => ({
   archiveSupport: provisionArchiveSupport,
   rainbow: setSkyRainbow,
   skyDome: setSkyDome,
+  groundSnow: setSkyGroundSnow,
   stockCopy: protectedUpdateCopy,
 });
 
@@ -144,6 +155,13 @@ const SKY_FILES = Object.freeze([
     update: `common/data/${file}`,
     common: `data/${file}`,
   })),
+  /* Хлопья и позёмка (`snow.js` в пакете таймцикла): цвет, прозрачность, скорость и густота падающего снега. */
+  ...SNOW_PARTICLE_FILES.map((file) => ({
+    key: `snow/${file}`,
+    snowParticle: file,
+    update: `common/data/levels/gta5/weather/${file}`,
+    common: `data/levels/gta5/weather/${file}`,
+  })),
 ]);
 
 /** Куда уезжает файл снимка: ключ → архивный путь установки. */
@@ -155,6 +173,8 @@ const TARGET_OF = (key) => {
     return SKY_ARCHIVE_PATHS.timecycle(key.slice("timecycle/".length));
   if (key.startsWith("lensflare/"))
     return SKY_ARCHIVE_PATHS.lensFlare(key.slice("lensflare/".length));
+  if (key.startsWith("snow/"))
+    return SKY_ARCHIVE_PATHS.snowParticle(key.slice("snow/".length));
   return null;
 };
 
@@ -422,10 +442,12 @@ function compileInput(bases) {
     return base ? { xml: base.xml, inUpdate: base.inUpdate } : null;
   };
   const lensFlares = {};
+  const snowParticles = {};
   for (const item of SKY_FILES) {
-    if (!item.lensFlare) continue;
-    const base = single(item.key);
-    if (base) lensFlares[item.lensFlare] = base;
+    const base = item.lensFlare || item.snowParticle ? single(item.key) : null;
+    if (!base) continue;
+    if (item.lensFlare) lensFlares[item.lensFlare] = base;
+    else snowParticles[item.snowParticle] = base;
   }
   return {
     timecycles,
@@ -433,6 +455,7 @@ function compileInput(bases) {
     cloudKeyframes: single("cloudkeyframes.xml"),
     clouds: single("clouds.xml"),
     lensFlares,
+    snowParticles,
   };
 }
 
@@ -440,11 +463,12 @@ function compileInput(bases) {
  * База неба для окна: все файлы разом, уже очищенные от прежней установки
  * Astral. Предпросмотр рисует от того же, от чего соберётся установка.
  * Наборы бликов окну не нужны — кадр бликов не рисует, — и через мост не
- * едут (четверть мегабайта на каждое открытие редактора).
+ * едут (четверть мегабайта на каждое открытие редактора); файлы частиц окну
+ * тоже не нужны: кадр рисует снег по настройкам.
  */
 export async function readSkyBases(input, context, stateDir, tools = {}) {
   const { bases, astral } = await loadCleanBases(input, context, stateDir, tools);
-  const { lensFlares: _lensFlares, ...forWindow } = compileInput(bases);
+  const { lensFlares: _lensFlares, snowParticles: _snowParticles, ...forWindow } = compileInput(bases);
   /* В игре сейчас не то, что в основе: «Применить» у пустого неба вернёт основу. */
   const liveDiffers = [...bases.values()].some((base) => base.live && base.live.sha256 !== base.sha256);
   return { ...forWindow, astral, liveDiffers };
@@ -567,10 +591,28 @@ function skyStopsFromXml(xml) {
 
 async function materialize(input, context, stateDir, tools) {
   const project = boundedProject(input.project);
+  /* Нетронутые файлы автора части («большой режим») и поставленный килл-эффект: проверка входа — до работы с игрой. */
+  const authorInput = readAuthorFiles("sky", input.authorFiles);
+  const killProject = readKillProject(input.killEffect);
   const { gameRoot, directory, bases, meta } = await loadCleanBases(input, context, stateDir, tools);
   /* `input.variants` — виды для отдельных типов погоды (только наборы для стенда): `{ ТИП: вид }`; у людей их нет. */
   const compiled = compileSkyLookVariants({ project, variants: input.variants || {}, bases: compileInput(bases) });
-  const files = [...compiled.files, ...restoreFiles({ bases, meta, compiled })];
+  const editorFiles = [...compiled.files, ...restoreFiles({ bases, meta, compiled })];
+  /* Снизу файлы автора, сверху файлы редактора; ключи килл-эффекта ложатся поверх файлов автора (`part-author-files.js`). */
+  const author = skyAuthorPatch({
+    authorFiles: authorInput.files,
+    killProject,
+    only: input.killLayer,
+    editorTargets: editorFiles.map((file) => file.target),
+  });
+  const files = [...author.records, ...editorFiles];
+  const authorReport = authorFilesReport({
+    written: author.records.map((record) => record.id),
+    overridden: author.overridden,
+    skipped: authorInput.skipped,
+    layered: author.layered,
+    status: input.authorStatus,
+  });
   /* Пустое небо ставит только возврат: в игре не основа — она и вернётся. */
   if (projectIsEmpty(project) && !files.length)
     throw new Error("В проекте неба нет изменений — устанавливать нечего.");
@@ -594,6 +636,7 @@ async function materialize(input, context, stateDir, tools) {
       applied: compiled.applied,
       totalBytes: 0,
       skyStops,
+      authorFiles: authorReport,
     };
 
   const patchDirectory = path.join(
@@ -618,6 +661,25 @@ async function materialize(input, context, stateDir, tools) {
     `${JSON.stringify(manifest, null, 2)}\n`,
     { flag: "wx" },
   );
+  /* Записка пересборки: файл автора делит `timecycle_mods_4.xml` и `visualsettings.dat` с килл-эффектом, и после перемотки
+     архива (снят килл-эффект или то, что лежало под ним) ключи килл-эффекта нужно наложить заново — или не накладывать. */
+  if (author.files.length) {
+    const folder = path.join(patchDirectory, "recompose");
+    await fs.mkdir(folder, { recursive: true });
+    const stored = [];
+    for (const [at, file] of authorInput.files.entries()) {
+      const name = `author-${String(at).padStart(2, "0")}`;
+      await fs.writeFile(path.join(folder, name), file.bytes, { flag: "wx" });
+      stored.push({ name: file.name, entry: file.entry, file: `recompose/${name}` });
+    }
+    await writeRecomposeSidecar(patchDirectory, {
+      kind: SKY_AUTHOR_RECOMPOSE,
+      project,
+      variants: input.variants || {},
+      authorFiles: stored,
+      kill: killProject,
+    });
+  }
 
   return {
     patch: patchDirectory,
@@ -640,6 +702,7 @@ async function materialize(input, context, stateDir, tools) {
     applied: compiled.applied,
     totalBytes: files.reduce((total, file) => total + file.size, 0),
     skyStops,
+    authorFiles: authorReport,
   };
 }
 
@@ -693,14 +756,18 @@ export async function applyTimecycleCustomization(
   stateDir,
   { assertRuntimeSafety, ...tools } = {},
 ) {
-  const { native, archiveSupport, rainbow, skyDome } = { ...defaultTools(), ...tools };
+  const { native, archiveSupport, rainbow, skyDome, groundSnow } = { ...defaultTools(), ...tools };
   const generated = await materialize(input, context, stateDir, tools);
   const look = normalizeLook(boundedProject(input.project).look);
   const wantsRainbow = look.weather.rainbow === true;
   /* Планета вместо луны в этой альфе скрыта (space-templates.js): в игру кладётся только тело-Луна и лист звёзд, штатная Луна остаётся. */
   const moonBody = appliedMoonBody(look.moonBody);
   const wantsDome = moonBody !== null || look.starSheet !== null;
-  if (!generated.patch && !wantsRainbow && !wantsDome)
+  /* Снег на земле — тоже отдельный файл (шейдер в `update2.rpf`): поставить или вернуть, если стоял наш. */
+  const groundStands =
+    snowGroundTarget(look.snowGround) !== null ||
+    (await inspectSkyGroundSnow({ gameRoot: generated.gameRoot }, stateDir)).installed;
+  if (!generated.patch && !wantsRainbow && !wantsDome && !groundStands)
     throw new Error("Небо совпадает с игрой — ставить нечего.");
   await assertRuntimeSafety?.(generated.gameRoot);
   let installed = {};
@@ -753,7 +820,7 @@ export async function applyTimecycleCustomization(
   let skyDomeResult;
   try {
     skyDomeResult = await skyDome(
-      { gameRoot: generated.gameRoot, moonBody, starSheet: look.starSheet },
+      { gameRoot: generated.gameRoot, moonBody, starSheet: look.starSheet, images: input.skyImages },
       context,
       stateDir,
       { archiveSupport, native },
@@ -761,10 +828,23 @@ export async function applyTimecycleCustomization(
   } catch (error) {
     skyDomeResult = { status: "failed", enabled: wantsDome, error: String(error?.message || error) };
   }
+  /* Снег на земле: свой архив и своя точка отката. Отказ не отменяет поставленное небо и приходит отдельной строкой. */
+  let groundSnowResult;
+  try {
+    groundSnowResult = await groundSnow(
+      { gameRoot: generated.gameRoot, share: look.snowGround, keys: input.keys },
+      context,
+      stateDir,
+      { assertRuntimeSafety, native, archiveSupport },
+    );
+  } catch (error) {
+    groundSnowResult = { status: "failed", error: String(error?.message || error) };
+  }
   return {
     ...installed,
     rainbow: rainbowResult,
     skyDome: skyDomeResult,
+    groundSnow: groundSnowResult,
     patch: generated.patch,
     gameRoot: generated.gameRoot,
     files: generated.files,
@@ -772,10 +852,65 @@ export async function applyTimecycleCustomization(
     skipped: generated.skipped,
     applied: generated.applied,
     totalBytes: generated.totalBytes,
+    authorFiles: generated.authorFiles,
     platform: "Majestic / GTA5RP",
     edition: "Legacy",
   };
 }
+
+/*
+ * Пересборка неба с файлами автора перед возвратом в игру (`patch-recompose.js`): те же проект и файлы автора поверх архива,
+ * каким он стал после перемотки. Килл-эффект накладывается заново только там, где его ключи в игре ещё стоят: снят он или то,
+ * что лежало под ним, — файл автора встаёт со своими значениями, а не с ключами снятого килл-эффекта.
+ */
+const SKY_AUTHOR_RECOMPOSE = "sky-author";
+
+registerPatchRecomposer(
+  SKY_AUTHOR_RECOMPOSE,
+  async ({ sidecar, directory, gameRoot, stateDir, context, tools = {} }) => {
+    const root = path.resolve(directory);
+    const authorFiles = [];
+    for (const item of Array.isArray(sidecar.authorFiles) ? sidecar.authorFiles : []) {
+      const file = path.resolve(root, String(item?.file || ""));
+      if (!file.startsWith(root + path.sep))
+        throw new Error("Файл автора в записке пересборки лежит вне патча.");
+      authorFiles.push({
+        name: item.name,
+        entry: item.entry,
+        data: (await fs.readFile(file)).toString("base64"),
+      });
+    }
+    const killProject = readKillProject(sidecar.kill);
+    let killLayer = { modifier: false, duration: false };
+    if (killProject) {
+      const { readKillBases, releaseKillBases } = await import("./kill-effect-customizer.js");
+      const bases = await readKillBases({ gameRoot }, stateDir, tools);
+      try {
+        killLayer = standingKillKeys({
+          timecycleXml: bases.timecycleXml,
+          visualSettingsText: bases.visualSettingsText,
+          project: killProject,
+        });
+      } finally {
+        await releaseKillBases(bases);
+      }
+    }
+    const generated = await materialize(
+      {
+        gameRoot,
+        project: sidecar.project,
+        variants: sidecar.variants,
+        authorFiles,
+        killEffect: killProject,
+        killLayer,
+      },
+      context,
+      stateDir,
+      tools,
+    );
+    return { patch: generated.patch };
+  },
+);
 
 /**
  * Радуга сама по себе — без установки неба: снять её («Откатить», небо как

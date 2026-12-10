@@ -15,7 +15,8 @@
 
 const CLONE_NAME = /^astral_[a-z0-9_]{1,48}$/;
 const DONOR_NAME = /^[A-Za-z0-9_]{1,64}$/;
-const SCALE_PROP = /^ptx(EmitterRule|CreationDomain|TargetDomain|AttractorDomain):m_[A-Za-z]{1,48}$/;
+/* Множить можно свойства эмиттера и его областей, а у частицы — свет (`ptxu_Light`): его кадры живут и в эволюциях события. */
+const SCALE_PROP = /^ptx(EmitterRule|CreationDomain|TargetDomain|AttractorDomain|u_Light):m_[A-Za-z]{1,48}$/;
 const PROP_NAME = /^ptx[A-Za-z_]{1,40}:m_[A-Za-z]{1,48}$/;
 const MAX_LAYERS = 8;
 /* Событий у правила игра играет не больше семи: восьмое роняло её на

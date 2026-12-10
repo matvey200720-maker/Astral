@@ -58,5 +58,8 @@ export function readBetaBuildConfig({ app, fsImpl = fs } = {}) {
   if (raw?.gate !== true) {
     return GATE_OFF;
   }
-  return Object.freeze({ gate: true, licensePublicKey: decodeLicensePublicKey(raw.licensePublicKey) });
+  const config = { gate: true, licensePublicKey: decodeLicensePublicKey(raw.licensePublicKey) };
+  // Подпись оглавления описей штатной игры обязательна (ASTRAL_STOCK_INDEX_SIGNED=1 при сборке).
+  if (raw.stockIndexSigned === true) config.stockIndexSigned = true;
+  return Object.freeze(config);
 }

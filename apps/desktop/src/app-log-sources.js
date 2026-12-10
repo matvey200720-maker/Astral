@@ -95,8 +95,66 @@ const hostRule = () => ({
   },
 });
 
+/*
+ * Какие DLC клиент Majestic подключил (04.12.2026, тикет: «ганпак встал, а на Majestic его нет»). Клиент в начале запуска
+ * пишет белый список («DLC <имя> added to whitelist») и пропускает остальные паки `dlclist.xml` («Skipping game DLC:
+ * dlcpacks:/<имя>/ (not whitelisted)») — в списке только паки Rockstar, свои паки Astral (`astral_weapons`, `astral_clothing`)
+ * туда не входят. Эти строки стоят в голове журнала, а выгрузка берёт хвост: без сводки поддержка этого не видит.
+ */
+const WHITELISTED = /DLC (\S+) added to whitelist/;
+const SKIPPED = /Skipping game DLC: dlcpacks:\/([^/\s]+)\/? \(not whitelisted\)/i;
+const DIGEST_HEAD_BYTES = 1024 * 1024;
+
+export function majesticDlcDigest(text) {
+  const allowed = new Set();
+  const skipped = new Set();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const added = WHITELISTED.exec(line);
+    if (added) allowed.add(added[1].toLowerCase());
+    const skip = SKIPPED.exec(line);
+    if (skip) skipped.add(skip[1].toLowerCase());
+  }
+  if (!allowed.size && !skipped.size) return "";
+  const own = [...skipped].filter((name) => name.startsWith("astral"));
+  const lines = [`Белый список клиента: ${allowed.size} DLC. Пропущено паков: ${skipped.size}.`];
+  if (own.length) lines.push(`Паки Astral, которые клиент Majestic НЕ подключил (их содержимого на сервере не видно): ${own.join(", ")}.`);
+  else lines.push("Паков Astral среди пропущенных нет.");
+  if (skipped.size) lines.push(`Пропущены: ${[...skipped].join(", ")}.`);
+  return lines.join("\n");
+}
+
+async function readHead(file, fsImpl, limit) {
+  let handle;
+  try {
+    handle = await fsImpl.open(file, "r");
+    const buffer = Buffer.alloc(limit);
+    const { bytesRead } = await handle.read(buffer, 0, limit, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch (failure) {
+    if (failure?.code === "ENOENT") return "";
+    throw failure;
+  } finally {
+    await handle?.close().catch(ignoreFailure);
+  }
+}
+
+export function majesticDlcSource(options = {}) {
+  const env = options.env === undefined ? process.env : options.env;
+  const fsImpl = options.fsImpl === undefined ? fs.promises : options.fsImpl;
+  return {
+    id: "majestic-dlc",
+    label: "Клиент Majestic: какие DLC подключены (последний запуск игры)",
+    read: async () => {
+      const file = await newestMajesticClientLog({ env });
+      return file ? majesticDlcDigest(await readHead(file, fsImpl, DIGEST_HEAD_BYTES)) : "";
+    },
+  };
+}
+
 export function defaultLogSources(options = {}) {
   const rules = [hostRule()];
   if (process.platform === "win32") rules.push(...WINDOWS_LOCATORS);
-  return sourcesFromLocators(rules, options);
+  const sources = sourcesFromLocators(rules, options);
+  if (process.platform === "win32") sources.push(majesticDlcSource(options));
+  return sources;
 }

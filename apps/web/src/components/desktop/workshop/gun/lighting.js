@@ -144,7 +144,8 @@ function reflectionBlock(strength) {
     "        {",
     "          vec3 astralRay = reflect(normalize(-vViewPosition), normal);",
     "          vec2 astralAt = astralRay.xy / max(2.0 * length(vec3(astralRay.xy, astralRay.z + 1.0)), 0.0001);",
-    `          totalEmissiveRadiance += texture2D(astralReflectMap, vec2(0.5 + astralAt.x, 0.5 - astralAt.y)).rgb * ${strength};`,
+    "          vec4 astralSheet = texture2D(astralReflectMap, vec2(0.5 + astralAt.x, 0.5 - astralAt.y));",
+    `          totalEmissiveRadiance += astralSheet.rgb * astralSheet.a * ${strength};`,
     "        }",
   ].join("\n");
 }

@@ -6,6 +6,8 @@ import { parentPort, workerData } from "node:worker_threads";
 import { buildWorldPlaceBytes, indexWorldPlaceGame } from "./world-place-scene.js";
 import "./native-block-codec.js";
 
+/* Когда модули потока загружены (замер `spawn`, `world-place-host.js`). */
+const loaded = Date.now();
 try {
   if (workerData.indexOnly) {
     await indexWorldPlaceGame(workerData);
@@ -15,7 +17,9 @@ try {
     if (built.bytes) {
       const bytes = built.bytes;
       const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      parentPort.postMessage({ result: { buffer, report: built.report ?? null } }, [buffer]);
+      const report = built.report ?? null;
+      if (report?.ms) report.ms.loaded = loaded;
+      parentPort.postMessage({ result: { buffer, report } }, [buffer]);
     } else parentPort.postMessage({ result: { reason: built.reason || "" } });
   }
 } catch (error) {

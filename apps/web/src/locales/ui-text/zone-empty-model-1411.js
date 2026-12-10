@@ -11,6 +11,7 @@ export const zoneEmptyModel1411 = {
       "Ein Symbol, kein Spielbild: Das Modell in der Datei des Autors ist leer, der Gegenstand wird im Spiel nicht gezeichnet",
       "Ikona, a nie kadr z gry: model w pliku autora jest pusty, przedmiot nie jest rysowany w grze",
     ],
+  /* Печь эту подпись больше не ставит (схема районов убрана 26.11.2026); запись остаётся ради уже выложенных карточек — подпись лежит в данных каталога. */
   "Схема, а не кадр игры: автор убрал траву в закрашенных районах карты": [
     "Схема, а не кадр гри: автор прибрав траву в зафарбованих районах карти",
     "A diagram, not a game frame: the author removed the grass in the shaded districts of the map",

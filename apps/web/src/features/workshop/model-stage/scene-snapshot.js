@@ -244,7 +244,7 @@ async function pump() {
         timer = setTimeout(() => {
           state.abandoned = true;
           resolve(null);
-        }, JOB_LIMIT_MS);
+        }, job.limitMs || JOB_LIMIT_MS);
       });
       const live = () => {
         if (state.abandoned) throw new Abandoned();
@@ -263,13 +263,13 @@ async function pump() {
 }
 
 /* Поставить снимок в очередь; `wanted()` — нужен ли он ещё, когда подойдёт черёд. */
-function enqueue(run, wanted = () => true) {
+function enqueue(run, wanted = () => true, limitMs = 0) {
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   if (now - lastAsk > BATCH_GAP_MS) batch += 1;
   lastAsk = now;
   inFlight += 1;
   return new Promise((resolve) => {
-    queue.push({ run, wanted, batch, resolve });
+    queue.push({ run, wanted, batch, resolve, limitMs });
     void pump();
   }).finally(() => {
     inFlight -= 1;
@@ -303,7 +303,7 @@ export function fittedFrame(spec) {
 }
 
 /* Сам снимок — шаг очереди: кадр, облик, свои объекты, ожидание листов. */
-async function shoot({ url, look, frame, parts = null, objects = null, daylight = null, lamps = null, width = 480, height = 300 }, live) {
+async function shoot({ url, look, frame, parts = null, hidden = null, objects = null, daylight = null, lamps = null, width = 480, height = 300 }, live, hold = null) {
   /* Кадр снимков заводится в тихую минуту: новый контекст WebGL и отражения
      студии — ~150 мс главного потока, и посреди прокрутки полки это рывок
      (стенд, ночь 12.10.2026). */
@@ -328,7 +328,10 @@ async function shoot({ url, look, frame, parts = null, objects = null, daylight 
   if (daylight) stage.setDaylight(daylightFor(asset, daylight));
   /* Лампы кадра (ночной кадр фонаря: свет из записей модели) — слоты ближних к камере, `lamp-slots.js`; снимаются вместе со снимком. */
   if (lamps?.length) stage.setLamps?.(lamps);
-  stage.setParts(parts);
+  /* `parts` — номера частей или `(asset) => номера`: номера частей известны только после разбора сцены (обложка здания). */
+  stage.setParts(typeof parts === "function" ? parts(asset) : parts);
+  /* Спрятанные вещи сцены (номера): земля внутри частей здания на обложке. Каждый снимок ставит свои — прежние уходят. */
+  stage.setHiddenEntities?.(hidden);
   stage.setLook(look);
   const made = typeof objects === "function" ? objects() : null;
   if (made || stage.hasObjects) stage.setObjects(made || []);
@@ -347,6 +350,12 @@ async function shoot({ url, look, frame, parts = null, objects = null, daylight 
     /* Лист, пришедший за время ожидания, мог сменить программу материала. */
     await stage.compile?.();
     live();
+    /* Сцену забирает чужой кадр (`holdScene`): листы пришли, материалы собраны, свой кадр не рисуется. */
+    if (hold) {
+      if (stage.lost) return null;
+      const absent = sheetsExpected() ? stage.texturesMissing?.() ?? 0 : 0;
+      return { held: await hold({ stage, asset, live, complete: absent === 0, missing: absent }) };
+    }
     stage.render();
     /* Контекст потерян — снимка нет (и в хранилище не ляжет пустая плитка). */
     if (stage.lost) return null;
@@ -400,6 +409,21 @@ export function snapshotScene(options) {
     return Promise.resolve(null);
   }
   return enqueue((live) => shoot(options, live)).then((taken) => taken?.bitmap ?? null);
+}
+
+/**
+ * Сцена `url` не снимается кадром снимков, а отдаётся `hold({ stage, asset, live, complete, missing })`, когда листы пришли и материалы собраны (печь обложек: кадр меток в мире
+ * рисует компоновщик квартала, `part-covers/marks-compositor.js`). Ответ — то, что вернул `hold`, или `null` (кадра нет, срок вышел, контекст потерян). Очередь та же, что у снимков;
+ * `limitMs` — срок на всё задание (у компоновщика сборка программ долгая).
+ */
+export function holdScene(options, hold, { limitMs = 0 } = {}) {
+  if (typeof document === "undefined" || typeof createImageBitmap !== "function") return Promise.resolve(null);
+  try {
+    liveStage();
+  } catch {
+    return Promise.resolve(null);
+  }
+  return enqueue((live) => shoot(options, live, hold), () => true, limitMs).then((taken) => taken?.held ?? null);
 }
 
 /*

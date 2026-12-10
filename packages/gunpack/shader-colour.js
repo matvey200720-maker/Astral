@@ -8,11 +8,17 @@
  * материал с чёрным диффузом и названным листом отражения красится цветом этого листа. Цвет листа — среднее по его пикселям с весом светлоты (ткань: свет несёт цвет, тень почти чёрная), в линейном
  * свете, умноженное на силу отражения × усиление кадра (не выше единицы: сила выше выжгла бы лист в белое, и цвета автора не осталось бы).
  */
-import { ENVIRONMENT_SAMPLER } from "@modovik/rage-drawable";
+import { ENVIRONMENT_SAMPLER, joaat } from "@modovik/rage-drawable";
 import { isBlackSheet } from "./crude-model.js";
 
-/** Усиление слоя отражения: подобрано на глаз под кадр (у игры своя экспозиция, при голых 0,45 лист гаснет до чёрного). */
+/**
+ * Усиление слоя отражения под экспозицию кадра: у игры своя экспозиция, при голых 0,45 лист (Medya New GP) гаснет до чёрного. Усиление работает до потолка `REFLECT_CEILING`: прежнее
+ * `reflectivePower` 0,7 × 2,6 = 1,82 и 1 × 2,6 выжигали лист в белое (Mistral, Night Ops: лист с силой 2,6 светлее самого себя), у красного хрома 0,45 × 2,6 = 1,17 давали «стекло».
+ */
 export const REFLECT_GAIN = 2.6;
+
+/** Потолок силы слоя: лист отражения не светлее самого себя (коэффициент отражения ≤ 1). */
+export const REFLECT_CEILING = 1;
 
 /**
  * Сила свечения шейдеров `emissive*` в кадре и в GLB: 0,4 цвета диффуза. Кадр обложки (`gunpack-scene.js`) светит так: «сильнее — и цветной ствол выгорает в пастель, а кадр должен показывать цвет
@@ -31,10 +37,103 @@ export function environmentName(material) {
   return name && !NO_TEXTURE_NAME.test(name) ? name : "";
 }
 
-/** Сила слоя в кадре: `reflectivePower` по величине (у goodnessGUNPAKC −0,7), не выше единицы, не записана — единица; затем усиление. */
+/*
+ * Слой пены (04.12.2026, ганпак «Flow Wave»): часть ствола на шейдере воды `water_riverfoam` (или `water_terrainfoam`) — оболочка поверх корпуса с одним листом
+ * `FoamSampler`; цвета у неё нет, кроме этого листа. Общая таблица ролей `rage-drawable` лист пены не знает (она же у перекрасок, интерьеров и карт), и без
+ * правила часть шла в кадр серой заглушкой, а ворота снимали ствол как «без текстуры». Правило — только то, что записано в файле: лист пены становится листом
+ * цвета части, а его альфа — прозрачностью слоя поверх ствола (`alphaMode: "blend"`). Из параметров шейдера в файле автора — лист и `RippleSpeed` (скорость бега
+ * листа по времени, в неподвижном кадре его нет); оттенка, масштаба и сдвига у шейдера пены в файле нет, глубина сцены и время игры в кадр не идут.
+ */
+const FOAM_SAMPLER = joaat("FoamSampler") >>> 0;
+const FOAM_SHADERS = new Set(
+  ["water_riverfoam", "water_terrainfoam"].flatMap((name) => [
+    joaat(name) >>> 0,
+    joaat(`${name}.sps`) >>> 0,
+  ]),
+);
+
+/** Имя листа пены материала (`FoamSampler` у шейдера пены воды) или пустая строка. */
+export function foamName(material) {
+  const shaders = [material?.shaderHash, material?.shaderFileHash].map(
+    (hash) => Number(hash) >>> 0,
+  );
+  if (!shaders.some((hash) => FOAM_SHADERS.has(hash))) return "";
+  const name = (material?.samplers || []).find(
+    (item) => item.sampler >>> 0 === FOAM_SAMPLER && item.texture,
+  )?.texture;
+  return name && !NO_TEXTURE_NAME.test(name) ? name : "";
+}
+
+/*
+ * Шейдер воды у оружия (05.12.2026, стенд Flow Wave в сюжете): корпус всех четырёх стволов пака стоит на `water_riverfoam`, ведро отрисовки 6. В игре его нет:
+ * сквозь корпус видно небо, остаются только части на `normal_spec` (ведро 0). Кадр карточки рисует такую часть слоем пены, значит, карточка показала бы то,
+ * чего в игре нет. Признак — имя шейдера `water_*` (по имени, по хэшу имени или файла `.sps`) либо ведро отрисовки воды.
+ */
+export const WATER_BUCKET = 6;
+const WATER_NAMES = [
+  "water_riverfoam",
+  "water_terrainfoam",
+  "water_river",
+  "water_riverlod",
+  "water_riverocean",
+  "water_rivershallow",
+  "water_shallow",
+  "water_fountain",
+  "water_poolenv",
+  "water_decal",
+  "water_mesh",
+];
+const WATER_BY_HASH = new Map(
+  WATER_NAMES.flatMap((name) => [
+    [joaat(name) >>> 0, name],
+    [joaat(`${name}.sps`) >>> 0, name],
+  ]),
+);
+
+/** Шейдер воды у части модели: его имя (`water_riverfoam`; неизвестное имя — как записано, с ведром) или пустая строка. */
+export function waterShader(material) {
+  if (!material) return "";
+  const named = [material.shader, material.shaderFile]
+    .map((value) => String(value ?? "").replace(/\.sps$/i, ""))
+    .find((value) => /^water_/i.test(value));
+  if (named) return named.toLowerCase();
+  const hashed = [material.shaderHash, material.shaderFileHash]
+    .map((hash) => WATER_BY_HASH.get(Number(hash) >>> 0))
+    .find(Boolean);
+  if (hashed) return hashed;
+  return Number(material.renderBucket) === WATER_BUCKET
+    ? `${material.shader || "шейдер без имени"} (ведро ${WATER_BUCKET})`
+    : "";
+}
+
+/** Материал со слоем пены: `{ …материал, textures: { …, diffuse: лист пены }, alphaMode: "blend", foamSheet }`; без листа пены (или со своим листом цвета) — тот же объект. */
+export function foamLayer(material) {
+  const sheet = foamName(material);
+  if (!sheet || material.textures?.diffuse) return material;
+  return {
+    ...material,
+    textures: { ...material.textures, diffuse: sheet },
+    alphaMode: "blend",
+    foamSheet: sheet,
+  };
+}
+
+/** Меши модели со слоем пены (`foamLayer`): материал один на все меши, где он стоит; меши без пены — те же объекты. */
+export function withFoamLayers(meshes) {
+  const layered = new Map();
+  return (meshes || []).map((mesh) => {
+    const material = mesh?.material;
+    if (!material) return mesh;
+    if (!layered.has(material)) layered.set(material, foamLayer(material));
+    const result = layered.get(material);
+    return result === material ? mesh : { ...mesh, material: result };
+  });
+}
+
+/** Сила слоя в кадре: `reflectivePower` по величине (у goodnessGUNPAKC −0,7), не выше единицы, не записана — единица; затем усиление, но не выше потолка `REFLECT_CEILING` (одно правило с кадром и GLB). */
 export function reflectStrength(power) {
   const own = Number.isFinite(power) ? Math.min(1, Math.abs(power)) : 1;
-  return own * REFLECT_GAIN;
+  return Math.min(REFLECT_CEILING, own * REFLECT_GAIN);
 }
 
 const toLinear = (value) => {
@@ -43,7 +142,8 @@ const toLinear = (value) => {
 };
 
 /**
- * Цвет листа отражения: линейный [r, g, b] 0–1 — среднее по пикселям с весом светлоты, умноженное на `strength` (не выше единицы), или `null`, если лист чёрный или не читается.
+ * Цвет листа отражения: линейный [r, g, b] 0–1 — среднее по пикселям с весом светлоты, умноженное на `strength` (не выше единицы), или `null`, если лист чёрный или не читается. Прозрачный пиксель листа не отражает
+ * ничего: цвет берётся с учётом альфы (у Body_E в mokujin и goodnessGUNPAKC RGB белый, а альфа ≈ 0 везде, кроме рамки: слоя нет, ствол чёрный, а не белый).
  * Выборка — около 4096 точек, как у `isBlackSheet`.
  */
 export function reflectSheetColour(image, strength = 1) {
@@ -54,10 +154,10 @@ export function reflectSheetColour(image, strength = 1) {
   for (let y = 0; y < image.height; y += step)
     for (let x = 0; x < image.width; x += step) {
       const at = (y * image.width + x) * 4;
-      if (image.rgba[at + 3] < 128) continue;
       const linear = [toLinear(image.rgba[at]), toLinear(image.rgba[at + 1]), toLinear(image.rgba[at + 2])];
       const light = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-      for (let channel = 0; channel < 3; channel += 1) sum[channel] += linear[channel] * light;
+      const opacity = image.rgba[at + 3] / 255;
+      for (let channel = 0; channel < 3; channel += 1) sum[channel] += linear[channel] * opacity * light;
       weight += light;
     }
   if (!(weight > 0)) return null;

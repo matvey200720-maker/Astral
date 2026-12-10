@@ -24,6 +24,7 @@ const texturesReader = createGameReadHost({ module: new URL("./workshop-textures
 const fontsReader = createGameReadHost({ module: new URL("./recolor-fonts.js", import.meta.url).href });
 import { registerLayerRebuilder } from "./layer-works.js";
 import { holdHousekeeping } from "./cache-housekeeping.js";
+import { serviceForStateDir } from "./state-dir-service.js";
 
 /* Набор → канал «Применить» и имя для предохранителя. */
 export const RECOLOR_APPLY_CHANNELS = Object.freeze({
@@ -62,6 +63,8 @@ export const RECOLOR_APPLY_CHANNELS = Object.freeze({
   projectinteriors: Object.freeze({ key: "WORKSHOP_APPLY_PROJECTINTERIORS", genitive: "интерьеров проектов", title: "Интерьеры проектов" }),
   /* Интерьеры Majestic RP — перекрашенные листы интерьеров сервера поверх файлов игрока (Хелпер 7, 25.10.2026). */
   majesticinteriors: Object.freeze({ key: "WORKSHOP_APPLY_MAJESTICINTERIORS", genitive: "интерьеров Majestic RP", title: "Интерьеры Majestic RP" }),
+  /* Интерьеры серверов — правки интерьера сервера копиями его файлов в слой Astral (27.11.2026, Alpha и dev). */
+  serverinteriors: Object.freeze({ key: "WORKSHOP_APPLY_SERVERINTERIORS", genitive: "интерьеров серверов", title: "Интерьеры серверов" }),
   /* Дороги — без файлов мода: словари карты игрока (задача 6 ТЗ 07.10.2026). */
   roads: Object.freeze({ key: "WORKSHOP_APPLY_ROADS", genitive: "дорог", title: "Дороги" }),
 });
@@ -163,6 +166,10 @@ export function registerRecolorIpc({
   texturesHost = texturesReader,
   /* Привести память сборки к пределу кэша (`storage-manager.js`, `trimBuildMemory`); без него — ничего. */
   trimBuildMemory = null,
+  /* Выдача ссылки каталога по id мода (`auth.downloadGrant`): из неё главный процесс берёт подписанный манифест мода арены (`arena-mod-overlay.js`). Без неё правка листов мода не ложится. */
+  arenaModGrant = null,
+  /* Источник ключа каталога (`catalogPublicKey`): ключ ставится при первом обращении к правке листов мода (`arena-mod-key.js`). */
+  arenaModCatalogKey = null,
 }) {
   const frameStateDir = createFrameStateDir({ installOptions, log: (entry) => appLog.record(entry) });
   /* После плана и после установки набора собранное не лежит сверх предела кэша человека (18.11.2026): отказ «не помещается»
@@ -181,18 +188,19 @@ export function registerRecolorIpc({
       })
       .catch(() => {});
   };
-  let servicePromise;
   /*
-   * Служба перекраски: одна на успех, а отказ не запоминается (18.11.2026). `installOptions()` мог отказать временно — хранилище кэша занято (стенд «Арен»: перенос занятой папки Chromium, EPERM), и запомненное отклонение ломало бы план и «Применить» до перезапуска Astral.
-   * Одновременные вызовы во время полёта делят один Promise (один вызов `installOptions()`); отклонённый сбрасывается, следующий вызов пробует заново. Установка по-прежнему падает, пока хранилище не готово.
+   * Служба перекраски: одна на каталог состояния, а отказ не запоминается (18.11.2026). `installOptions()` мог отказать временно — хранилище кэша занято (стенд «Арен»: перенос занятой папки Chromium, EPERM), и запомненное отклонение ломало бы план и «Применить» до перезапуска Astral.
+   * Одновременные вызовы делят один Promise; отклонённый сбрасывается, следующий вызов пробует заново. Установка по-прежнему падает, пока хранилище не готово.
+   * Хранилище перенесли на другой диск — служба создаётся заново под новый каталог (`state-dir-service.js`, журнал игрока 04.12.2026: дороги мерили место на C: после переноса на D:).
    */
-  const service = () => {
-    if (!servicePromise) {
-      const created = Promise.all([installOptions(), import("./recolor-customizer.js")]).then(([{ stateDir }, { createRecolorService }]) =>
+  const service = serviceForStateDir(installOptions, ({ stateDir }) =>
+    /* Правка листов мода арены (`arena-mod-overlay.js`) грузится по вызову вместе со службой: в стартовый граф главного процесса она не входит. */
+    Promise.all([import("./recolor-customizer.js"), import("./arena-mod-overlay.js")]).then(([{ createRecolorService }, { createArenaModSource }]) =>
         createRecolorService({
           stateDir,
           /* Плашка эмблемы завода и звезда арены — нативный хост в общей очереди моста; донор из игры добавляется здесь. */
           tools: {
+            arenaMod: createArenaModSource({ grant: arenaModGrant, keySource: arenaModCatalogKey }),
             compile: (command, input) =>
               compileWithGameDonor(command, input, {
                 stateDir,
@@ -210,14 +218,8 @@ export function registerRecolorIpc({
             if (planProgress) planProgress.send({ ...planProgressFields(status), operationId: planProgress.operationId });
           },
         }),
-      );
-      servicePromise = created;
-      created.catch(() => {
-        if (servicePromise === created) servicePromise = undefined;
-      });
-    }
-    return servicePromise;
-  };
+      ),
+  );
 
   /* Растительность и дороги собираются заново поверх сменившихся работ
      прямо в операции работы снизу (задача 3 ТЗ 10.10.2026). */

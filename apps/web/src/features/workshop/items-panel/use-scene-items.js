@@ -93,9 +93,11 @@ const selectionMoves = {
   rescope(prev, scope) {
     return Object.assign({}, prev, { scope });
   },
+  /* Уровнем вверх: лист → деталь (если лист выбран в детали) → вещь → ничего. Лист детали не прыгает сразу к вещи (обзор 04.12). */
   up(prev) {
     if (crowded(prev)) return blankSelection(prev.scope);
-    if (isSet(prev.piece) || isSet(prev.material)) return Object.assign({}, prev, { piece: null, material: null });
+    if (isSet(prev.material)) return Object.assign({}, prev, { material: null });
+    if (isSet(prev.piece)) return Object.assign({}, prev, { piece: null });
     return isSet(prev.key) ? blankSelection(prev.scope) : prev;
   },
 };
@@ -220,7 +222,8 @@ function useFlight(setFound, asset, partsOf, elementsOf, find) {
     function onFind(key, piece = null, material = null) {
       const { part, box } = flightTarget(asset, partsOf, elementsOf, key, piece, material);
       const custom = findRef.current;
-      if (custom) return Boolean(box && custom(key, box));
+      /* Лист вещи (`material`) редактор может смотреть по-своему: к самому листу, а не к рамке. */
+      if (custom) return Boolean(box && custom(key, box, material));
       const frame = itemFrame(asset, key, { box });
       const flew = Boolean(frame);
       setFound(flightRecord(key, piece, part, frame, asset));
@@ -284,7 +287,8 @@ function flyingMoves(setSelection, onFind) {
   return {
     onSelect,
     onPiece: (key, piece) => onSelect(key, "one", piece),
-    onElement: (key, material) => onSelect(key, undefined, null, material || null),
+    /* `piece` — лист внутри части (интерьеры серверов: надпись таблички в модели коридора): часть остаётся выбранной. */
+    onElement: (key, material, piece = null) => onSelect(key, undefined, Number.isInteger(piece) ? piece : null, material || null),
   };
 }
 
@@ -370,6 +374,44 @@ function insideSelected({ asset, selection, partsOf, elementsOf }, hit, entity) 
   return { material: null, piece: partsOf ? partAtHit(partsOf(entity), hit) : null };
 }
 
+/*
+ * Модель-набор: в одной модели пака стоят отдельные предметы — у коридора VIP казино Majestic это три таблички, бра, рамки картин и кнопки лифта
+ * (`fr_mj_cas_det_vip_cor`, 26 частей на 15×17 м). Предмет такой модели — её часть под курсором (`item-parts.js`), а не вся модель: модель
+ * много шире самой крупной своей части. Стол с фишками или кресло — одна вещь: их рамка не больше самой крупной части вдвое.
+ */
+const GROUP_SPAN = 3;
+const GROUP_RATIO = 2;
+const diagonal = ({ min, max }) => Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+
+export function groupParts({ asset, partsOf }, entity) {
+  const parts = partsOf?.(entity);
+  if (!parts || parts.length < 2) return null;
+  const box = entityBounds(asset).get(entity);
+  if (!box) return null;
+  const span = diagonal(box);
+  const biggest = parts.reduce((most, part) => Math.max(most, part.sceneBox ? diagonal(part.sceneBox) : 0), 0);
+  return span >= GROUP_SPAN && span >= GROUP_RATIO * biggest ? parts : null;
+}
+
+/*
+ * С `deep` (интерьеры серверов) — два шага, как везде (ТЗ владельца 03.12.2026): первый щелчок берёт вещь целиком (стол), а у модели-набора — её
+ * предмет под курсором (табличку, розетку, бра); следующий щелчок по той же вещи — деталь под курсором, лист грани (фишки, сукно, надпись; листы
+ * вещи — `deep.sheetsOf`, без ожидания). Оболочка помещения (`deep.sheetFirst`: стены, пол, потолок — это весь зал) берёт лист сразу.
+ */
+export function deepTarget(view, deep, hit, entity) {
+  if (hit.pick) return outside();
+  const sheetAt = () => elementAtHit(view.asset, deep.sheetsOf(entity), hit);
+  if (deep.sheetFirst?.(entity)) return { material: sheetAt(), piece: null };
+  const parts = groupParts(view, entity);
+  const piece = parts ? partAtHit(parts, hit) : null;
+  const { selection } = view;
+  const held =
+    selection?.key === entity &&
+    !crowded(selection) &&
+    (parts ? piece !== null && selection.piece === piece : !Number.isInteger(selection.piece));
+  return { material: held ? sheetAt() : null, piece };
+}
+
 const captioned = (spec, label) => (spec && label ? { ...spec, label } : spec);
 
 /* Подсветка под курсором: лист, часть или вещь целиком. */
@@ -406,13 +448,15 @@ const AIM_DEFAULTS = {
   elementsOf: null,
   nameOf: null,
   things: false,
+  deep: null,
+  spotlight: null,
 };
 
 export function useItemsAim(props) {
   const settled = withDefaults(props, AIM_DEFAULTS);
   const { active, objects, entities, asset } = settled;
   const { scope, onSelect, onPick, onToggle } = settled;
-  const { selection, partsOf, elementsOf, nameOf, things } = settled;
+  const { selection, partsOf, elementsOf, nameOf, things, deep, spotlight: spotlightOf } = settled;
   const view = useMemo(() => ({ asset, selection, partsOf, elementsOf }), [asset, selection, partsOf, elementsOf]);
 
   const aimTarget = useCallback(
@@ -420,19 +464,20 @@ export function useItemsAim(props) {
       if (!active) return null;
       const entity = entityUnder(objects, things, hit);
       if (entity === undefined) return null;
-      const inside = insideSelected(view, hit, entity);
+      const inside = deep ? deepTarget(view, deep, hit, entity) : insideSelected(view, hit, entity);
       const spec = spotlight(objects, view, entity, inside);
       return captioned(spec, nameOf ? nameOf(entity, inside.piece, inside.material) : "");
     },
-    [active, objects, things, view, nameOf],
+    [active, objects, things, view, nameOf, deep],
   );
 
   const { material: chosenMaterial, piece: chosenPiece, key: chosenKey } = selection ?? {};
   const selected = useMemo(() => {
     if (!active || !entities || entities.size === 0) return null;
     const chosen = { material: chosenMaterial, piece: chosenPiece, key: chosenKey };
-    return selectedSpec(entities, asset, scope, chosen, partsOf);
-  }, [active, entities, asset, scope, chosenMaterial, chosenPiece, chosenKey, partsOf]);
+    /* Редактор знает, что правка изменит (лист — все его места): подсветка выбранного — его. */
+    return spotlightOf?.(chosen) || selectedSpec(entities, asset, scope, chosen, partsOf);
+  }, [active, entities, asset, scope, chosenMaterial, chosenPiece, chosenKey, partsOf, spotlightOf]);
 
   const pick = useCallback(
     function (hit) {
@@ -440,11 +485,12 @@ export function useItemsAim(props) {
       if (entity === undefined) return false;
       if (tryToggle(hit, entity, onToggle)) return true;
       const again = selection?.key === entity && !crowded(selection);
-      const target = again ? insideSelected(view, hit, entity) : outside();
+      const target = deep ? deepTarget(view, deep, hit, entity) : again ? insideSelected(view, hit, entity) : outside();
+      deep?.picked?.(entity, target.material, hit);
       (onPick || onSelect)(entity, again ? undefined : "one", target.piece, target.material);
       return true;
     },
-    [objects, things, view, selection, onToggle, onPick, onSelect],
+    [objects, things, view, selection, onToggle, onPick, onSelect, deep],
   );
 
   return { aimTarget, selected, pick };

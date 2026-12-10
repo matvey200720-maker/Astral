@@ -97,6 +97,17 @@ pub fn page_flag_size(flags: u32) -> usize {
     (0x200usize << (flags & 0xf)) * pages
 }
 
+/// Самая большая страница, на которые флаги делят область; 0, если страниц нет. Игра выделяет каждую страницу
+/// отдельным куском памяти.
+pub fn largest_page_size(flags: u32) -> usize {
+    PAGE_FIELDS
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, &(low, width))| (flags >> low) & ((1 << width) - 1) != 0)
+        .map_or(0, |(number, _)| (0x200usize << (flags & 0xf)) << number)
+}
+
 pub fn resource_version(system_flags: u32, graphics_flags: u32) -> u32 {
     let nibble = |flags: u32| (flags >> 28) & 0xf;
     (nibble(system_flags) << 4) + nibble(graphics_flags)

@@ -21,6 +21,7 @@
 
 import {
   EffectInstance,
+  buildEffectClone,
   effectFrame,
   loadModel,
   modelBatches,
@@ -28,7 +29,10 @@ import {
   spriteBatches,
   trailBatches,
 } from "@modovik/ptfx-runtime";
-import { ENVIRONMENT_FAMILIES, familyChanged } from "@modovik/ptfx-studio";
+import {
+  ENVIRONMENT_FAMILIES,
+  familyChanged,
+} from "@modovik/ptfx-studio";
 import { tr } from "../../../../locales/ui.js";
 import { setPngSource } from "../../../../utils/png-source.js";
 import { createStageCamera } from "../../../../features/workshop/model-stage/stage-camera.js";
@@ -37,6 +41,7 @@ import { MATTE_FLOOR_FRAGMENT as SCENE_FRAGMENT, matteFloorUniforms } from "./ma
 import { sceneLighting } from "./ptfx-lighting.js";
 import { createPtfxRenderer } from "./ptfx-renderer.js";
 import { createSheetTinter } from "./environment-tint.js";
+import { muzzleStage } from "./muzzle-stage.js";
 import { createTextureBank } from "./ptfx-textures.js";
 import { WEAPON_MESH, loadWeaponMesh } from "./ptfx-weapon.js";
 
@@ -68,6 +73,29 @@ const PLAYBACK = Object.freeze({
   flare: Object.freeze({ burst: 0.5 }),
 });
 const playbackOf = (family) => PLAYBACK[family] || {};
+
+/*
+ * Вылет при выстреле (`muzzle-burst.js`): в кадре вспышек выстрелов клон
+ * вспышки со слоями вылета — тот, что соберёт установщик, — играет вместо
+ * штатной вспышки на каждый выстрел зажатого спуска. Имя клона — только для
+ * этой сцены.
+ */
+const BURST_EFFECT = "astral_preview_muzzle";
+/* Выстрелов в секунду, если ствол не назван; самый частый ствол таблицы студии — 10,9. */
+const DEFAULT_RATE = 10;
+/* Очередь в кадре не реже одного выстрела за 0,3 с и не чаще, чем зажатый спуск Astral (0,04 с). */
+const BURST_INTERVAL = Object.freeze({ min: 0.04, max: 0.3 });
+
+/* Выгрузки ядра, слитые в одну: имена правил у них не повторяются. */
+function mergeExports(items) {
+  const merged = { effects: {}, emitters: {}, particles: {}, textures: {}, drawables: {}, meshes: {}, missing: [] };
+  for (const item of items) {
+    for (const key of ["effects", "emitters", "particles", "textures", "drawables", "meshes"])
+      Object.assign(merged[key], item?.[key] || {});
+    if (Array.isArray(item?.missing)) merged.missing.push(...item.missing);
+  }
+  return merged;
+}
 /* Копий эффекта в кадре разом: у очереди с дымом их набирается с десяток. */
 const MAX_INSTANCES = 14;
 /* Кадр по эффекту: свечу в три сантиметра не видно с полутора метров. */
@@ -217,6 +245,14 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
   let weapon = null;
   let weaponLoading = null;
   let baseMeshes = {};
+  /* Вылет при выстреле: заказ окна `{ burst, impact, coreTextures, rate, sprite, upload }`,
+     собранный по нему клон вспышки и холсты значков/картинки по имени текстуры. */
+  let burstSpec = null;
+  let burstClone = null;
+  let burstFailure = "";
+  let burstTextures = new Map();
+  /* Листы игры, что отданы банку вместе с листами семейств (`impact.sheets`). */
+  let providedImpactSheets = null;
   /* Во сколько раз эффект в кадре крупнее, чем в игре (см. `MAX_SCALE`). */
   let effectScale = 1;
   /* Лист семейства, показанный один (имя текстуры, строчными); пусто — все листы эффекта. */
@@ -298,11 +334,11 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     return Math.min(Math.max((distance - min) / (max - min), 0), 1);
   }
 
-  function newInstance(turn = flashTurn) {
-    const rule = model.effects.get(effectName);
+  function newInstance(turn = flashTurn, name = effectName) {
+    const rule = model.effects.get(name);
     generation += 1;
     const axes = turn || { z: [0, 0, 1], up: [0, 1, 0] };
-    return new EffectInstance(model, effectName, {
+    return new EffectInstance(model, name, {
       frame: effectFrame({ origin: originOf(), z: axes.z, up: axes.up }),
       scale: effectScale,
       seed: (0x9e3779b9 ^ generation) >>> 0,
@@ -313,12 +349,25 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     });
   }
 
+  /* Идёт ли в кадре вспышка с вылетом (а не штатная). */
+  const bursting = () => family === "muzzle" && Boolean(burstClone);
+
+  /* Копий эффекта в кадре разом: вылет живёт секунды, и очередь копит их десятками. */
+  const instanceLimit = () => (bursting() ? 64 : MAX_INSTANCES);
+
+  /* Через сколько секунд новый выстрел: темп ствола, но в пределах кадра. */
+  function shotInterval(play) {
+    if (!play.burst || !bursting()) return play.burst;
+    const rate = Number(burstSpec?.rate) || DEFAULT_RATE;
+    return Math.min(BURST_INTERVAL.max, Math.max(BURST_INTERVAL.min, 1 / rate));
+  }
+
   /* Новая копия эффекта на свободном номере; `null` — копий уже полно. */
   function spawn() {
     const used = new Set(instances.map((entry) => entry.slot));
     let slot = 0;
     while (used.has(slot)) slot += 1;
-    if (slot >= MAX_INSTANCES) return null;
+    if (slot >= instanceLimit()) return null;
     const entry = { effect: newInstance(), slot };
     instances.push(entry);
     return entry;
@@ -358,7 +407,9 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     flashTurn = null;
     if (!playbackOf(family).weapon) return;
     const origin = originOf();
-    const points = sampleParticles(newInstance(null), 0.12);
+    /* Ось — по штатной вспышке: частицы вылета летят куда угодно и повернули бы кадр. */
+    const stock = (family && base?.picks?.[family]) || effectName;
+    const points = sampleParticles(newInstance(null, stock), 0.12);
     const mean = [0, 0, 0];
     for (const { position } of points) for (let axis = 0; axis < 3; axis += 1) mean[axis] += position[axis] - origin[axis];
     const reach = Math.hypot(...mean);
@@ -392,7 +443,8 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
   /* Рамка камеры: цель, расстояние, вид — по частицам самого семейства. */
   function framing(all) {
     const own = all.filter((point) => point.own);
-    const points = own.length >= 4 ? own : all;
+    /* С вылетом в рамке — все частицы: он главный в кадре, а не вспышка. */
+    const points = own.length >= 4 && !bursting() ? own : all;
     const play = playbackOf(family);
     const origin = originOf();
     const low = [...origin];
@@ -436,8 +488,99 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     };
   }
 
+  /*
+   * Клон вспышки со слоями вылета — как его соберёт установщик (`muzzleBurstLayer`
+   * — одна функция для окна и установщика; `buildEffectClone` — перенос
+   * `YptEffectClones.cs`, сверенный `scripts/probe-muzzle-burst.mjs`). Число за
+   * выстрел и жизнь ужаты под темп ствола, как у установки. Доноры вылета — из
+   * выгрузки попаданий (`impact.model.core`), вспышка — из выгрузки семейств.
+   * Ошибка сборки не роняет сцену: играет штатная вспышка, причина — в подписи.
+   */
+  function rebuildBurst() {
+    burstClone = null;
+    burstFailure = "";
+    burstTextures = new Map();
+    const spec = burstSpec;
+    const core = spec?.impact?.model?.core;
+    if ((!spec?.burst && !spec?.flash) || !core || !base?.exports?.length || !base.picks?.muzzle) return;
+    try {
+      const sources = { core: mergeExports([...base.exports, core]) };
+      /* Что играет кадр — то, что встанет в игру: вспышка и вылет ужаты под один потолок (`muzzle-stage.js`, тот же `settleMuzzleLoad`, что у строки нагрузки и установки). */
+      const stage = muzzleStage(spec, {
+        stockRule: base.picks.muzzle,
+        hasRule: (rule) => Boolean(sources.core.effects[rule]),
+      });
+      if (stage.failure === "shape")
+        burstFailure = tr("этой формы вспышки в кадре окна нет — показана автоматная, в игре встанет выбранная");
+      if (stage.texture) {
+        /* Значок или картинка рисуются холстом — тем же, из которого установщик сделает DDS. */
+        if (!spec.sprite) {
+          burstFailure = tr("у вылета нет картинки — выберите её");
+          return;
+        }
+        burstTextures.set(stage.texture, { canvas: spec.sprite, grid: { columns: 1, rows: 1 } });
+      }
+      const layers = stage.layers;
+      burstClone = buildEffectClone(sources, { effect: BURST_EFFECT, layers }, { coreTextures: spec.coreTextures || [] });
+    } catch (error) {
+      burstClone = null;
+      burstFailure = String(error?.message || error);
+    }
+  }
+
+  /* Модель движка: выгрузки семейств и, если собран, клон вылета. */
+  function buildModel() {
+    try {
+      model = base?.exports?.length ? loadModel(...base.exports, ...(burstClone ? [burstClone] : [])) : null;
+    } catch (error) {
+      model = null;
+      burstClone = null;
+      failures = [String(error?.message || error)];
+    }
+  }
+
+  const effectNameFor = (name) => (name === "muzzle" && burstClone ? BURST_EFFECT : (name && base?.picks?.[name]) || "");
+
+  /*
+   * Листы банку: листы семейств и, под ними, листы игры из выгрузки попаданий
+   * (частицы вылета). Банк выбрасывает загруженное при каждой подаче, поэтому
+   * без нужды (`force`) листы не подаются: ползунок вылета их не меняет.
+   */
+  function provideSheets(force = false) {
+    const impact = burstSpec?.impact?.sheets || null;
+    if (!force && impact === providedImpactSheets) return;
+    providedImpactSheets = impact;
+    bank.provideSheets({ ...(impact || {}), ...(base?.sheets || {}) });
+  }
+
+  /* Сетки рисовальщика: модели семейств, модели частиц вылета и ствол. */
+  function refreshMeshes() {
+    baseMeshes = Object.assign(
+      {},
+      ...(base?.exports || []).map((item) => item?.meshes || {}),
+      ...(burstClone && burstSpec?.impact?.model?.core ? [burstSpec.impact.model.core.meshes || {}] : []),
+    );
+    syncMeshes();
+  }
+
+  /**
+   * Вылет при выстреле для кадра вспышек: `{ burst, impact, coreTextures, rate, sprite, upload }`
+   * (`null` — штатная вспышка). Перестраивает клон; кадр заново — только если он у вспышек.
+   */
+  function setMuzzleBurst(next) {
+    burstSpec = next || null;
+    provideSheets();
+    rebuildBurst();
+    buildModel();
+    refreshMeshes();
+    effectName = effectNameFor(family);
+    if (family === "muzzle") place();
+    else wake();
+  }
+
   function place() {
     failures = [];
+    if (burstFailure && family === "muzzle") failures.push(burstFailure);
     instances = [];
     pause = 0;
     shotClock = 0;
@@ -458,6 +601,9 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
       const shrink = shrinkOf();
       if (shrink > 0)
         effectScale = Math.min(MAX_SCALE, Math.max(1, 1 / (framing(natural).radius * shrink)));
+      /* «Размер» вспышки — `<FlashFxScale>` ствола: игра множит им весь эффект
+         вспышки, и вылет в том же клоне тоже. */
+      if (family === "muzzle" && burstClone) effectScale *= Number(burstSpec?.flash?.size) || 1;
       const play = playbackOf(family);
       const copies = looping() ? Math.max(1, play.copies || 1) : 1;
       for (let copy = 0; copy < copies; copy += 1) {
@@ -504,20 +650,20 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     base = next || null;
     lighting = lightingFor(light);
     applyLighting();
-    bank.provideSheets(base?.sheets || null);
+    provideSheets(true);
     pixels.clear();
     tinted.clear();
     painting.clear();
     paintRun += 1;
     try {
-      model = base?.exports?.length ? loadModel(...base.exports) : null;
-      baseMeshes = Object.assign({}, ...(base?.exports || []).map((item) => item?.meshes || {}));
-      syncMeshes();
+      rebuildBurst();
+      buildModel();
+      refreshMeshes();
     } catch (error) {
       model = null;
       failures = [String(error?.message || error)];
     }
-    effectName = (family && base?.picks?.[family]) || "";
+    effectName = effectNameFor(family);
     retint();
     ensureWeapon();
     place();
@@ -528,7 +674,7 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     if (next === family) return;
     family = next || "";
     onlySheet = "";
-    effectName = (family && base?.picks?.[family]) || "";
+    effectName = effectNameFor(family);
     ensureWeapon();
     place();
   }
@@ -631,6 +777,9 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     }
     const own = tinted.get(lower);
     if (own?.canvas) return bank.canvas(lower, own.canvas, own.grid);
+    /* Значок или картинка вылета — холст окна, их листа в игре ещё нет. */
+    const drawn = burstTextures.get(lower);
+    if (drawn) return bank.canvas(lower, drawn.canvas, drawn.grid);
     return bank.game(lower);
   }
 
@@ -704,9 +853,9 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
         /* Зацикленный встаёт заново, как зарегистрированный эффект игры. */
         if (!instances.length) spawn();
       } else if (play.burst) {
-        /* Очередь: новый выстрел через `burst`, прежние догорают внахлёст. */
+        /* Очередь: новый выстрел через `burst` (у вылета — темп ствола), прежние догорают внахлёст. */
         shotClock += dt;
-        if (shotClock >= play.burst || !instances.length) {
+        if (shotClock >= shotInterval(play) || !instances.length) {
           shotClock = 0;
           spawn();
         }
@@ -780,6 +929,7 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
     setFamily,
     setSheet,
     setEnvironment,
+    setMuzzleBurst,
     start,
     stop,
     dispose,
@@ -797,6 +947,8 @@ export function createEnvironmentScene({ canvas, onStatus = null, onCamera = nul
       sheets: [...drawnSheets],
       instances: instances.length,
       scale: effectScale,
+      /* Вылет при выстреле собран в клон и играет вместо штатной вспышки. */
+      burst: bursting(),
       weapon: Boolean(weapon && playbackOf(family).weapon),
       flashTurn,
       particles: instances.reduce(

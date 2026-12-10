@@ -131,9 +131,27 @@ class TipWatcher {
 
 /* ---------- компонент ---------- */
 
+/*
+ * Подсказка держится внутри окна по своей настоящей ширине (05.12.2026): прежний запас в 80 px от края мерил середину, а длинные слова
+ * («Закрити попередній перегляд» у крестика окна предпросмотра) шире 160 px и уходили за правый край. После раскладки подсказка
+ * сдвигается вбок ровно настолько, чтобы целиком встать в окно с отступом `EDGE_PAD`.
+ */
+const EDGE_PAD = 8;
+
+function keepInside(node) {
+  if (!node) return;
+  const box = node.getBoundingClientRect();
+  const room = window.innerWidth - EDGE_PAD;
+  let shift = 0;
+  if (box.right > room) shift = room - box.right;
+  if (box.left + shift < EDGE_PAD) shift = EDGE_PAD - box.left;
+  if (shift) node.style.left = `${(Number.parseFloat(node.style.left) || 0) + shift}px`;
+}
+
 const drawTip = (tip) => {
   const { className, style } = tip.side === "right" ? placeBeside(tip) : placeStacked(tip);
-  return h("div", { className, "aria-hidden": "true", style }, tip.text);
+  /* Ключ по месту и тексту: новая подсказка — новый узел, и сдвиг считается заново, а не затирается левым краем из стиля. */
+  return h("div", { key: `${tip.text}|${tip.x}|${tip.top}|${tip.side}`, className, "aria-hidden": "true", style, ref: keepInside }, tip.text);
 };
 
 const FocusTip = () => {

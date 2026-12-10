@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { readOnlyModeOf, restoreReadOnlyMode } from "./settings-file-guard.js";
 
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const STATE_VERSION = 1;
@@ -139,6 +140,8 @@ async function atomicReplace(livePath, data) {
   const stage = `${livePath}.astral-stage-${process.pid}-${randomUUID()}`;
   const recovery = `${livePath}.astral-recovery`;
   await syncWrite(stage, data);
+  /* «Только чтение» живого файла (игроки ставят его, чтобы игра не сбрасывала настройки): новый файл встаёт на его место с тем же атрибутом. */
+  const liveMode = await readOnlyModeOf(livePath);
   let movedLive = false;
   try {
     if (await exists(livePath)) {
@@ -146,6 +149,7 @@ async function atomicReplace(livePath, data) {
       movedLive = true;
     }
     await fs.rename(stage, livePath);
+    await restoreReadOnlyMode(livePath, liveMode);
     if (movedLive) await fs.rm(recovery, { force: true });
   } catch (error) {
     await fs.rm(stage, { force: true }).catch(() => {});
@@ -169,6 +173,15 @@ async function readState(stateDir) {
     );
   }
   return parsed;
+}
+
+/* Запись о втором месте (профиль Majestic), которую не прочесть, начинается заново: она не должна ронять снятие любого мода. */
+async function readStateFor(stateDir, mirror) {
+  if (!mirror) return readState(stateDir);
+  return readState(stateDir).catch(() => ({
+    schemaVersion: STATE_VERSION,
+    targets: {},
+  }));
 }
 
 async function writeState(stateDir, state) {
@@ -219,6 +232,19 @@ function targetFromState(state, targetId, settingsPath) {
   return target;
 }
 
+/* Второе место записи привязано к папке Majestic; папка переехала (другой APPDATA) — запись о ней начинается заново. */
+function mirrorTargetFromState(state, targetId, settingsPath) {
+  const target = state.targets[targetId];
+  if (
+    target &&
+    path.resolve(target.settingsPath) !== path.resolve(settingsPath)
+  ) {
+    delete state.targets[targetId];
+    return undefined;
+  }
+  return target;
+}
+
 export async function planSettingsPackage({
   manifest,
   settingsPath,
@@ -229,13 +255,28 @@ export async function planSettingsPackage({
   const modId = safeId(manifest.id, "ID модификации");
   const targetKey = safeId(targetId, "Target ID");
   await recoverSwap(settingsPath);
-  const stat = await fs.stat(settingsPath).catch(() => null);
+  /* В «Документах» файла нет, а в профиле Majestic есть (играли только через Majestic): план считается по нему —
+     установка первым делом положит его копию в «Документы». План сам ничего не пишет. */
+  let source = settingsPath;
+  let stat = await fs.stat(source).catch(() => null);
+  if (!stat?.isFile()) {
+    const mirror = await (
+      await everywhere()
+    ).majesticMirror(settingsPath, stateDir);
+    const mirrorStat = mirror
+      ? await fs.stat(mirror.settingsPath).catch(() => null)
+      : null;
+    if (mirrorStat?.isFile()) {
+      source = mirror.settingsPath;
+      stat = mirrorStat;
+    }
+  }
   if (!stat?.isFile()) {
     throw new Error(
       "settings.xml не найден. Запустите GTA V Legacy один раз, чтобы игра определила видеокарту.",
     );
   }
-  const current = inspectSettingsXml(await fs.readFile(settingsPath, "utf8"));
+  const current = inspectSettingsXml(await fs.readFile(source, "utf8"));
   const state = await readState(stateDir);
   const target = targetFromState(state, targetKey, settingsPath);
   const owner = target?.layers?.at(-1)?.modId || null;
@@ -278,7 +319,13 @@ export async function planSettingsPackage({
   };
 }
 
-export async function installSettingsPackage({
+/*
+ * Запись пакета в один файл настроек. `mirror` — запись во второе место
+ * (профиль Majestic): своя привязка к пути не мешает, заменяемые моды, которых
+ * там нет, пропускаются, а файл, который не разобрать, получает
+ * `mirror.fallbackXml` — то, что уже легло в «Документы» (железо то же).
+ */
+async function installOne({
   manifest,
   packageRoot,
   settingsPath,
@@ -287,6 +334,7 @@ export async function installSettingsPackage({
   replaceModIds = [],
   signal = null,
   assertRuntimeSafety = null,
+  mirror = null,
 }) {
   if (signal?.aborted)
     throw signal.reason || new DOMException("Отменено", "AbortError");
@@ -300,16 +348,23 @@ export async function installSettingsPackage({
     );
   }
   const currentXml = currentBytes.toString("utf8");
-  inspectSettingsXml(currentXml);
+  let currentReadable = true;
+  try {
+    inspectSettingsXml(currentXml);
+  } catch (error) {
+    if (!mirror?.fallbackXml) throw error;
+    currentReadable = false;
+  }
   const payload = await readVerifiedPayload({ manifest, packageRoot });
-  const mergedXml = mergeSettingsXml(
-    payload.bytes.toString("utf8"),
-    currentXml,
-  );
+  const mergedXml = currentReadable
+    ? mergeSettingsXml(payload.bytes.toString("utf8"), currentXml)
+    : mirror.fallbackXml;
   const mergedBytes = Buffer.from(mergedXml, "utf8");
   const root = path.resolve(stateDir);
-  const state = await readState(root);
-  let target = targetFromState(state, targetKey, settingsPath);
+  const state = await readStateFor(root, mirror);
+  let target = mirror
+    ? mirrorTargetFromState(state, targetKey, settingsPath)
+    : targetFromState(state, targetKey, settingsPath);
   if (!target) {
     const baselinePath = path.join(
       root,
@@ -335,7 +390,7 @@ export async function installSettingsPackage({
     (target.layers || []).map((layer) => layer.modId),
   );
   for (const id of replacementIds) {
-    if (!installedIds.has(id)) {
+    if (!installedIds.has(id) && !mirror) {
       throw new Error(`Профиль settings.xml не объявляет конфликт с ${id}.`);
     }
   }
@@ -380,17 +435,20 @@ export async function installSettingsPackage({
   };
 }
 
-export async function uninstallSettingsPackage({
+async function uninstallOne({
   modId,
   targetId = "default",
   settingsPath,
   stateDir,
+  mirror = false,
 }) {
   const cleanModId = safeId(modId, "ID модификации");
   const targetKey = safeId(targetId, "Target ID");
   const root = path.resolve(stateDir);
-  const state = await readState(root);
-  const target = targetFromState(state, targetKey, settingsPath);
+  const state = await readStateFor(root, mirror);
+  const target = mirror
+    ? mirrorTargetFromState(state, targetKey, settingsPath)
+    : targetFromState(state, targetKey, settingsPath);
   if (
     !target ||
     !(target.layers || []).some((layer) => layer.modId === cleanModId)
@@ -398,6 +456,18 @@ export async function uninstallSettingsPackage({
     return null;
   }
   await recoverSwap(settingsPath);
+  if (mirror && !(await exists(settingsPath))) {
+    /* Профиль Majestic пересоздан без файла: возвращать некуда, запись о слое уходит. */
+    delete state.targets[targetKey];
+    await writeState(root, state);
+    return {
+      modId: cleanModId,
+      targetId: targetKey,
+      adapter: "gta-settings",
+      uninstalled: true,
+      restored: "missing",
+    };
+  }
   const currentBytes = await fs.readFile(settingsPath);
   target.layers = target.layers.filter((layer) => layer.modId !== cleanModId);
   const top = target.layers.at(-1);
@@ -411,7 +481,8 @@ export async function uninstallSettingsPackage({
   if (source.sha256 && sha256(desired) !== source.sha256) {
     throw new Error("Резервная копия settings.xml повреждена.");
   }
-  inspectSettingsXml(desired.toString("utf8"));
+  /* Исходник профиля Majestic возвращается как был, даже если Astral его не разобрал. */
+  if (!mirror || top) inspectSettingsXml(desired.toString("utf8"));
   await atomicReplace(settingsPath, desired);
   try {
     if (!target.layers.length) delete state.targets[targetKey];
@@ -444,18 +515,31 @@ export async function getSettingsInstallProfile({ stateDir }) {
   );
 }
 
-export async function resetSettingsTarget({
+async function resetOne({
   targetId = "default",
   settingsPath,
   stateDir,
   signal = null,
   assertRuntimeSafety = null,
+  mirror = false,
 }) {
   const targetKey = safeId(targetId, "Target ID");
   const root = path.resolve(stateDir);
-  const state = await readState(root);
-  const target = targetFromState(state, targetKey, settingsPath);
+  const state = await readStateFor(root, mirror);
+  const target = mirror
+    ? mirrorTargetFromState(state, targetKey, settingsPath)
+    : targetFromState(state, targetKey, settingsPath);
   if (!target?.layers?.length) return null;
+  if (mirror && !(await exists(settingsPath))) {
+    delete state.targets[targetKey];
+    await writeState(root, state);
+    return {
+      targetId: targetKey,
+      adapter: "gta-settings",
+      reset: true,
+      removed: target.layers.map((layer) => layer.modId),
+    };
+  }
 
   await recoverSwap(settingsPath);
   await assertRuntimeSafety?.({ phase: "before-settings-reset" });
@@ -478,7 +562,7 @@ export async function resetSettingsTarget({
   ) {
     throw new Error("The protected settings.xml baseline is damaged.");
   }
-  inspectSettingsXml(baselineBytes.toString("utf8"));
+  if (!mirror) inspectSettingsXml(baselineBytes.toString("utf8"));
   await atomicReplace(settingsPath, baselineBytes);
   try {
     delete state.targets[targetKey];
@@ -494,3 +578,23 @@ export async function resetSettingsTarget({
     removed: target.layers.map((layer) => layer.modId),
   };
 }
+
+/*
+ * Пакет настроек в оба места — в «Документы» и в профиль Majestic — ставит,
+ * снимает и сбрасывает `settings-package-majestic.js`. Модуль грузится по
+ * вызову: исходники старта главного процесса у потолка
+ * (`tests/main-startup-imports.test.js`). Отказ второго места — этими словами.
+ */
+export const MAJESTIC_SETTINGS_REFUSED =
+  "Настройки не установлены: не удалось записать файл в профиль Majestic. Закройте Majestic и повторите.";
+
+const everywhere = () => import("./settings-package-majestic.js");
+export const installSettingsPackage = async (input) =>
+  (await everywhere()).installSettingsPackage(input);
+export const uninstallSettingsPackage = async (input) =>
+  (await everywhere()).uninstallSettingsPackage(input);
+export const resetSettingsTarget = async (input) =>
+  (await everywhere()).resetSettingsTarget(input);
+
+/* Запись в один файл — для модуля второго места. */
+export { atomicReplace, installOne, resetOne, stateFile, uninstallOne };

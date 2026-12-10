@@ -69,6 +69,23 @@ const flatColour = (payload, spans) =>
       .every((byte, index) => byte === payload[index % spans[0].bytes]),
   );
 
+/* Байт mip-уровней, что целиком лежат до общего с соседней хвоста (0 — перекрыт уже первый). */
+const ownLevelBytes = (ref) => {
+  let end = 0;
+  for (const span of ref.spans) {
+    if (span.offset + span.bytes > ref.writable) break;
+    end = span.offset + span.bytes;
+  }
+  return end;
+};
+
+/**
+ * Общий с соседней только хвост из мипов не больше 4×4 (они видны, когда вещь на экране в пару пикселей): с `keepTinyTail` он остаётся как в игре, а всё
+ * остальное пишется.
+ */
+export const onlyTinyTailShared = (ref) =>
+  ref.spans.every((span, level) => span.offset + span.bytes <= ref.writable || Math.max(ref.width >> level, ref.height >> level) <= 4);
+
 /**
  * Текстуры файла: `{ name, format, width, height, levels, bytes, writable,
  * payload }`. `writable` меньше `bytes` — хвост mip общий с соседней
@@ -103,9 +120,14 @@ export function openResourceTextures(bytes, fileName, { plain = false, resource:
   const resource = opened || (plain ? openResourcePlain(raw) : openResourceWith(raw, inflateRaw));
   const refs = textureRefs(resource, kindOf(fileName));
   let changed = false;
+  const keptTail = [];
   return {
     get changed() {
       return changed;
+    },
+    /** Листы, у которых общий с соседней хвост mip остался как был (`patch` с `sharedTail: "keep"`). */
+    get keptTail() {
+      return [...keptTail];
     },
     /** Текстуры в нынешнем виде — как у `readResourceTextures`. */
     textures() {
@@ -123,8 +145,14 @@ export function openResourceTextures(bytes, fileName, { plain = false, resource:
     /**
      * Новые пиксели названных текстур: `{ имя: байты }` → имена легших.
      * Имени нет в файле — отказ: правка, которой некуда лечь, — ошибка описи.
+     *
+     * `sharedTail` — что делать с листом, чей хвост mip общий с соседней, если правка в хвосте не та же и не ровный цвет. `"refuse"` (по умолчанию) —
+     * отказ. `"keep"` (билборды, 06.12.2026: словарь, пересохранённый чужим инструментом, ронял «Применить» целиком) — ложатся только уровни, что целиком
+     * до хвоста; уровень, который хвост задевает, и сам хвост остаются как были, соседняя — байт в байт. Перекрыт уже первый уровень — лист остаётся как был.
+     * Такие листы — в `keptTail`.
      */
-    patch(replacements) {
+    patch(replacements, { keepTinyTail = false, sharedTail = "refuse" } = {}) {
+      const keep = sharedTail === "keep";
       const wanted = new Map(Object.entries(replacements || {}).map(([name, payload]) => [name.toLowerCase(), payload]));
       const patched = [];
       for (const ref of refs) {
@@ -132,7 +160,8 @@ export function openResourceTextures(bytes, fileName, { plain = false, resource:
         if (!payload) continue;
         if (payload.length !== ref.bytes)
           throw new Error(`${fileName}: текстура ${ref.name} — ${payload.length} байт вместо ${ref.bytes}.`);
-        if (ref.writable < ref.spans[0].bytes)
+        const overlapped = ref.writable < ref.spans[0].bytes;
+        if (overlapped && !keep)
           throw new Error(`${fileName}: текстура ${ref.name} перекрыта соседней уже на первом уровне.`);
         /* Общий хвост можно оставить как есть: правка легла до него
            (карточки деревьев 8 × 8 ступени «Ухудшения текстур»). */
@@ -140,9 +169,12 @@ export function openResourceTextures(bytes, fileName, { plain = false, resource:
           Buffer.from(payload.subarray(ref.writable)),
           Buffer.from(resource.data.subarray(ref.dataAt + ref.writable, ref.dataAt + ref.bytes)),
         ) === 0;
-        if (ref.writable < payload.length && !tailKept && !flatColour(payload, ref.spans))
+        const shared =
+          ref.writable < payload.length && !tailKept && !(keepTinyTail && onlyTinyTailShared(ref)) && !flatColour(payload, ref.spans);
+        if (shared && !keep)
           throw new Error(`${fileName}: текстура ${ref.name} делит байты с соседней — на месте можно только ровный цвет.`);
-        resource.data.set(payload.subarray(0, ref.writable), ref.dataAt);
+        if (shared || overlapped) keptTail.push(ref.name);
+        resource.data.set(payload.subarray(0, shared || overlapped ? ownLevelBytes(ref) : ref.writable), ref.dataAt);
         patched.push(ref.name);
       }
       for (const name of wanted.keys())
@@ -175,9 +207,11 @@ export function openResourceTextures(bytes, fileName, { plain = false, resource:
  * Имени нет в файле — отказ: правка, которой некуда лечь, — ошибка описи.
  * `fallbackBytes` — свой порог пережатия девятым уровнем (`Infinity` — не пережимать: «Дороги», `roads-build.js`).
  * `level` — уровень сжатия (по умолчанию первый, `DEFAULT_RESOURCE_LEVEL`; у файла крупнее `LEVEL_FALLBACK_BYTES` после сжатия — девятый, если он меньше).
+ * `keepTinyTail` — как у `patch`: общий хвост из мипов не больше 4×4 остаётся как в игре (`onlyTinyTailShared`).
+ * `sharedTail` — как у `patch`: `"keep"` оставляет общий с соседней хвост mip как был вместо отказа; такие листы — в `keptTail` ответа.
  */
-export function patchResourceTextures(bytes, fileName, replacements, { level = null, fallbackBytes = undefined } = {}) {
+export function patchResourceTextures(bytes, fileName, replacements, { level = null, fallbackBytes = undefined, keepTinyTail = false, sharedTail = "refuse" } = {}) {
   const editor = openResourceTextures(bytes, fileName);
-  const patched = editor.patch(replacements);
-  return { bytes: editor.finish({ level, fallbackBytes }), patched };
+  const patched = editor.patch(replacements, { keepTinyTail, sharedTail });
+  return { bytes: editor.finish({ level, fallbackBytes }), patched, keptTail: editor.keptTail };
 }

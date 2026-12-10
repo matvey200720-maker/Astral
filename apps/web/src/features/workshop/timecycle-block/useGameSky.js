@@ -13,10 +13,11 @@ import { detectInstallations } from "../../../api.js";
 import { useCloudHatSheets, useCloudHats } from "../../../components/desktop/workshop/sky/cloud-hat-data.js";
 import useSkyTextures from "../../../components/desktop/workshop/useSkyTextures.js";
 import { blockSkyAt, readBlockSkyBase } from "./block-capture.js";
+import { pickLegacy } from "../install-queue/game-root.js";
 
 /**
  * @param {object} input
- * @param {string} [input.gameRoot] — папка игры; без неё хук берёт первую Legacy из найденных
+ * @param {string} [input.gameRoot] — папка игры; без неё хук берёт игру правилом установки (`pickLegacy`)
  * @param {number} input.hour — час суток кадра
  * @returns {{ gameRoot: string, searched: boolean, sky: object|null, hats: object, sheets: Map, textures: object }}
  *   `searched` — поиск игры закончился (папки может не быть: игры нет)
@@ -30,9 +31,7 @@ export default function useGameSky({ gameRoot: given = "", hour }) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setFound(legacy.path);
       })
       .catch(() => {})

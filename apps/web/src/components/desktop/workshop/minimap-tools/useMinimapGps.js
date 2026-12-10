@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findGpsRoute } from "@modovik/minimap-contract/paths";
 import { detectInstallations, readGps, readGpsGraph, sanitizeDesktopErrorMessage } from "../../../../api.js";
 import { loadMinimapField } from "../hud-preview/hud-map-field.js";
+import { pickLegacy } from "../../../../features/workshop/install-queue/game-root.js";
 import { gpsIconPicture, loadStockIcon } from "../../../../features/workshop/gps-editor/gps-icons.js";
 import {
   GPS_DEFAULT_DESTINATION,
@@ -56,9 +57,8 @@ export default function useMinimapGps({ active, gps }) {
     detectInstallations()
       .then((games) => {
         if (cancelled) return;
-        const legacy = (Array.isArray(games) ? games : []).find(
-          (item) => item?.path && String(item.edition || "Legacy").toLowerCase() === "legacy",
-        );
+        /* Игра — правилом установки (`pickLegacy`): выбранная в окне, её вторая папка, первая Legacy. */
+        const legacy = pickLegacy(Array.isArray(games) ? games : []);
         if (legacy) setGameRoot(legacy.path);
         else setGraphState("missing");
       })

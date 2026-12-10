@@ -248,10 +248,11 @@ internal static class YptEffectClones
     private const int ZCullSpaceWater = 3;
     /* Сколько кадров несёт радуга: семь ступеней тона на жизнь частицы. */
     private const int RainbowSteps = 8;
-    /* Множить можно только свойства эмиттера и его областей: у частиц кадры —
-       цвет и размер, для них есть свои органы заказа. */
+    /* Множить можно свойства эмиттера и его областей, а у частицы — только свет
+       (`ptxu_Light`: его кадры живут и в эволюциях события, множитель доходит до
+       них; своих кадров у эмиттера нет). Цвет и размер — свои органы заказа. */
     private static readonly Regex ScaleProp =
-        new("^ptx(EmitterRule|CreationDomain|TargetDomain|AttractorDomain):m_[A-Za-z]{1,48}$", RegexOptions.CultureInvariant);
+        new("^ptx(EmitterRule|CreationDomain|TargetDomain|AttractorDomain|u_Light):m_[A-Za-z]{1,48}$", RegexOptions.CultureInvariant);
     private static readonly Regex PropName =
         new("^ptx[A-Za-z_]{1,40}:m_[A-Za-z]{1,48}$", RegexOptions.CultureInvariant);
     private static readonly uint DiffuseVariable = JenkHash.GenHash("diffusetex2");

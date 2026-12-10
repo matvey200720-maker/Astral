@@ -3,6 +3,8 @@
  */
 export const frZoneHangarInside = {
   "Раздел отделки": "Section de finition",
+  "Дом: крыша: цвет": "Maison\xa0: toit\xa0: couleur",
+  "Дом: крыша: как в игре": "Maison\xa0: toit\xa0: comme dans le jeu",
   "Как у стен": "Comme les murs",
   "Окна": "Fenêtres",
   "Цвет потолка": "Couleur du plafond",

@@ -23,6 +23,10 @@ const WELD = 1000;
 const MAX_RINGS = 6;
 const MIN_NEIGHBOURS = 6;
 const ELONGATED = 3;
+/* Шторка свечения: ребро внутреннее, если в 5 см от него наружу лента на той же высоте (±1,5 м); сетка поиска — 4 м. */
+const STEP = 0.05;
+const LEVEL = 1.5;
+const CELL = 4;
 
 /**
  * Форма зоны из сетки мода.
@@ -167,6 +171,109 @@ export function zoneShapeMesh(source, { width = null, height = 0 } = {}) {
     }
   }
   return { positions: Float32Array.from(out), indices: Uint32Array.from(outIndices), ground, cap, walls };
+}
+
+/**
+ * Шторка свечения вверх (06.12.2026) над лентой зоны: по каждому ребру края ленты (ребро одного треугольника) —
+ * прямоугольник высотой `height`. Шторка односторонняя и смотрит от своего треугольника наружу: у ленты два края в
+ * ширину ленты друг от друга, и с любой стороны видна одна шторка из двух — свет не задваивается. У заливки край —
+ * контур участка; стыки кусков заливки внутри неё (за ребром на той же высоте снова заливка) — не край. Ширина ленты —
+ * как у формы вида (`width`, `null` — мода).
+ *
+ * Ответ — `{ positions, indices, uvs }`: у каждой вершины края — низ и верх; `uvs` — (U, V) листа шторки
+ * (`zoneRiseSheet`): U — доля высоты в центрах крайних столбцов листа (низ — первый столбец, верх — последний: на краю
+ * листа фильтр не берёт соседний край), V — доля высоты × число полос.
+ */
+export function zoneRiseMesh(source, { width = null, height = 2.5, sheetWidth = 16, repeats = 2 } = {}) {
+  const ribbon = zoneShapeMesh(source, { width, height: 0 });
+  const points = ribbon.positions;
+  const triangles = ribbon.indices;
+  const count = points.length / 3;
+  /* Ребро → его треугольники и третья вершина первого; край — ребро одного треугольника. */
+  const edges = new Map();
+  const edgeKey = (a, b) => (a < b ? a * count + b : b * count + a);
+  for (let at = 0; at + 2 < triangles.length; at += 3)
+    for (let side = 0; side < 3; side += 1) {
+      const a = triangles[at + side];
+      const b = triangles[at + ((side + 1) % 3)];
+      const c = triangles[at + ((side + 2) % 3)];
+      const key = edgeKey(a, b);
+      const found = edges.get(key);
+      if (found) found.count += 1;
+      else edges.set(key, { a, b, c, count: 1 });
+    }
+  /* Заливки мода (запретные) сшиты из кусков со стыками: ребро одного треугольника против двух рёбер соседа считается
+     краем, хотя за ним снова заливка. Такое ребро — не край: в `STEP` от его середины наружу лента на той же высоте. */
+  const cells = new Map();
+  const cellOf = (x, y) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+  for (let at = 0; at + 2 < triangles.length; at += 3) {
+    const xs = [0, 1, 2].map((k) => points[triangles[at + k] * 3]);
+    const ys = [0, 1, 2].map((k) => points[triangles[at + k] * 3 + 1]);
+    for (let cx = Math.floor(Math.min(...xs) / CELL); cx <= Math.floor(Math.max(...xs) / CELL); cx += 1)
+      for (let cy = Math.floor(Math.min(...ys) / CELL); cy <= Math.floor(Math.max(...ys) / CELL); cy += 1) {
+        const key = `${cx},${cy}`;
+        const list = cells.get(key);
+        if (list) list.push(at);
+        else cells.set(key, [at]);
+      }
+  }
+  const covered = (x, y, z) => {
+    for (const at of cells.get(cellOf(x, y)) || []) {
+      const [a, b, c] = [triangles[at], triangles[at + 1], triangles[at + 2]];
+      const [ax, ay, az] = [points[a * 3], points[a * 3 + 1], points[a * 3 + 2]];
+      const [bx, by, bz] = [points[b * 3], points[b * 3 + 1], points[b * 3 + 2]];
+      const [cx, cy, cz] = [points[c * 3], points[c * 3 + 1], points[c * 3 + 2]];
+      const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (Math.abs(area) < 1e-9) continue;
+      const u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area;
+      const v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area;
+      const w = 1 - u - v;
+      if (u < 0 || v < 0 || w < 0) continue;
+      if (Math.abs(u * az + v * bz + w * cz - z) <= LEVEL) return true;
+    }
+    return false;
+  };
+  const slot = new Map();
+  const out = [];
+  const uvs = [];
+  const indices = [];
+  const low = 0.5 / sheetWidth;
+  const high = 1 - 0.5 / sheetWidth;
+  const vertex = (id) => {
+    let at = slot.get(id);
+    if (at !== undefined) return at;
+    at = out.length / 3;
+    slot.set(id, at);
+    const x = points[id * 3];
+    const y = points[id * 3 + 1];
+    const z = points[id * 3 + 2];
+    out.push(x, y, z, x, y, z + height);
+    uvs.push(low, 0, high, repeats);
+    return at;
+  };
+  for (const { a, b, c, count: used } of edges.values()) {
+    if (used !== 1) continue;
+    /* Нормаль шторки (b − a) × вверх должна смотреть от третьей вершины треугольника, иначе ребро берётся обратным. */
+    const ex = points[b * 3] - points[a * 3];
+    const ey = points[b * 3 + 1] - points[a * 3 + 1];
+    const cx = points[c * 3] - points[a * 3];
+    const cy = points[c * 3 + 1] - points[a * 3 + 1];
+    const [from, to] = ey * cx - ex * cy > 0 ? [b, a] : [a, b];
+    /* Лицо шторки — (to − from) × вверх: за серединой ребра на этой стороне снова лента — ребро внутреннее. */
+    const fx = points[to * 3] - points[from * 3];
+    const fy = points[to * 3 + 1] - points[from * 3 + 1];
+    const length = Math.hypot(fx, fy);
+    if (length > 1e-6) {
+      const mx = (points[to * 3] + points[from * 3]) / 2 + (fy / length) * STEP;
+      const my = (points[to * 3 + 1] + points[from * 3 + 1]) / 2 - (fx / length) * STEP;
+      if (covered(mx, my, (points[to * 3 + 2] + points[from * 3 + 2]) / 2)) continue;
+    }
+    const p = vertex(from);
+    const q = vertex(to);
+    /* Низ — `p`, `q`, верх — `p + 1`, `q + 1`: против часовой, если смотреть снаружи. */
+    indices.push(p, q, q + 1, p, q + 1, p + 1);
+  }
+  return { positions: Float32Array.from(out), indices: Uint32Array.from(indices), uvs: Float32Array.from(uvs) };
 }
 
 /** Рамка сетки: `{ min, max }` по трём осям. */

@@ -90,6 +90,17 @@ export function coverBodyZone(state) {
 }
 
 /**
+ * Свой эффект автора на голове для обложки или `null`. Кровь редукса бывает убрана с тела, а свой эффект стоит только в голове (пробный редукс
+ * competitive v2, 01.12.2026: всё тело «-», выход пули из головы — `scr_clown_bul`): кадр «в тело» тогда пуст, и обложку снимает сцена «в голову».
+ * Только свой эффект: штатная кровь головы обложкой части не служит.
+ */
+export function coverHeadZone(state) {
+  const impact = parseEffectsState(state)?.impact;
+  const own = impact?.enabled && impact.removeAll !== true ? impact.zones?.head : null;
+  return own?.enabled && own.layers?.length ? { ...defaultImpactZone("head"), ...own } : null;
+}
+
+/**
  * Рисует `draw` на отдельном слое и оставляет от него только то, что легло на
  * корпус у раны: прозрачность рендера персонажа — маска силуэта, выше ворота
  * слой срезан, чтобы на голове ничего не оставалось, а от раны к краю круга

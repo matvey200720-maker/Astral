@@ -29,6 +29,11 @@
  * сетку: Astral строит её заново из сетки мода (`zones-shape.js`, одна функция у кадра и установщика), а неон — шейдер
  * со свечением (`emissive_alpha`) вместо шейдера мода. «Как в моде» (мод по ширине, без стенки, без неона) — файлы автора.
  *
+ * Свечение вверх (ведущая 06.12.2026): над лентой зоны встаёт светящаяся шторка — цвет (по умолчанию — цвет зоны),
+ * высота 0,5…10 м, яркость и движение вверх. Шторка — стенки по краю ленты на шейдере `emissive_alpha` с листом
+ * «гаснет кверху»; движение — клип развёртки `<модель>_uv_0` (шторка — первый шейдер модели), полосы света бегут вверх.
+ * Модели вида со свечением Astral строит заново, как при своей форме. Пока — зелёные и запретные; обводы позже.
+ *
  * Прозрачность — от 0 % (зон не видно совсем) до 100 % (сплошная заливка).
  * Доля плотности зоны у мода сохраняется: «как в моде» даёт байты мода у
  * каждой. Полностью прозрачная зона — не только альфа 0: цвет чёрный и
@@ -43,8 +48,9 @@ import ZONES_INVENTORY from "./inventory/zones.js";
 
 export { ZONES_INVENTORY };
 
-/* 3 — виды бизвара, ВЗХ и порта и новые зелёные зоны (ТЗ 17.10.2026); 4 — форма: ширина, высота стенки, неон (ТЗ 18.10.2026). */
-export const ZONES_PROJECT_SCHEMA = 4;
+/* 3 — виды бизвара, ВЗХ и порта и новые зелёные зоны (ТЗ 17.10.2026); 4 — форма: ширина, высота стенки, неон (ТЗ 18.10.2026);
+   5 — свечение вверх (06.12.2026). */
+export const ZONES_PROJECT_SCHEMA = 5;
 export const ZONES_CONTAINER = ZONES_INVENTORY.container;
 export const ZONES_SLOT = "zones";
 export const ZONES_EMISSIVE_PARAMETER = "emissiveMultiplier";
@@ -83,6 +89,31 @@ export const ZONES_MOD_SHAPE = Object.freeze({
 export const ZONES_NEON_GLOW = 8;
 /** У вида есть ширина ленты (не сплошная заливка). */
 export const zoneKindHasWidth = (kind) => ZONES_MOD_SHAPE[kind]?.width !== null && ZONES_MOD_SHAPE[kind]?.width !== undefined;
+
+/*
+ * Свечение вверх: высота шторки, м, и яркость, %. Выключено по умолчанию; цвет `null` — цвет зоны. Виды — зелёные
+ * (первыми, ведущая 06.12.2026) и запретные (контур участка — тот же край сетки). У обводов в модели две линии, а клип
+ * развёртки у шторки один (`_uv_0`) — они позже.
+ */
+export const ZONES_RISE_LIMITS = Object.freeze({ height: Object.freeze([0.5, 10]), brightness: Object.freeze([10, 100]) });
+export const ZONES_RISE_DEFAULT = Object.freeze({ enabled: false, colour: null, height: 2.5, brightness: 60, motion: true });
+export const ZONES_RISE_KINDS = Object.freeze(["green", "forbidden"]);
+export const zoneKindHasRise = (kind) => ZONES_RISE_KINDS.includes(kind);
+/*
+ * Лист шторки: по U — «гаснет кверху» (низ — полная яркость), по V — полосы света (с движением; без него ровно). Клип
+ * развёртки сдвигает V на период за `duration` секунд — полосы бегут вверх; на высоту шторки — `repeats` периодов.
+ */
+export const ZONES_RISE_SHEET = Object.freeze({ width: 16, height: 32, fade: 1.6, repeats: 2 });
+export const ZONES_RISE_MOTION = Object.freeze({ duration: 2, fps: 30 });
+/** Множитель свечения и альфа низа шторки по яркости (одна мера у кадра и установщика). */
+export const zoneRiseEmissive = (brightness) => Math.round((1 + (5 * brightness) / 100) * 100) / 100;
+export const zoneRiseAlpha = (brightness) => Math.round(255 * (0.25 + (0.6 * brightness) / 100));
+/**
+ * Альфа низа дневного слоя шторки (освещаемый `alpha.sps`): в полтора раза плотнее светящегося, не выше 255. Днём
+ * слой смешивается с освещённым фоном, и при альфе светящегося насыщенный цвет держится только в нижней четверти
+ * шторки (стенд в сюжете 07.12); угасание кверху то же, что у светящегося, — ночью над светом нет тёмной полосы.
+ */
+export const zoneRiseDayAlpha = (alpha) => Math.min(255, Math.round(alpha * 1.5));
 
 /** Все модели зон набора, стоящие в игре — первыми. */
 export const ZONES = Object.freeze(
@@ -138,7 +169,7 @@ function modLookOf(kind) {
 export const ZONES_MOD_LOOKS = Object.freeze(Object.fromEntries(ZONE_KINDS.map((kind) => [kind, modLookOf(kind)])));
 /* Прежнее имя — облик запретных зон (обложки, готовые виды). */
 export const ZONES_MOD_LOOK = Object.freeze({ colour: ZONES_MOD_LOOKS.forbidden.colour, opacity: ZONES_MOD_LOOKS.forbidden.opacity });
-export { zoneShapeMesh, zoneMeshBounds } from "./zones-shape.js";
+export { zoneShapeMesh, zoneMeshBounds, zoneRiseMesh } from "./zones-shape.js";
 
 /* ------------------------------------------------------------------ *
  * Работа
@@ -161,6 +192,19 @@ function clampLimit(value, [low, high], fallback, step) {
   return Math.round(Math.min(high, Math.max(low, number)) / step) * step;
 }
 const roundTo = (value, step) => Math.round(value / step) * step;
+
+/* Свечение вверх вида: выключатель, цвет (`null` — цвет зоны), высота, яркость, движение. */
+function normalizeRise(input) {
+  const source = plain(input);
+  const base = ZONES_RISE_DEFAULT;
+  return {
+    enabled: source.enabled === true,
+    colour: normalizeRecolourHex(source.colour, null),
+    height: roundTo(clampLimit(source.height, ZONES_RISE_LIMITS.height, base.height, 0.1), 0.1),
+    brightness: Math.round(clampLimit(source.brightness, ZONES_RISE_LIMITS.brightness, base.brightness, 1)),
+    motion: source.motion === undefined ? base.motion : source.motion === true,
+  };
+}
 
 /* Свой цвет у каждой зоны вида — как у мода (обводы: синяя и красная линии). */
 const modZoneLooks = (kind) => Object.fromEntries(kindZones(kind).map((zone) => [zone.id, solid(zone.modColour)]));
@@ -194,6 +238,8 @@ function normalizeGroup(kind, input, legacy = null) {
     height: roundTo(clampLimit(source.height, ZONES_LIMITS.height, 0, 0.1), 0.1),
     neon: source.neon === true,
     glow: roundTo(clampLimit(source.glow, ZONES_LIMITS.glow, ZONES_NEON_GLOW, 0.5), 0.5),
+    /* Свечение вверх — у каждого вида своё; у вида без него (обводы) выключено. */
+    rise: zoneKindHasRise(kind) ? normalizeRise(source.rise) : { ...ZONES_RISE_DEFAULT },
   };
 }
 
@@ -247,7 +293,7 @@ export function zonesProjectSignature(input) {
   const project = readZones(input);
   const group = (kind) => {
     const item = project[kind];
-    return { look: item.look, opacity: item.opacity, zones: item.perZone ? item.zones : {}, ...zoneShapeOf(item, kind) };
+    return { look: item.look, opacity: item.opacity, zones: item.perZone ? item.zones : {}, ...zoneShapeOf(item, kind), rise: zoneRiseOf(item, kind) };
   };
   return JSON.stringify(Object.fromEntries(ZONE_KINDS.map((kind) => [kind, group(kind)])));
 }
@@ -276,6 +322,23 @@ export const zonesShapeChanged = (input, kind = null) => {
   });
 };
 
+/* Свечение вверх вида в игре: `null` — выключено (или виду его нет), иначе `{ colour, height, brightness, motion }`. */
+function zoneRiseOf(group, kind) {
+  const rise = group.rise;
+  if (!zoneKindHasRise(kind) || !rise?.enabled) return null;
+  return { colour: rise.colour, height: rise.height, brightness: rise.brightness, motion: rise.motion };
+}
+export const zoneRise = (input, kind) => zoneRiseOf(readZones(input)[kind], kind);
+
+/** Свечение вверх включено у вида (без вида — хоть у одного). */
+export const zonesRiseOn = (input, kind = null) => {
+  const project = readZones(input);
+  return (kind ? [kind] : ZONE_KINDS).some((item) => zoneRiseOf(project[item], item) !== null);
+};
+
+/** Модели вида Astral строит заново: форма не как у мода или есть свечение вверх. */
+export const zonesRebuilt = (input, kind = null) => zonesShapeChanged(input, kind) || zonesRiseOn(input, kind);
+
 /** Альфа текстуры (0…255) при общей прозрачности `opacity` вида. */
 export const zonesBaseAlpha = (opacity, kind = "forbidden") =>
   Math.round((clampOpacity(opacity, ZONES_MOD_LOOKS[kind].opacity) / 100) * 255);
@@ -288,7 +351,7 @@ export function zoneEffect(input, zone) {
 
 export function zonesProjectIsMod(input) {
   const project = readZones(input);
-  if (zonesShapeChanged(project)) return false;
+  if (zonesRebuilt(project)) return false;
   return ZONE_KINDS.every((kind) => {
     const group = project[kind];
     const mod = ZONES_MOD_LOOKS[kind];
@@ -333,6 +396,65 @@ export function zoneLook(input, zone) {
     emissive: hidden ? 0 : group.neon ? group.glow : zone.modEmissive,
     neon: !hidden && group.neon,
   };
+}
+
+/**
+ * Свечение вверх одной зоны в игре: `null` — нет (выключено, виду его нет или зону не видно совсем), иначе
+ * `{ colour, rgb, alpha, emissive, height, motion }`: цвет — свой у свечения или цвет зоны (`zoneLook().colour`, у
+ * эффекта — середина полосы), альфа низа шторки и множитель свечения — по яркости.
+ */
+export function zoneRiseLook(input, zone) {
+  const project = readZones(input);
+  const rise = zoneRiseOf(project[zone.kind], zone.kind);
+  if (!rise) return null;
+  const look = zoneLook(project, zone);
+  if (look.alpha === 0) return null;
+  const colour = rise.colour || look.colour;
+  return {
+    colour,
+    rgb: hexBytes(colour),
+    alpha: zoneRiseAlpha(rise.brightness),
+    emissive: zoneRiseEmissive(rise.brightness),
+    height: rise.height,
+    motion: rise.motion,
+  };
+}
+
+/**
+ * Лист шторки RGBA: `{ width, height, rgba }`. По U (столбцы) — «гаснет кверху»: столбец 0 — низ шторки, альфа `alpha`,
+ * последний — верх, альфа 0. По V (строки) — с движением полосы света (период — вся высота листа), без него ровно.
+ * Цвет — `rgb` во всех пикселях: свечение даёт шейдер.
+ */
+export function zoneRiseSheet({ rgb, alpha, motion }) {
+  const { width, height: rows, fade } = ZONES_RISE_SHEET;
+  const height = motion ? rows : 4;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row += 1) {
+    /* Полоса: мягкий горб на период, между полосами — треть яркости. */
+    const wave = 0.5 + 0.5 * Math.cos((2 * Math.PI * row) / height);
+    const band = motion ? 0.35 + 0.65 * wave * wave : 1;
+    for (let column = 0; column < width; column += 1) {
+      const up = column / (width - 1);
+      const at = (row * width + column) * 4;
+      rgba[at] = rgb[0];
+      rgba[at + 1] = rgb[1];
+      rgba[at + 2] = rgb[2];
+      rgba[at + 3] = Math.round(alpha * (1 - up) ** fade * band);
+    }
+  }
+  return { width, height, rgba };
+}
+
+/**
+ * Сдвиги развёртки клипа движения: `[u0, v0, u1, v1, …]`, 30 кадров/с, V — на период листа вниз за `duration`
+ * (полосы бегут вверх), последний кадр совпадает с первым (лист повторяется по V).
+ */
+export function zoneRiseShifts() {
+  const { duration, fps } = ZONES_RISE_MOTION;
+  const frames = Math.round(duration * fps) + 1;
+  const shifts = [];
+  for (let frame = 0; frame < frames; frame += 1) shifts.push(0, -Math.round((frame / (frames - 1)) * 1e6) / 1e6 || 0);
+  return shifts;
 }
 
 /* Файлы, где листов больше одного (обводы): эффекту — только свои сетки. */
@@ -514,7 +636,8 @@ export const findZonesPreset = (id) => ZONES_PRESETS.find((preset) => preset.id 
 function presetShape(preset, kind, current) {
   const mod = ZONES_MOD_SHAPE[kind].width;
   if (!preset.shape) return {};
-  if (preset.shape === "mod") return { width: mod, height: 0, neon: false, glow: ZONES_NEON_GLOW };
+  /* «Облик мода» снимает и свечение вверх (его настройки остаются на случай, если включат снова). */
+  if (preset.shape === "mod") return { width: mod, height: 0, neon: false, glow: ZONES_NEON_GLOW, rise: { ...current.rise, enabled: false } };
   return { width: mod === null ? null : preset.shape.width, height: preset.shape.height, neon: preset.shape.neon, glow: preset.shape.glow ?? current.glow };
 }
 

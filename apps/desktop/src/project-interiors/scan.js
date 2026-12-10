@@ -38,11 +38,11 @@
  */
 
 import { isProjectInteriorFileName, PROJECT_INTERIOR_MANIFEST_FILE } from "@modovik/install-engine/project-interiors-manifest-trust.js";
-import { joaat, readMapData, readMapTypes } from "./meta.js";
-import { LAYOUT_SEGMENT, ROOT_SEGMENT as ROOT_FOLDER, packKeyOf, packOfFile, packRootOf } from "./pack-key.js";
+import { joaat, joinedPlaces, readMapData, readMapTypes } from "./meta.js";
+import { LAYOUT_SEGMENT, ROOT_SEGMENT as ROOT_FOLDER, libraryPackOf, packKeyOf, packOfFile, packRootOf } from "./pack-key.js";
 
-/* Меняется, когда меняется то, что сканер говорит об интерьерах: каталоги в кэше строятся заново. 4 — имена ищутся сначала в своём паке (17.10.2026), 5 — полнота говорит, сколько недостающих моделей нет в игре игрока (29.10.2026). */
-export const SCAN_VERSION = 5;
+/* Меняется, когда меняется то, что сканер говорит об интерьерах: каталоги в кэше строятся заново. 4 — имена ищутся сначала в своём паке (17.10.2026), 5 — полнота говорит, сколько недостающих моделей нет в игре игрока (29.10.2026), 6 — определения из библиотеки набора серверов (`internal.libraryDefinitions`, 01.12.2026): прежний кэш такого набора их не знает; 7 — стыкующиеся помещения (`joined`) и их места (01.12.2026), 8 — места помещений без своей карты из карт игры (01.12.2026), 9 — место одиночного помещения (`internal.place`: позиция и поворот экземпляра, 02.12.2026). */
+export const SCAN_VERSION = 9;
 
 const TYPES_LIMIT = 16 * 1024 * 1024;
 const MAP_LIMIT = 4 * 1024 * 1024;
@@ -116,7 +116,7 @@ function onePerName(files) {
  * установки (фаза 3): файлы интерьера сверяются ещё и с формой, которую примет
  * строгая проверка установки (один `_manifest.ymf`, допустимые имена).
  */
-export async function scanSource(source, { game = null, readTypes = readMapTypes, readMap = readMapData, hash = joaat, installFiles = false } = {}) {
+export async function scanSource(source, { game = null, readTypes = readMapTypes, readMap = readMapData, hash = joaat, installFiles = false, gamePlaces = null } = {}) {
   const files = source.files.filter((file) => !EVENT_FOLDER.test(file.path));
   const problems = (source.unreadable || []).map((item) => ({ path: item.path, reason: item.code }));
   const byPath = new Map(files.map((file) => [file.path, file]));
@@ -216,6 +216,12 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
       for (const mlo of own.length ? own : named) mlo.instances.push({ file: file.path, position: entity.position, rotation: entity.rotation, anchor: file.size <= ANCHOR_MAP_LIMIT });
     }
   }
+
+  /* Интерьеры без места в паке (пак подменяет штатный интерьер) — по картам самой игры (`game-places.js`): без места нет ни общей сцены, ни
+     знания, что за проходом соседний зал, а не улица. */
+  const unplaced = [...mlos.values()].filter((mlo) => !mlo.instances.length);
+  const inGame = unplaced.length && gamePlaces ? await gamePlaces(unplaced.map((mlo) => mlo.hash)).catch(() => new Map()) : new Map();
+  for (const mlo of unplaced) mlo.gamePlace = inGame.get(mlo.hash >>> 0) || null;
 
   /* 3. Папка каждого интерьера и слияние интерьеров одного пака. */
   const mloDirs = new Map();
@@ -318,15 +324,44 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
      * с `interiors/…`), определений не даёт.
      */
     const installed = new Set(inUnit.map((file) => file.path));
-    const definitionOf = (name) => (definitions.get(name) || []).find((item) => installed.has(item.file))?.archetype || null;
+    const definitionOf = (name) => (definitions.get(name) || []).find((item) => installed.has(item.file) && !libraryPackOf(item.file))?.archetype || null;
     const modelState = (name) => found(modelIndex, name, Boolean(game?.hasModel(name)));
     const sheetState = (name) =>
       modelIndex.get(name)?.some((file) => own.has(file)) ? "own" : found(sheetIndex, name, Boolean(game && (game.hasSheet(name) || game.hasModel(name))));
+    /*
+     * Наборы интерьеров серверов (`_libs/<пак>/…`) — единственное исключение из правила выше: на сервере пак библиотеки загружен, и его тип
+     * действует. Условия все сразу: своего определения нет; модели нет ни в папке интерьера, ни в игре; файл модели, что возьмётся, и файл
+     * типов — из одного `_libs/<пак>/`. В `shared` (а значит и в установку) файл типов не идёт: сцене он называется отдельно.
+     */
+    const inFolder = (paths) => Boolean(paths?.some((file) => own.has(file) && !libraryPackOf(file)));
+    const ownOrGame = (name) => inFolder(modelIndex.get(name)) || Boolean(game?.hasModel(name));
+    const borrowed = new Map();
+    const borrow = (name) => {
+      if (borrowed.has(name)) return borrowed.get(name);
+      let chosen = null;
+      for (const { archetype, file } of ownOrGame(name) ? [] : definitions.get(name) || []) {
+        const pack = libraryPackOf(file);
+        const model = archetype.assetName || name;
+        if (!pack || archetype.mlo || ownOrGame(model)) continue;
+        const paths = modelIndex.get(model) || modelIndex.get(name);
+        if (!paths || libraryPackOf(nearest(paths, dir, packDir)) !== pack) continue;
+        /* Словарь: порядок «свой → игра → общий» тот же; общий — копия из пака модели, если она там есть. */
+        const txd = archetype.textureDictionary;
+        const elsewhere = inFolder(modelIndex.get(txd)) || inFolder(sheetIndex.get(txd)) || Boolean(game && (game.hasSheet(txd) || game.hasModel(txd)));
+        const copies = txd && !elsewhere ? (sheetIndex.get(txd) || []).filter((item) => libraryPackOf(item) === pack) : [];
+        chosen = { archetype, types: file, sheet: copies.length ? nearest(copies, dir, packDir) : "" };
+        break;
+      }
+      borrowed.set(name, chosen);
+      return chosen;
+    };
     for (const mlo of unitMlos) {
       const wanted = [mlo.archetype.textureDictionary];
       for (const entity of mlo.archetype.entities || []) {
         entities += 1;
-        const def = definitionOf(entity.archetype);
+        const declared = definitionOf(entity.archetype);
+        const library = declared ? null : borrow(entity.archetype);
+        const def = declared || library?.archetype;
         /* Модель — по имени ресурса архетипа, иначе по имени самого архетипа. */
         const states = [...new Set([def?.assetName || entity.archetype, entity.archetype])].map(modelState);
         const state = states.find((item) => item !== "missing") || "missing";
@@ -336,10 +371,15 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
           missingModels.add(entity.archetype);
           if (!definitions.has(entity.archetype)) missingNewer.add(entity.archetype);
         }
-        wanted.push(def?.textureDictionary);
+        if (library?.sheet) shared.add(library.sheet);
+        else wanted.push(def?.textureDictionary);
       }
       for (const sheet of new Set(wanted.filter(Boolean))) if (sheetState(sheet) === "missing") missingSheets.add(sheet);
     }
+    const libraryDefinitions = [...borrowed]
+      .filter(([, item]) => item)
+      .map(([name, item]) => ({ model: hex(name), types: item.types, ...(item.sheet ? { sheet: item.sheet } : {}) }))
+      .sort((a, b) => a.model.localeCompare(b.model));
     const gaps = missingModels.size + missingSheets.size;
     const state = !game ? "unknown" : gaps === 0 ? "whole" : gaps <= 3 ? "few" : "many";
 
@@ -379,6 +419,12 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
     /* `Bloods [mj_location_bloods]/…/mj_location_bloods` — внутренняя папка с тем же именем пака не называет интерьер заново. */
     while (named.length > 1 && packId(named[named.length - 2]) === named[named.length - 1].toLowerCase()) named.pop();
     const first = (unitMlos[0].instances.find((instance) => own.has(instance.file)) || unitMlos[0].instances[0])?.position || null;
+    /* Помещения, что стыкуются порталами, кадр открывает все разом (`whole.js`): место каждого — из карт его экземпляра, свои первыми. */
+    const places = unitMlos.map((mlo) => {
+      const instance = mlo.instances.find((item) => own.has(item.file)) || mlo.instances[0] || mlo.gamePlace;
+      return instance ? { hash: mlo.hash, mlo: mlo.archetype, position: instance.position, rotation: instance.rotation } : null;
+    });
+    const joined = places.every(Boolean) && joinedPlaces(places);
     units.push({
       id: `p${hex(unitMlos[0].hash)}`,
       slug: `astral_proj_${hex(unitMlos[0].hash)}`,
@@ -392,6 +438,7 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
         placed: mlo.instances.length,
       })),
       position: first ? first.map((value) => Math.round(value * 10) / 10) : null,
+      ...(joined ? { joined: true } : {}),
       files: { ...kinds, bytes, sharedBytes, shared: sharedFiles.length, manifests },
       completeness: { state, entities, vanilla, unknown, missingModels: missingModels.size, missingNewer: missingNewer.size, missingSheets: missingSheets.size, shared: sharedFiles.length },
       install: { offered: blockers.length === 0, blockers, overrides: overrides.slice(0, 8), hei: hei.slice(0, 8), ...(badNames.length ? { names: badNames.slice(0, 8) } : {}) },
@@ -403,6 +450,13 @@ export async function scanSource(source, { game = null, readTypes = readMapTypes
         types: [...new Set(unitMlos.map((mlo) => mlo.file))],
         /* Чего не нашлось ни в паке, ни рядом, ни в игре: хеши имён моделей и словарей листов — их ищут в других паках (`scripts/probe-majestic-dump.mjs --missing`). */
         missing: { models: [...missingModels].map((hash) => hex(hash)), newer: [...missingNewer].map((hash) => hex(hash)), sheets: [...missingSheets].map((hash) => (typeof hash === "number" ? hex(hash) : String(hash))) },
+        /* Определения из библиотеки набора серверов. Поля нет, пока таких нет, — ответ прежний. */
+        ...(libraryDefinitions.length ? { libraryDefinitions } : {}),
+        ...(joined ? { places: places.map(({ hash, position, rotation }) => ({ hash, position, rotation })) } : {}),
+        /* Одно помещение набора: где оно стоит в мире (улица за проёмами ложится по месту и повороту, `server-interiors/street.js`). */
+        ...(!joined && places[0] ? { place: { hash: places[0].hash, position: places[0].position, rotation: places[0].rotation } } : {}),
+        /* Места, взятые из игры: порталы сцены знают по ним соседей, которых карты пака не называют. */
+        ...(unitMlos.some((mlo) => mlo.gamePlace) ? { gamePlaces: unitMlos.filter((mlo) => mlo.gamePlace).map((mlo) => ({ hash: mlo.hash, ...mlo.gamePlace })) } : {}),
       },
     });
   }

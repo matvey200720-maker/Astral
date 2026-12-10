@@ -552,23 +552,66 @@ async function soundDrafts(env, hooks, result) {
         result.reported.push({ slot: component.slot, path: file.path, sha256: file.sha256, size: file.size, why: "оружейный банк подходит под слой дорожек, но имена дорожек не прочитаны (нужен разбор .awc)" });
         continue;
       }
-      layers.push({ unit, file, archive, bank: found[2].toLowerCase(), folder: found[1].toLowerCase(), streams });
+      const bank = found[2].toLowerCase();
+      const silent = hooks.awcSilent ? (await hooks.awcSilent(file.path)) === true : false;
+      layers.push({ unit, file, archive, bank, folder: found[1].toLowerCase(), streams, sort: soundBankSort(bank), silent });
     }
   }
-  if (!layers.length) return;
+  /* Банки разного рода — разные карточки: оружие отдельно, погода отдельно (одна заявка на род). */
+  for (const sort of SOUND_SORTS) {
+    const group = layers.filter((layer) => layer.sort === sort);
+    if (group.length) result.drafts.push(soundDraft(env, sort, group));
+  }
+}
+
+/*
+ * Род звукового банка по имени файла (слово владельца 07.12.2026 через лида 1: «Переименовать»; разбор не должен звать «Звуками
+ * оружия» любой .awc). У vendetta v1 redux банк `dlc_security/weather.awc` — погода, 70 дорожек тишины (автор выключил звуки
+ * погоды), а карточка называлась «Звуки оружия». Папки дополнений (`SOUND_DLC`) держат не только оружие, поэтому род — по имени
+ * банка: погода, окружение, оружие; прочее — просто «Звуки». Все банки ставятся одним слоем дорожек, меняется имя и полка.
+ */
+export const SOUND_SORTS = Object.freeze(["weapon", "weather", "ambient", "other"]);
+const SOUND_SORT = Object.freeze({
+  weapon: { title: "Звуки оружия", subcategory: "Оружие", key: "sounds" },
+  weather: { title: "Звуки погоды", subcategory: "Окружение", key: "sounds-weather" },
+  ambient: { title: "Звуки окружения", subcategory: "Окружение", key: "sounds-ambient" },
+  other: { title: "Звуки", subcategory: "Окружение", key: "sounds-other" },
+});
+/* «выключены» — все банки карточки читаются и молчат (пик не выше порога тишины `awcSilent`). */
+export const SOUND_OFF = "выключены";
+
+/** Род банка `.awc` по его имени без расширения: `weapon` · `weather` · `ambient` · `other`. */
+export function soundBankSort(bank) {
+  const name = String(bank || "").toLowerCase();
+  if (/weather|rain|thunder|storm|wind/.test(name)) return "weather";
+  if (/^amb|ambien/.test(name)) return "ambient";
+  if (/weapon|^w_|gun|rifle|pistol|smg|shotgun|sniper|minigun|launcher|grenade|explosion|melee|^ptl_|^mg_|^rpg/.test(name)) return "weapon";
+  return "other";
+}
+
+/** Имя рода для карточки: «Звуки погоды» или «Звуки погоды выключены», когда все банки молчат. */
+export function soundTitle(sort, silent) {
+  const title = SOUND_SORT[sort]?.title ?? SOUND_SORT.other.title;
+  return silent ? `${title} ${SOUND_OFF}` : title;
+}
+
+function soundDraft(env, sort, layers) {
+  const { component } = env;
   const files = layers.map((layer, at) => ({ source: payloadName(`${layer.bank}.awc`, at), target: layer.archive, entry: `x64/audio/sfx/${layer.folder}/${layer.bank}.awc`, action: "replace", merge: { strategy: "awc-stream-layer-v1", bank: layer.bank, streams: layer.streams } }));
   const slots = unique(layers.flatMap((layer) => layer.streams.map((name) => `sound-${layer.bank.replace(/[^a-z0-9]+/g, "-")}-${name.toLowerCase()}`)));
-  const id = idOf(env, "sounds");
+  const id = idOf(env, SOUND_SORT[sort].key);
   const from = env.label ? ` редукса ${env.label}` : "";
-  result.drafts.push(draftOf(env, {
+  const title = soundTitle(sort, layers.every((layer) => layer.silent));
+  const shelf = sort === "weapon" ? SHELVES.sounds : { ...SHELVES.sounds, categoryLabel: "Звуки", catalogSubcategory: SOUND_SORT[sort].subcategory };
+  return draftOf(env, {
     id,
     kind: "weapon-sounds",
     spec: { version: "1.0.0", adapter: "rpf-entry", editions: ["Legacy"], requiresLoader: false, scope: "game-root", ...(env.author ? { author: env.author } : {}), capabilities: ["awc-stream-layer-v1"], slots, files },
     files: layers.map((layer, at) => ({ path: files[at].source, source: env.sourceOf(layer.file.path), sha256: layer.file.sha256, size: layer.file.size })),
-    card: { name: `${env.label || component.label} · Звуки оружия`, description: `Звуки оружия${from}: ${filesWord(layers.length)} банков, дорожки ставятся слоем в звуковую папку дополнения.`, author: env.author, ...SHELVES.sounds },
+    card: { name: `${env.label || component.label} · ${title}`, description: `${title}${from}: ${filesWord(layers.length)} банков, дорожки ставятся слоем в звуковую папку дополнения.`, author: env.author, ...shelf },
     domain: { anatomy: anatomyBlock(env, { pack: "sounds", slots, units: unique(layers.map((layer) => layer.unit)), omitted: [], boundToBuild: true }) },
     problems: [],
-  }));
+  });
 }
 
 /**

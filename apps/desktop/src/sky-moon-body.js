@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { encodeDds } from "@modovik/dds";
-import { normalizeBody, normalizeStarSheet, renderBody, renderStarfield } from "@modovik/timecycle";
+import { IMAGE_BODY_KIND, IMAGE_SOURCE_MAX, normalizeBody, normalizeImageSource, normalizeStarSheet, renderBody, renderStarfield, skyImageHashInput } from "@modovik/timecycle";
 import { skyPatchManifest } from "@modovik/timecycle/compile-look.js";
 import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisioner.js";
 import { callNativeEngine } from "./native-engine.js";
@@ -97,10 +97,27 @@ export function bodyDds(body, layout, assets = null) {
   /* Генератор рисует квадрат; слот не квадратный — отказ словами, а не растянутая планета. */
   if (layout.width !== layout.height) throw new Error(`Слот луны ${layout.width}×${layout.height} не квадратный.`);
   /* Луна рисуется по настоящей карте NASA (`sky-assets.js`), если она разобралась; нет — по нарисованной. */
-  const image = renderBody(body, { size: layout.width, maps: assets?.moon ? { moon: assets.moon } : null });
+  const image = renderBody(body, { size: layout.width, maps: assets?.moon ? { moon: assets.moon } : null, images: assets?.images ?? null });
   return Buffer.from(
     encodeDds({ width: image.width, height: image.height, format: layout.format, mipLevels: layout.mipLevels, rgba: image.rgba }),
   );
+}
+
+/**
+ * Пиксели своей картинки для тела `image` (27.11.2026): их присылает окно вместе с видом (`images[id]`: `{ width, height, rgbaBase64 }` — по каналу
+ * идёт JSON, типизированный массив он бы разрушил; `rgba` принимается для прямых вызовов). Вид хранит только ссылку (sha256 пикселей и размер), и перед записью
+ * в игру пиксели сверяются с ней: в игру ляжет ровно та картинка, которую человек выбрал, а не случайная с тем же именем.
+ */
+export function ownImageOf(body, images) {
+  const ref = body.image;
+  const given = images?.[ref.id];
+  const rgba = given?.rgba ?? (typeof given?.rgbaBase64 === "string" ? Buffer.from(given.rgbaBase64, "base64") : null);
+  const source = normalizeImageSource({ width: given?.width, height: given?.height, rgba: rgba && new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.length) });
+  if (!source) throw new Error("Картинки для луны нет рядом с видом: выберите её заново в разделе «Небесное тело».");
+  if (source.width > IMAGE_SOURCE_MAX || source.height > IMAGE_SOURCE_MAX) throw new Error("Картинка для луны слишком большая: выберите другую.");
+  if (source.width !== ref.width || source.height !== ref.height || sha256(skyImageHashInput(source)) !== ref.id)
+    throw new Error("Картинка для луны не совпадает с сохранённой в виде: выберите её заново в разделе «Небесное тело».");
+  return source;
 }
 
 /** Картинка листа звёзд в DDS раскладки слота `starfield`. */
@@ -172,6 +189,8 @@ export async function setSkyDome(input, context, stateDir, tools = {}) {
   const body = normalizeBody(input?.moonBody);
   const sheet = normalizeStarSheet(input?.starSheet);
   const enabled = Boolean(body || sheet);
+  /* Своя картинка: пиксели проверяются первым делом, до чтения двухгигабайтного архива. */
+  const ownImages = body?.kind === IMAGE_BODY_KIND ? { [body.image.id]: ownImageOf(body, input?.images) } : null;
   /* Убирать нечего — не открываем двухгигабайтный архив ради «ничего». */
   if (!enabled && !mine) return { status: "none", enabled: false };
   const keys = await archiveKeysDirectory({ keys: input?.keys, stateDir, provision: archiveSupport });
@@ -213,7 +232,8 @@ export async function setSkyDome(input, context, stateDir, tools = {}) {
       return slot;
     };
     /* Готовые листы NASA нужны, когда Луна — настоящая или небо — настоящее; не разобрались — рисуем сами, установка не падает. */
-    const assets = body?.kind === "moon" || sheet?.real === true ? await import("@modovik/timecycle/sky-assets.js").then((module) => module.loadSkyAssets()).catch(() => null) : null;
+    const skyAssets = body?.kind === "moon" || sheet?.real === true ? await import("@modovik/timecycle/sky-assets.js").then((module) => module.loadSkyAssets()).catch(() => null) : null;
+    const assets = ownImages ? { ...(skyAssets || {}), images: ownImages } : skyAssets;
     const patches = [];
     const layouts = {};
     for (const [name, what, wanted, build] of [

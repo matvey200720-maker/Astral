@@ -1,0 +1,17 @@
+{
+  "name": "@astral/design",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "description": "Shared Astral palette for the launcher and the public site.",
+  "exports": {
+    ".": "./src/index.js",
+    "./mod-stream.css": "./mod-stream.css",
+    "./tokens.css": "./tokens.css",
+    "./ui.css": "./ui.css",
+    "./conformance": "./conformance.js"
+  }
+}

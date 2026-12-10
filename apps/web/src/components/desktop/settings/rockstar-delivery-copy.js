@@ -57,10 +57,15 @@ const ru = {
   copyIsMain: "Основная",
   copySync: "Обновить",
   copySyncing: "Обновляю…",
+  copySelf:
+    "В папке игры лежит метка второй папки, которая указывает на саму эту папку. Astral её не учитывает и ничего не менял в файлах игры. Метку (файл astral-linked-copy.json) можно удалить вручную.",
   copyDelete: "Удалить",
   copyDeleteConfirm: "Удалить папку",
   copyDeleteNote:
     "Удаляются только ссылки и копии второй папки — оригинал Rockstar не трогается. Моды, поставленные во вторую папку, уйдут вместе с ней.",
+  /* Режим выключен: без второй папки лаунчер стирает моды при каждом запуске (журнал игрока 04.12.2026: удалил папку и потерял моды). */
+  copyDeleteRisk:
+    "Без второй папки Rockstar Games Launcher при каждом запуске игры возвращает свои файлы и стирает моды. После удаления включите «Режим Rockstar Games Launcher» вверху вкладки — он защищает моды без второй папки.",
   copyCancel: "Отмена",
   copyOutdated: "Игра обновилась — нажмите «Обновить»",
   copyFresh: "Совпадает с оригиналом",
@@ -151,10 +156,14 @@ const uk = {
   copyIsMain: "Основна",
   copySync: "Оновити",
   copySyncing: "Оновлюю…",
+  copySelf:
+    "У теці гри лежить мітка другої теки, яка вказує на саму цю теку. Astral її не враховує й нічого не змінював у файлах гри. Мітку (файл astral-linked-copy.json) можна видалити вручну.",
   copyDelete: "Видалити",
   copyDeleteConfirm: "Видалити теку",
   copyDeleteNote:
     "Видаляються тільки посилання й копії другої теки — оригінал Rockstar не чіпається. Моди, поставлені в другу теку, підуть разом із нею.",
+  copyDeleteRisk:
+    "Без другої теки Rockstar Games Launcher під час кожного запуску гри повертає свої файли й стирає моди. Після видалення увімкніть «Режим Rockstar Games Launcher» угорі вкладки — він захищає моди без другої теки.",
   copyCancel: "Скасувати",
   copyOutdated: "Гра оновилася — натисніть «Оновити»",
   copyFresh: "Збігається з оригіналом",
@@ -246,10 +255,14 @@ const en = {
   copyIsMain: "Main",
   copySync: "Update",
   copySyncing: "Updating…",
+  copySelf:
+    "The game folder contains a second-folder marker that points to the folder itself. Astral ignores it and changed nothing in the game files. You can delete the marker (astral-linked-copy.json) by hand.",
   copyDelete: "Delete",
   copyDeleteConfirm: "Delete folder",
   copyDeleteNote:
     "Only the second folder's links and copies are deleted — Rockstar's original is not touched. Mods installed into the second folder go with it.",
+  copyDeleteRisk:
+    "Without a second folder, Rockstar Games Launcher restores its own files every time the game starts and wipes your mods. After deleting, turn on “Rockstar Games Launcher mode” at the top of this tab — it protects mods without a second folder.",
   copyCancel: "Cancel",
   copyOutdated: "The game was updated — press Update",
   copyFresh: "Matches the original",
@@ -342,10 +355,14 @@ const de = {
   copyIsMain: "Haupt",
   copySync: "Aktualisieren",
   copySyncing: "Aktualisiere…",
+  copySelf:
+    "Im Spielordner liegt eine Markierung für einen zweiten Ordner, die auf den Ordner selbst zeigt. Astral ignoriert sie und hat nichts an den Spieldateien geändert. Die Markierung (Datei astral-linked-copy.json) kannst du von Hand löschen.",
   copyDelete: "Löschen",
   copyDeleteConfirm: "Ordner löschen",
   copyDeleteNote:
     "Gelöscht werden nur Links und Kopien des zweiten Ordners — Rockstars Original bleibt unberührt. Mods im zweiten Ordner gehen mit ihm.",
+  copyDeleteRisk:
+    "Ohne zweiten Ordner stellt der Rockstar Games Launcher bei jedem Spielstart seine Dateien wieder her und löscht die Mods. Schalten Sie nach dem Löschen oben in diesem Tab den „Rockstar-Games-Launcher-Modus“ ein — er schützt Mods auch ohne zweiten Ordner.",
   copyCancel: "Abbrechen",
   copyOutdated: "Das Spiel wurde aktualisiert — drücke „Aktualisieren“",
   copyFresh: "Stimmt mit dem Original überein",
@@ -437,10 +454,14 @@ const pl = {
   copyIsMain: "Główna",
   copySync: "Odśwież",
   copySyncing: "Odświeżam…",
+  copySelf:
+    "W folderze gry leży znacznik drugiego folderu, który wskazuje na ten sam folder. Astral go ignoruje i niczego nie zmienił w plikach gry. Znacznik (plik astral-linked-copy.json) możesz usunąć ręcznie.",
   copyDelete: "Usuń",
   copyDeleteConfirm: "Usuń folder",
   copyDeleteNote:
     "Usuwane są tylko dowiązania i kopie drugiego folderu — oryginał Rockstar pozostaje nietknięty. Mody zainstalowane w drugim folderze odejdą razem z nim.",
+  copyDeleteRisk:
+    "Bez drugiego folderu Rockstar Games Launcher przy każdym uruchomieniu gry przywraca swoje pliki i kasuje mody. Po usunięciu włącz „Tryb Rockstar Games Launcher” na górze tej karty — chroni mody bez drugiego folderu.",
   copyCancel: "Anuluj",
   copyOutdated: "Gra się zaktualizowała — naciśnij „Odśwież”",
   copyFresh: "Zgadza się z oryginałem",
@@ -535,10 +556,14 @@ const fr = {
   copyIsMain: "Principal",
   copySync: "Mettre à jour",
   copySyncing: "Mise à jour…",
+  copySelf:
+    "Le dossier du jeu contient un marqueur de second dossier qui pointe vers le dossier lui-même. Astral l’ignore et n’a rien modifié dans les fichiers du jeu. Vous pouvez supprimer le marqueur (fichier astral-linked-copy.json) à la main.",
   copyDelete: "Supprimer",
   copyDeleteConfirm: "Supprimer le dossier",
   copyDeleteNote:
     "Seuls les liens et copies du second dossier sont supprimés — l'original Rockstar n'est pas touché. Les mods installés dans le second dossier partent avec lui.",
+  copyDeleteRisk:
+    "Sans second dossier, le Rockstar Games Launcher restaure ses fichiers à chaque lancement du jeu et efface les mods. Après la suppression, activez le « Mode Rockstar Games Launcher » en haut de cet onglet — il protège les mods sans second dossier.",
   copyCancel: "Annuler",
   copyOutdated:
     "Le jeu a été mis à jour — cliquez sur «\u00a0Mettre à jour\u00a0»",

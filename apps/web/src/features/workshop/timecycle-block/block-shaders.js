@@ -125,6 +125,7 @@ precision highp int;
 
 uniform sampler2D uSky;
 uniform sampler2D uPrecip;
+uniform vec3 uSnowTint;
 uniform sampler2D uBlock;
 uniform sampler2D uDepth;
 uniform float uBlockOn;
@@ -459,7 +460,7 @@ void main() {
       uLightColour * uLightIntensity * uDirectScale * mix(0.012, 0.03, snowy)
       + uCityLight * uNight * mix(0.02, 0.05, snowy);
     vec3 fallColour = snowy > 0.5
-      ? max(hazeColour * 1.6 + lamps, colour * 1.45)
+      ? max(hazeColour * 1.6 + lamps, colour * 1.45) * uSnowTint
       : colour * 0.7 + hazeColour * 0.12 * uNight + lamps;
     colour = mix(colour, fallColour, fall.x * 0.85);
   }

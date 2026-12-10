@@ -9,6 +9,7 @@ import {
   stripAstralDlcListXml,
 } from "./manifest.js";
 import { astralContainerOf } from "./astral-paths.js";
+import { noteShadowedFiles, orderedAstralContainers } from "./container-order.js";
 import { UPDATE_CONTENT_CARRIER_TARGETS } from "./carrier-targets.js";
 import { parkLostCarrierMods } from "./carrier-follow.js";
 import { registrableCarrierContainers } from "./carrier-guard.js";
@@ -320,7 +321,9 @@ export async function composeAstralContentRegistry({
     presence: carrierPresent === undefined ? null : carrierPresent,
     trustCarriers: carrierWriting,
   }).catch(() => null);
-  const registrations = ownedAstralContainers(archive);
+  /* Порядок строк — порядок установки: ранг по `installSeq`, затем имя (`container-order.js`, слово владельца 27.11.2026 «что поставил позже, то главнее»). Состояние без `installSeq` даёт прежний порядок по имени. */
+  const registrations = orderedAstralContainers(target, archive);
+  noteShadowedFiles(target, archive, registrations);
   const carrierRegistrations = registrableCarrierContainers(ownedCarrierContainers(target), carrierPresent instanceof Set ? carrierPresent : null);
   /* Без контейнеров и без их прежних строк в основе писать нечего: основа
      и есть нужный content.xml. Проверка основы — только когда есть чем её
@@ -353,6 +356,7 @@ export async function composeAstralContentRegistry({
         await fs.readFile(baseXml, "utf8"),
         registrations,
         carrierRegistrations,
+        { keepOrder: true },
       );
       await fs.writeFile(stage, xml, "utf8");
       await fs.rename(stage, output);

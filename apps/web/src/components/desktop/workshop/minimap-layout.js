@@ -221,6 +221,17 @@ export const MINIMAP_VITALS_LAYOUTS = Object.freeze([
       return tr("Полоса под картой, на штатном месте");
     },
   }),
+  /* Полосы по контуру формы карты (07.12.2026, договор `contour.js`): кольца, половинки или одна полоса. */
+  Object.freeze({
+    id: "contour",
+    get label() {
+      return tr("По контуру карты");
+    },
+    get description() {
+      return tr("Вдоль края карты: кольца, половинки или одна полоса");
+    },
+    contour: true,
+  }),
   Object.freeze({
     id: "top-row",
     get label() {
@@ -360,6 +371,18 @@ function vitalsPositions(id, thickness, edge = "health") {
           armorBar: bar(armorBar.x, armorBar.y, armorBar.width, armorBar.height, 0),
         },
         groups: { health: [0.16, y], armor: [0.64, y] },
+      };
+    }
+    /* Полосы по контуру карты: прямые полосы — на штатном месте (их видно только на развёрнутой карте, малая
+       рисует ленты), значки с цифрами — внутри карты у низа, чтобы остаться в круге. */
+    case "contour": {
+      const { healthBar, armorBar } = MINIMAP_STOCK_BARS;
+      return {
+        bars: {
+          healthBar: bar(healthBar.x, healthBar.y, healthBar.width, healthBar.height, 0),
+          armorBar: bar(armorBar.x, armorBar.y, armorBar.width, armorBar.height, 0),
+        },
+        groups: { health: [0.36, 0.8], armor: [0.64, 0.8] },
       };
     }
     case "top-row": {

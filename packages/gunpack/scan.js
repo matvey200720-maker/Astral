@@ -5,6 +5,12 @@ import { gunpackInventory } from "./inventory.js";
 import { inspectWeapon, quickChecks } from "./checks.js";
 
 const HOLLOW_TRIANGLES = 4;
+/*
+ * Модель, сжатая в точку, тоже пустая: наибольший размер её рамки (по вершинам) меньше 3,5 мм — десятой доли самой маленькой штатной детали
+ * обвеса (компенсатор пистолета `w_at_pi_comp_2`, 3,6 см). Так авторы прячут прицел, не удаляя его: 928 треугольников в четырёх точках,
+ * стволы-насадки со всеми вершинами в нуле. Сверено 04.12.2026 по 3539 моделям обвесов каталога: сжатые — до 0,7 мм, следующая — 3,6 см.
+ */
+const HOLLOW_SIZE = 0.0035;
 const STOPPED_TEXT = "Разбор остановлен.";
 
 export function inflateRawPortable(bytes) {
@@ -20,6 +26,13 @@ function trianglesOf(drawable) {
   let count = 0;
   for (const mesh of drawable?.meshes ?? []) count += (mesh.indices?.length ?? 0) / 3;
   return count;
+}
+
+// Наибольший размер рамки модели по вершинам, в метрах; без вершин — 0.
+function sizeOf(drawable) {
+  const bounds = drawable?.bounds;
+  if (!bounds) return 0;
+  return Math.max(...bounds.max.map((value, axis) => value - bounds.min[axis]));
 }
 
 const mainFileOf = ({ files }) =>
@@ -79,31 +92,44 @@ class PackScan {
     this.fingerprints[key] = await sha256Hex(await this.#read(mainFileOf(weapon).path));
   }
 
+  /*
+   * Скрытый обвес — тот, у которого все модели пустые (04.12.2026: строка описания о скрытых обвесах — только правда). Опись ставит «скрыт» по размеру
+   * (≤ `HIDDEN_ATTACHMENT_BYTES`), а маленькая модель бывает настоящей: накладка на планку `w_at_railcover_01` — 74 вершины в 2 КБ, и у выложенного пака
+   * описание говорило «автор скрыл 2 обвеса пустыми моделями». Разбор решает в обе стороны: все модели пустые — скрыт, хоть одна с геометрией — не скрыт;
+   * модель, которая не разбирается, оставляет решение описи. Пустая — не больше `HOLLOW_TRIANGLES` треугольников или сжата в точку (`HOLLOW_SIZE`).
+   */
   async passAttachments(inventory) {
     for (const variant of inventory.variants) {
       for (const attachment of variant.attachments ?? []) {
-        if (!attachment.hidden) await this.#hideIfHollow(attachment);
+        attachment.hidden = await this.#hollowAttachment(attachment);
       }
     }
   }
 
-  async #hideIfHollow(attachment) {
+  async #hollowAttachment(attachment) {
     this.#stopIfAborted();
     const models = attachment.files.filter(({ role }) => role === "model");
-    if (models.length === 0) return;
+    if (models.length === 0) return attachment.hidden;
+    let unread = false;
     for (const { path } of models) {
-      if (!this.#isHollow(await this.#read(path))) return;
+      const shape = this.#shape(await this.#read(path));
+      if (shape === null) unread = true;
+      else if (shape.triangles > HOLLOW_TRIANGLES && shape.size >= HOLLOW_SIZE)
+        return false;
     }
-    attachment.hidden = true;
+    return unread ? attachment.hidden : true;
   }
 
-  // Модель, которую не удалось разобрать, считается непустой.
-  #isHollow(bytes) {
+  // Число треугольников и наибольший размер рамки модели или null, если она не разбирается.
+  #shape(bytes) {
     try {
-      const parsed = readDrawable(new Uint8Array(bytes), { inflateRaw: this.#inflateRaw });
-      return trianglesOf(parsed.drawables[0]) <= HOLLOW_TRIANGLES;
+      const parsed = readDrawable(new Uint8Array(bytes), {
+        inflateRaw: this.#inflateRaw,
+      });
+      const drawable = parsed.drawables[0];
+      return { triangles: trianglesOf(drawable), size: sizeOf(drawable) };
     } catch {
-      return false;
+      return null;
     }
   }
 }

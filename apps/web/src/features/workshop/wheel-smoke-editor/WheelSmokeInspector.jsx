@@ -14,15 +14,12 @@
 import ActionRows from "../../../components/ui/ActionRows.jsx";
 import {
   WHEEL_SMOKE_COLOUR_MODES,
-  WHEEL_SMOKE_EXHAUST_GROUPS,
   WHEEL_SMOKE_EXHAUST_PRESETS,
-  WHEEL_SMOKE_LIMITS,
   WHEEL_SMOKE_LOOKS,
   WHEEL_SMOKE_PRESETS,
   WHEEL_SMOKE_SLIPSTREAM_PRESETS,
   WHEEL_SMOKE_TARGETS,
   normalizeWheelSmokeProject,
-  wheelSmokeExhaustIsStock,
   wheelSmokeLook,
   wheelSmokeSlipstreamIsStock,
   wheelSmokeSmokeIsStock,
@@ -30,28 +27,14 @@ import {
 import ChoiceTile from "../../../components/ui/ChoiceTile.jsx";
 import ColorField from "../../../components/ui/ColorField.jsx";
 import PresetShelf, { PresetMarks } from "../../../components/ui/PresetShelf.jsx";
-import Slider from "../../../components/ui/Slider.jsx";
 import SwitchLine from "../../../components/ui/SwitchLine.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 import ChoiceRows from "../choice-rows.jsx";
-import SectionHeading from "../section-help.jsx";
+import { ExhaustFields, TailFields, exhaustMarks } from "./exhaust/ExhaustFields.jsx";
+import { RAINBOW_MARKS, Section, SliderField, WHEEL_SMOKE_SWATCHES, choices } from "./inspector-parts.jsx";
+import { VEHICLE_SIREN_DEFAULTS, VEHICLE_SIREN_PRESETS } from "@modovik/ptfx-studio/vehicle-sirens.js";
+import VehicleSirensFields from "./sirens/VehicleSirensFields.jsx";
 
-/* Образцы цвета: белый и чёрный дым, неон и частые просьбы. */
-export const WHEEL_SMOKE_SWATCHES = Object.freeze([
-  "#ffffff",
-  "#151515",
-  "#ff2a3c",
-  "#ff7a1a",
-  "#ffd34d",
-  "#3dff5a",
-  "#2fd4ff",
-  "#2f7bff",
-  "#ff4fd8",
-  "#9b5cff",
-]);
-
-/* Метки цвета плитки шаблона: по ним шаблон узнают, не открывая. */
-const RAINBOW_MARKS = Object.freeze(["#ff3b3b", "#ffd34d", "#3dff5a", "#2f7bff", "#ff4fd8"]);
 const GAME_SMOKE = "#9a9ea4";
 
 export function presetMarks(input) {
@@ -69,38 +52,8 @@ export function presetMarks(input) {
   return [{ key: "a", colour, label: tr("Цвет игры") }];
 }
 
-function Section({ title, label, help = null, children }) {
-  return (
-    <section className="ui-panel fx-section recolor-section" aria-label={label || title}>
-      {/* Без имени и «?» строки заголовка нет: у одного своего цвета имя уже сказал выбранный вариант (п. 17). */}
-      {(title || help) && <SectionHeading title={title} help={help} />}
-      {children}
-    </section>
-  );
-}
-
-/* Плитки «одно из» без подписи под именем: что значит вариант — в подсказке плитки. */
-/* Варианты строками с галкой (`ChoiceRows`, п. 13: слова длинные, на fr и de плитки и сегмент ломались). */
-const choices = (items) => items.map((item) => ({ value: item.id, label: tr(item.label) }));
 /* Абзацы «?»: «Два цвета: каждой вспышке — …» по каждому режиму (слова уже из словаря). */
 const modeNotes = (notes) => WHEEL_SMOKE_COLOUR_MODES.map((item) => `${tr(item.label)}: ${tr(notes[item.id])}.`);
-
-function SliderField({ field, project, onChange, prefix = "Дым" }) {
-  const tr = useTr();
-  const limits = WHEEL_SMOKE_LIMITS[field];
-  return (
-    <Slider
-      editable
-      label={tr(limits.label)}
-      value={project[field]}
-      min={limits.min}
-      max={limits.max}
-      step={limits.step}
-      unit={limits.unit === "%" ? "\u00a0%" : limits.unit}
-      onChange={(value) => onChange({ [field]: value }, `${prefix}: ${limits.label.toLowerCase()}`)}
-    />
-  );
-}
 
 /* --- Вид --- */
 
@@ -275,99 +228,6 @@ function WhereFields({ project, onChange }) {
   );
 }
 
-/* --- Огонь выхлопа --- */
-
-const GAME_FLAME = "#ff8a2a";
-
-export function exhaustMarks(input) {
-  const project = normalizeWheelSmokeProject(input);
-  if (project.exhaustColourMode === "rainbow")
-    return RAINBOW_MARKS.map((colour, index) => ({ key: `r${index}`, colour, label: tr("Радуга") }));
-  if (project.exhaustColourMode === "two")
-    return [
-      { key: "a", colour: project.exhaustColour, label: tr("Первый цвет") },
-      { key: "b", colour: project.exhaustColour2, label: tr("Второй цвет") },
-    ];
-  if (project.exhaustColourMode === "one") return [{ key: "a", colour: project.exhaustColour, label: tr("Цвет") }];
-  return [{ key: "a", colour: GAME_FLAME, label: tr("Цвет игры") }];
-}
-
-/* Что значит каждый режим цвета у огня — в «?» раздела: «как в игре» — оранжевое пламя, а не серый дым. */
-const FLAME_MODE_NOTES = Object.freeze({
-  game: "цвет игры: оранжевое пламя",
-  one: "один цвет",
-  two: "каждой вспышке — случайный оттенок между двумя",
-  rainbow: "цвет бежит по кругу за жизнь вспышки",
-});
-
-function ExhaustFields({ project, onChange, onExhaustStock }) {
-  const tr = useTr();
-  const stock = wheelSmokeExhaustIsStock(project);
-  const mode = project.exhaustColourMode;
-  return (
-    <>
-      <Section title={tr("Цвет огня")} label={tr("Как красить огонь выхлопа")} help={["Красятся пламя и свечение; дымок — как в игре.", ...modeNotes(FLAME_MODE_NOTES)]}>
-        <ChoiceRows
-          label={tr("Как красить огонь")}
-          value={mode}
-          onChange={(exhaustColourMode) => onChange({ exhaustColourMode }, "Огонь выхлопа: режим цвета")}
-          options={choices(WHEEL_SMOKE_COLOUR_MODES)}
-        />
-      </Section>
-      {mode !== "game" && (
-        <Section title={mode === "two" ? tr("Цвета") : mode === "rainbow" ? tr("Начало радуги") : ""} label={mode === "one" ? tr("Свой цвет") : ""}>
-          <ColorField
-            label={mode === "two" ? tr("Первый") : tr("Цвет")}
-            value={project.exhaustColour}
-            swatches={WHEEL_SMOKE_SWATCHES}
-            editable
-            onChange={(exhaustColour) => onChange({ exhaustColour }, "Огонь выхлопа: цвет")}
-          />
-          {mode === "two" && (
-            <ColorField
-              label={tr("Второй")}
-              value={project.exhaustColour2}
-              swatches={WHEEL_SMOKE_SWATCHES}
-              editable
-              onChange={(exhaustColour2) => onChange({ exhaustColour2 }, "Огонь выхлопа: второй цвет")}
-            />
-          )}
-        </Section>
-      )}
-      <Section
-        title={tr("Форма")}
-        label={tr("Яркость, размер, сколько горит")}
-        help={["Яркость и размер: 100 % — как в игре; больше — ярче и крупнее.", "«Сколько горит» — сколько живут частицы вспышки: больше — длиннее язык."]}
-      >
-        <SliderField field="exhaustOpacity" project={project} onChange={onChange} prefix="Огонь выхлопа" />
-        <SliderField field="exhaustSize" project={project} onChange={onChange} prefix="Огонь выхлопа" />
-        <SliderField field="exhaustLength" project={project} onChange={onChange} prefix="Огонь выхлопа" />
-      </Section>
-      <Section
-        title={tr("Где горит")}
-        label={tr("Какой огонь выхлопа заменяет огонь игры")}
-        help={[
-          ...WHEEL_SMOKE_EXHAUST_GROUPS.map((group) => `${tr(group.label)}: ${tr(group.note)}.`),
-          "Огонь красится у тех машин, у которых он в игре есть: задний огонь — у части спорткаров, хлопки — у большинства автомобилей. Включить огонь там, где его нет, файлом игры нельзя.",
-        ]}
-      >
-        {WHEEL_SMOKE_EXHAUST_GROUPS.map((group) => (
-          <SwitchLine
-            key={group.id}
-            label={tr(group.label)}
-            checked={project[group.field]}
-            onChange={(value) => onChange({ [group.field]: value }, `Огонь выхлопа: ${group.label.toLowerCase()}`)}
-          />
-        ))}
-      </Section>
-      <ActionRows
-        label={tr("Огонь выхлопа")}
-        actions={[!stock && { id: "stock", label: tr("Вернуть как в игре"), title: tr("Огонь игры: оранжевый, во всех ползунках 100 %"), onClick: onExhaustStock }]}
-      />
-    </>
-  );
-}
-
 /* --- Воздушный пакет --- */
 
 const SLIP_GAME = "#e8edf2";
@@ -446,16 +306,28 @@ function SlipstreamFields({ project, onChange, onSlipstreamStock }) {
   );
 }
 
+/* --- Маячки: плитки шаблонов (сами настройки — `sirens/VehicleSirensFields.jsx`) --- */
+
+/* «Как в игре» — первой, как у остальных полок: она возвращает все настройки маячков, цветовые меняют только цвета. */
+const SIREN_PRESET_TILES = Object.freeze([
+  Object.freeze({ id: "game", name: "Как в игре", project: VEHICLE_SIREN_DEFAULTS, marks: Object.freeze(["#ff0300", "#000aff"]) }),
+  ...VEHICLE_SIREN_PRESETS,
+]);
+
+const sirenMarks = (preset) =>
+  preset.marks.map((colour, index) => ({ key: `${preset.id}-${index}`, colour, label: preset.id === "game" ? tr("Цвет игры") : tr("Цвет") }));
+
 /* --- Шаблоны --- */
 
 /*
- * Готовые дым, огонь выхлопа и воздушный пакет — своей вкладкой (`design-qa.md`, п. 20: шаблоны только во вкладке «Шаблоны»; критик 31.10.2026:
+ * Готовые дым, огонь выхлопа, воздушный пакет и маячки — своей вкладкой (`design-qa.md`, п. 20: шаблоны только во вкладке «Шаблоны»; критик 31.10.2026:
  * «Шаблоны 10» стояли под настройками трёх страниц). Метки цвета — то, чем шаблоны и различаются: вид кадра у всех тот же.
  */
 const READY = Object.freeze([
   { id: "smoke", title: "Дым из-под колёс", presets: WHEEL_SMOKE_PRESETS, marks: (project) => presetMarks(project), pick: "onPreset" },
   { id: "exhaust", title: "Огонь выхлопа", presets: WHEEL_SMOKE_EXHAUST_PRESETS, marks: (project) => exhaustMarks(project), pick: "onExhaustPreset" },
   { id: "slip", title: "Воздушный пакет", presets: WHEEL_SMOKE_SLIPSTREAM_PRESETS, marks: (project) => slipstreamMarks(project), pick: "onSlipstreamPreset" },
+  { id: "sirens", title: "Проблесковые маячки", presets: SIREN_PRESET_TILES, marks: (_project, preset) => sirenMarks(preset), pick: "onSirensPreset" },
 ]);
 
 function TemplateFields(handlers) {
@@ -466,7 +338,7 @@ function TemplateFields(handlers) {
         <ChoiceTile
           key={preset.id}
           className="wheel-smoke-preset"
-          media={<PresetMarks marks={group.marks(preset.project)} />}
+          media={<PresetMarks marks={group.marks(preset.project, preset)} />}
           title={tr(preset.name)}
           onClick={() => handlers[group.pick](preset)}
         />
@@ -483,8 +355,12 @@ export default function WheelSmokeInspector({
   onPreset,
   onExhaustStock,
   onExhaustPreset,
+  onTailStock,
   onSlipstreamStock,
   onSlipstreamPreset,
+  onSirens,
+  onSirensStock,
+  onSirensPreset,
 }) {
   return (
     <div className="fx-inspector recolor-inspector wheel-smoke-inspector">
@@ -495,10 +371,14 @@ export default function WheelSmokeInspector({
       {tool === "exhaust" && (
         <ExhaustFields project={project} onChange={onChange} onExhaustStock={onExhaustStock} />
       )}
+      {tool === "tail" && <TailFields project={project} onChange={onChange} onTailStock={onTailStock} />}
       {tool === "slipstream" && (
         <SlipstreamFields project={project} onChange={onChange} onSlipstreamStock={onSlipstreamStock} />
       )}
-      {tool === "templates" && <TemplateFields onPreset={onPreset} onExhaustPreset={onExhaustPreset} onSlipstreamPreset={onSlipstreamPreset} />}
+      {tool === "sirens" && <VehicleSirensFields project={project} onChange={onSirens} onStock={onSirensStock} />}
+      {tool === "templates" && (
+        <TemplateFields onPreset={onPreset} onExhaustPreset={onExhaustPreset} onSlipstreamPreset={onSlipstreamPreset} onSirensPreset={onSirensPreset} />
+      )}
     </div>
   );
 }

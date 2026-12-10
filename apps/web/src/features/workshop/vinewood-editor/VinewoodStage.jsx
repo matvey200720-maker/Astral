@@ -12,24 +12,50 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { VINEWOOD_INVENTORY, normalizeVinewoodProject, vinewoodPlanText } from "@modovik/climb-contract/recolor/vinewood";
+import {
+  VINEWOOD_INVENTORY,
+  VINEWOOD_LOGO_PLAN,
+  normalizeVinewoodProject,
+  vinewoodLogoSliderHeight,
+  vinewoodPlanText,
+  vinewoodProjectIsStock,
+} from "@modovik/climb-contract/recolor/vinewood";
 import Button from "../../../components/ui/Button.jsx";
 import { StageCorner, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import ModelStage from "../model-stage/ModelStage.jsx";
 import { StageSheetsNote } from "../model-stage/StageControls.jsx";
 import { VINEWOOD_PICK, vinewoodAimTarget, vinewoodSignSpec } from "./vinewood-aim.js";
 import { disposeProxies } from "../model-stage/selection-highlight.js";
-import { useVinewoodObjects, vinewoodFrameLook, vinewoodSelectionSpec } from "./vinewood-art.js";
+import { useVinewoodObjects, vinewoodFrameLook, vinewoodLogoBox, vinewoodSelectionSpec } from "./vinewood-art.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { trFill } from "../../../locales/tr-fill.js";
 import { labelled } from "../model-stage/hover-label.js";
+import { vinewoodNumber } from "./vinewood-number.js";
 
 const SIGN = VINEWOOD_INVENTORY.vinewood;
 
-/** Рамка кадра: надпись со стороны города, чуть снизу по склону. */
-export function vinewoodFrame(asset) {
+/** Рамка кадра: надпись со стороны города, чуть снизу по склону. `box` — свой логотип (`vinewoodLogoBox`): крупный — в кадре целиком. */
+export function vinewoodFrame(asset, box = null) {
   const sign = asset.parts.find((item) => item.id === "letters");
   const front = SIGN.front;
-  return { bounds: sign?.bounds || asset.bounds, ground: false, view: { yaw: Math.atan2(front[0], -front[1]), pitch: 0.14, zoom: 0.92 } };
+  const own = sign?.bounds || asset.bounds;
+  const bounds =
+    box && vinewoodOutgrows(own, box)
+      ? { min: own.min.map((value, axis) => Math.min(value, box.min[axis])), max: own.max.map((value, axis) => Math.max(value, box.max[axis])) }
+      : own;
+  return { bounds, ground: false, view: { yaw: Math.atan2(front[0], -front[1]), pitch: 0.14, zoom: 0.92 } };
+}
+
+/* Выходит ли логотип за штатную надпись — больше чем на метр (меньшему рамка прежняя). */
+const vinewoodOutgrows = (own, box) => [0, 1, 2].some((axis) => box.min[axis] < own.min[axis] - 1 || box.max[axis] > own.max[axis] + 1);
+
+/* Ключ рамки: камера садится заново, когда крупный логотип вырос или уменьшился на десяток метров, а не на каждый шаг ползунка. */
+export function vinewoodFrameKey(asset, box = null) {
+  const sign = asset?.parts?.find((item) => item.id === "letters");
+  const own = sign?.bounds || asset?.bounds;
+  if (!own || !box || !vinewoodOutgrows(own, box)) return "vinewood";
+  const size = [0, 2].map((axis) => Math.round((box.max[axis] - box.min[axis]) / 10));
+  return `vinewood:logo:${size.join("x")}`;
 }
 
 /**
@@ -63,6 +89,10 @@ export default function VinewoodStage({
   const scene = VINEWOOD_INVENTORY.scenes?.[0] || null;
   const drawn = useVinewoodObjects({ asset, project, logo: logo?.pixels || null });
   const mode = normalizeVinewoodProject(project).mode;
+  const box = vinewoodLogoBox(project, logo?.pixels || null);
+  const frameKey = vinewoodFrameKey(asset, box);
+  /* Рамку кадр спрашивает только при новом ключе — свежей функцией с нынешней коробкой. */
+  const frame = (loaded) => vinewoodFrame(loaded, box);
   /* Обводка взятого: буква, вся надпись или логотип — по раскладке, что несут сетки работы. */
   const outline = useMemo(() => {
     if (!canAim || !selected) return null;
@@ -98,8 +128,8 @@ export default function VinewoodStage({
           ref={stageRef}
           scene={scene.url}
           look={look}
-          frame={vinewoodFrame}
-          frameKey="vinewood"
+          frame={frame}
+          frameKey={frameKey}
           edgeFade
           onScene={(loaded) => {
             setAsset(loaded);
@@ -131,7 +161,12 @@ export default function VinewoodStage({
         </StageCorner>
       )}
       {/* Что уедет в игру — строка состояния работы; откуда модели и листы, кадру говорить незачем (обход кадров 29.10.2026). */}
-      <StageNote>{vinewoodPlanText(project)}</StageNote>
+      {/* Строка своего логотипа несёт число: его пишут по языку окна, фразу берут из словаря. */}
+      <StageNote>
+        {mode === "logo" && !vinewoodProjectIsStock(project)
+          ? trFill(VINEWOOD_LOGO_PLAN, vinewoodNumber(vinewoodLogoSliderHeight(project, logo?.pixels || null)))
+          : vinewoodPlanText(project, logo?.pixels || null)}
+      </StageNote>
       <StageSheetsNote />
     </div>
   );

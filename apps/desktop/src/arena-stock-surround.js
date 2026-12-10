@@ -8,13 +8,11 @@
  * без разбора всей сцены. Формат — ARS1 (`recolor-shops-scene.js`, `encodeShopScene`), как у окна (`scene-asset.js`).
  */
 
-import fs from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 
+import { readWebAssetOrNull, reportWebAssetFailure } from "./web-assets.js";
+
 export const SURROUND_PART = "surround";
-
-const SCENES = new URL("../../web/public/assets/workshop/arenas/", import.meta.url);
-
 /**
  * Часть `surround` сцены ARS1 (сжатые байты файла): `{ materials, textures, meshes }` или `null`, если части нет.
  * Сетки в метрах сцены (Float32), цвета вершин — доли 0…1; материалы и листы — только те, что нужны части, с новыми номерами.
@@ -88,10 +86,14 @@ export function surroundOf(file, id = SURROUND_PART) {
 }
 
 /** Окружение арены сервера из его сцены «снаружи» (`null` — сцены или части нет: кадр без окружения, как прежде). */
-export async function stockSurround(server) {
+export async function stockSurround(server, { log } = {}) {
+  const key = `assets/workshop/arenas/${server}-outside.bin`;
+  const file = await readWebAssetOrNull(key, { what: "окружение арены", ...(log ? { log } : {}) });
+  if (!file) return null;
   try {
-    return surroundOf(await fs.readFile(new URL(`${server}-outside.bin`, SCENES)));
-  } catch {
+    return surroundOf(file);
+  } catch (error) {
+    reportWebAssetFailure(key, error, { what: "окружение арены", ...(log ? { log } : {}) });
     return null;
   }
 }

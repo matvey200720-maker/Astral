@@ -3,6 +3,7 @@ import * as discovery from "@modovik/game-discovery";
 import * as attachmentsApi from "@modovik/rpf-inspector/weapon-attachments";
 import * as identity from "@modovik/rpf-inspector/weapon-identity";
 import * as appLogApi from "./app-log.js";
+import { noteColourLost } from "./colour-lost-note.js";
 import * as looksApi from "./attachment-looks.js";
 import * as trustApi from "./catalog-trust.js";
 import * as partFiles from "./catalog-part-files.js";
@@ -35,9 +36,9 @@ import * as tattooPaint from "./tattoo-paint.js";
 import * as tattooSet from "./tattoo-set.js";
 import * as tattooBody from "./tattoo-body.js";
 import * as watchApi from "./weapon-read-watch.js";
-import * as icons from "./weapon-icons.js";
 import * as verify from "./weapon-skin-verify.js";
 import * as weaponSkin from "./weapon-skin.js";
+import { warmBlockedBy } from "./weapon-warm-guard.js";
 
 const NO_CATALOG = "Каталог недоступен в этой сборке.";
 const REASON_LIMIT = 200;
@@ -292,6 +293,7 @@ export function registerGunpackIpc(deps) {
     catalogPackages,
   });
 
+  const workshopJournal = (entry) => appLogApi.appLog.record(entry);
   const guarded = (action) => (event, input) =>
     trusted(event, () => action(input));
   const relay = (status) => ops?.report(status);
@@ -392,11 +394,7 @@ export function registerGunpackIpc(deps) {
       call: (input, { stateDir }) =>
         library.listGunpacks({}, nativeContext(), stateDir),
     },
-    {
-      key: "WORKSHOP_READ_WEAPON_ICONS",
-      via: "folder",
-      call: icons.readWeaponIcons,
-    },
+    /* Значки стволов из игры (`WORKSHOP_READ_WEAPON_ICONS`) — свой ленивый модуль `weapon-icons-ipc.js`. */
     { key: "WORKSHOP_CHOOSE_GUNPACK", via: "free", call: pickGunpack },
     {
       key: "WORKSHOP_IMPORT_GUNPACK",
@@ -411,9 +409,15 @@ export function registerGunpackIpc(deps) {
     {
       key: "WORKSHOP_GAME_RUNNING",
       via: "free",
-      call: async () => ({
-        running: await guardApi.gameProcessRunning({ executable: "GTA5.exe" }),
-      }),
+      /* `{ warm: true }` — для фоновых прогревов окна (петли FX-редакторов, 08.12): любая GTA V, FiveM, alt:V, RAGE MP; список процессов не прочитался — тоже «идёт». */
+      call: async (input) =>
+        input?.warm === true
+          ? { running: Boolean(await warmBlockedBy()) }
+          : {
+              running: await guardApi.gameProcessRunning({
+                executable: "GTA5.exe",
+              }),
+            },
     },
     {
       key: "WORKSHOP_GAME_WEAPON_MODEL",
@@ -639,7 +643,10 @@ export function registerGunpackIpc(deps) {
         const trust = await fullTrust(catalog, options);
         const mode = CATALOG_MODES.find(([flag]) => value[flag]);
         if (mode) return mode[1](value, options.stateDir, trust);
-        return models.readCatalogClothingModel(value, nativeContext(), trust);
+        const answer = await models.readCatalogClothingModel(value, nativeContext(), trust);
+        /* Подмену расцветки (белая плитка, тёмная модель) — в журнал: причина видна в «Логах», окно метит плитку само. */
+        if (answer?.colourLost) noteColourLost(workshopJournal, { id: value.manifest?.id, ...answer.colourLost });
+        return answer;
       },
     },
   ]);
@@ -679,7 +686,9 @@ export function registerGunpackIpc(deps) {
         ? await fullTrust(catalogPackages(), options)
         : { stateDir: options.stateDir, downloadsDir: options.downloadsDir };
       const read = value.warmItem ? warmWearItem : readClothingCharacterAhead;
-      return read(value, options.stateDir, extra);
+      const answer = await read(value, options.stateDir, extra);
+      if (answer?.colourLost) noteColourLost(workshopJournal, answer.colourLost);
+      return answer;
     }),
   );
 

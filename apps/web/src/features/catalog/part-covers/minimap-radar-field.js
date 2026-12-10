@@ -8,9 +8,10 @@ import {
   decodePackGeometry,
   normalizeAtlas,
 } from "@modovik/vector-map";
+import { radarGameSpan, radarOverDarkBackdrop } from "./minimap-radar-game-look.js";
+import { RADAR_FRAME_RATIO as FRAME_RATIO, RADAR_SPOT } from "./minimap-radar-spot.js";
 
-// Пропорции кадра радара редактора (179 × 115 точек сцены) и размер растра.
-const FRAME_RATIO = 179 / 115;
+// Пропорции кадра радара редактора (179 × 115 точек сцены, `minimap-radar-spot.js`) и размер растра.
 const FRAME_WIDTH = 1074;
 const FRAME_HEIGHT = Math.round(FRAME_WIDTH / FRAME_RATIO);
 
@@ -20,9 +21,9 @@ const SCAN = { stride: 16, denseAbove: 200, needed: 0.6 };
 // Долю охвата читают через getImageData сразу, поэтому холст рисуется на процессоре.
 const ON_CPU = { cpu: true };
 
-// Центр Лос-Сантоса: игрок в 50 м южнее Legion Square, кусок шириной 450 м.
-const CITY_CENTER = { x: 195, y: -985 };
-export const RADAR_SPOT = Object.freeze({ ...CITY_CENTER, width: 450 });
+// Место по умолчанию (центр Лос-Сантоса, кусок шириной 450 м) и выбор места на карте автора — `minimap-radar-spot.js`.
+export { RADAR_SPOT };
+export { authorRadarSpot } from "./minimap-radar-spot.js";
 
 function pixelsOf(canvas) {
   const { width, height } = canvas;
@@ -54,21 +55,36 @@ export function radarRect(spot = RADAR_SPOT, atlas = DEFAULT_ATLAS) {
   };
 }
 
+// Вид игры (строгий радар печи): радар с долей игры (маска × MaskNormalAlpha) и вуалью окна на тёмной подложке эталонного кадра (`minimap-radar-game-look.js`). Плотность уже проверена по плиткам.
+function overDarkBackdrop(canvas, veils) {
+  const context = canvas.getContext("2d");
+  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  radarOverDarkBackdrop(image.data, { veils });
+  context.putImageData(image, 0, 0);
+  return canvas;
+}
+
 // Рисует кадр и отдаёт его, только если радар мода закрывает достаточную долю.
-function paintChecked(geometry, spot) {
+function paintChecked(geometry, spot, game, veils) {
   if (!geometry?.groups?.length) return null;
   const layers = { geometry, atlas: DEFAULT_ATLAS };
   const area = radarRect(spot);
   const canvas = paintVectorCanvas(layers, area, FRAME_WIDTH, FRAME_HEIGHT, null, ON_CPU);
-  return canvas && denseShare(pixelsOf(canvas)) >= SCAN.needed ? canvas : null;
+  if (!(canvas && denseShare(pixelsOf(canvas)) >= SCAN.needed)) return null;
+  return game ? overDarkBackdrop(canvas, veils) : canvas;
 }
 
-export function radarFieldCanvas(bytes, spot = RADAR_SPOT) {
-  return paintChecked(decodePackGeometry(bytes), spot);
+// `game: true` — только у строгого радара печи; без него плитки остаются как были (мастерская, каталог игрока).
+// `veils` — вуали окна из фильма части (`{ rgb, alpha }`, снизу вверх); без списка — штатная вуаль игры.
+// У вида игры ширина куска — охват радара игры (`radarGameSpan`: штатный или по числу приближения автора `options.zoom`): место заявка назвать может, ширину — нет.
+export function radarFieldCanvas(bytes, spot = RADAR_SPOT, options = undefined) {
+  const game = options?.game === true;
+  const place = game ? { ...spot, width: radarGameSpan(options.zoom) } : spot;
+  return paintChecked(decodePackGeometry(bytes), place, game, options?.veils);
 }
 
-export async function radarFieldUrl(bytes, spot = RADAR_SPOT) {
-  const canvas = bytes?.length ? radarFieldCanvas(bytes, spot) : null;
+export async function radarFieldUrl(bytes, spot = RADAR_SPOT, options = undefined) {
+  const canvas = bytes?.length ? radarFieldCanvas(bytes, spot, options) : null;
   if (!canvas) return "";
   const blob = await canvasBlob(canvas);
   return URL.createObjectURL(blob);

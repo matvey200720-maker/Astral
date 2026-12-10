@@ -18,6 +18,9 @@ const LABELS = Object.freeze({
   cleanup: "история и уборка кэша",
   points: "точки отката",
   settings: "настройки GTA",
+  pristine: "лечение копии «до Astral»",
+  "pristine-astral": "очистка копии «до Astral» от Astral",
+  residual: "остаток по путям функций",
 });
 
 const seconds = (ms) =>
@@ -43,6 +46,29 @@ export function resetTimingLine({ engine = null, extra = [] } = {}) {
       notes.push(`уже штатных ${item.settled}`);
     if (item.phase === "bases" && Number.isFinite(item.files))
       notes.push(`файлов ${item.files}`);
+    /* Копия «до Astral» вылечена от сдвига громкости (`pristine-shift.js`): какие записи и из какой копии. */
+    if (
+      item.phase === "pristine" &&
+      Array.isArray(item.healed) &&
+      item.healed.length
+    )
+      notes.push(
+        `вылечено: ${item.healed.join(", ")} из ${item.from || "защищённой копии"}`,
+      );
+    /* Копия «до Astral» очищена от записей самого Astral (`pristine-astral.js`): сколько снято, сколько возвращено к штатному виду. */
+    if (item.phase === "pristine-astral") {
+      notes.push(`снято ${Number(item.removed) || 0}`);
+      if (Number(item.restored)) notes.push(`к штатному виду ${item.restored}`);
+      if (Array.isArray(item.registries) && item.registries.length)
+        notes.push(`реестры: ${item.registries.join(", ")}`);
+    }
+    /* Заражённая копия: сколько записей по путям функции карты осталось не штатными (`restore-residual.js`) или почему не проверено. */
+    if (item.phase === "residual")
+      notes.push(
+        item.unchecked
+          ? `не проверен: ${item.unchecked}`
+          : `не штатных ${Number(item.count) || 0}`,
+      );
     return `${label} ${seconds(item.ms)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
   });
   return `reset-target: всего ${seconds(total)} — ${parts.join(" · ")}`;

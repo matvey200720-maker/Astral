@@ -25,7 +25,7 @@
 
 import { SaxesParser } from "saxes";
 
-import { xmlForParsing } from "./xml-declaration.js";
+import { xmlForParsing, xmlWithoutComments } from "./xml-declaration.js";
 
 const MAX_CLOUD_XML_BYTES = 4 * 1024 * 1024;
 
@@ -270,9 +270,12 @@ function topItems(block) {
 /**
  * Разбор `clouds.xml`: шапки по порядку, у каждой — слои-модели.
  * Номер шапки в списке и есть номер её бита в `cloudkeyframes.xml`.
+ * `gameComments` — читать комментарии как игра (`xmlWithoutComments`): слой или шапка под комментарием не существует, странный комментарий
+ * (`<!----` … `---->`) файл не ломает. Только для чтения чужих файлов (кадр обложки части): запись мастерской идёт по тексту без учёта
+ * комментариев, поэтому по умолчанию разбор строгий и считает блоки так же, как она.
  */
-export function parseCloudHats(xml) {
-  const text = String(xml ?? "");
+export function parseCloudHats(xml, { gameComments = false } = {}) {
+  const text = gameComments ? xmlWithoutComments(xml) : String(xml ?? "");
   if (!text.trim()) throw new Error("clouds.xml пуст.");
   if (text.length > MAX_CLOUD_XML_BYTES)
     throw new Error("clouds.xml превышает безопасный размер.");
@@ -433,12 +436,32 @@ function parseKeyData(block) {
   return keys;
 }
 
-/** Разбор `cloudkeyframes.xml`: наборы по именам. */
-export function parseCloudKeyframes(xml) {
-  const text = String(xml ?? "");
+/*
+ * Корень `CloudSettingsMap` без «<» (05.12.2026): приём модов «Нет облаков» — автор ломает открывающий тег корня, остальной файл цел, и игра остаётся без
+ * наборов облаков (docs/knowledge/gta5/02-install-engine-and-layers.md, «Нет облаков — битый cloudkeyframes.xml (корень без <)»; romarito redux).
+ * Одна эта поломка, ровно в начале: объявление XML, пробелы и комментарии, затем `CloudSettingsMap>`. Любая другая — по-прежнему негодный файл.
+ */
+/* `\s` в JS берёт и метку порядка байт в начале файла. */
+const ROOTLESS_CLOUD_MAP = /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*CloudSettingsMap\s*>/;
+
+/** Файл наборов облаков с корнем без «<» — автор убрал облака нарочно (`ROOTLESS_CLOUD_MAP`). Комментарии перед корнем пропускаются. */
+export function cloudKeyframesRootless(xml) {
+  return ROOTLESS_CLOUD_MAP.test(String(xml ?? ""));
+}
+
+/**
+ * Разбор `cloudkeyframes.xml`: наборы по именам.
+ * `allowEmpty` — файл без единого набора не отказ, а пустой список: так автор редукса убирает все облака (пустой `SettingsMap`), и игра такой
+ * файл читает. По умолчанию — отказ: «Применить» мастерской править в таком файле нечего.
+ * `gameComments` — комментарии как у игры (см. `parseCloudHats`); по умолчанию разбор строгий.
+ */
+export function parseCloudKeyframes(xml, { allowEmpty = false, gameComments = false } = {}) {
+  const text = gameComments ? xmlWithoutComments(xml) : String(xml ?? "");
   if (!text.trim()) throw new Error("cloudkeyframes.xml пуст.");
   if (text.length > MAX_CLOUD_XML_BYTES)
     throw new Error("cloudkeyframes.xml превышает безопасный размер.");
+  /* Корень без «<» с `allowEmpty` (файл автора редукса) — тоже «облаков нет»: см. `cloudKeyframesRootless`. Редактор (без `allowEmpty`) такой файл не берёт. */
+  if (allowEmpty && cloudKeyframesRootless(text)) return { times: [], settings: new Map(), rootless: true };
   assertWellFormed(text, "cloudkeyframes.xml");
   const times = (text.match(/<KeyframeTimes[^>]*>([\s\S]*?)<\/KeyframeTimes>/)?.[1] || "")
     .trim()
@@ -464,7 +487,7 @@ export function parseCloudKeyframes(xml) {
       keys: parseKeyData(block),
     });
   }
-  if (!settings.size)
+  if (!settings.size && !allowEmpty)
     throw new Error("В cloudkeyframes.xml нет ни одного набора облаков.");
   return { times, settings };
 }

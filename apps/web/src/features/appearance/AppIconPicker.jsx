@@ -13,6 +13,14 @@ import SegmentedControl from "../../components/ui/SegmentedControl.jsx";
 import Switch from "../../components/ui/Switch.jsx";
 import { desktopHost } from "../../api.js";
 import { tr, useTr } from "../../locales/ui.js";
+import { useSeason } from "../seasonal/season.js";
+import {
+  WINTER_ICONS,
+  isPlateOnly,
+  winterIconId,
+  winterIconSrc,
+  winterLookOf,
+} from "./winter-icons.js";
 
 /*
  * «Значок приложения» в «Внешнем виде» (ТЗ владельца 29.10.2026, п. 7 и 29.10-c): кастомизация знака — цвет звезды (наша палитра
@@ -26,6 +34,9 @@ import { tr, useTr } from "../../locales/ui.js";
  * Правки цвета идут потоком, а файлы значка рисуются в приложении, поэтому окно держит свой черновик (превью меняется
  * сразу), а в приложение шлёт выбор, когда правка улеглась (`COMMIT_DELAY`), и по очереди: быстрые щелчки не рисуют
  * картинки наперегонки. «Сбросить» и выбор фона уходят сразу, окно закрылось раньше срока — правка не теряется.
+ *
+ * Зимой под настройками звезды — ряд «Зимние значки» (владелец 25.11), если приложение их умеет: с фоном и без. Выбранный
+ * зимний остаётся и после сезона, пока человек не сменит; правка звезды или «Сбросить» возвращают звезду.
  */
 
 const COMMIT_DELAY = 280;
@@ -66,13 +77,68 @@ function useAppIcon() {
   return {
     available,
     state,
-    /* Готовая раскраска уходит id, своя — настройками; приложение отвечает тем, что стоит теперь. */
+    /* Готовая раскраска и зимний значок уходят id, свой — настройками; приложение отвечает тем, что стоит теперь. */
     send: async (look) => {
-      const next = await host.setAppIcon(appIconId(look) === CUSTOM_APP_ICON ? look : appIconId(look));
+      let value = look.art ? winterIconId(look) : appIconId(look);
+      if (value === CUSTOM_APP_ICON) value = look;
+      const next = await host.setAppIcon(value);
       setState(next);
       return next;
     },
   };
+}
+
+function WinterTile({ checked, label, src, onPick }) {
+  return (
+    <label className={`look-icon-tile${checked ? " is-on" : ""}`}>
+      <input type="radio" name="look-icon-winter" checked={checked} onChange={onPick} />
+      <img src={src} alt="" width="44" height="44" decoding="async" draggable={false} />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+/* Ряд зимних значков: звезда (как настроена выше) и те зимние, что умеет приложение. У значка, который есть только с фоном,
+   «Без фона» недоступно, и под рядом сказано почему. */
+function WinterRow({ icons, look, star, clear, onClear, onPick }) {
+  const plateOnly = isPlateOnly(look.art);
+  return (
+    <div className="look-icon-winter">
+      <div className="look-icon-winter-head">
+        <span className="settings-row-copy">
+          <b>{tr("Зимние значки")}</b>
+          <small>
+            {plateOnly ? tr("У этого значка только вид с фоном") : tr("Значок на ярлыке и в панели задач")}
+          </small>
+        </span>
+        <SegmentedControl
+          size="sm"
+          label={tr("Зимние значки")}
+          value={clear && !plateOnly ? "clear" : "plate"}
+          onChange={(value) => onClear(value === "clear")}
+          options={[
+            { value: "plate", label: tr("С фоном") },
+            { value: "clear", label: tr("Без фона"), disabled: plateOnly },
+          ]}
+        />
+      </div>
+      <div className="look-icon-winter-grid" role="radiogroup" aria-label={tr("Зимние значки")}>
+        <WinterTile checked={!look.art} label={tr("Обычный")} src={appIconDataUri(star)} onPick={() => onPick(star)} />
+        {icons.map((icon) => {
+          const bare = clear && !icon.plateOnly;
+          return (
+            <WinterTile
+              key={icon.id}
+              checked={look.art === icon.id}
+              label={tr(icon.name)}
+              src={winterIconSrc(icon.id, bare)}
+              onPick={() => onPick({ art: icon.id, transparent: bare })}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export default function AppIconPicker({ resetLabel = "", onSaved = null }) {
@@ -89,14 +155,22 @@ export default function AppIconPicker({ resetLabel = "", onSaved = null }) {
   const edited = useRef(false);
   const latest = useRef({ send, onSaved });
   latest.current = { send, onSaved };
-  const preview = useMemo(() => appIconDataUri(draft), [draft]);
+  const season = useSeason();
+  /* Звезда, какой она была до зимнего значка: «Обычный» и правки звезды продолжают с неё. */
+  const lastStar = useRef(appIconLookOf(DEFAULT_APP_ICON));
+  if (!draft.art) lastStar.current = draft;
+  const [bare, setBare] = useState(false);
+  const preview = useMemo(
+    () => (draft.art ? winterIconSrc(draft.art, draft.transparent) : appIconDataUri(draft)),
+    [draft],
+  );
 
   /* Приложение ответило, что стоит сейчас, — черновик становится им, если человек не успел ничего поправить: щелчок раньше ответа не затирается. */
   useEffect(() => {
     if (!state || loaded.current) return;
     loaded.current = true;
     if (edited.current) return;
-    const stored = normalizeAppIconLook(state.look ?? state.id);
+    const stored = winterLookOf(state.look) || normalizeAppIconLook(state.look ?? state.id);
     saved.current = stored;
     setDraft(stored);
   }, [state]);
@@ -133,11 +207,20 @@ export default function AppIconPicker({ resetLabel = "", onSaved = null }) {
 
   if (!available) return null;
 
-  const look = draft;
-  const id = appIconId(look);
+  const winterIcons = season.decor ? WINTER_ICONS.filter((icon) => state?.winter?.includes(icon.id)) : [];
+  const look = draft.art ? lastStar.current : draft;
+  const id = draft.art ? CUSTOM_APP_ICON : appIconId(look);
+  /* «С фоном / Без фона» ряда: у значка только с фоном помнится прежнее желание человека — для следующего выбора. */
+  const winterBare = draft.art && !isPlateOnly(draft.art) ? draft.transparent : bare;
+  const choose = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(draft)) return;
+    edited.current = true;
+    setDraft(next);
+    commit(next);
+  };
   const edit = (patch, { now = false } = {}) => {
     const next = normalizeAppIconLook({ ...look, ...patch });
-    if (JSON.stringify(next) === JSON.stringify(look)) return;
+    if (JSON.stringify(next) === JSON.stringify(draft)) return;
     edited.current = true;
     setDraft(next);
     if (now) {
@@ -161,7 +244,7 @@ export default function AppIconPicker({ resetLabel = "", onSaved = null }) {
       </span>
       <div className="settings-card look-card look-icon-card">
         <div className="look-icon-studio">
-          <span className={`look-icon-stage${look.transparent ? " is-clear" : ""}`}>
+          <span className={`look-icon-stage${draft.transparent ? " is-clear" : ""}`}>
             <img className="look-icon-preview" src={preview} alt={tr("Предпросмотр значка")} width="96" height="96" draggable="false" />
           </span>
         </div>
@@ -240,6 +323,22 @@ export default function AppIconPicker({ resetLabel = "", onSaved = null }) {
           </span>
         </div>
         </div>
+        {winterIcons.length > 0 && (
+          <WinterRow
+            icons={winterIcons}
+            look={draft}
+            star={look}
+            clear={winterBare}
+            onClear={(next) => {
+              setBare(next);
+              if (draft.art && !isPlateOnly(draft.art)) choose({ art: draft.art, transparent: next });
+            }}
+            onPick={(next) => {
+              setBare(winterBare);
+              choose(next);
+            }}
+          />
+        )}
         {note && (
           <p className="look-icon-note" role="status">
             {note}

@@ -1,12 +1,14 @@
-import { useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   CaretLeft,
   CaretRight,
   ImageSquare,
   Play,
+  Stop,
   YoutubeLogo,
 } from "../../../../ui/icons.jsx";
 import { PhotoSkeleton, skeletonDelay } from "../../../../ui/Skeleton.jsx";
+import SoundStrip from "../../../../ui/voice-strip/SoundStrip.jsx";
 import { tr } from "../../../../../locales/ui.js";
 import { coverThumbUrl } from "../../../../../utils/cover-thumb.js";
 import { youtubePosterUrl } from "../../../../../features/catalog/youtube-video.js";
@@ -20,12 +22,20 @@ import {
  * токены), у первого и последнего кадра край следующего или прежнего остаётся виден. У мода с одним кадром кадр занимает всю ширину — пустого края нет. Тонкие стрелки, счётчик
  * «2 / 5», клавиши ←/→ на самой галерее; при «Движение: выкл» и `prefers-reduced-motion` ряд переезжает мгновенно.
  *
- * Кадр — кнопка: нажатие на выбранный кадр открывает предпросмотр (`onOpen`), нажатие на соседний — сдвигает к нему. Ролик, YouTube и сутки таймцикла в самой галерее не играют:
- * в рамке стоит кадр-постер со значком ▶ и подписью, играют они в предпросмотре. Запись — `{ key, item, name, model }` сцены страницы мода.
+ * Кадр — кнопка: нажатие на выбранный кадр запускает его вид прямо в кадре (`onOpen`), нажатие на соседний — сдвигает к нему. Пока вид не запущен, в рамке стоит кадр-постер
+ * со значком ▶ (ролик, YouTube, сутки) или меткой вида и подписью. Запись — `{ key, item, name, model }` сцены страницы мода.
+ *
+ * Вид в кадре (слово владельца 06.12.2026: «просто нажимать на картинку, и он должен быть сразу в этой картинке без доп окна»): `stage` — запущенный вид текущего кадра
+ * (ролик, 3D, примерка, живой вид части или мода). Он лежит слоем ровно на месте текущего кадра, того же размера; вверху слева — метка вида, внизу справа — «Остановить
+ * предпросмотр». Стрелки и счётчик остаются поверх; уход на другой кадр, Esc (`WideCard`) или «Остановить» снимают вид, и на месте снова картинка. Стрелки клавиатуры
+ * внутри вида (ползунок часов, 3D) кадры не листают. Кадр без вида (просто фото) нажатием ничего не открывает: окна поверх страницы нет.
  *
  * Постер YouTube — картинка ролика с сервера YouTube (`youtubePosterUrl`: окно пускает её по `img-src`, больше туда не ходит ничего); нет «максимальной» — берётся средняя, нет и её — значок.
  * Стрелки — тонкие «‹ ›» без кругов (владелец, 22.11.2026).
  */
+
+/* Живая петля эффекта на кадре части (трассер, попадания, килл-эффект): грузится, когда такой кадр стал текущим. */
+const LoopCardFrame = lazy(() => import("../../../../../features/live-loop/LoopCardFrame.jsx"));
 
 const SHARE = 76;
 const GAP_PX = 12;
@@ -50,6 +60,31 @@ export const shiftOf = (at, count) => {
   return `calc(${-at} * ${step})`;
 };
 
+/*
+ * Кадр-звук (владелец, 05.12.2026: окно с волной поверх страницы убрано, «так как это выглядит лучше»): у звукового мода обложка — та же
+ * полоска голоса, и в большом кадре она живая. Нажал на волну — звук играет тут же, второе нажатие — пауза; сыгранная часть видна на
+ * полоске. Кадр — не кнопка предпросмотра, а место полоски; соседний кадр нажатием сначала встаёт на место, играть — уже на нём.
+ */
+function SoundSlide({ sound, index, at, frameRef, onPick }) {
+  const current = index === at;
+  return (
+    <div
+      ref={frameRef}
+      className={`xw-slide is-sound${current ? " is-current" : ""}`}
+      aria-current={current ? "true" : undefined}
+      data-audit-ignore="box-overflow"
+      onClickCapture={(event) => {
+        if (current) return;
+        event.stopPropagation();
+        event.preventDefault();
+        onPick(index);
+      }}
+    >
+      <SoundStrip source={sound.url} id={sound.url} scope={sound.scope} burst={sound.burst} label={sound.label} size="stage" />
+    </div>
+  );
+}
+
 function Slide({
   entry,
   index,
@@ -58,6 +93,7 @@ function Slide({
   badge,
   cover,
   width,
+  live = null,
   onPick,
   frameRef,
 }) {
@@ -80,7 +116,7 @@ function Slide({
     <button
       ref={frameRef}
       type="button"
-      className={`xw-slide${index === at ? " is-current" : ""}${badge?.play ? " is-video" : ""}`}
+      className={`xw-slide${index === at ? " is-current" : ""}${badge?.play ? " is-video" : ""}${badge ? "" : " is-still"}`}
       aria-label={
         badge?.play
           ? badge.label || view.cardCopy.watchVideo
@@ -128,6 +164,11 @@ function Slide({
           )}
         </span>
       )}
+      {live && index === at ? (
+        <Suspense fallback={null}>
+          <LoopCardFrame part={live} />
+        </Suspense>
+      ) : null}
       {badge?.play && (
         <span className="xw-slide-play" aria-hidden="true">
           <Play weight="fill" />
@@ -152,26 +193,45 @@ export default function CardGallery({
   onActive,
   onOpen,
   badgeOf,
+  liveOf = null,
+  soundOf = null,
   cover = "",
+  stage = null,
+  onStop = null,
 }) {
   const count = items.length;
   const at = Math.min(Math.max(active, 0), Math.max(count - 1, 0));
   const first = useRef(null);
+  const root = useRef(null);
   const width = useStageThumbWidth(first, count > 0);
+  const playing = Boolean(stage);
+  /* Вид запустили из панели «Состав», когда страница прокручена ниже галереи: кадр выезжает в поле зрения. */
+  useEffect(() => {
+    if (playing) root.current?.scrollIntoView?.({ block: "nearest" });
+  }, [playing]);
   if (count === 0) return null;
 
   const step = (shift) => onActive((at + shift + count) % count);
   const onKeyDown = (event) => {
     if (count < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight"))
       return;
+    /* Стрелки внутри вида (ползунок часов неба, переключатель прицела, 3D) — его, а не галереи. */
+    if (event.target?.closest?.(".xw-live")) return;
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -1 : 1);
   };
   const pick = (index) => (index === at ? onOpen(index) : onActive(index));
+  const stop = () => {
+    onStop?.();
+    root.current?.focus({ preventScroll: true });
+  };
+  /* Слой вида — ровно на месте текущего кадра: у последнего из нескольких кадр прижат к правому краю (`shiftOf`), у остальных — к левому. */
+  const place = count > 1 && at === count - 1 ? " is-end" : "";
 
   return (
     <div
-      className={`xw-gallery${count === 1 ? " is-single" : ""}`}
+      ref={root}
+      className={`xw-gallery${count === 1 ? " is-single" : ""}${playing ? " is-playing" : ""}`}
       role="group"
       aria-roledescription="carousel"
       aria-label={view.cardCopy.frames}
@@ -185,21 +245,53 @@ export default function CardGallery({
           style={{ "--xw-shift": shiftOf(at, count) }}
           data-audit-ignore="box-overflow"
         >
-          {items.map((entry, index) => (
-            <Slide
-              key={entry.key}
-              entry={entry}
-              index={index}
-              at={at}
-              view={view}
-              badge={badgeOf(entry)}
-              cover={cover}
-              width={width}
-              onPick={pick}
-              frameRef={index === 0 ? first : undefined}
-            />
-          ))}
+          {items.map((entry, index) => {
+            const sound = soundOf ? soundOf(entry) : null;
+            return sound ? (
+              <SoundSlide key={entry.key} sound={sound} index={index} at={at} frameRef={index === 0 ? first : undefined} onPick={pick} />
+            ) : (
+              <Slide
+                key={entry.key}
+                entry={entry}
+                index={index}
+                at={at}
+                view={view}
+                badge={badgeOf(entry)}
+                /* Запущенный вид закрывает кадр целиком: петля под ним не крутится зря. */
+                live={liveOf && !(playing && index === at) ? liveOf(entry) : null}
+                cover={cover}
+                width={width}
+                onPick={pick}
+                frameRef={index === 0 ? first : undefined}
+              />
+            );
+          })}
         </div>
+        {stage && (
+          <div
+            className={`xw-live${place}`}
+            role="region"
+            aria-label={stage.label || view.mod.name}
+            data-kind={stage.kind || undefined}
+            data-audit-ignore="box-overflow"
+          >
+            {stage.node}
+            {stage.label && (
+              <span className="xw-live-chip" data-audit-ignore="caps">
+                {stage.label}
+              </span>
+            )}
+            <button
+              type="button"
+              className="xw-live-stop"
+              aria-label={tr("Остановить предпросмотр")}
+              title={tr("Остановить предпросмотр")}
+              onClick={stop}
+            >
+              <Stop weight="fill" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
       {count > 1 && (
         <>
