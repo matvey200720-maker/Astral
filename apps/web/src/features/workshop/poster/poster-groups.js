@@ -34,6 +34,8 @@ const GROUP_OF_SLOT = Object.freeze({
   "large-map": "hud",
   crosshair: "hud",
   "target-hp": "hud",
+  /* «Групповые метки» — снова в «Карте и экране» (09.12.2026): «Полоска HP» спрятана (`hidden-editors.js`), и без меток здесь было бы четыре плитки и дыра в ряду, а в «Улицах и городе» — одиннадцать (пять, пять и одна). Вернётся полоска — метки обратно в «Улицы и город». */
+  "group-markers": "hud",
   fonts: "hud",
 
   "hit-effects": "fx",
@@ -63,8 +65,6 @@ const GROUP_OF_SLOT = Object.freeze({
   hangar: "buildings",
   mapping: "buildings",
 
-  /* Метки игры в мире стоят в «Улицах и городе»: в «Карте и экране» их пять, как в макете, и шрифты не висят шестой плиткой одни в ряду. */
-  "group-markers": "city",
   lights: "city",
   vinewood: "city",
   busstops: "city",

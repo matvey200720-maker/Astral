@@ -407,6 +407,17 @@
     font-size: var(--astral-text-small);
   }
 
+  /* Руки на месте заменёнки (`ModPlaced.jsx`, 10.12.2026): предупреждение и «Переставить» под строкой «Стоит в игре». */
+  .desktop-app .mod-wide .mod-card-placed-arms {
+    display: grid;
+    gap: 6px;
+    justify-items: start;
+  }
+
+  .desktop-app .mod-wide .mod-card-after.is-warning {
+    color: var(--astral-warning);
+  }
+
   .desktop-app .mod-wide .xw-note {
     flex: none;
     margin: 0;

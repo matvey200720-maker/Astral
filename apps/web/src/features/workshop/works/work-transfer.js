@@ -31,6 +31,7 @@ import {
 } from "./workshop-works.js";
 import { partOriginField } from "./part-origin.js";
 import { tr } from "../../../locales/ui.js";
+import { closedEditorNote, isWorkshopEditorClosed } from "../hidden-editors.js";
 
 /**
  * Отказ переноса со словом для окна: `empty` (в работе нечего передать),
@@ -961,6 +962,10 @@ export async function readWorkCode(text, { accept = null } = {}) {
     );
   const decoded = await decodeWorkCode(full);
   const acceptable = (kind) => !accept || accept.includes(kind);
+  /* Код работы закрытого редактора («Полоска HP», 09.12.2026, `hidden-editors.js`) не принимается: работу открыть нечем, а в «Моих работах» её не видно. */
+  const closedSlot = WORK_KINDS[decoded.kind]?.slotId;
+  if (isWorkshopEditorClosed(closedSlot))
+    throw new WorkTransferError("closed", tr(closedEditorNote(closedSlot)));
   let templates;
   if (decoded.format === "cloud") {
     if (!acceptable(decoded.kind))

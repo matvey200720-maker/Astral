@@ -1164,10 +1164,18 @@ const YPT_PATCH_WORK = ["texturePatches", "rulePatches", "stockKeyframes", "effe
 const listed = (request, name) => Array.isArray(request?.[name]) && request[name].length > 0;
 const isEnhancedEdition = (request) => /^enhanced$/i.test(String(request?.edition || ""));
 
+/* «Дым от гранат» (`astral_gren_`): движок пока знает одну скрытую приставку штатных правил — колёс, и снятие гранат
+   у него стёрло бы скрытые штатные правила вместо возврата. Такой запрос — помощнику. */
+const GRENADE_SMOKE_PREFIX = "astral_gren_";
+const touchesGrenadeSmoke = (request) =>
+  (request?.effectCloneReset ?? []).some((prefix) => String(prefix).toLowerCase().startsWith(GRENADE_SMOKE_PREFIX)) ||
+  (request?.effectClones ?? []).some((clone) => String(clone?.effect || "").toLowerCase().startsWith(GRENADE_SMOKE_PREFIX));
+
 export function yptRulesOnEngine(request, env = process.env) {
   if (String(request?.mode || "") !== "ypt-texture-patch") return false;
   if (!rustYptRulesEnabled(env)) return false;
   if (isEnhancedEdition(request)) return false;
+  if (touchesGrenadeSmoke(request)) return false;
   if (!YPT_PATCH_WORK.some((name) => listed(request, name))) return false;
   return rustEngineEnabled(env);
 }

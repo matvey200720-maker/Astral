@@ -247,8 +247,10 @@ export {
   ENVIRONMENT_LIMITS,
   ENVIRONMENT_PREVIEW,
   FIRE_REMOVED_FAMILIES,
+  GRENADE_SMOKE_FAMILY,
   applyFamilyTint,
   changedFamilies,
+  grenadeSmokePlan,
   effectsAreOff,
   familyIsRemoved,
   fireIsRemoved,
@@ -267,3 +269,17 @@ export {
   parseEnvironment,
   pickEnvironmentEffect,
 } from "./environment.js";
+
+export {
+  GRENADE_SMOKE_COPIES,
+  GRENADE_SMOKE_EFFECTS,
+  GRENADE_SMOKE_FEATURE,
+  GRENADE_SMOKE_HIDDEN_PREFIX,
+  GRENADE_SMOKE_PARTICLES,
+  GRENADE_SMOKE_PREFIX,
+  GRENADE_SMOKE_SOURCES,
+  GRENADE_SMOKE_TEXTURES,
+  grenadeSmokeClones,
+  grenadeSmokeSource,
+  withGrenadeSmokeCopies,
+} from "./grenade-smoke.js";

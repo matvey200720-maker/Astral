@@ -91,7 +91,7 @@ export const vegetationCarrierBudgetBytes = (options) => roadsCarrierBudgetBytes
  */
 export const VEGETATION_KEEP_ORDER = Object.freeze(["update2", VEGETATION_SPILL_LANE]);
 
-/** Единица растительности, чьи файлы держат прежнюю очередь: порода дерева (`tree-<порода>`) и цветы. */
+/** Единица растительности, чьи файлы держат прежнюю очередь: порода дерева (`tree-<порода>`), дальняя листва общего цвета (`tree-far`) и цветы. */
 export const keepsVegetationOrder = (unitId) => String(unitId).startsWith("tree-") || unitId === "flowers";
 
 export function vegetationSpillCarriers({ carrierLength, reclaimBytes = 0, spill = null, treesCost = 0, carrierPlan = null, headroom = PLAN_HEADROOM } = {}) {
@@ -191,9 +191,9 @@ export function selectVegetationCarrier({ groups = [], budget, needs = {} } = {}
   return { chosen, refused, files, bytes, cost: roadsCostBytes(files.size, bytes), budget };
 }
 
-const GROUP_WORDS = { grass: "трава", "grass-country": "трава за городом", "grass-city": "трава города", bushes: "кусты своим цветом", hedges: "живые изгороди", flowers: "цветы" };
-/** Слово единицы: порода дерева — «дерево <порода>» (единицы `tree-<порода>`, ступень 2), прочие — по таблице. */
-const groupWord = (group) => (String(group).startsWith("tree-") ? `дерево ${String(group).slice(5)}` : (GROUP_WORDS[group] ?? group));
+const GROUP_WORDS = { grass: "трава", "grass-country": "трава за городом", "grass-city": "трава города", bushes: "кусты своим цветом", hedges: "живые изгороди", flowers: "цветы", "tree-far": "дальние деревья" };
+/** Слово единицы: по таблице, порода дерева — «дерево <порода>» (единицы `tree-<порода>`, ступень 2). */
+const groupWord = (group) => GROUP_WORDS[group] ?? (String(group).startsWith("tree-") ? `дерево ${String(group).slice(5)}` : group);
 const LINES = {
   "carrier-over-budget": ({ group, needMiB, budgetMiB }) => `${groupWord(group)} не влезает в update2.rpf (нужно ${needMiB ?? "?"} МиБ, свободно ${budgetMiB ?? "?"} МиБ) и остаётся как в игре`,
   "carrier-container-full": ({ group, needMiB, budgetMiB }) => `${groupWord(group)}: один из контейнеров в update2.rpf вышел бы за предел (${needMiB ?? "?"} МиБ при пределе ${budgetMiB ?? "?"} МиБ), остаётся как в игре`,

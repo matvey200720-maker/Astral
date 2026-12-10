@@ -39,7 +39,9 @@ import {
   isTreePackageFileName,
   isTreePackageModId,
 } from "@modovik/install-engine/tree-package-manifest-trust.js";
+import { TREE_DLCPATCH_COPIES } from "@modovik/install-engine/tree-dlcpatch-names.js";
 import { TREES_DLC_TARGET } from "@modovik/install-engine/trees-dlc.js";
+import { appLog } from "./app-log.js";
 import { ownDlcVerifier } from "./dlc-archive-check.js";
 import { assertWorkshopInstallRoom } from "./install-safety.js";
 import {
@@ -66,6 +68,11 @@ const defaultTools = () => ({
   verifyOwnDlc: ownDlcVerifier(),
   /* Место на дисках до записи: те же числа, что у наборов мастерской. */
   assertRoom: assertWorkshopInstallRoom,
+  /* Строка в журнал приложения: что снятие убрало из update.rpf. */
+  log: (entry) => appLog.record(entry),
+  /* Остатки копий `dlc_patch` в update.rpf после снятия слоя: вложенный архив удаляет только движок, одним проходом (подключается по вызову). */
+  removeCopies: async (args) =>
+    (await import("./tree-dlcpatch-remove.js")).removeTreeDlcPatchCopies(args),
 });
 
 /*
@@ -75,6 +82,93 @@ const defaultTools = () => ({
  */
 const isOldTreeDlcModId = (value) =>
   /^local-legacy-tree-dlc-[a-f0-9]{12}$/.test(String(value || ""));
+
+/*
+ * Какие из 11 копий вложенных архивов паков (`update.rpf:dlc_patch/<пак>/….rpf`, `tree-dlcpatch-names.js`) лежат в живом update.rpf сейчас: чтение
+ * движком без записи, все записи одним запросом (`upsert` не отказывает ни на есть, ни на нет). `null` — проверить не вышло (нет движка, нет архива):
+ * снятие от этого не ломается, в журнал уходит строка «проверить не удалось».
+ */
+async function treeCopiesInUpdate(t, gameRoot) {
+  if (typeof t.probeRpf !== "function") return null;
+  try {
+    const answer = await t.probeRpf({
+      archivePath: path.join(gameRoot, "update", "update.rpf"),
+      gameRoot,
+      archiveTarget: "update:/update.rpf",
+      operations: TREE_DLCPATCH_COPIES.map((copy) => ({
+        entry: copy.entry,
+        action: "upsert",
+      })),
+    });
+    const present = new Set(
+      (answer?.operations || [])
+        .filter((row) => row?.exists === true)
+        .map((row) => String(row.entry).toLowerCase()),
+    );
+    return TREE_DLCPATCH_COPIES.filter((copy) =>
+      present.has(copy.entry.toLowerCase()),
+    ).map((copy) => copy.entry);
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Снятие слоя пакета деревьев вложенные архивы из update.rpf убрать не умеет: копию, которую вобрала основа, оно оставляет. Что осталось — снимает движок
+ * одним проходом (`tree-dlcpatch-remove.js`: одна сборка, точка отката). Отказ движка (старая сборка, архив занят) снятие пакета не откатывает: он уходит в
+ * журнал, остаток назван в строке.
+ */
+async function sweepTreeCopies(t, gameRoot, guard, left) {
+  if (!left?.length || typeof t.removeCopies !== "function")
+    return { left, pointId: null, error: null };
+  try {
+    await guard();
+    const done = await t.removeCopies({ gameRoot });
+    return {
+      left: await treeCopiesInUpdate(t, gameRoot),
+      pointId: done?.pointId ?? null,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      left: (await treeCopiesInUpdate(t, gameRoot)) ?? left,
+      pointId: null,
+      error,
+    };
+  }
+}
+
+/*
+ * Одна строка в журнал после снятия пакета деревьев: сколько вложенных архивов `dlc_patch` стояло в update.rpf и сколько осталось. Остаток — `warn`:
+ * копия ещё перекрывает штатный архив пака.
+ */
+function logTreeCopies(log, before, swept, removedModIds) {
+  if (typeof log !== "function") return;
+  const packages = `пакеты: ${removedModIds.join(", ")}`;
+  const { left, pointId, error } = swept;
+  if (!Array.isArray(before) || !Array.isArray(left)) {
+    log({
+      level: "info",
+      source: "trees",
+      message:
+        "Деревья сняты, а есть ли в update.rpf вложенные архивы dlc_patch, проверить не удалось.",
+      detail: packages,
+    });
+    return;
+  }
+  const gone = before.filter((entry) => !left.includes(entry)).length;
+  const notes = [packages];
+  if (pointId)
+    notes.push(`снято движком одним проходом, точка отката ${pointId}`);
+  if (error) notes.push(`движок отказал: ${String(error?.message ?? error)}`);
+  if (left.length) notes.push(`остались: ${left.join(", ")}`);
+  log({
+    level: left.length ? "warn" : "info",
+    source: "trees",
+    message: `Деревья сняты: из update.rpf убрано вложенных архивов dlc_patch ${gone} из ${before.length}, осталось ${left.length}.`,
+    detail: notes.join("; "),
+  });
+}
 
 /** Установка идёт только в копию игры, которую подтвердил поиск Astral. */
 async function confirmedGame(gameRoot, discover) {
@@ -254,7 +348,20 @@ export async function setTreePackage(
 
   if (!files.length) {
     if (!installed.length) return { status: "absent", modId: null };
+    const before = await treeCopiesInUpdate(t, gameRoot);
     await remove(installed);
+    const swept = await sweepTreeCopies(
+      t,
+      gameRoot,
+      guard,
+      await treeCopiesInUpdate(t, gameRoot),
+    );
+    logTreeCopies(
+      t.log,
+      before,
+      swept,
+      installed.map((item) => item.modId),
+    );
     return {
       status: "removed",
       modId: null,

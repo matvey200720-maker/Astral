@@ -27,6 +27,7 @@ import { tr, useTr } from "../../locales/ui.js";
 import { readyLoader } from "../../components/ui/ready-loader.js";
 import { Skeleton, skeletonDelay } from "../../components/ui/Skeleton.jsx";
 import { isServerInteriorsSlotOff } from "./server-interiors/enabled.js";
+import { closedEditorNote, isWorkshopEditorClosed } from "./hidden-editors.js";
 import { WORKSHOP_OPEN_EDITOR_EVENT, rememberEditorFocus } from "./editor-links.js";
 import { useKeptShelf } from "./kept-shelf.jsx";
 
@@ -734,6 +735,8 @@ const OWN_EDITOR_SLOTS = {
  * в каталоге и мастерская обязана открыться на нём, а не спросить заново.
  */
 function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
+  /* Закрытый редактор («Полоска HP», 09.12.2026, `hidden-editors.js`) не открывается ниоткуда: ни с полки, ни из «Моих работ», ни из корзины. */
+  if (isWorkshopEditorClosed(slotId)) return null;
   /* Оптимизация — раздел мастерской, а не плитка: слота у неё нет. */
   if (section === "optimization") return { editor: "optimizer", payload: {} };
   if (section === "animations") return { editor: "animations", payload: {} };
@@ -1072,6 +1075,10 @@ export function useWorkshopEditors({
   const request = useCallback(
     (query, returnTo = null) => {
       const resolved = resolveEditor({ ...query, locale });
+      if (!resolved && isWorkshopEditorClosed(query?.slotId)) {
+        onNotice?.(tr(closedEditorNote(query.slotId)), "info");
+        return false;
+      }
       if (!resolved) {
         onNotice?.(
           locale === "ru"

@@ -1333,6 +1333,12 @@
       margin: 0;
     }
 
+    /* Мини-карта во всю высоту миниатюры (владелец, 10.12.2026: «превью мелкое», а большая карта рядом заполняет плитку):
+       поле обложки редактора в 12 px со всех сторон оставляло радару 32 × 23 из кадра 80 × 45. */
+    & .workshop-cover[data-cover="minimap"] {
+      padding: 0;
+    }
+
     /* Подписи плитки в миниатюре не нужны: название и «тип» строки читаются из неё (`LibraryRows.jsx`). */
     & .ui-media-card-copy,
     & .ui-media-card-shade,
@@ -1470,5 +1476,29 @@
     & .dl-hero-last {
       margin: 0;
     }
+  }
+}
+
+/*
+ * Миниатюра строки «Библиотеки» (владелец, 10.12.2026): кадр плитки полки — во всю миниатюру 80 × 45.
+ * Кадр полки 16 : 10 в миниатюре 16 : 9 вылезал вниз на 5 px, а подпись под ним — ещё ниже: миниатюра срезала
+ * низ картинки (у мини-карты — полосы HP под радаром), и рисунок стоял ниже середины. Внутренности карточки
+ * полки — в слое `workshop-contracts` с `!important` (`styles/shelf-card.css`): из `overrides` их не достать,
+ * поэтому правило в том же слое, как у плиток библиотеки (`features/library/library-state.css`).
+ */
+@layer workshop-contracts {
+  .desktop-app .dl-page .dl-lib-thumb .ui-shelf-card.ui-shelf-card {
+    height: 100% !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+    gap: 0 !important;
+  }
+
+  .desktop-app .dl-page .dl-lib-thumb .ui-shelf-card .ui-shelf-card-art {
+    aspect-ratio: auto !important;
+    block-size: 100% !important;
+  }
+
+  .desktop-app .dl-page .dl-lib-thumb .ui-shelf-card .ui-shelf-card-copy {
+    display: none !important;
   }
 }

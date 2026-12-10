@@ -2,6 +2,7 @@ import { WEAPON_SKIN_INSTALLS_KEY } from "../workshop/install-queue/tasks/weapon
 import { PACK_SKIN_INSTALLS_KEY } from "../workshop/install-queue/tasks/pack-skin-key.js";
 import { tr } from "../../locales/ui.js";
 import { modPicture } from "./mod-picture.js";
+import { packIdOf, packWeaponPicture, readPackCatalog } from "./pack-weapon-picture.js";
 
 /*
  * Своё оружие в «Библиотеке» (ТЗ 24.10.2026, п. 5).
@@ -67,6 +68,7 @@ export function installedWeaponItems(storage = globalThis.localStorage) {
         key,
         kind,
         slot: weaponOf(kind, key, record),
+        packId: kind === "pack" ? packIdOf({ packId: record?.packId, key }) : "",
         name: text(record?.name),
         modIds,
         installedAt: text(record?.installedAt),
@@ -125,10 +127,14 @@ export function forgetWeaponSkinMods(storage = globalThis.localStorage, removed 
  * (`workshopWeaponSlots`): по ним карточка берёт кадр и имя ствола. У ствола пака (его слота у мастерской нет) кадр — обложка
  * мода каталога с этим слотом (`mods`, 25.10.2026: «Неон», «Гонка», «Сакура» стояли без превью).
  */
-export function weaponSkinCards(items = [], weaponSlots = [], { mods = [] } = {}) {
+export function weaponSkinCards(items = [], weaponSlots = [], { mods = [], packCatalog = readPackCatalog() } = {}) {
   const bySlot = new Map(weaponSlots.map((slot) => [slot.id, slot]));
   return items.map((item) => {
     const weapon = bySlot.get(item.slot) || null;
+    /* Ствол из пака (10.12.2026): кадр — обложка мода каталога, из которого взят пак (`pack-weapon-picture.js`), как в каталоге. Связь ещё не
+       известна — плитка спросит её сама (`packId`); пока — кадр этого ствола с полки по имени, а не серая заглушка. */
+    const packPicture = item.packId ? packWeaponPicture(item.packId, mods, packCatalog) : "";
+    const shelfWeapon = !weapon && item.kind === "pack" && item.name ? weaponSlots.find((slot) => slot.labels?.ru === item.name && slot.image) || null : null;
     const catalogMod =
       !weapon?.image && item.slot
         ? mods.find(
@@ -156,8 +162,9 @@ export function weaponSkinCards(items = [], weaponSlots = [], { mods = [] } = {}
           [name && weapon ? weapon.labels?.[locale] || weapon.labels?.ru : "", kindNote].filter(Boolean).join(" · "),
         ]),
       ),
-      image: weapon?.image || modPicture(catalogMod) || "",
+      image: packPicture || weapon?.image || modPicture(catalogMod) || shelfWeapon?.image || "",
       fallbackImage: weapon?.fallbackImage,
+      ...(item.packId ? { packId: item.packId, packPicture } : {}),
     };
   });
 }

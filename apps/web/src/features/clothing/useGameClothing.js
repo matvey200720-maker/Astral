@@ -86,6 +86,16 @@ export function useGameClothing(wear) {
   }, [rows, wanted, wear?.gender, wear?.component]);
 }
 
+/** Строки игры без хука (слова после установки, `arms-at-place.js`): тот же ответ Desktop, что у окна; `null` — игра не прочитана. */
+export async function gameRowsNow() {
+  loading ||= listGameClothingItems().catch(() => {
+    loading = null;
+    return null;
+  });
+  const answer = await loading;
+  return Array.isArray(answer?.rows) && answer.rows.length ? answer.rows : null;
+}
+
 const GAME_NOT_ASKED = Object.freeze({ ready: false, rows: null });
 
 /**

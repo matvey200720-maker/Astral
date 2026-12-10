@@ -114,8 +114,9 @@ export function clothingPlacements(records = [], settings = {}) {
   return foldGloves(placed.sort(({ installedAt: a }, { installedAt: b }) => a.localeCompare(b)));
 }
 
-const captionOf = (item) => {
-  const inGame = tr("в игре");
+/* `risk` — руки на месте (`arms-at-place.js`, 10.12.2026): у верха на месте, под которое игра ставит торс с закрытыми руками, вместо «в игре» — что руки пропадут; переставить — на карточке мода (`ModPlaced.jsx`). */
+const captionOf = (item, risk = null) => {
+  const inGame = risk?.verdict === "cut" ? tr("руки в игре пропадут") : tr("в игре");
   return item ? `${tr("вместо «{item}»").replace("{item}", item)} | ${inGame}` : inGame;
 };
 
@@ -132,7 +133,8 @@ function placedAsAccessory(mod, from, component) {
 }
 
 export function clothingLibraryCards(options = {}) {
-  const { categories = [], faces = {}, modsById = new Map(), placements = [], installedMods = [] } = options;
+  /* `arms` — `Map(id записи → { verdict, bare })` (`usePlacedArms`): руки на месте заменёнки. */
+  const { categories = [], faces = {}, modsById = new Map(), placements = [], installedMods = [], arms = null } = options;
   const tiles = new Map();
   for (const tile of categories) tiles.set(tile.id, tile);
 
@@ -141,7 +143,7 @@ export function clothingLibraryCards(options = {}) {
   for (const from of placements) {
     const mod = modsById.get(from.catalogModId) || null;
     const name = text(mod?.name) || from.title || tr("Одежда");
-    sources.push({ ...from, mod, name, caption: captionOf(placedItemName(from)), faceId: from.catalogModId, packs: from.modIds || [from.modId], from });
+    sources.push({ ...from, mod, name, caption: captionOf(placedItemName(from), arms?.get?.(from.id)), faceId: from.catalogModId, packs: from.modIds || [from.modId], from });
   }
   // Карточка и её единицы для корзины: общая для модов «своим пакетом» и замен.
   const buildCard = ({ mod, name, id, from, packs, cover, caption, installedAt, component, faceId }) => {
@@ -158,7 +160,8 @@ export function clothingLibraryCards(options = {}) {
     card.image = picture || tile?.image || "";
     card.fallbackImage = tile?.fallbackImage;
     if (from) {
-      card.pair = { itemImage: from.itemPicture, item: placedItemName(from), game: from.game, modImage: coverUrlOf(cover) || picture || "" };
+      /* `kindImage` — знак вида вещи (плитка полки): им пара закрывает половину, картинки которой не достать (10.12.2026). */
+      card.pair = { itemImage: from.itemPicture, item: placedItemName(from), game: from.game, modImage: coverUrlOf(cover) || picture || "", kindImage: tile?.fallbackImage || tile?.image || "" };
     }
     const units = [...packs].map((modId) => ({
       kind: "mod",
@@ -204,7 +207,8 @@ export function useClothingPlacements(installed = [], targetId = "") {
   return placed;
 }
 
-const SHORT = words("id item itemNames itemPicture game cover server installedAt");
+/* `catalogModId` — чей рукав сравнивать с торсом места (`ModPlaced.jsx`, `arms-at-place.js`): у карточки с вариантами запись может быть вариантом другого пола. */
+const SHORT = words("id item itemNames itemPicture game cover server installedAt catalogModId");
 
 export function placementsOfMod(placements = [], modIds = []) {
   const wanted = new Set(modIds);

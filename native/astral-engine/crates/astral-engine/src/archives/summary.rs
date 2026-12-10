@@ -332,7 +332,7 @@ impl Summary {
             ordered.sort_by_cached_key(|op| op.entry.to_lowercase());
             for op in ordered {
                 let removal = op.action == Action::Delete;
-                let Ok(parts) = normalize_entry(&op.entry, !removal) else {
+                let Ok(parts) = normalize_entry(&op.entry, true) else {
                     continue;
                 };
                 let key = parts.join("/");

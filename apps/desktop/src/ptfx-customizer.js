@@ -47,10 +47,14 @@ import { encodeDdsPooled } from "./dds-pool.js";
 import {
   CUSTOM_TEXTURE_LAYOUT,
   ENVIRONMENT_FAMILIES,
+  GRENADE_SMOKE_EFFECTS,
+  GRENADE_SMOKE_PREFIX,
   IMPACT_ZONE_IDS,
   applyFamilyTint,
   effectTextures,
   environmentPreviewBatches,
+  grenadeSmokeClones,
+  grenadeSmokeSource,
   pickEnvironmentEffect,
   findImpactDonorFile,
   impactCatalogueRules,
@@ -60,6 +64,7 @@ import {
   layerPictureKey,
   parseProject,
   ruleTextures,
+  withGrenadeSmokeCopies,
 } from "@modovik/ptfx-studio";
 import {
   compileProject,
@@ -494,11 +499,14 @@ async function environmentSprites(byName, { grids, originals }) {
   for (const family of ENVIRONMENT_FAMILIES) {
     const sheets = [];
     for (const name of family.textures) {
-      const texture = byName.get(name.toLowerCase());
+      /* Лист-копия гранат показывается своим штатным листом: его копию кладёт
+         только установка, а пиксели у неё — штатные. */
+      const source = grenadeSmokeSource(name) || name;
+      const texture = byName.get(source.toLowerCase());
       if (!texture?.decodable || !texture.payload) continue;
       await breathe();
       const base = await originals.baseFor(texture);
-      const grid = grids.get(name.toLowerCase()) || { columns: 1, rows: 1 };
+      const grid = grids.get(source.toLowerCase()) || { columns: 1, rows: 1 };
       const frame = previewFrame(
         decodeCoreTexture({ ...texture, payload: base.payload }),
         texture,
@@ -524,7 +532,7 @@ async function environmentSprites(byName, { grids, originals }) {
         .png()
         .toBuffer();
       sheets.push({
-        texture: texture.name,
+        texture: source === name ? texture.name : name,
         width: texture.width,
         height: texture.height,
         format: texture.format,
@@ -532,8 +540,9 @@ async function environmentSprites(byName, { grids, originals }) {
         /* Какой кадр флипбука показан: он выбран по содержимому, и человеку
            полезно знать, что это не «первый», а самый видный. */
         frame: frame.frameIndex ?? 0,
-        /* В игре сейчас лежит правка Astral, а превью показывает оригинал. */
-        tinted: base.ours,
+        /* В игре сейчас лежит правка Astral, а превью показывает оригинал.
+           Покраска штатного листа у копии гранат — чужая правка («Дым»). */
+        tinted: source === name && base.ours,
         preview: {
           width,
           height,
@@ -745,6 +754,9 @@ async function environmentSceneBase(
     if (answer?.export) exports.push(answer.export);
   }
   if (!exports.length) return null;
+  /* Частицы гранат рисуют копии листов — как встанут в игре: кадр красит их
+     настройкой «Дыма от гранат», а не «Дыма». */
+  exports.splice(0, exports.length, ...withGrenadeSmokeCopies(exports));
   const picks = {};
   for (const family of ENVIRONMENT_FAMILIES) {
     const name = pickEnvironmentEffect(exports, family.id);
@@ -755,10 +767,12 @@ async function environmentSceneBase(
     for (const texture of effectTextures(exports, name)) wanted.add(texture);
   const sheets = {};
   for (const key of wanted) {
-    const texture = core.get(key);
+    /* Копия гранат — пиксели и сетка её штатного листа, имя — своё. */
+    const source = grenadeSmokeSource(key) || key;
+    const texture = core.get(source);
     if (!texture?.decodable || !texture.payload) continue;
     if (Math.max(texture.width, texture.height) <= 8) continue;
-    const grid = grids.get(key) || { columns: 1, rows: 1 };
+    const grid = grids.get(source) || { columns: 1, rows: 1 };
     await breathe();
     const base = await originals.baseFor(texture);
     const rgba = decodeCoreTexture({ ...texture, payload: base.payload });
@@ -776,7 +790,7 @@ async function environmentSceneBase(
     )
       .png()
       .toBuffer();
-    sheets[texture.name] = {
+    sheets[source === key ? texture.name : key] = {
       width,
       height,
       columns: grid.columns,
@@ -1441,7 +1455,11 @@ function confirmedClones(archive, clones, report) {
     cloned.length === clones.length &&
     clones.every((item) => {
       const wanted = item.layers.map((layer) => layer.donorEffect);
-      const built = cloned.find((clone) => clone?.effect === item.effect);
+      /* Клон под штатным именем (`replaces`, «Дым от гранат») помощник
+         называет уже штатным именем. */
+      const built = cloned.find(
+        (clone) => clone?.effect === (item.replaces || item.effect),
+      );
       const donors = donorsOf(built);
       return (
         built &&
@@ -2378,6 +2396,16 @@ async function materialize(input, context, stateDir, tools) {
       .toLowerCase()
       .startsWith(IMPACT_CLONE_PREFIX),
   );
+  /* Прежние клоны и копии листов «Дыма от гранат»: их снимает и установка
+     без гранат — иначе гранаты так и рисовали бы прежние копии. */
+  const staleGrenade = [
+    ...(inspection.resource?.effectRules || []),
+    ...(inspection.resource?.textures || []).map((item) => item?.name),
+  ].some((name) =>
+    String(name || "")
+      .toLowerCase()
+      .startsWith(GRENADE_SMOKE_PREFIX),
+  );
   const warnings = [...compiled.warnings, ...muzzleWarnings];
 
   /*
@@ -2485,13 +2513,59 @@ async function materialize(input, context, stateDir, tools) {
     ),
     ...(lod ? { lod } : {}),
   }));
-  /* Клоны вспышек — тем же проходом; предел помощника общий. */
-  const effectClones = [...impactClones, ...muzzleClones];
+  /*
+   * «Дым от гранат» (`grenade-smoke.js`): правила гранат встают клонами под
+   * штатными именами, их частицы рисуют копии листов дыма. Копия — только у
+   * листа, который есть в ядре игрока (нет листа — его частица и в игре его не
+   * рисует), клон — только у правила, которое есть в ядре (редукс мог его
+   * вырезать). Копия, которую не рисует ни один клон, не кладётся: помощник на
+   * текстуру вне клонов отвечает «YPT texture does not exist».
+   */
+  let grenadeClones = [];
+  let grenadeCopies = [];
+  if (compiled.grenadeSmoke) {
+    const coreSheets = await coreTextureMap();
+    const available = compiled.grenadeSmoke.copies
+      .map((copy) => ({
+        ...copy,
+        core: coreSheets.get(copy.source.toLowerCase()),
+      }))
+      .filter(
+        ({ core }) =>
+          core?.payload &&
+          (!compiled.grenadeSmoke.tinted || core.decodable),
+      );
+    const missingGrenade = new Set(
+      missingCloneDonors(
+        inspection,
+        GRENADE_SMOKE_EFFECTS.map((effect) => effect.stock),
+      ),
+    );
+    grenadeClones = grenadeSmokeClones({
+      present: available.map((copy) => copy.source),
+      donors: GRENADE_SMOKE_EFFECTS.map((effect) => effect.stock).filter(
+        (name) => !missingGrenade.has(name),
+      ),
+    });
+    const drawn = new Set(
+      grenadeClones.flatMap((clone) =>
+        clone.layers.flatMap((layer) =>
+          layer.textures.map((item) => item.texture),
+        ),
+      ),
+    );
+    grenadeCopies = available.filter((copy) => drawn.has(copy.texture));
+  }
+  /* Клоны вспышек и гранат — тем же проходом; предел помощника общий. */
+  const effectClones = [...impactClones, ...muzzleClones, ...grenadeClones];
   if (effectClones.length > EFFECT_CLONE_LIMIT)
     throw new Error(
-      [...muzzleInfo.values()].some((item) => item.burst)
+      ([...muzzleInfo.values()].some((item) => item.burst)
         ? `Своих эффектов попадания, вспышек и вылетов вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Сделайте вылет у стволов одинаковым — стволы с одинаковыми настройками делят одно правило — или уберите часть вспышек.`
-        : `Своих эффектов попадания и вспышек вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Уберите часть вспышек.`,
+        : `Своих эффектов попадания и вспышек вместе больше ${EFFECT_CLONE_LIMIT}: столько помощник за одну установку не соберёт. Уберите часть вспышек.`) +
+        (grenadeClones.length
+          ? ` Из них ${grenadeClones.length} — «Дым от гранат».`
+          : ""),
     );
 
   const clipSheets = [
@@ -2503,8 +2577,10 @@ async function materialize(input, context, stateDir, tools) {
     ),
   ];
   /* Строки прежних клонов снимаются вместе с самими клонами. */
-  const clipReset =
-    impactClones.length || staleFamily ? [IMPACT_CLONE_PREFIX] : [];
+  const clipReset = [
+    ...(impactClones.length || staleFamily ? [IMPACT_CLONE_PREFIX] : []),
+    ...(grenadeCopies.length || staleGrenade ? [GRENADE_SMOKE_PREFIX] : []),
+  ];
   /* Таблица — из update.rpf, иначе из common.rpf (правка — новой записью). */
   const clipAt =
     clipSheets.length || clipReset.length
@@ -2609,6 +2685,45 @@ async function materialize(input, context, stateDir, tools) {
     skippedEnvironment = missing;
   }
 
+  /*
+   * Копии листов гранат: штатные байты листа (отложенный оригинал, если в игре
+   * лежит наша покраска «Дыма»), у тронутого «Дыма от гранат» — перекрашенные
+   * его настройкой той же `applyFamilyTint`. Нетронутые гранаты — байты листа
+   * как есть: гранаты остаются как в игре, как бы ни красили общий «Дым».
+   */
+  for (const copy of grenadeCopies) {
+    const texture = copy.core;
+    const base = await originals.baseFor(texture);
+    const dds = compiled.grenadeSmoke.tinted
+      ? await encodeDdsPooled({
+          width: texture.width,
+          height: texture.height,
+          format: texture.format,
+          mipLevels: texture.levels,
+          rgba: applyFamilyTint(
+            decodeCoreTexture({ ...texture, payload: base.payload }),
+            compiled.grenadeSmoke.settings,
+            { format: texture.format },
+          ),
+        })
+      : Buffer.concat([
+          writeDdsHeader({
+            width: texture.width,
+            height: texture.height,
+            mipLevels: texture.levels,
+            format: texture.format,
+          }),
+          base.payload,
+        ]);
+    const file = path.join(staging, `${copy.texture}.dds`);
+    await fs.writeFile(file, dds, { flag: "wx" });
+    textureFiles.push({
+      texture: copy.texture,
+      source: file,
+      sha256: sha256(dds),
+    });
+  }
+
   const files = [];
   /*
    * Ядро правится по одному разу на каждый вариант архива, а не копируется
@@ -2626,6 +2741,7 @@ async function materialize(input, context, stateDir, tools) {
   const touchesCore =
     textureFiles.length > 0 ||
     effectClones.length > 0 ||
+    staleGrenade ||
     compiled.tracerRules.length > 0 ||
     slotPlan.reservations.length > 0 ||
     muzzleReset.length > 0 ||
@@ -2653,7 +2769,16 @@ async function materialize(input, context, stateDir, tools) {
           ? { slotReservations: slotPlan.reservations }
           : {}),
         effectClones,
-        effectCloneReset: [IMPACT_CLONE_PREFIX, ...muzzleReset],
+        /* Приставка гранат — когда гранаты в работе или лежат в ядре:
+           выключенный «Дым от гранат» возвращает штатные правила под свои
+           имена. */
+        effectCloneReset: [
+          IMPACT_CLONE_PREFIX,
+          ...(grenadeClones.length || staleGrenade
+            ? [GRENADE_SMOKE_PREFIX]
+            : []),
+          ...muzzleReset,
+        ],
       });
     } catch (error) {
       throw coreArchiveError(label, slotPlan.reservations, error);
@@ -2692,6 +2817,18 @@ async function materialize(input, context, stateDir, tools) {
 
   /* Таблица кадров: свои листы, слоты и строки переехавших текстур — те же,
      что у их исходных листов. */
+  const grenadeRows =
+    clipTable === null || !grenadeCopies.length
+      ? []
+      : (() => {
+          const grids = readClipGrids(
+            clipTable,
+            grenadeCopies.map((copy) => copy.source),
+          );
+          return grenadeCopies
+            .filter((copy) => grids.has(copy.source.toLowerCase()))
+            .map((copy) => ({ texture: copy.texture, copyFrom: copy.source }));
+        })();
   const clipRegions =
     clipTable === null
       ? null
@@ -2699,6 +2836,7 @@ async function materialize(input, context, stateDir, tools) {
           clipTable,
           [
             ...clipSheets,
+            ...grenadeRows,
             ...[...(importedTextures || new Map()).values()].map((item) => ({
               texture: item.texture,
               copyFrom: item.source,
@@ -2716,7 +2854,9 @@ async function materialize(input, context, stateDir, tools) {
    * строки рисуется в игре целиком одной картинкой (19.10.2026).
    */
   const carriesSheets =
-    clipSheets.length > 0 || (importedTextures && importedTextures.size > 0);
+    clipSheets.length > 0 ||
+    grenadeRows.length > 0 ||
+    (importedTextures && importedTextures.size > 0);
   if (clipRegions && (clipRegions.changed || carriesSheets)) {
     await fs.writeFile(
       path.join(payload, "ptxclipregions.dat"),
@@ -2939,6 +3079,14 @@ async function materialize(input, context, stateDir, tools) {
     environmentMissing: skippedEnvironment,
     /* Листы выключенных семейств, возвращённые штатными. */
     environmentRestored: restoredEnvironment,
+    /* «Дым от гранат»: правила гранат под своими копиями листов. */
+    grenadeSmoke: grenadeClones.length
+      ? {
+          rules: grenadeClones.map((clone) => clone.replaces),
+          textures: grenadeCopies.map((copy) => copy.texture),
+          tinted: compiled.grenadeSmoke.tinted,
+        }
+      : null,
     tracerSlots: ASTRAL_TRACER_SLOTS.length,
     /* Какие слоты уже лежали в ядре, а какие установка строит из доноров. */
     coreSlots: {

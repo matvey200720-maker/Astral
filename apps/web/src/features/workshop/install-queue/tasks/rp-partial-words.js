@@ -30,7 +30,8 @@ async function labelersOf(set) {
     const OTHER_SPECIES = { cedar: "Кедры", eucalyptus: "Эвкалипты", willow: "Ивы" };
     const speciesLabel = (id) => workshopSpeciesLabel(id) || OTHER_SPECIES[id] || "";
     /* Единицы носителя и общего цвета (21.11.2026): деревья общим набором, трава по зонам, живые изгороди, цветы; части, что остались «как в игре». Названия — слова мастерской (словарь `zone-rp-partial-2111.js`). */
-    const UNITS = { "global-colour": "Деревья", "grass-city": "Трава в городе", "grass-country": "Трава за городом", bushes: "Кусты своим цветом", hedges: "Живые изгороди", flowers: "Цветы" };
+    /* Дальняя листва общего цвета (`tree-far`, 09.12.2026): отдельная единица, названа в «видно», когда легла рядом с отказанной другой (словарь `zone-far-trees-0912.js`). */
+    const UNITS = { "global-colour": "Деревья", "tree-far": "Дальние деревья", "grass-city": "Трава в городе", "grass-country": "Трава за городом", bushes: "Кусты своим цветом", hedges: "Живые изгороди", flowers: "Цветы" };
     const PARTS = { sandy: "Трава", flowers: "Цветы", hedges: "Живые изгороди", bushes: "Кусты своим цветом", improved: "Улучшенные деревья", forest: "Лес", density: "Густота посадки", variety: "В разнобой" };
     /* Деревья по породам (ступень 2, 21.11.2026): единица `tree-<порода>` — название породы. */
     return { group: (id) => UNITS[id] || speciesLabel(String(id).startsWith("tree-") ? String(id).slice(5) : id), part: (id) => PARTS[id] || "" };

@@ -936,7 +936,8 @@ impl Operation {
             self.check_source()?;
         }
         Ok(Prepared {
-            parts: normalize_entry(&self.entry, !removal)?,
+            // вложенный архив последним звеном годится и для удаления (заявка №5, снятие деревьев 09.12.2026)
+            parts: normalize_entry(&self.entry, true)?,
             shown: self.entry.replace('\\', "/"),
             op: self.clone(),
         })
@@ -1108,11 +1109,13 @@ impl<'a> Job<'a> {
 
         let edit = Edit::choose(op, dir.file_index(leaf), &self.rel.join("/"))?;
         let source = op.source.clone().unwrap_or_default();
+        let mut container_gone = false;
         match edit {
             Edit::Skip => {}
             Edit::Remove(at) => {
                 let gone = dir.files.remove(at);
                 moves.removed_file(&gone.name, &gone.body);
+                container_gone = names_container(&gone.name.to_ascii_lowercase());
             }
             Edit::Overwrite(at) => {
                 let file = &mut dir.files[at];
@@ -1129,7 +1132,31 @@ impl<'a> Job<'a> {
                 moves.appended();
             }
         }
+        if container_gone {
+            prune_emptied(root, parents);
+        }
         Ok(())
+    }
+}
+
+/// Каталоги, опустевшие после снятия вложенного архива, уходят снизу вверх по пути `parents`: их заводил тот, кто положил архив
+/// (копии `dlc_patch/<пак>/…` пакета деревьев). Каталог, где остались чужие записи, и сам корень не трогаются. Счёт записей
+/// (`census.rs`) считает файлы, каталог в допуск не идёт.
+fn prune_emptied(dir: &mut DirNode, parents: &[String]) {
+    let Some((part, rest)) = parents.split_first() else {
+        return;
+    };
+    let Some(at) = dir
+        .dirs
+        .iter()
+        .position(|sub| sub.name.eq_ignore_ascii_case(part))
+    else {
+        return;
+    };
+    prune_emptied(&mut dir.dirs[at], rest);
+    let sub = &dir.dirs[at];
+    if sub.files.is_empty() && sub.dirs.is_empty() {
+        dir.dirs.remove(at);
     }
 }
 
@@ -2274,7 +2301,7 @@ pub(super) fn verify_operations(
 fn paths_inside(operations: &[Operation], container: &[String]) -> Vec<String> {
     operations
         .iter()
-        .filter_map(|op| normalize_entry(&op.entry, op.action != Action::Delete).ok())
+        .filter_map(|op| normalize_entry(&op.entry, true).ok())
         .filter(|parts| parts.len() > container.len() && parts.starts_with(container))
         .map(|parts| parts[container.len()..].join("/"))
         .collect()
@@ -3616,11 +3643,32 @@ pub(crate) mod tests {
                 "RPF operation failed at x64/a: RPF entry not found: x64/a",
             ),
         );
+        // К31 (заявка №5, 09.12.2026): вложенный архив снимается целиком, со всем содержимым; опустевший каталог за ним уходит
         lab.case(
             "k31",
             Some("b1"),
             vec![delete("x64/other/e.rpf")],
-            failed("InvalidDataException", NOT_A_FILE),
+            done(
+                &["x64/other/e.rpf"],
+                vec![
+                    m(d("x64/other")),
+                    m(a("x64/other/e.rpf", 2)),
+                    m(b("x64/other/e.rpf/only.txt", 1, 100)),
+                ],
+            ),
+        );
+        // каталог, где остались другие записи, не трогается
+        lab.case(
+            "k31b",
+            Some("b1"),
+            vec![delete("x64/astral/d.rpf")],
+            done(
+                &["x64/astral/d.rpf"],
+                vec![
+                    m(a("x64/astral/d.rpf", 2)),
+                    m(b("x64/astral/d.rpf/solo.ydd", 1, 200)),
+                ],
+            ),
         );
         // К27, К29, К107: пропуск; архив собирается заново и совпадает с основой
         for (label, entry) in [

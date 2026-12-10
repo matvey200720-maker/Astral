@@ -18,6 +18,7 @@ import * as lookSource from "../../../../features/workshop/wear-character/wear-c
 import * as outfit from "./wear/wear-outfit.js";
 import * as packQueue from "../../../../features/workshop/install-queue/tasks/pack-skin.js";
 import * as picture from "../../../../features/library/mod-picture.js";
+import { rememberPackCatalog } from "../../../../features/library/pack-weapon-picture.js";
 import * as tattooParts from "../../../../features/clothing/tattoo-parts.js";
 import * as weaponQueue from "../../../../features/workshop/install-queue/tasks/weapon-skin.js";
 import { tr } from "../../../../locales/ui.js";
@@ -219,12 +220,20 @@ function weaponTarget(model, slotId, options = {}) {
 }
 
 /* Донор (`take.as`): Desktop берёт его под ствол полки, магазин донора или цели — из игры игрока (нет игры — магазин цели остаётся штатным, ответ это скажет). */
+/* Пак помнит мод каталога, из которого взят (`pack-weapon-picture.js`): «Библиотека» рисует его ствол обложкой этого мода, как каталог (10.12.2026). */
 async function takeCatalogSkin({ item, name, as = null }) {
   const { manifest, baseUrl } = await wardrobe.catalogPackageOf(item);
-  if (!as) return gunpack.takeCatalogWeapon({ manifest, baseUrl, name });
+  if (!as) {
+    const pack = await gunpack.takeCatalogWeapon({ manifest, baseUrl, name });
+    if (pack?.id) rememberPackCatalog(pack.id, item?.id);
+    return pack;
+  }
   const gameRoot = await locateLegacyGame("").catch(() => "");
   const pack = await gunpack.takeCatalogWeapon({ manifest, baseUrl, name, as, ...(gameRoot ? { gameRoot } : {}) });
-  if (pack?.id) donors.rememberDonorPack(pack.id, as.from);
+  if (pack?.id) {
+    donors.rememberDonorPack(pack.id, as.from);
+    rememberPackCatalog(pack.id, item?.id);
+  }
   return pack;
 }
 

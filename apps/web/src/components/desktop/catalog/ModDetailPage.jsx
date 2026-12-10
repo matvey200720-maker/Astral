@@ -45,7 +45,7 @@ import { effectsSlotOf, partInstallArgs } from "../../../features/catalog/bundle
 /* ---------- ключи собираемых объектов (порядок ключей — часть контракта) ---------- */
 
 const VIEW_KEYS =
-  "mod language locale copy actionCopy reduxes cardCopy returnLabel onBack kicker media framesFrom renderMedia dropMedia captionOf mediaClasses cover hasModel meta plan editor onEdit contents isSound onOpenAuthor parts rails dialogs placed returnPick".split(" ");
+  "mod language locale copy actionCopy reduxes cardCopy returnLabel onBack kicker media framesFrom renderMedia dropMedia captionOf mediaClasses cover hasModel meta plan editor onEdit contents isSound onOpenAuthor parts rails dialogs placed placedModelOf onMovePlaced returnPick".split(" ");
 const PLAN_KEYS =
   "active actionStatusTitle afterInstallNote changeSummary editionsStated modEditions ready removing waiting variantChoice installMod onInstall onOpenWork".split(" ");
 const PARTS_KEYS = "installed queue open owner replaces install retry remove edit startWork pickPlace".split(" ");
@@ -513,7 +513,12 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
       )}
     </>
   );
-  return { handleInstall, dialogs };
+  /* «Переставить» у заменёнки, у которой в игре пропадают руки (10.12.2026, `ModPlaced.jsx`): то же окно выбора места, что у «Установить», — в нём только подходящие места. */
+  const movePlaced = () => {
+    const dialog = dialogFor();
+    if (dialog) setOpen(dialog, true);
+  };
+  return { handleInstall, dialogs, movePlaced };
 }
 
 /* ---------- редактор в том же кадре ---------- */
@@ -579,7 +584,7 @@ function ModPage(props) {
   /* Выбранное на карточке до ухода в редактор (ствол пака): один id — тот, под которым запись сделана и забирается (`props.mod`), а не показанный вариант `mod` (ревью 16.11.2026, находка 4); считается один раз за карточку, до того как `useEditorReturn` заберёт запись. */
   const returnPick = useMemo(() => peekEditorReturnPick(props.mod.id), [props.mod.id]);
   useEditorReturn(props.mod.id);
-  const { handleInstall, dialogs } = useInstallFlow({
+  const { handleInstall, dialogs, movePlaced } = useInstallFlow({
     mod,
     target,
     ready,
@@ -587,6 +592,9 @@ function ModPage(props) {
     catalog: allCatalogMods,
     handlers: { onInstall, onRemove, onRetry },
   });
+  /* Модель витрины мода по id — размах рукава поставленной заменёнки (`ModPlaced.jsx`, `arms-at-place.js`). */
+  const catalogById = useMemo(() => new Map(allCatalogMods.map((entry) => [entry.id, entry])), [allCatalogMods]);
+  const placedModelOf = useCallback((id) => modModelUrl(catalogById.get(id)), [catalogById]);
   const openEditorFor = useEditorOpener({ mod: props.mod, catalog: allCatalogMods, installed, language, cardCopy, onNavigate });
   const openStandardFor = useStandardEditorOpener({ mod: props.mod, language, onNavigate });
   const openCatalogFor = useCatalogOpener({ mod: props.mod, onNavigate });
@@ -644,6 +652,8 @@ function ModPage(props) {
     onOpenAuthor: onSelect || null,
     rails: pick(RAILS_KEYS, { ...kin, allMods: allCatalogMods, onSelect }),
     placed: placementsOfMod(placements, placedIdsOf(mod, target, allCatalogMods)),
+    placedModelOf,
+    onMovePlaced: movePlaced,
   });
 
   return <ModCard view={view} />;

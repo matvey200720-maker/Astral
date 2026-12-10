@@ -10,6 +10,7 @@
     "./compile.js": "./compile.js",
     "./environment.js": "./environment.js",
     "./family-tint.js": "./family-tint.js",
+    "./grenade-smoke.js": "./grenade-smoke.js",
     "./impact-rules.js": "./impact-rules.js",
     "./impact.js": "./impact.js",
     "./mod-import.js": "./mod-import.js",

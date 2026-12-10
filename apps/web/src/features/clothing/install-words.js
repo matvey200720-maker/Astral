@@ -7,6 +7,7 @@
  */
 
 import { tr } from "../../locales/ui.js";
+import { bareCentimetres } from "./arms-at-place.js";
 
 const fill = (text, values) =>
   Object.entries(values).reduce(
@@ -146,30 +147,61 @@ export const problemWords = (problem) =>
   WORDS[problem?.code] ? WORDS[problem.code](problem) : "";
 
 /**
+ * Руки верха после установки (10.12.2026, к 1.0.31, `arms-at-place.js`): строка на место. Плохое место приходит не из окна (оно такие прячет с 1.0.30), а из повтора с сохранённым выбором
+ * (сборки, «Загрузки»); неизвестный торс — место, которое игра не описала.
+ * @param {Array<{ verdict: string, bare?: number|null, item?: string }>} entries
+ */
+export function armsWords(entries = []) {
+  return (Array.isArray(entries) ? entries : [])
+    .map((entry) => {
+      const item = entry?.item || tr("Заменёнка");
+      if (entry?.verdict === "cut")
+        return fill(
+          tr(
+            "«{item}»: в игре пропадут предплечья — игра ставит под эту вещь торс с закрытыми руками, и между рукавом и кистью останется голая полоса около {cm} см. Поставьте вещь на другое место: в окне «Установить» только подходящие.",
+          ),
+          { item, cm: bareCentimetres(entry.bare) },
+        );
+      if (entry?.verdict === "unknown")
+        return fill(
+          tr(
+            "«{item}»: торс игры под этой вещью неизвестен. Если в игре пропадут предплечья, поставьте вещь на другое место.",
+          ),
+          { item },
+        );
+      return "";
+    })
+    .filter(Boolean);
+}
+
+/**
  * Слова об установке для уведомления: `{ text, tone }`; `null` — оговаривать нечего (`visibility.clean`).
  * @param {{ visibility?: { problems?: Array<object>, clean?: boolean } }} result ответ Desktop (`applyClothingReplacement` / `applyClothingPaint`)
  * @param {string} title название работы или мода — в начало строки
+ * @param {string[]} extra строки окна после строк Desktop (руки верха, `armsWords`)
  */
-export function installNotice(result, title = "") {
+export function installNotice(result, title = "", extra = []) {
   const visibility = result?.visibility;
-  if (!visibility) return null;
+  const said = (Array.isArray(extra) ? extra : []).filter(Boolean);
+  if (!visibility && !said.length) return null;
   /* Говорим об оговорках и о тех информационных кодах, что человеку надо знать; «как задумано» (`pack`) — молча. */
-  const problems = (visibility.problems || []).filter(
+  const problems = (visibility?.problems || []).filter(
     (problem) => problem.level !== "info" || SAID_INFO.has(problem.code),
   );
-  if (!problems.length) return null;
+  if (!problems.length && !said.length) return null;
   const failed = problems.some((problem) => problem.level === "error");
   const head = failed
     ? tr("«{title}»: записано, но в игре пока не появится.")
     : tr("«{title}»: записано. Что стоит знать:");
   const lines = problems.map(problemWords).filter(Boolean);
   /* Все коды окну неизвестны (окно старше Desktop): общая строка, а не голый заголовок (мелочь 5 перепроверки). */
-  if (!lines.length)
+  if (problems.length && !lines.length)
     lines.push(
       tr(
         "Причину это окно показать не может: обновите Astral, подробности — в журнале.",
       ),
     );
+  lines.push(...said);
   return {
     text: [fill(head, { title: title || tr("Заменёнка") }), ...lines].join(" "),
     tone: failed ? "error" : "info",

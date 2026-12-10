@@ -56,7 +56,8 @@ import {
   parseProject,
   tracerAssignments,
 } from "./project.js";
-import { environmentPlan } from "./environment.js";
+import { environmentPlan, grenadeSmokePlan } from "./environment.js";
+import { GRENADE_SMOKE_FEATURE } from "./grenade-smoke.js";
 import {
   findMuzzleShape,
   findShellKind,
@@ -910,6 +911,9 @@ export function planProject({
   /* Окружение правит штатные текстуры ядра по их же именам; пиксели для
      этого берутся из базы игрока уже при сборке патча, здесь — только план. */
   const environment = environmentPlan(project.environment);
+  /* «Дым от гранат» — копии листов дыма и клоны правил гранат под их именами:
+     пиксели копий тоже из базы игрока, при сборке патча. */
+  const grenadeSmoke = grenadeSmokePlan(project.environment);
 
   /*
    * Вспышки выстрела — рецепты клонов без донора: донор — тот `<FlashFx>`,
@@ -1052,6 +1056,7 @@ export function planProject({
     !textures.length &&
     !sheetTextures.length &&
     !environment.length &&
+    !grenadeSmoke &&
     !clones.length &&
     !effects.length &&
     !muzzles.length &&
@@ -1118,6 +1123,7 @@ export function planProject({
     /* Сетки кадров новых текстур для ptxclipregions.dat. */
     sheets,
     environment,
+    grenadeSmoke,
     blood: effects.length || routes.length ? { routes, effects } : null,
     weaponBindings: bindings,
     /* Вспышки выстрела по стволам: клон снимается при установке. */
@@ -1179,6 +1185,9 @@ export function planProject({
       ...(tunes.some((tune) => tune?.openAir)
         ? ["effect-clone-open-air"]
         : []),
+      /* Правила гранат встают клонами под штатными именами: прежний помощник
+         отказал бы «cannot be replaced in place» уже после сборки ядер. */
+      ...(grenadeSmoke ? [GRENADE_SMOKE_FEATURE] : []),
     ],
     requiredRules: [
       ...new Set(

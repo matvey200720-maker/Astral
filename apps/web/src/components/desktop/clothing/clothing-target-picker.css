@@ -1127,6 +1127,51 @@
 }
 
 /*
+ * Пара строки «Библиотеки» (`split`, владелец 10.12.2026): без стрелки — половины во всю высоту кадра, между ними тонкая вертикальная черта.
+ * Обе половины одного вида: одна подложка, картинка вписана целиком с одинаковым полем — снимок вещи игры, картинка проекта, обложка мода и знак вида.
+ */
+.clothing-pair.is-split {
+  position: absolute;
+  inset: 0;
+  gap: 0;
+  padding: 0;
+}
+
+.clothing-pair.is-split .clothing-pair-side {
+  border-radius: 0;
+  background: transparent;
+}
+
+.clothing-pair.is-split .clothing-pair-side > img,
+.clothing-pair.is-split .clothing-pair-side .game-item-picture img {
+  box-sizing: border-box;
+  padding: 8%;
+  object-fit: contain;
+}
+
+.clothing-pair.is-split .clothing-pair-side > svg {
+  width: 40%;
+  height: 40%;
+}
+
+/* Знак вида — рисунок, не снимок: светлее подложки, без цвета. */
+.clothing-pair.is-split .clothing-pair-side > img.clothing-pair-kind {
+  padding: 18%;
+  opacity: 0.55;
+}
+
+.clothing-pair-line {
+  position: absolute;
+  top: 14%;
+  bottom: 14%;
+  left: 50%;
+  width: 1px;
+  background: var(--astral-line-strong);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/*
  * «Сделать заменёнку» (`ClothingInstallDialog.jsx`, переделка 27.10.2026, владелец): слева большой чёрный баннер с вещью мода в 3D
  * (`ModBanner.jsx`), в левом нижнем углу — маленькие квадраты других раскрасок без обводок; справа только поиск, раздел и сетка вещей.
  */

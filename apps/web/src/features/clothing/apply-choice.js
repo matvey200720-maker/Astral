@@ -60,7 +60,33 @@ export async function applyCatalogChoice(current, game) {
   });
   /* Слова об установке — только когда есть что оговорить: регистрация DLC, папка игры у клиентов, кто увидит заменёнку (14.11.2026). */
   /* «Чисто» (`clean`) больше не значит «слов нет»: вещь в контейнере update.rpf (info `container-gta5rp`) говорит, что записано и что видно. Что говорить, решает `installNotice`: «как задумано» (`pack`) он отдаёт пустым. */
-  return result?.visibility
-    ? (await import("./install-words.js")).installNotice(result, current.name)
+  const arms = await armsLines(current);
+  return result?.visibility || arms.length
+    ? (await import("./install-words.js")).installNotice(
+        result,
+        current.name,
+        arms,
+      )
     : null;
+}
+
+/* Руки верха на выбранных местах (10.12.2026, `arms-at-place.js`): строки итога. Сбой чтения игры или модели — без строк: установка уже прошла, слова о руках только подсказка. */
+async function armsLines(current) {
+  const choice = current.clothingChoice || {};
+  const targets = choice.targets || [choice.target].filter(Boolean);
+  if (!current.model || !targets.some((target) => target?.component === "jbib"))
+    return [];
+  try {
+    const [{ armsOfChoice }, { gameRowsNow }, { armsWords }] =
+      await Promise.all([
+        import("./arms-at-place.js"),
+        import("./useGameClothing.js"),
+        import("./install-words.js"),
+      ]);
+    return armsWords(
+      await armsOfChoice(targets, current.model, await gameRowsNow()),
+    );
+  } catch {
+    return [];
+  }
 }

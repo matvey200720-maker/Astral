@@ -59,7 +59,7 @@ const WORKSHOP_PLACES = Object.freeze({
     path: ["Эффекты попадания"],
   },
   effects: { group: { slot: "fire-explosions" }, path: ["Огонь и взрывы"] },
-  "target-hp": { group: { slot: "target-hp" }, path: ["Полоска HP"] },
+  /* «Полоски HP» здесь нет: редактор спрятан и закрыт (владелец, 09.12.2026, `features/workshop/hidden-editors.js`) — задание с ней открыло бы мастерскую без группы. */
 });
 
 /**

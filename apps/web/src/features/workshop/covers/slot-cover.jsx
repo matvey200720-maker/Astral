@@ -55,7 +55,28 @@ export function renderStockCover(slotId) {
   return <EditorCover key={`${slotId}:stock`} slotId={slotId} />;
 }
 
+/*
+ * Виды, чей снимок кадра в строку «Библиотеки» не ложится (владелец, 10.12.2026): у мини-карты снимок — весь кадр редактора, и радар в нём
+ * крохотный; у полоски HP снимок, снятый в виде «Весь экран», ловит метки двух игроков — превью двоится. Работа этих видов в библиотеке
+ * рисуется своим лёгким рисователем (`EditorCover` → `LIVE_KINDS`): сама мини-карта во всю плитку, одна метка крупно — тем же видом, что
+ * штатная плитка. Без работы (запись восстановлена по следам) — штатная картинка вида.
+ */
+export const DRAWN_IN_LIBRARY = new Set(["minimap", "target-hp"]);
+
 function InstalledCover({ slotId, projectId, state, installed }) {
+  if (DRAWN_IN_LIBRARY.has(editorCoverKind(slotId)))
+    return <EditorCover slotId={slotId} projectId={projectId} state={state} />;
+  return (
+    <SnapshotCover
+      slotId={slotId}
+      projectId={projectId}
+      state={state}
+      installed={installed}
+    />
+  );
+}
+
+function SnapshotCover({ slotId, projectId, state, installed }) {
   const coverKeys = useMemo(
     () => workCoverKeys({ slotId, projectId, installed }),
     // Снимок работы в игре меняется вместе с `state`: ключи перечитываются, когда она сменилась.

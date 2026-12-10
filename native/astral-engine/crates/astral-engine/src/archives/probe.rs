@@ -135,7 +135,7 @@ impl TryFrom<&Value> for Operation {
 impl Operation {
     /// Сверка с архивом; в ответ идёт строка про эту операцию.
     fn check(&self, archive: &Archive) -> Result<Value> {
-        normalize_entry(&self.entry, !matches!(self.kind, Action::Delete))
+        normalize_entry(&self.entry, true)
             .and_then(|links| exists(archive, archive.root(), &links))
             .and_then(|present| self.verdict(present))
     }
@@ -637,12 +637,17 @@ mod tests {
         );
         let pack = "x64/data/cdimages/scaleform_generic.rpf";
         assert_eq!(failing(pack, "import"), preflight(pack));
+        // снять вложенный архив целиком можно (заявка №5): он есть — запись проверена; нет — отказ предполётной проверки
+        let (removal, _) = lab.probe(
+            &json!({"baseArchive": arch, "operations": [{"entry": pack, "action": "delete"}]}),
+        );
         assert_eq!(
-            failing(pack, "delete"),
-            refusal(
-                "InvalidDataException",
-                "RPF entry must point to a file inside the archive."
-            )
+            operations_of(&removal.unwrap()),
+            [(pack.to_owned(), "delete".to_owned(), true)]
+        );
+        assert_eq!(
+            failing("x64/data/cdimages/missing.rpf", "delete"),
+            preflight("x64/data/cdimages/missing.rpf")
         );
         assert_eq!(
             failing("x64/data/cdimages/missing.rpf/a.xml", "replace"),

@@ -5,6 +5,8 @@ import {
   paintPairOf,
   useClothingPlacements,
 } from "../../../features/library/clothing-placements.js";
+import { usePlacedArms } from "../../../features/clothing/arms-at-place.js";
+import { modModelUrl } from "./ModModelPreview.jsx";
 import { engineModIds } from "../../../features/library/engine-ids.js";
 import {
   installedWeaponItems,
@@ -50,6 +52,7 @@ import { OPTIMIZER_ROW_ID } from "../../../features/library/optimization-units.j
 import { libraryGroups } from "../../../features/library/library-groups.js";
 import { useLibraryStatus } from "../../../features/library/useLibraryStatus.js";
 import { LIBRARY_NO_EDITOR_SLOT_IDS } from "../../../features/library/library-work-slots.js";
+import { isWorkshopEditorClosed } from "../../../features/workshop/hidden-editors.js";
 import { packProgress } from "../../../features/library/gunpack-state.js";
 import { rpWordsKey, useRpWords } from "../../../features/library/useRpWords.js";
 import {
@@ -211,6 +214,7 @@ import { downloadsReturnLabel } from "../../../features/downloads/downloads-retu
 import LibraryRows from "../../../features/library/LibraryRows.jsx";
 import WeaponShelfDisclosure from "./WeaponShelfDisclosure.jsx";
 import ClothingPairArt from "../clothing/ClothingPairArt.jsx";
+import PackWeaponArt from "../../../features/library/PackWeaponArt.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 import { dataLangOf } from "./data-lang.js";
 
@@ -1125,6 +1129,12 @@ export function Catalog({
     if (ids.length)
       setClothingFaces((known) => rememberModFaces(ids, catalogModsById, known));
   }, [clothingPlaced, catalogModsById]);
+  /* Руки у заменёнок-верхов (10.12.2026, `arms-at-place.js`): на месте с торсом, закрывающим руку дальше рукава, подпись плитки говорит, что руки пропадут. */
+  const placedModelOf = useCallback(
+    (id) => modModelUrl(catalogModsById.get(id)),
+    [catalogModsById],
+  );
+  const placedArms = usePlacedArms(clothingPlaced, placedModelOf);
   const libraryClothing = useMemo(
     () =>
       clothingLibraryCards({
@@ -1133,10 +1143,11 @@ export function Catalog({
         modsById: catalogModsById,
         faces: clothingFaces,
         categories: catalogLandingSlots.clothing || [],
+        arms: placedArms,
       }),
     // `language` — подпись «На «вещь»» карточки переводится здесь.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [workshopModIndex, clothingPlaced, catalogModsById, clothingFaces, language],
+    [workshopModIndex, clothingPlaced, catalogModsById, clothingFaces, language, placedArms],
   );
   /* Звуки из каталога — карточкой каждый (`features/library/sound-mods.js`): их раздел `other`, и слоты полки их не находили. */
   const librarySounds = useMemo(
@@ -2792,7 +2803,7 @@ export function Catalog({
             },
         image: category?.image || "",
         fallbackImage: category?.fallbackImage,
-        ...(pair ? { pair } : {}),
+        ...(pair ? { pair: { ...pair, kindImage: category?.fallbackImage || category?.image || "" } } : {}),
       };
     });
   };
@@ -2822,8 +2833,22 @@ export function Catalog({
         key={`${sectionId}:${slot.id}`}
         kind="catalog"
         preview={picture}
-        /* Одежда на вещи сервера — пара «вещь → заменёнка» (`ClothingPairArt`, 25.10.2026). */
-        mediaNode={slot.pair ? <ClothingPairArt itemImage={slot.pair.itemImage} game={slot.pair.game} lookup={slot.pair.lookup} modImage={slot.pair.modImage || picture} /> : null}
+        /* Одежда на вещи сервера — пара «вещь | заменёнка» (`ClothingPairArt`, 25.10.2026; 10.12.2026 — тонкая черта вместо стрелки, пустая половина — знак вида). */
+        mediaNode={
+          slot.pair ? (
+            <ClothingPairArt
+              split
+              itemImage={slot.pair.itemImage}
+              game={slot.pair.game}
+              lookup={slot.pair.lookup}
+              modImage={slot.pair.modImage || picture}
+              kindImage={slot.pair.kindImage || ""}
+            />
+          ) : slot.packId && !slot.packPicture ? (
+            /* Ствол из пака, чей мод каталога окну ещё не известен: плитка узнаёт его у «Моих паков» (`PackWeaponArt`, 10.12.2026). */
+            <PackWeaponArt packId={slot.packId} mods={data.mods} fallbackSrc={picture} />
+          ) : null
+        }
         fallbackPreview={slot.fallbackImage}
         status={coveredWordsOf(installedMod?.id) ? "covered" : null}
         statusLabel={coveredWordsOf(installedMod?.id)}
@@ -3027,7 +3052,7 @@ export function Catalog({
         className="workshop-works-button"
         variant="secondary"
         icon={<FolderSimple />}
-        trailing={<span className="workshop-works-count">{listWorkshopWorks().length}</span>}
+        trailing={<span className="workshop-works-count">{listWorkshopWorks().filter((work) => !isWorkshopEditorClosed(work.slotId)).length}</span>}
         onClick={() => setWorksOpen(true)}
         aria-label={worksCopy.openLabel}
         title={worksCopy.openLabel}

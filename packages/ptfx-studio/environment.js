@@ -23,6 +23,7 @@
  */
 
 import { tintFamilyPixels } from "./family-tint.js";
+import { GRENADE_SMOKE_COPIES, GRENADE_SMOKE_SOURCES, GRENADE_SMOKE_TEXTURES } from "./grenade-smoke.js";
 import { parseColour, normalizeColour } from "./shapes.js";
 
 /** Группы семейств — так их раскладывает инспектор. */
@@ -32,6 +33,9 @@ export const ENVIRONMENT_GROUPS = Object.freeze([
   Object.freeze({ id: "explosion", label: "Взрывы" }),
   Object.freeze({ id: "smoke", label: "Дым и пар" }),
 ]);
+
+/** Семейство «Дым от гранат»: свои копии листов дыма (`grenade-smoke.js`). */
+export const GRENADE_SMOKE_FAMILY = "grenade-smoke";
 
 const family = (
   id,
@@ -192,6 +196,19 @@ export const ENVIRONMENT_FAMILIES = Object.freeze([
     "Пар из труб и люков, брызги водопадов и сигаретный дым",
     ["ptfx_steam_anim", "ptfx_cig_smoke_sheet", "ptfx_multi_sheet_006_mist"],
   ),
+  /* Дым гранат — свои копии листов «Дыма» (`grenade-smoke.js`): правка и
+     «Убрать» одного семейства не задевают другое. `copies` — листов-копий в
+     ядре игры нет, их кладёт установка вместе с клонами правил гранат. */
+  Object.freeze({
+    ...family(
+      GRENADE_SMOKE_FAMILY,
+      "smoke",
+      "Дым от гранат",
+      "Дымовая граната, газ BZ и дымный след гранат — отдельно от остального дыма",
+      GRENADE_SMOKE_TEXTURES,
+    ),
+    copies: true,
+  }),
 ]);
 
 /*
@@ -357,11 +374,15 @@ export function parseEnvironment(input) {
     (key) => !ENVIRONMENT_FAMILY_IDS.includes(key),
   );
   if (unknown) throw new Error(`Неизвестное семейство эффектов: ${unknown}`);
+  /* Работа, сохранённая до «Дыма от гранат» (09.12.2026), его не знает: в
+     игре её гранаты рисовались листами «Дыма» и красились вместе с ним. Она
+     обязана остаться такой же — у гранат её настройка «Дыма». */
+  const own = (id) =>
+    id === GRENADE_SMOKE_FAMILY && !(GRENADE_SMOKE_FAMILY in input)
+      ? input.smoke
+      : input[id];
   return Object.fromEntries(
-    ENVIRONMENT_FAMILY_IDS.map((id) => [
-      id,
-      parseFamilySettings(id, input[id]),
-    ]),
+    ENVIRONMENT_FAMILY_IDS.map((id) => [id, parseFamilySettings(id, own(id))]),
   );
 }
 
@@ -399,16 +420,46 @@ export function applyFamilyTint(rgba, settings, { format = "DXT5" } = {}) {
   return tintFamilyPixels(rgba, parseColour(settings.tint), settings, format);
 }
 
-/** Что установка перепишет в ядре: по одной записи на текстуру семейства. */
+/**
+ * Что установка перепишет в ядре: по одной записи на штатный лист семейства.
+ * Семейства с копиями листов («Дым от гранат») сюда не идут — их план
+ * `grenadeSmokePlan`.
+ */
 export function environmentPlan(environment) {
   const plan = [];
   for (const id of changedFamilies(environment)) {
     const family = findEnvironmentFamily(id);
+    if (family.copies) continue;
     for (const texture of family.textures) {
       plan.push({ family: id, texture, settings: { ...environment[id] } });
     }
   }
   return plan;
+}
+
+/**
+ * «Дым от гранат» в игре: копии листов и клоны правил гранат (`grenade-smoke.js`).
+ *
+ * Клоны нужны, когда тронуто хоть одно из двух семейств. Тронут только «Дым» —
+ * гранаты встают на копии штатных листов и остаются как в игре; тронут «Дым от
+ * гранат» — копии красятся его настройкой. Ни то ни другое — `null`: прежние
+ * клоны гранат снимает установка (их приставка — в снятии семейств).
+ * `tinted` — копию красить; иначе это штатные байты листа как есть.
+ */
+export function grenadeSmokePlan(environment) {
+  const own = environment?.[GRENADE_SMOKE_FAMILY];
+  const tinted = familyChanged(own);
+  if (!tinted && !familyChanged(environment?.smoke)) return null;
+  const settings = tinted ? { ...own } : defaultFamilySettings();
+  return {
+    family: GRENADE_SMOKE_FAMILY,
+    tinted,
+    settings,
+    copies: GRENADE_SMOKE_SOURCES.map((source) => ({
+      texture: GRENADE_SMOKE_COPIES[source],
+      source,
+    })),
+  };
 }
 
 /*
@@ -442,6 +493,9 @@ export const ENVIRONMENT_PREVIEW = Object.freeze({
   sparks: Object.freeze(["ent_amb_sparking_wires", "sp_foundry_sparks", "ent_amb_elec_crackle_sp", "ent_sht_electrical_box", "bul_stungun_metal", "shotgun_water"]),
   smoke: Object.freeze(["ent_amb_smoke_general", "ent_amb_smoke_foundry", "fire_ped_smoulder", "env_gunsmoke", "ent_dst_electrical", "fire_wrecked_car"]),
   steam: Object.freeze(["ent_amb_steam", "ent_amb_steam_vent_round", "ent_amb_steam_pipe", "ent_brk_steam_burst", "ent_amb_cig_smoke"]),
+  /* Облако дымовой гранаты — первым: дым долгий и стоит на земле. Листы в
+     выгрузке — копии (`withGrenadeSmokeCopies`), как они встанут в игре. */
+  [GRENADE_SMOKE_FAMILY]: Object.freeze(["exp_grd_grenade_smoke", "exp_grd_bzgas_smoke", "env_smoke_grenade", "weap_smoke_grenade", "proj_grenade_smoke", "proj_grenade_trail"]),
 });
 
 /** Кандидаты превью порциями: выгрузка с порождёнными эффектами держит до 128 правил. */

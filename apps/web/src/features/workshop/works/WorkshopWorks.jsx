@@ -60,6 +60,11 @@ import {
 import { sendWorkToInbox } from "../../../api.js";
 import { focusInboxBatch } from "../../../closed-part/part-10.js";
 import { takeWorkOpenRequest } from "./work-open-request.js";
+import { isWorkshopEditorClosed } from "../hidden-editors.js";
+
+/* Работы закрытого редактора («Полоска HP», 09.12.2026, `hidden-editors.js`) не показываются: открыть их нечем, а поставленное снимает «Библиотека». Сами работы не стираются. */
+const shelfWorks = () =>
+  listWorkshopWorks().filter((work) => !isWorkshopEditorClosed(work.slotId));
 
 /*
  * «Мои работы» — то, что человек в мастерской сохранил.
@@ -115,8 +120,8 @@ export default function WorkshopWorks({
   /* Список читается из хранилища при входе и после каждой правки здесь же:
      редакторы, которые его меняют, занимают весь экран, и к возвращению сюда
      экран собирается заново. */
-  const [works, setWorks] = useState(() => listWorkshopWorks());
-  const refresh = useCallback(() => setWorks(listWorkshopWorks()), []);
+  const [works, setWorks] = useState(shelfWorks);
+  const refresh = useCallback(() => setWorks(shelfWorks()), []);
   const [renaming, setRenaming] = useState(null);
   const [renameValue, setRenameValue] = useState("");
   const [removing, setRemoving] = useState(null);
@@ -191,7 +196,7 @@ export default function WorkshopWorks({
   useEffect(() => {
     const key = takeWorkOpenRequest();
     if (!key) return;
-    const work = listWorkshopWorks().find((item) => item.key === key);
+    const work = shelfWorks().find((item) => item.key === key);
     if (work) void open(work);
     else setRecentKey(key);
     // Просьба забирается один раз, при входе на экран.

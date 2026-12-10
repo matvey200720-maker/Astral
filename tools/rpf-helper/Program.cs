@@ -331,6 +331,10 @@ internal static class Program
         // `emissiveScale` в tune. Нужны воздушному пакету машины.
         "effect-clone-in-place",
         "effect-clone-emissive",
+        // Шесть правил гранат встают клонами под штатными именами со своими
+        // копиями листов дыма (`astral_gren_stock_<имя>` — скрытое штатное):
+        // «Дым от гранат» в «Огне и взрывах» отдельно от общего «Дыма».
+        "effect-clone-grenade-smoke",
         // `scales` умножает и свет частицы (`ptxu_Light:m_intensityKFP`, `m_rangeKFP`),
         // в том числе кадры эволюций события: «Сила света 0» гасит и свет «рыдвана».
         "effect-clone-light-scale",

@@ -864,6 +864,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
               <ModPlaced
                 placed={view.placed}
                 cover={pageThumbUrl(page.headCover, PLACED_ART_PX)}
+                modelOf={view.placedModelOf}
+                onMove={view.onMovePlaced}
               />
               {/* Звуки самого мода (не пака): список дорожек с волной под названием. */}
               {!view.contents?.[0]?.sound && (

@@ -34,28 +34,50 @@ function useServerItemPicture(lookup) {
   return found;
 }
 
-export default function ClothingPairArt({ itemImage = "", game = null, lookup = null, modImage = "", modSwatch = "" }) {
+/*
+ * `split` — пара строки «Библиотеки» (владелец, 10.12.2026: «стрелку убрать, тонкая вертикальная линия»): половины разделены тонкой чертой, без стрелки
+ * и без слов; обе половины одного вида — картинка вписана целиком с одинаковым полем. Пустой половины нет: картинки вещи не достать — знак её вида
+ * (`kindImage`, тот же, что у плитки вида в каталоге), а не сумка. Карточка мода (`ModPlaced`) держит прежнюю стрелку.
+ */
+function KindMark({ kindImage }) {
+  const [broken, setBroken] = useState(false);
+  if (!kindImage || broken) return <HandbagSimple aria-hidden="true" />;
+  return <img className="clothing-pair-kind" src={kindImage} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />;
+}
+
+export default function ClothingPairArt({ itemImage = "", game = null, lookup = null, modImage = "", modSwatch = "", split = false, kindImage = "" }) {
   const looked = useServerItemPicture(itemImage ? null : lookup);
   const leftImage = itemImage || looked;
-  const icon = <HandbagSimple aria-hidden="true" />;
+  const icon = split ? <KindMark kindImage={kindImage} /> : <HandbagSimple aria-hidden="true" />;
   const left = <GameItemPicture game={game} fallback={icon} />;
   return (
-    <span className="clothing-pair">
+    <span className={split ? "clothing-pair is-split" : "clothing-pair"}>
       <span className="clothing-pair-side">
         {leftImage ? <ProjectPicture src={leftImage} fallback={left} pendingFallback={icon} /> : left}
       </span>
-      <span className="clothing-pair-arrow" aria-hidden="true">
-        <ArrowRight weight="bold" />
-      </span>
+      {split ? (
+        <span className="clothing-pair-line" aria-hidden="true" />
+      ) : (
+        <span className="clothing-pair-arrow" aria-hidden="true">
+          <ArrowRight weight="bold" />
+        </span>
+      )}
       <span className="clothing-pair-side">
         {modImage ? (
-          <img src={modImage} alt="" loading="lazy" decoding="async" />
+          <PairModImage src={modImage} fallback={icon} />
         ) : modSwatch ? (
           <i className="clothing-pair-swatch" style={{ background: modSwatch }} />
         ) : (
-          <HandbagSimple aria-hidden="true" />
+          icon
         )}
       </span>
     </span>
   );
+}
+
+/* Обложка мода справа: не доехала — знак вида, а не значок битой картинки. */
+function PairModImage({ src, fallback }) {
+  const [broken, setBroken] = useState("");
+  if (broken === src) return fallback;
+  return <img src={src} alt="" loading="lazy" decoding="async" onError={() => setBroken(src)} />;
 }

@@ -374,9 +374,27 @@ internal static class YptEffectClones
      * попытка вернуть числа по памяти. Имя клону уступает только правило из
      * списка ниже: у остальных штатных правил есть данные, которыми их можно
      * подменить без этого.
+     *
+     * «Дым от гранат» (09.12.2026): шесть правил гранат встают клонами под
+     * штатными именами — их частицы рисуют свои копии листов дыма, и правка
+     * общего «Дыма» гранат не задевает. У каждого семейства своя скрытая
+     * приставка: снятие колёс (`astral_wheel_`) не трогает гранаты, снятие
+     * гранат (`astral_gren_`) — колёса.
      */
-    private static readonly string[] SwappableEffects = ["veh_slipstream"];
     private const string StockPrefix = "astral_wheel_stock_";
+    private const string GrenadeStockPrefix = "astral_gren_stock_";
+    private static readonly IReadOnlyDictionary<string, string> SwappableEffects =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["veh_slipstream"] = StockPrefix,
+            ["exp_grd_grenade_smoke"] = GrenadeStockPrefix,
+            ["exp_grd_bzgas_smoke"] = GrenadeStockPrefix,
+            ["proj_grenade_smoke"] = GrenadeStockPrefix,
+            ["env_smoke_grenade"] = GrenadeStockPrefix,
+            ["weap_smoke_grenade"] = GrenadeStockPrefix,
+            ["proj_grenade_trail"] = GrenadeStockPrefix,
+        };
+    private static readonly string[] StockPrefixes = SwappableEffects.Values.Distinct(StringComparer.Ordinal).ToArray();
 
     private static ParticleEffectRule? FindEffect(ParticleEffectRuleDictionary dictionary, string name) =>
         (dictionary.EffectRules?.data_items ?? [])
@@ -410,7 +428,9 @@ internal static class YptEffectClones
     private static YptClonedEffect SwapIn(ParticleEffectsList list, YptClonedEffect report, string stockName)
     {
         var dictionary = list.EffectRuleDictionary!;
-        var hidden = StockPrefix + stockName;
+        if (!SwappableEffects.TryGetValue(stockName, out var hiddenPrefix))
+            throw new InvalidDataException($"YPT effect rule cannot be replaced in place: {stockName}");
+        var hidden = hiddenPrefix + stockName;
         var stock = FindEffect(dictionary, stockName)
             ?? throw new InvalidDataException($"YPT core has no effect rule to replace: {stockName}");
         var custom = FindEffect(dictionary, report.Effect)
@@ -444,16 +464,20 @@ internal static class YptEffectClones
         ISet<string>? restored)
     {
         var dictionary = list.EffectRuleDictionary!;
+        string? PrefixOf(string name) =>
+            StockPrefixes.FirstOrDefault(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         var hiddenRules = (dictionary.EffectRules?.data_items ?? [])
             .Where(item => item?.Name?.Value is { } name &&
-                name.StartsWith(StockPrefix, StringComparison.OrdinalIgnoreCase) &&
+                PrefixOf(name) is not null &&
                 matches(name))
             .ToArray();
         foreach (var hiddenRule in hiddenRules)
         {
             var hiddenName = hiddenRule.Name!.Value!;
-            var stockName = hiddenName[StockPrefix.Length..];
-            if (!SwappableEffects.Contains(stockName, StringComparer.Ordinal))
+            var prefix = PrefixOf(hiddenName)!;
+            var stockName = hiddenName[prefix.Length..];
+            if (!SwappableEffects.TryGetValue(stockName, out var expected) ||
+                !string.Equals(expected, prefix, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"YPT core holds an unknown stock copy: {hiddenName}");
             var custom = FindEffect(dictionary, stockName);
             if (custom is not null)
@@ -520,7 +544,7 @@ internal static class YptEffectClones
                 throw new InvalidDataException($"YPT effect is cloned twice: {clone.Effect}");
             if (clone.Replaces is not null)
             {
-                if (!SwappableEffects.Contains(clone.Replaces, StringComparer.Ordinal))
+                if (!SwappableEffects.ContainsKey(clone.Replaces))
                     throw new InvalidDataException($"YPT effect rule cannot be replaced in place: {clone.Replaces}");
                 if (!names.Add(clone.Replaces))
                     throw new InvalidDataException($"YPT effect is replaced twice: {clone.Replaces}");
@@ -2134,6 +2158,28 @@ internal static class YptEffectClones
         var foreignRefused = Refused(() => SwapIn(foreign.PtfxList, report, Stock));
         var twice = Core(Rule(Stock), Rule("astral_wheel_slipstream"), Rule(Hidden));
         var twiceRefused = Refused(() => SwapIn(twice.PtfxList!, report, Stock));
-        return swappedOk && restoredOk && missing && unlisted && foreignRefused && twiceRefused;
+
+        // Дым гранат: своя скрытая приставка; снятие колёс его не трогает,
+        // снятие гранат возвращает штатное правило.
+        const string Grenade = "exp_grd_grenade_smoke";
+        const string GrenadeHidden = GrenadeStockPrefix + Grenade;
+        var grenadeStock = Rule(Grenade);
+        var grenadeClone = Rule("astral_gren_exp_grd_grenade_smoke");
+        var grenadeCore = Core(grenadeStock, grenadeClone, Rule(Stock));
+        var grenadeList = grenadeCore.PtfxList!;
+        var grenadeReport = new YptClonedEffect("astral_gren_exp_grd_grenade_smoke", Grenade, 1, 0, [], [], [], 0, 0, 0);
+        var grenadeSwapped = SwapIn(grenadeList, grenadeReport, Grenade);
+        var grenadeDictionary = grenadeList.EffectRuleDictionary!;
+        var wheelReset = Purge(grenadeCore, ["astral_wheel_"]);
+        var grenadeOk = grenadeSwapped.Replaced == GrenadeHidden &&
+            ReferenceEquals(FindEffect(grenadeDictionary, Grenade), grenadeClone) &&
+            ReferenceEquals(FindEffect(grenadeDictionary, GrenadeHidden), grenadeStock) &&
+            wheelReset.Count == 0;
+        Purge(grenadeCore, ["astral_gren_"]);
+        var grenadeRestored = ReferenceEquals(FindEffect(grenadeDictionary, Grenade), grenadeStock) &&
+            FindEffect(grenadeDictionary, GrenadeHidden) is null &&
+            grenadeDictionary.EffectRules!.data_items.Length == 2;
+        return swappedOk && restoredOk && missing && unlisted && foreignRefused && twiceRefused &&
+            grenadeOk && grenadeRestored;
     }
 }
