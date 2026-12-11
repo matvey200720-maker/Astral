@@ -54,10 +54,24 @@ const SOURCES_LIMIT = 6;
 /* Лента лежит на самой земле: с высоты кадра глубины не хватает, и она мерцает. Три сантиметра вверх глазом не видны, а мерцание уходит. */
 const ZONE_LIFT = 0.03;
 
+/*
+ * Подножия считаются один раз на сцену зон и список зон (10.12.2026, лаг выбора зоны): обход всех вершин всех зон с массивом точек на вершину стоил при
+ * каждом выборе ~30 мс главного потока (×4, настоящий Electron) — `mergeZonesIntoPlace` звал его на каждую пришедшую сцену места. Ответ только читается.
+ */
+const footprintsBySource = new WeakMap();
+
 /**
  * Подножия зон по сетке сцены зон: `Map(id зоны → { centre: [x, y], radius, part })` в осях игры. Сетки лежат от точки зоны (`zone.position`).
+ * Одна сцена зон и один список зон — один и тот же ответ (не менять: его держат другие места).
  */
 export function zoneFootprints(asset, zones = PLACED_ZONES) {
+  let byZones = footprintsBySource.get(asset);
+  if (!byZones) footprintsBySource.set(asset, (byZones = new WeakMap()));
+  if (!byZones.has(zones)) byZones.set(zones, measureFootprints(asset, zones));
+  return byZones.get(zones);
+}
+
+function measureFootprints(asset, zones) {
   const byId = new Map(zones.map((zone) => [zone.id, zone]));
   const boxes = new Map();
   const points = new Map();
@@ -490,8 +504,40 @@ export function useZoneWorldPlace(zone) {
     // Место меняется ключом, а не новым объектом с теми же числами.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  const own = result.key === key ? result : { key, state: "waiting" };
-  return { ...own, place, zones };
+  /*
+   * Тот же объект, пока место, его ответ и сцена зон те же (владелец 10.12, альфа 154: «если выбрать выбранные зоны, очень сильно начинает лагать редактор»).
+   * Новый объект на каждый рендер делал новым `live` кадра зон, а за ним — размеры листов по всем материалам места, формы зон по всем его сеткам,
+   * облик (проход по всем материалам) и список объектов кадра (рамка и тени заново) на любой рендер редактора.
+   */
+  const settled = result.key === key;
+  return useMemo(() => ({ ...(settled ? result : { key, state: "waiting" }), place, zones }), [settled, result, key, place, zones]);
+}
+
+/*
+ * Новая зона, а её место ещё в пути (11.12, лаг выбора зоны): кадр держит прежнее готовое место под «Обновляю…», а не ставит на миг ленты
+ * зон на чёрном. Та сцена собиралась целиком (задача ≈100 мс и прогрев программ при ×4) и через 0,4–1,7 с, когда место приходило из кэша
+ * Astral Desktop, освобождалась ради второй сборки — профиль выбора зоны 10.12: два `setScene` на один выбор. Дольше `PLACE_HOLD_MS`
+ * место собирается из игры (до минуты): тогда, как прежде, ленты зоны на чёрном и подпись «Собираю…». Нет места («missing») — сразу как прежде.
+ */
+export const PLACE_HOLD_MS = 2500;
+const PLACE_ON_ITS_WAY = new Set(["waiting", "building"]);
+
+/** `{ kind, zone, world }` выбранного → что показать кадру: выбранное или прежнее готовое место (`holding: true`). */
+export function useHeldWorldPlace(picked, holdMs = PLACE_HOLD_MS) {
+  const key = `${picked.kind}|${picked.zone.id}`;
+  const ready = picked.world.state === "ready";
+  const [last, setLast] = useState(null);
+  const [expired, setExpired] = useState("");
+  /* Последнее готовое место запоминается в той же отрисовке, где оно стало готовым (производное состояние, без лишнего кадра). */
+  if (ready && (last?.key !== key || last.world !== picked.world)) setLast({ key, kind: picked.kind, zone: picked.zone, world: picked.world });
+  if (ready && expired) setExpired("");
+  const holding = !ready && PLACE_ON_ITS_WAY.has(picked.world.state) && Boolean(last) && expired !== key;
+  useEffect(() => {
+    if (!holding) return undefined;
+    const timer = setTimeout(() => setExpired(key), holdMs);
+    return () => clearTimeout(timer);
+  }, [holding, key, holdMs]);
+  return holding ? { kind: last.kind, zone: last.zone, world: last.world, holding: true } : { kind: picked.kind, zone: picked.zone, world: picked.world, holding: false };
 }
 
 /** Точка, от которой кадр меряет близость листов (`sceneDistances`): у плана — где встаёт глаз у ленты (`planFocus`), у обвода — середина его угла. Её же берёт `ZonesStage`. */

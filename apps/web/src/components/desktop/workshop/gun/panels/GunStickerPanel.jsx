@@ -29,6 +29,7 @@ import {
   X,
 } from "../../../../ui/icons.jsx";
 import SectionHeading from "../../../../../features/workshop/section-help.jsx";
+import { V1Gallery } from "../../../../ui/v1/index.js";
 
 const PANEL = "ui-panel gun-panel";
 const LIGHT_INK = "#ffffff";
@@ -241,6 +242,42 @@ function pickSection(ctx) {
   );
 }
 
+/*
+ * Вариант 1 (только альфа): «Взять наклейку» в строке «+ Добавить» — эмблемы галереями V1, первой плиткой «Своя картинка»
+ * (альфа 155, п. 5: загрузка — сама плитка, отдельной кнопки нет). Выбор плитки берёт эмблему в руку, как прежние кнопки.
+ */
+function pickSectionV1(ctx) {
+  const { weights, weight, setWeight, tint, setTint, armed, full, onArm, onUploadImage } = ctx;
+  const held = parseEmblemSource(armed?.source || "");
+  return el(
+    Fragment,
+    null,
+    handSlot(ctx),
+    placesRow(ctx),
+    el(SegmentedControl, { label: tr("Эмблема"), size: "sm", options: weights, value: weight, onChange: setWeight }),
+    el(ColorField, { label: tr("Цвет эмблемы"), value: tint, swatches: SWATCHES.pick, onChange: setTint }),
+    EMBLEM_GROUPS.map((group, index) =>
+      el(V1Gallery, {
+        key: group.id,
+        label: index === 0 ? tr("Взять наклейку") : null,
+        note: tr(group.label.ru),
+        upload: index === 0 && onUploadImage ? { label: tr("Своя картинка"), onPick: onUploadImage, disabled: full } : null,
+        items: EMBLEMS.filter((item) => item.group === group.id).map((item) => ({
+          id: item.id,
+          label: tr(item.label.ru),
+          disabled: full,
+          image: el("span", { className: "gun-v1-glyph", style: { color: tint || undefined } }, el(item.Icon, { weight, "aria-hidden": "true" })),
+        })),
+        value: held?.emblem.id,
+        onChange: (id) => {
+          const item = EMBLEMS.find((emblem) => emblem.id === id);
+          if (item) onArm({ source: emblemSource(item.id, weight), tint, name: tr(item.label.ru) });
+        },
+      }),
+    ),
+  );
+}
+
 /* ---------- секция 2: список поставленных ---------- */
 
 const tool = (id, label, icon, extra, onClick) => ({ id, label, icon, ...extra, onClick });
@@ -400,6 +437,9 @@ export default function GunStickerPanel(props) {
   const { stickers, selectedId, onSelect, onPatch, onMove, onRemove } = props;
   const { armed, onArm, onDisarm, onUploadImage, onPlace } = props;
   const { noun = weaponNoun, places = null, total = stickers.length } = props;
+  /* Вариант 1 мастерской (только альфа): `part="pick"` — только «Взять наклейку» (строка «+ Добавить»), `part="selected"` — только
+     настройки выбранной (тело её строки). По умолчанию — вся панель, как было. */
+  const { part = "all" } = props;
   const desk = useStickerDesk(stickers, selectedId);
   const { selected } = desk;
   const pick = {
@@ -416,6 +456,9 @@ export default function GunStickerPanel(props) {
   };
   const stack = { stickers, noun, selectedId, onSelect, handlers: { onPatch, onMove, onRemove } };
 
+  if (part === "pick") return pickSection(pick);
+  if (part === "pick-v1") return pickSectionV1(pick);
+  if (part === "selected") return selected ? propertySection(selected, noun, onPatch) : null;
   return el(
     Fragment,
     null,

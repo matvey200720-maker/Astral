@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import {
   MINIMAP_DISTANCE_LABELS,
@@ -8,6 +9,7 @@ import {
 } from "@modovik/minimap-contract";
 import { openRpfFile, keysFromDirectory } from "@modovik/rpf7/node";
 import { archiveKeysDirectory } from "./loader-provisioner.js";
+import { preAstralUpdateArchive } from "./pre-astral-base.js";
 
 /*
  * Слова расстояния (задача 1 ТЗ 17.10.2026): своё слово вместо «км» и «м»
@@ -116,6 +118,144 @@ export function distancePatchTable({ patch, source }, distance) {
     }
   }
   return { bytes: writeGxt2Table(table), labels };
+}
+
+/* Хэши всех ярлыков единиц, которые правит мини-карта. */
+const DISTANCE_HASHES = [
+  ...new Set(Object.values(MINIMAP_DISTANCE_LABELS).flatMap((list) => list.map(({ label }) => gxtLabelHash(label)))),
+];
+
+const sameTable = (left, right) =>
+  left.size === right.size && [...left].every(([hash, text]) => right.get(hash) === text);
+
+/**
+ * Заплатка языка «как в игре» (11.12.2026, ведущая: «Применить» ставит всё
+ * состояние мини-карты): ярлыки единиц, которые клал Astral (`astral` —
+ * таблицы этого языка из прежних пакетов мини-карты), — как в заплатке игры
+ * до Astral (`base`; ярлыка там нет — он уходит из заплатки, и игра берёт
+ * полную таблицу). Слово, которого Astral не клал (русификатор), и всё
+ * остальное нынешней заплатки остаётся. `null` — менять нечего. Совпала с
+ * заплаткой до Astral целиком — её байты как есть.
+ */
+export function stockDistanceTable({ patch, base, astral = [] }) {
+  if (!patch) return null;
+  const table = readGxt2Table(patch);
+  const before = base ? readGxt2Table(base) : new Map();
+  let changed = false;
+  for (const hash of DISTANCE_HASHES) {
+    const wanted = before.get(hash);
+    const now = table.get(hash);
+    if (now === wanted) continue;
+    if (now === undefined || !astral.some((placed) => placed.get(hash) === now)) continue;
+    if (wanted === undefined) table.delete(hash);
+    else table.set(hash, wanted);
+    changed = true;
+  }
+  if (!changed) return null;
+  return { bytes: base && sameTable(table, before) ? Buffer.from(base) : writeGxt2Table(table) };
+}
+
+/* Заплатки языков из архива `archive` (`update.rpf` или его копия до Astral): `{ [язык]: bytes | null }`. */
+async function readPatchTables(archive) {
+  const tables = {};
+  for (const language of MINIMAP_DISTANCE_LANGUAGES) {
+    const child = `x64/patch/data/lang/${language}_rel.rpf`;
+    try {
+      const nested = await archive.open(child);
+      const bytes = Buffer.from(await nested.read(`${child}/global.gxt2`));
+      tables[language] = bytes.length <= MAX_TABLE_BYTES ? bytes : null;
+    } catch {
+      tables[language] = null;
+    }
+  }
+  return tables;
+}
+
+/* Заплатки языков из прежних пакетов мини-карты Astral: `{ [язык]: [Map] }`. */
+const ASTRAL_DISTANCE_FAMILIES = Object.freeze(["minimap-patches", "astral-minimap-patches"]);
+const MAX_ASTRAL_PATCHES = 400;
+
+async function readAstralTables({ stateDir }) {
+  const tables = Object.fromEntries(MINIMAP_DISTANCE_LANGUAGES.map((language) => [language, []]));
+  if (!stateDir) return tables;
+  let patches = 0;
+  for (const family of ASTRAL_DISTANCE_FAMILIES) {
+    const root = path.join(path.resolve(stateDir), family);
+    for (const id of await fs.readdir(root).catch(() => [])) {
+      if ((patches += 1) > MAX_ASTRAL_PATCHES) return tables;
+      for (const language of MINIMAP_DISTANCE_LANGUAGES) {
+        const bytes = await fs.readFile(path.join(root, id, "payload", `${language}_global.gxt2`)).catch(() => null);
+        if (!bytes || bytes.length > MAX_TABLE_BYTES) continue;
+        try {
+          tables[language].push(readGxt2Table(bytes));
+        } catch {
+          /* битая таблица пакета — пропускается */
+        }
+      }
+    }
+  }
+  return tables;
+}
+
+/* Заплатки языков игры до Astral; копии нет — `null`. */
+async function readBaseTables({ gameRoot, stateDir }) {
+  const before = await preAstralUpdateArchive({ stateDir, gameRoot });
+  if (!before) return null;
+  const directory = await archiveKeysDirectory({ stateDir });
+  if (!directory) throw new Error("нет набора ключей ArchiveFix — архивы игры не открыть");
+  const archive = await openRpfFile(before, { keys: await keysFromDirectory(directory) });
+  try {
+    return await readPatchTables(archive);
+  } finally {
+    await archive?.close?.();
+  }
+}
+
+/**
+ * Слова расстояния «как в игре»: заплатки языков, у которых ярлыки единиц
+ * разошлись с игрой до Astral, — `{ files, restored }`; не прочиталось —
+ * `stockReason` словами, мини-карта ставится и так.
+ */
+export async function stockDistanceFiles({ gameRoot, stateDir }, tools = {}) {
+  const none = { files: [], languages: 0, labels: 0 };
+  let tables;
+  try {
+    tables = await (tools.readTables || readGameTables)({ gameRoot, stateDir });
+  } catch (error) {
+    return { ...none, stockReason: error?.message || String(error) };
+  }
+  /* Ярлыков единиц нет ни в одной заплатке — возвращать нечего, копию до Astral не открываем. */
+  const touched = MINIMAP_DISTANCE_LANGUAGES.filter((language) => {
+    try {
+      const patch = tables?.[language]?.patch;
+      return Boolean(patch) && DISTANCE_HASHES.some((hash) => readGxt2Table(patch).has(hash));
+    } catch {
+      return false;
+    }
+  });
+  if (!touched.length) return none;
+  let base;
+  try {
+    base = await (tools.readBaseTables || readBaseTables)({ gameRoot, stateDir });
+  } catch (error) {
+    return { ...none, stockReason: error?.message || String(error) };
+  }
+  if (!base) return { ...none, stockReason: "основы игры до Astral нет — слова расстояния не тронуты" };
+  const astral = await (tools.readAstralTables || readAstralTables)({ stateDir });
+  const files = [];
+  for (const language of touched) {
+    try {
+      const table = stockDistanceTable({
+        patch: tables[language].patch,
+        base: base[language] ?? null,
+        astral: astral?.[language] || [],
+      });
+      if (table) files.push({ file: `${language}_global.gxt2`, target: distanceTarget(language), bytes: table.bytes });
+    } catch {
+      /* Таблица языка не разобралась — язык пропускается. */
+    }
+  }
+  return { ...none, files, restored: files.length };
 }
 
 /*

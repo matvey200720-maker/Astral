@@ -1197,6 +1197,10 @@ export function tracerWeaponSource(id) {
   if (!weapon.source)
     return Object.freeze({ kind: "base", entry: TRACER_BASE_WEAPONS_ENTRY });
   const { pack, entry } = weapon.source;
+  return packSource(pack, entry);
+}
+
+function packSource(pack, entry) {
   const platform = PLATFORM_DLC_PACKS.has(pack);
   return Object.freeze({
     kind: "dlc",
@@ -1206,6 +1210,88 @@ export function tracerWeaponSource(id) {
     archive: platform ? "x64w.rpf" : `update/x64/dlcpacks/${pack}/dlc.rpf`,
     packEntry: platform ? `dlcpacks/${pack}/dlc.rpf/${entry}` : entry,
   });
+}
+
+/*
+ * Глушители со своей вспышкой у дула (11.12.2026, баг «без вспышки и дыма» на пистолетах и калаше).
+ *
+ * Обвес `CWeaponComponentSuppressorInfo` в `weaponcomponents.meta` держит `<FlashFx>muz_pistol_silencer</FlashFx>`
+ * прямо в блоке, без `<Fx>`, и пока он стоит, игра берёт эту вспышку вместо вспышки ствола. Поэтому «Без вспышки и
+ * дыма» гасит и её — у каждого глушителя, который встаёт хотя бы на один «тихий» ствол. Глушитель общий: на других
+ * стволах он тоже станет без вспышки. Дульные тормоза и компенсаторы MK2 (`COMPONENT_AT_MUZZLE_*`,
+ * `COMPONENT_AT_PI_COMP*`) своей вспышки не задают.
+ *
+ * Где лежит и что стоит — с файлов игры (update.rpf, `dlc_patch` и пакеты DLC) тем же чтением, что `muzzle-stock.js`;
+ * на какие стволы встаёт — из точек крепления стволов (`@modovik/rpf-inspector/weapon-components`, сверяет тест).
+ * У керамического пистолета и пистолета XM3 своего файла обвесов в `dlc_patch` нет: установка кладёт его туда копией
+ * из пакета, как файлы стволов.
+ */
+export const MUZZLE_COMPONENTS_ENTRY = "common/data/ai/weaponcomponents.meta";
+const suppressor = (pack, weapons) =>
+  Object.freeze({
+    pack,
+    flashFx: "muz_pistol_silencer",
+    weapons: Object.freeze(weapons.map((name) => `WEAPON_${name}`)),
+  });
+export const STUDIO_MUZZLE_SUPPRESSORS = Object.freeze({
+  COMPONENT_AT_PI_SUPP: suppressor(null, [
+    "COMBATPISTOL",
+    "APPISTOL",
+    "HEAVYPISTOL",
+    "VINTAGEPISTOL",
+    "SMG",
+    "SMG_MK2",
+    "MACHINEPISTOL",
+  ]),
+  COMPONENT_AT_PI_SUPP_02: suppressor(null, ["PISTOL", "PISTOL_MK2", "SNSPISTOL_MK2"]),
+  COMPONENT_AT_AR_SUPP: suppressor(null, [
+    "CARBINERIFLE",
+    "CARBINERIFLE_MK2",
+    "ADVANCEDRIFLE",
+    "BULLPUPRIFLE",
+    "BULLPUPRIFLE_MK2",
+    "MILITARYRIFLE",
+    "HEAVYRIFLE",
+    "BATTLERIFLE",
+    "ASSAULTSHOTGUN",
+    "COMBATSHOTGUN",
+    "MARKSMANRIFLE",
+    "MARKSMANRIFLE_MK2",
+  ]),
+  COMPONENT_AT_AR_SUPP_02: suppressor(null, [
+    "PISTOL50",
+    "MICROSMG",
+    "ASSAULTSMG",
+    "TECPISTOL",
+    "ASSAULTRIFLE",
+    "ASSAULTRIFLE_MK2",
+    "SPECIALCARBINE",
+    "SPECIALCARBINE_MK2",
+    "TACTICALRIFLE",
+    "BULLPUPSHOTGUN",
+    "HEAVYSHOTGUN",
+    "SNIPERRIFLE",
+  ]),
+  COMPONENT_AT_SR_SUPP: suppressor(null, ["PUMPSHOTGUN"]),
+  COMPONENT_AT_SR_SUPP_03: suppressor("mpgunrunning", ["PUMPSHOTGUN_MK2", "HEAVYSNIPER_MK2"]),
+  COMPONENT_CERAMICPISTOL_SUPP: suppressor("mpheist3", ["CERAMICPISTOL"]),
+  COMPONENT_PISTOLXM3_SUPP: suppressor("mpchristmas3", ["PISTOLXM3"]),
+});
+
+/** Откуда установка берёт и куда кладёт файл обвесов глушителя — как `tracerWeaponSource`. */
+export function muzzleSuppressorSource(id) {
+  const item = Object.hasOwn(STUDIO_MUZZLE_SUPPRESSORS, id) ? STUDIO_MUZZLE_SUPPRESSORS[id] : null;
+  if (!item) return null;
+  if (!item.pack) return Object.freeze({ kind: "base", entry: MUZZLE_COMPONENTS_ENTRY });
+  return packSource(item.pack, MUZZLE_COMPONENTS_ENTRY);
+}
+
+/** Глушители, которые встают хотя бы на один из стволов, — по порядку таблицы. */
+export function muzzleSuppressorsOf(weapons = []) {
+  const wanted = new Set(weapons);
+  return Object.keys(STUDIO_MUZZLE_SUPPRESSORS).filter((id) =>
+    STUDIO_MUZZLE_SUPPRESSORS[id].weapons.some((weapon) => wanted.has(weapon)),
+  );
 }
 
 const weaponIds = new Set(TRACER_WEAPON_IDS);

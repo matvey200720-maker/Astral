@@ -6,6 +6,7 @@ import { useNarrowWindow, useToolNamesHidden } from "./editor-tool-names.js";
 import { tr, useTr } from "../../locales/ui.js";
 import useHolds from "./useHolds.js";
 import { Skeleton, skeletonDelay } from "./Skeleton.jsx";
+import { useV1Sheet } from "./v1/sheet.js";
 
 const TOOL_PLATES = 7;
 const FIELD_ROWS = 5;
@@ -76,6 +77,8 @@ export default function EditorSkeleton({ label = WAIT_LABEL, title = "" }) {
 
   const showNames = !narrow && !namesHidden;
   const toolsMode = showNames ? "names" : "icons";
+  // Новый вид мастерской (V1): каркас загрузки стоит теми же колонками, что редактор, — панель слева, кадр справа.
+  const v1 = useV1Sheet();
   const heading = title || tr("Редактор");
   return h(
     "section",
@@ -86,6 +89,7 @@ export default function EditorSkeleton({ label = WAIT_LABEL, title = "" }) {
       "data-layout": "studio",
       "data-tools": toolsMode,
       "data-arrival": warmArrival ? "warm" : undefined,
+      "data-v1": v1 ? "" : undefined,
       "aria-busy": "true",
       "aria-label": heading,
     },

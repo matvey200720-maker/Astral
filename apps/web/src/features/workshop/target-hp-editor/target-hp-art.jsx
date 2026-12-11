@@ -156,7 +156,7 @@ function fieldCentre(config, fontSize, field) {
 }
 
 /** Своя полоска одного игрока в точках метки — то же, что встаёт в файл. */
-function TargetHealthBar({ config, layout, sample, fonts }) {
+export function TargetHealthBar({ config, layout, sample, fonts }) {
   const withBar = targetHealthHasBar(config.view);
   const shadow = config.shadow ? TARGET_HP_SHADOW : 0;
   const { place } = layout;

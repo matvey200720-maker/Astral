@@ -82,6 +82,9 @@ const PATTERN_FALLBACK = freeze(["#1f2a1c", "#4b5b36", "#8a8f5c", "#c9c29a"]);
 
 const FONT_ASSET = /^workshop-font:[0-9a-f]{64}$/;
 const TATTOO_KEY = /^[a-z0-9_.-]{1,64}:[a-z0-9_.-]{1,80}$/;
+/* Своя тату на теле (одежда, 11.12.2026): слои одной своей тату на разных частях тела несут общий ярлык `own`; своё поверх тату игры — ещё и
+   ключ этого тату `over`. По ним строка «Тела персонажа» собирает слои, а «Вернуть как было» у тату снимает только своё поверх. */
+export const OWN_LAYER_MARK = /^own-[a-z0-9-]{1,40}$/;
 const LINK_ID = /^link-[a-z0-9]{1,12}$/;
 const STORED_ID = /^[a-z]{2,12}-[a-z0-9]{1,12}$/;
 const BONE_NAME = /^\w{1,48}$/;
@@ -1032,6 +1035,8 @@ function readLayer(record) {
   keepStoredId(layer, record);
   const restore = [...LAYER_RESTORE, ...(KIND_RESTORE.get(record.kind) ?? [])];
   for (const [key, read] of restore) layer[key] = read(record, layer);
+  if (typeof record.own === "string" && OWN_LAYER_MARK.test(record.own)) layer.own = record.own;
+  if (typeof record.over === "string" && TATTOO_KEY.test(record.over)) layer.over = record.over;
   return layer;
 }
 

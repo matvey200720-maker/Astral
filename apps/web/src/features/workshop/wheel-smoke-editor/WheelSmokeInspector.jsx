@@ -106,7 +106,7 @@ function colourHint(project) {
   return "Тёмный цвет делает дым чёрным, светлый — светящимся неоном.";
 }
 
-function ColourFields({ project, onChange }) {
+export function ColourFields({ project, onChange }) {
   const tr = useTr();
   if (project.look === "none")
     return (
@@ -156,7 +156,7 @@ function ColourFields({ project, onChange }) {
 
 /* --- Форма --- */
 
-function ShapeFields({ project, onChange }) {
+export function ShapeFields({ project, onChange }) {
   const tr = useTr();
   const look = wheelSmokeLook(project.look);
   if (look.id === "none")
@@ -206,7 +206,7 @@ function ShapeFields({ project, onChange }) {
 
 /* --- Где --- */
 
-function WhereFields({ project, onChange }) {
+export function WhereFields({ project, onChange }) {
   const tr = useTr();
   return (
     <>
@@ -254,7 +254,7 @@ const SLIPSTREAM_MODE_NOTES = Object.freeze({
   rainbow: "цвет бежит по кругу за жизнь полосы",
 });
 
-function SlipstreamFields({ project, onChange, onSlipstreamStock }) {
+export function SlipstreamFields({ project, onChange, onSlipstreamStock }) {
   const tr = useTr();
   const stock = wheelSmokeSlipstreamIsStock(project);
   const mode = project.slipColourMode;
@@ -323,7 +323,7 @@ const sirenMarks = (preset) =>
  * Готовые дым, огонь выхлопа, воздушный пакет и маячки — своей вкладкой (`design-qa.md`, п. 20: шаблоны только во вкладке «Шаблоны»; критик 31.10.2026:
  * «Шаблоны 10» стояли под настройками трёх страниц). Метки цвета — то, чем шаблоны и различаются: вид кадра у всех тот же.
  */
-const READY = Object.freeze([
+export const READY = Object.freeze([
   { id: "smoke", title: "Дым из-под колёс", presets: WHEEL_SMOKE_PRESETS, marks: (project) => presetMarks(project), pick: "onPreset" },
   { id: "exhaust", title: "Огонь выхлопа", presets: WHEEL_SMOKE_EXHAUST_PRESETS, marks: (project) => exhaustMarks(project), pick: "onExhaustPreset" },
   { id: "slip", title: "Воздушный пакет", presets: WHEEL_SMOKE_SLIPSTREAM_PRESETS, marks: (project) => slipstreamMarks(project), pick: "onSlipstreamPreset" },

@@ -23,8 +23,11 @@ import { encodeGlbPng } from "../weapon-skin.js";
 import { animationsFolder } from "./animation-index.js";
 import { readPedSkeleton } from "./ped-skeleton.js";
 
-/* Версия сборки в имени кэша: другая — персонаж собирается заново. */
-export const RIG_BUILD = "r2";
+/*
+ * Версия сборки в имени кэша: другая — персонаж собирается заново.
+ * r3 (11.12.2026): основа «одеть» босая (`bareFeet` вместо штатных шлёпанцев, `clothing-character.js` c17) — у r2 в кэше шлёпанцы.
+ */
+export const RIG_BUILD = "r3";
 
 async function readEntry(resolved, gameRoot, archive, entry, output, context) {
   await resolved.read({ gameRoot, entry: `${archive.replace(/\.rpf$/i, "")}:/${entry}`, output }, context);

@@ -26,6 +26,8 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import WaterInspector from "./WaterInspector.jsx";
+import WaterLayersV1 from "./WaterLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import WaterStage from "./WaterStage.jsx";
 import { compileWaterLooks, percentText, visibilityText } from "./water-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -114,6 +116,10 @@ export default function WaterStudio({ onExit, onNotice }) {
   /* Над кадром два вида; любое другое запомненное значение — «Вблизи». */
   const stageView = view === "under" ? "under" : "close";
 
+  /* Новый вид мастерской (V1, только альфа): слева слои воды, справа кадр; шаблоны — галереей в строке «Вода».
+     Вода одна — выбор очевиден, кадр её не подсвечивает. */
+  const v1 = workshopV1Enabled();
+
   return (
     <EditorShell
       toolCards={false}
@@ -122,9 +128,10 @@ export default function WaterStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская воды")}
       status={status}
-      tools={WATER_TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : WATER_TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       guide={stageView === "close" ? editor.guide() : null}
       guideKey="water"
       actions={
@@ -133,6 +140,9 @@ export default function WaterStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <WaterLayersV1 project={project} presetProject={settled} onGroup={patchGroup} onUnder={patchUnder} onPreset={onPreset} onStock={editor.resetToMod} />
+        ) : (
         <WaterInspector
           tool={tool}
           project={project}
@@ -142,6 +152,7 @@ export default function WaterStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onStock={editor.resetToMod}
         />
+        )
       }
     >
       <WaterStage

@@ -18,8 +18,21 @@
  * ключом, и точку или мод, на которые уже смотрит чья-то запись, не трогаем.
  * Неоднозначное (два мода одного набора) не угадываем.
  */
-import { WORKSHOP_RECORD_KEYS } from "../../workshop-library.js";
+import {
+  STUDIO_TRACE_RECORDS,
+  WORKSHOP_RECORD_KEYS,
+} from "../../workshop-library.js";
+import { WORKSHOP_STORAGE_KEY as PROJECTS_KEY } from "../../components/desktop/workshop/workshop-project/constants.js";
 import { announceInstallRecordsChanged } from "./install-records-event.js";
+
+/* Семейства точек мини-карты студии (`<кэш>/minimap-patches/<id>`; прежнее имя — с `astral-`). */
+export const MINIMAP_TRACE_FAMILIES = Object.freeze([
+  "minimap-patches",
+  "astral-minimap-patches",
+]);
+
+/* Мод большой карты студии: `local-legacy-world-map-<12 hex>`, слот у карты один. */
+const WORLD_MAP_MOD = /^local-legacy-world-map-[a-f0-9]{12}$/;
 
 /* Семейство папки патча → слот записи. Только семейства одного редактора:
    те, что делят точки между редакторами (таймцикл, эффекты), не угадываются. */
@@ -95,6 +108,115 @@ function readRecords(storage) {
   return { known, byKey };
 }
 
+/* Точки, патчи и моды, на которые смотрят действующие установки проектов студии. */
+function readProjectTraces(storage) {
+  const known = { points: new Set(), patches: new Set(), mods: new Set() };
+  let projects = null;
+  try {
+    projects = JSON.parse(storage.getItem(PROJECTS_KEY) || "null");
+  } catch {
+    projects = null;
+  }
+  for (const project of Array.isArray(projects) ? projects : []) {
+    for (const installation of Array.isArray(project?.installations)
+      ? project.installations
+      : []) {
+      if (installation?.status !== "active") continue;
+      if (text(installation.restorePointId))
+        known.points.add(text(installation.restorePointId));
+      if (text(installation.patch))
+        known.patches.add(normalizedPath(installation.patch));
+      if (text(installation.modId)) known.mods.add(text(installation.modId));
+    }
+  }
+  return known;
+}
+
+function readJsonRecord(storage, key) {
+  try {
+    const record = JSON.parse(storage.getItem(key) || "null");
+    return record && typeof record === "object" ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Мини-карта и большая карта по следам в игре (11.12.2026,
+ * `workshop-library.js: STUDIO_TRACE_RECORDS`). Их установка живёт в проекте
+ * студии, и запись слота восстановить некуда: след ложится под свой ключ и
+ * пересчитывается каждым проходом — точка или мод ушли из игры или их
+ * узнала работа, и след стирается, чтобы на полке не висело снятое.
+ *
+ * Возвращает `[{ moduleId, key, record }]` — что положить под ключ
+ * (`record: null` — стереть); пусто — менять нечего или ответа о стопке нет.
+ */
+export function studioTraceChanges(storage, status) {
+  if (!storage || !status || typeof status !== "object") return [];
+  if (status.status !== "intact") return [];
+  const own = readRecords(storage).known;
+  const projects = readProjectTraces(storage);
+  const knownPoint = (id) => own.points.has(id) || projects.points.has(id);
+  const knownPatch = (patch) =>
+    own.patches.has(patch) || projects.patches.has(patch);
+  const knownMod = (id) => own.mods.has(id) || projects.mods.has(id);
+  const changes = [];
+  const settle = (moduleId, next) => {
+    const { key, kind } = STUDIO_TRACE_RECORDS[moduleId];
+    const current = readJsonRecord(storage, key);
+    if (!next) {
+      if (current) changes.push({ moduleId, key, record: null });
+      return;
+    }
+    const same =
+      current &&
+      text(current.restorePointId) === text(next.restorePointId) &&
+      text(current.modId) === text(next.modId);
+    if (same) return;
+    changes.push({
+      moduleId,
+      key,
+      record: { ...next, kind, restoredFromGame: true },
+    });
+  };
+
+  /* Мини-карта: последняя стоящая в игре точка её семейства, о которой не знает ни одна запись. */
+  if (Array.isArray(status.native?.items)) {
+    const point = status.native.items
+      .filter(
+        (item) =>
+          MINIMAP_TRACE_FAMILIES.includes(patchFamilyOf(item?.patch)) &&
+          IN_GAME_STATES.has(item?.state) &&
+          text(item.id) &&
+          !knownPoint(text(item.id)) &&
+          !knownPatch(normalizedPath(item.patch)),
+      )
+      .at(-1);
+    settle(
+      "minimap",
+      point
+        ? {
+            restorePointId: text(point.id),
+            patch: text(point.patch),
+            installedAt: text(point.createdAt),
+          }
+        : null,
+    );
+  }
+
+  /* Большая карта: один мод студии, о котором не знает ни одна запись; два — не угадываем. */
+  if (Array.isArray(status.engine?.mods)) {
+    const mods = status.engine.mods
+      .map(text)
+      .filter((id) => WORLD_MAP_MOD.test(id) && !knownMod(id));
+    settle(
+      "world-map",
+      mods.length === 1 ? { modId: mods[0], installedAt: "" } : null,
+    );
+  }
+  return changes;
+}
+
 /**
  * Что в игре стоит по следам, а записи у окна нет: `[{ slot, key, record }]`.
  *
@@ -162,8 +284,8 @@ export function missingWorkshopRecords(storage, status) {
 }
 
 /**
- * Дописывает записи по следам в игре. Возвращает слоты, чьи записи появились
- * (пусто — окно уже знало всё).
+ * Дописывает записи по следам в игре. Возвращает слоты, чьи записи появились,
+ * а у мини-карты и большой карты — и стёрлись (пусто — окно уже знало всё).
  */
 export function restoreWorkshopRecords(storage, status) {
   const restored = [];
@@ -173,6 +295,16 @@ export function restoreWorkshopRecords(storage, status) {
       restored.push(slot);
     } catch {
       /* приватный режим: запись не сохранить — как и при установке, теряется только память об откате */
+    }
+  }
+  /* Мини-карта и большая карта по следам: слот — первая плитка модуля. */
+  for (const { moduleId, key, record } of studioTraceChanges(storage, status)) {
+    try {
+      if (record) storage.setItem(key, JSON.stringify(record));
+      else storage.removeItem(key);
+      restored.push(moduleId === "minimap" ? "minimap" : "large-map");
+    } catch {
+      /* приватный режим — как выше */
     }
   }
   /* Открытый редактор (арена: «Как в игре → Применить» была серой, хотя арена стояла) узнаёт о восстановленной записи. */

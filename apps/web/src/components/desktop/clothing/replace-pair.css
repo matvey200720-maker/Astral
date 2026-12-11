@@ -24,6 +24,18 @@
   .wear-outfit-row.is-skipped {
     opacity: 0.55;
   }
+  /* Ставится, а что заменит, не выбрано (11.12.2026): красная обводка, как у незаполненного обязательного в V1 (`v1.css`, п. 13); «?» и подпись — тем же цветом. */
+  .wear-outfit-row.is-missing {
+    border-color: var(--astral-danger);
+    box-shadow: inset 0 0 0 1px var(--astral-danger);
+  }
+  .wear-outfit-row.is-missing .wear-outfit-from {
+    border-color: var(--astral-danger);
+  }
+  .wear-outfit-row.is-missing .wear-outfit-question,
+  .wear-outfit-row.is-missing .wear-outfit-meta {
+    color: var(--astral-danger);
+  }
   .wear-outfit-name {
     min-width: 0;
     display: grid;

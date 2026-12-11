@@ -722,11 +722,10 @@ async function installBuilt(spec) {
   const options = { replaceModIds, assertRuntimeSafety: safety, onProgress: dependencies.onProgress, ...(route ? { weaponUpdateRoute: route } : {}), ...(spec.origin ? { origin: spec.origin } : {}) };
   /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): ствол в контейнер сверяется заранее по размерам файлов; не влезает —
      дороги и растительность молча уезжают в полосы, и ганпак встаёт. Движок всё же отказал «архив за пределом» — то же и установка ещё раз. */
-  const room = { stateDir, targetId, gameRoot, assertRuntimeSafety: safety, onStage: (stage) => dependencies.onProgress?.({ dependent: { ...stage, base: "room" } }) };
-  if (route) {
-    const wantedBytes = (built.manifest?.files || []).reduce((sum, file) => sum + (Number(file?.size) || 0), 0);
-    await (dependencies.ensureUpdateRoom || ensureUpdateRoom)({ ...room, wantedBytes, releasedModIds: replaceModIds });
-  }
+  const wantedBytes = route ? (built.manifest?.files || []).reduce((sum, file) => sum + (Number(file?.size) || 0), 0) : 0;
+  /* `wantedBytes` и `releasedModIds` — и словам отказа «Архив игры заполнен»: что не влезло и сколько свободно (`update-room.js: explainArchiveFull`). */
+  const room = { stateDir, targetId, gameRoot, assertRuntimeSafety: safety, wantedBytes, releasedModIds: replaceModIds, onStage: (stage) => dependencies.onProgress?.({ dependent: { ...stage, base: "room" } }) };
+  if (route) await (dependencies.ensureUpdateRoom || ensureUpdateRoom)(room);
   const installed = await (dependencies.withUpdateRoom || withUpdateRoom)(() => engine.installLocalGunpackPackage(Object.assign({}, base, composersOf(tools), options)), room);
   return { installed, replaceModIds };
 }

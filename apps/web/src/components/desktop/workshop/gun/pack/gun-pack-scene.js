@@ -23,6 +23,7 @@ import { profilePixelRatio, qualityProfile } from "../../../../../features/works
 import { STAGE_LIGHTING, STUDIO_FINISHES, createStudioEnvironment, finishOf, finishShader, isNeutralMaterial } from "../lighting.js";
 import { materialName, opaqueColourAsync } from "../gun-scene.js";
 import { applyDetached } from "./pack-detached.js";
+import { STANDARD_LOOK, dressMaterial, sameLook, xraySheetOf } from "./pack-look.js";
 import { familySize, layoutPack } from "./pack-layout.js";
 
 /* Отметки загрузки ствола для стенда (`scripts/perf/baseline/gun-pick.mjs`): только в dev и сборке замера. */
@@ -39,6 +40,13 @@ const FOV = 30;
 const MARGIN = 1.12;
 /* Сколько едет кадр к стволу перед открытием редактора. */
 export const FOCUS_MS = 240;
+/* Ствол крупно на месте (вариант 1 мастерской, слово владельца 10.12.2026: «просто зумится на карабин, карабин становится в центре, другие ганы прячутся»):
+   кадр едет мягче, чем перед прежним переходом в редактор, — его видно, а не проскакивают; соседи разъезжаются от него и гаснут. */
+const ISOLATE_RATE = 7;
+/* Поле вокруг ствола крупным планом: по ширине и по высоте кадра. */
+const ISOLATE_ROOM = Object.freeze([1.3, 1.9]);
+/* Насколько далеко разъезжаются соседи — в размерах раскладки. */
+const AWAY_SPREAD = 0.9;
 /* Скорости сглаживания, 1/с: больше — быстрее. */
 const SLIDE_RATE = 8;
 const GROW_RATE = 9;
@@ -89,9 +97,12 @@ const fitted = (image, most) => {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), scale };
 };
 
-export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEmptyPick = () => {}, onStatus = () => {} } = {}) {
+/* `onIsolateSettled(slot)` — кадр крупного плана доехал (вариант 1): до этого окно не берёт фоновую работу, подлёт идёт ровно. */
+export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEmptyPick = () => {}, onStatus = () => {}, onIsolateSettled = () => {} } = {}) {
   const canvas = document.createElement("canvas");
   canvas.className = "gun-pack-canvas";
+  /* Колесо над доской — приближение (`OrbitControls` слушает его без passive): метка для правила аудита `scroll`. */
+  canvas.dataset.wheel = "zoom";
   const quality = qualityProfile();
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality.antialias, alpha: true, powerPreference: "high-performance" });
   skipShaderChecks(renderer);
@@ -146,11 +157,14 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
   /* Куда едет кадр; `null` — никуда, камерой правит человек. */
   let flight = null;
   let hovered = "";
+  /* Ствол крупным планом (`isolate`): соседи разъехались и погасли; пусто — весь пак. */
+  let isolated = "";
   let lastFrame = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const spare = new THREE.Vector3();
   const spareBox = new THREE.Box3();
+  const awayAim = new THREE.Vector3();
 
   const fitDistance = (width, height, depth = 0.3) => {
     const tan = Math.tan((FOV * Math.PI) / 360);
@@ -176,8 +190,34 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     present.forEach((entry, index) => entry.wanted.set(placed[index].x, placed[index].y, 0));
     controls.minDistance = 0.3;
     controls.maxDistance = Math.max(8, fitDistance(width, height) * 4);
-    if (refit) homeFlight();
+    if (refit) {
+      /* Ствол крупно: раскладка сдвинулась (окно, новый сосед) — кадр держит его, а не уезжает на весь пак. */
+      if (isolated && entries.get(isolated)?.size) isolateFlight(isolated);
+      else homeFlight();
+    }
     loop.invalidate();
+  }
+
+  /* Кадр на ствол крупным планом: тот же ракурс, ствол в центре с полем вокруг. */
+  function isolateFlight(slot) {
+    const entry = entries.get(slot);
+    flight = {
+      target: entry.wanted.clone(),
+      distance: fitDistance(entry.size.width * ISOLATE_ROOM[0], entry.size.height * ISOLATE_ROOM[1], entry.size.depth),
+      rate: ISOLATE_RATE,
+    };
+  }
+
+  /* Где стоит ствол сейчас: на своём месте или, пока другой крупно, — отъехавшим от него наружу. */
+  function aimOf(entry) {
+    if (!isolated || entry.slot === isolated) return entry.wanted;
+    const centre = entries.get(isolated)?.wanted;
+    if (!centre) return entry.wanted;
+    awayAim.copy(entry.wanted).sub(centre);
+    awayAim.z = 0;
+    if (awayAim.lengthSq() < 1e-6) awayAim.set(entry.wanted.x >= centre.x ? 1 : -1, 0, 0);
+    const reach = Math.max(extent.width, extent.height, 0.5) * AWAY_SPREAD;
+    return awayAim.normalize().multiplyScalar(reach).add(entry.wanted);
   }
 
   function animate(dt) {
@@ -193,17 +233,22 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
         entry.group.position.y += Math.max(0.12, (entry.size?.height || 0.2) * 0.8);
         entry.grow = 0.02;
       }
-      const offset = spare.copy(entry.wanted).sub(entry.group.position);
+      const target = aimOf(entry);
+      const offset = spare.copy(target).sub(entry.group.position);
       if (offset.lengthSq() > 1e-7) {
         entry.group.position.addScaledVector(offset, slide);
         moving = true;
-      } else entry.group.position.copy(entry.wanted);
-      const aim = entry.leaving ? 0 : hovered === entry.slot ? HOVER_SCALE : 1;
+      } else entry.group.position.copy(target);
+      const away = Boolean(isolated) && entry.slot !== isolated;
+      /* Крупный ствол не подрастает под курсором: он и так выбран. */
+      const aim = entry.leaving || away ? 0 : hovered === entry.slot && !isolated ? HOVER_SCALE : 1;
       if (Math.abs(aim - entry.grow) > 1e-3) {
         entry.grow += (aim - entry.grow) * grow;
         moving = true;
       } else entry.grow = aim;
       entry.inner.scale.setScalar(Math.max(entry.grow, 1e-3));
+      /* Погасший сосед не рисуется: крупный план не платит за невидимые стволы. */
+      entry.group.visible = entry.grow > 0.01;
       if (entry.leaving && entry.grow < 0.03) removeEntry(entry);
     }
     if (flight) {
@@ -219,7 +264,14 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
         Math.abs(next - flight.distance) < flight.distance * 0.002 &&
         controls.target.distanceToSquared(flight.target) < 1e-6 &&
         (!flight.direction || view.distanceToSquared(flight.direction) < 1e-6);
-      if (settled) flight = null;
+      if (settled) {
+        const settledSlot = flight.isolating;
+        flight = null;
+        if (settledSlot) {
+          packMark("pack-isolate-settled", settledSlot);
+          onIsolateSettled(settledSlot);
+        }
+      }
       moving = true;
     }
     return moving;
@@ -262,7 +314,7 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     let best = "";
     let bestDistance = Infinity;
     for (const entry of entries.values()) {
-      if (!entry.model || entry.leaving) continue;
+      if (!entry.model || entry.leaving || (isolated && entry.slot !== isolated)) continue;
       const size = entry.size;
       spareBox.min.set(-size.width / 2, -size.height / 2, -Math.max(size.depth, 0.06) / 2).add(entry.group.position);
       spareBox.max.set(size.width / 2, size.height / 2, Math.max(size.depth, 0.06) / 2).add(entry.group.position);
@@ -304,6 +356,8 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
   };
   const onDoubleClick = (event) => {
     if (slotAt(event.clientX, event.clientY)) return;
+    /* Крупный план снимает щелчок по пустому месту (`onEmptyPick`); двойной — только ракурс пака. */
+    if (isolated) return;
     homeFlight({ view: HOME_VIEW });
     loop.invalidate();
   };
@@ -319,7 +373,7 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     const inner = new THREE.Group();
     group.add(inner);
     scene.add(group);
-    return { slot, family, group, inner, model: null, size: null, wanted: new THREE.Vector3(), grow: 0, shown: false, leaving: false, key: "", stock: new Map(), paint: new Map() };
+    return { slot, family, group, inner, model: null, size: null, wanted: new THREE.Vector3(), grow: 0, shown: false, leaving: false, key: "", stock: new Map(), paint: new Map(), look: STANDARD_LOOK, dressed: false, sheets: new Map() };
   }
 
   function disposeModel(entry) {
@@ -333,8 +387,11 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     });
     for (const texture of entry.stock.values()) texture.texture?.dispose?.();
     for (const texture of entry.paint.values()) texture.dispose?.();
+    for (const sheet of entry.sheets.values()) sheet.texture.dispose();
     entry.stock.clear();
     entry.paint.clear();
+    entry.sheets.clear();
+    entry.dressed = false;
     if (entry.model) entry.inner.remove(entry.model);
     entry.model = null;
   }
@@ -496,6 +553,74 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     loop.invalidate();
   }
 
+  /* Материал и непрозрачность («Всё сразу», вариант 1): вид как у редактора ствола (`pack-look.js`), поверх покраски. */
+  function sheetOf(entry, name, map) {
+    const image = map?.image || null;
+    const kept = entry.sheets.get(name);
+    if (kept && kept.source === image) return kept.texture;
+    kept?.texture.dispose();
+    entry.sheets.delete(name);
+    const canvas = image ? xraySheetOf(image) : null;
+    if (!canvas) return null;
+    const texture = new THREE.CanvasTexture(canvas);
+    copyPlacement(entry.stock.get(name)?.placement || map, texture);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    entry.sheets.set(name, { source: image, texture });
+    return texture;
+  }
+  const sheetsReady = (entry) =>
+    entry.look.material !== "xray" ||
+    [...entry.stock].every(([name, stock]) => {
+      const image = (entry.paint.get(name) || stock.texture)?.image || null;
+      return !image || entry.sheets.get(name)?.source === image;
+    });
+  function applyLook(entry) {
+    const look = entry.look || STANDARD_LOOK;
+    const plain = sameLook(look, STANDARD_LOOK);
+    if (plain && !entry.dressed) return;
+    for (const [name, stock] of entry.stock) {
+      const map = entry.paint.get(name) || stock.texture || null;
+      const sheet = look.material === "xray" ? sheetOf(entry, name, map) : null;
+      for (const material of stock.materials) dressMaterial(material, look, { map, sheet });
+    }
+    entry.dressed = !plain;
+    loop.invalidate();
+  }
+  /* Листы рентгена считаются в потоке окна (как у редактора): по стволу за проход, чтобы «Рентген» на весь пак не ронял кадры. */
+  const lookQueue = new Set();
+  let lookTimer = 0;
+  function lookStep() {
+    lookTimer = 0;
+    const [entry] = lookQueue;
+    if (!entry) return;
+    lookQueue.delete(entry);
+    if (!disposed && entries.get(entry.slot) === entry && entry.model) applyLook(entry);
+    if (lookQueue.size) lookTimer = setTimeout(lookStep, 16);
+  }
+  /** Материал и непрозрачность ствола из черновика — сразу, без новой загрузки модели: `{ material, opacity, tint, glow }`. */
+  function setLook(slot, look) {
+    const entry = entries.get(slot);
+    if (!entry || !look) return;
+    entry.look = look;
+    if (!entry.model) return;
+    if (sheetsReady(entry)) {
+      lookQueue.delete(entry);
+      applyLook(entry);
+      return;
+    }
+    lookQueue.add(entry);
+    if (!lookTimer) lookTimer = setTimeout(lookStep, 0);
+  }
+  /** Детали загруженного ствола: имя и размер листа — для перекраски «Всё сразу»; `null` — модель ещё не встала. */
+  function partsOf(slot) {
+    const entry = entries.get(slot);
+    if (!entry?.model) return null;
+    return [...entry.stock].map(([name, stock]) => {
+      const image = stock.texture?.image || stock.placement?.image || null;
+      return { name, width: Number(image?.width) || 0, height: Number(image?.height) || 0 };
+    });
+  }
+
   /* Очередь загрузок: одна модель за раз, новая просьба о том же стволе заменяет прежнюю. */
   const queue = new Map();
   let draining = false;
@@ -551,7 +676,7 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
   }
 
   async function loadJob(slot, job) {
-    const { key, scale = 1, paint = null, detached = {} } = job;
+    const { key, scale = 1, paint = null, detached = {}, look = STANDARD_LOOK } = job;
     const entry = entries.get(slot);
     if (!entry || entry.leaving) return;
     const alive = () => !disposed && entries.get(slot) === entry && !entry.leaving && !(queue.has(slot) && queue.get(slot).key !== key);
@@ -561,6 +686,10 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
       if (alive()) {
         applyDetached(entry.stock, detached);
         applyPaint(entry, picture);
+        entry.look = look;
+        applyLook(entry);
+        /* Размер — часть подписи: сменился только он — ствол растёт на месте. */
+        setScale(slot, scale);
       }
       onStatus(slot, { state: "ready" });
       return;
@@ -604,6 +733,8 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
       entry.model = sized;
       applyDetached(entry.stock, detached);
       applyPaint(entry, picture);
+      entry.look = look;
+      applyLook(entry);
       entry.shown = false;
       relayout();
       packMark("pack-shown", slot);
@@ -635,14 +766,61 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     loop.invalidate();
   }
 
+  /**
+   * Ствол крупным планом в этой же сцене: кадр плавно подъезжает, ствол встаёт в центр, соседи разъезжаются и гаснут. Ничего не читается заново —
+   * модели уже здесь. Ствол ещё не собран — крупный план ждёт его: кадр подъедет, как только модель встанет (`loadJob` → `relayout`).
+   */
+  function isolate(slot) {
+    if (!entries.has(slot)) return;
+    isolated = slot;
+    setHovered("");
+    packMark("pack-isolate-start", slot);
+    if (entries.get(slot).size) {
+      isolateFlight(slot);
+      flight.isolating = slot;
+    }
+    loop.invalidate();
+  }
+
+  /** Снова весь пак: соседи возвращаются на места, кадр — на всю раскладку. */
+  function release() {
+    if (!isolated) return;
+    isolated = "";
+    homeFlight();
+    loop.invalidate();
+  }
+
+  /** Новый размер ствола из черновика — сразу, без новой загрузки модели. */
+  function setScale(slot, scale) {
+    const entry = entries.get(slot);
+    const sized = entry?.model;
+    if (!sized || !entry.size || !(scale > 0)) return;
+    const before = sized.scale.x || 1;
+    if (Math.abs(before - scale) < 1e-4) return;
+    sized.scale.setScalar(scale);
+    const ratio = scale / before;
+    entry.size = { width: entry.size.width * ratio, height: entry.size.height * ratio, depth: entry.size.depth * ratio };
+    relayout();
+  }
+
   return {
     canvas,
     setSlots,
     showModel,
     focus,
-    /** Кадр обратно на весь пак: после редактора ствола. */
+    isolate,
+    release,
+    setScale,
+    setLook,
+    partsOf,
+    /** Какой ствол крупным планом; пусто — весь пак. */
+    get isolated() {
+      return isolated;
+    },
+    /** Кадр обратно на весь пак: после редактора ствола. Ствол крупно (вариант 1, вернулись из мастерской ствола) — кадр снова на нём. */
     home() {
-      homeFlight();
+      if (isolated && entries.get(isolated)?.size) isolateFlight(isolated);
+      else homeFlight();
       loop.invalidate();
     },
     attach(host) {
@@ -658,6 +836,8 @@ export function createGunPackScene({ onHover = () => {}, onPick = () => {}, onEm
     },
     dispose() {
       disposed = true;
+      clearTimeout(lookTimer);
+      lookQueue.clear();
       watcher?.disconnect();
       loop.stop();
       for (const job of queue.values()) discardParsed(job);

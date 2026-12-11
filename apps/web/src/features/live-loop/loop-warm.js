@@ -9,25 +9,21 @@
  * Файлы по одному, трейсеры первыми; перед каждым — сторож (`createWarmGate`): игра, «Загрузки», окно не на виду. Один раз за сеанс окна; сбой — на
  * следующем заходе на полку снова.
  */
-import {
-  DEPTH_FILE_NAME,
-  colorFileName,
-  loopChoices,
-  viewOf,
-} from "@modovik/fx-loops/format.js";
+import { DEPTH_FILE_NAME, colorFileName } from "@modovik/fx-loops/format.js";
 import { ATTENTION_PASSIVE, getAttention } from "../../attention.js";
 import { workshopWarmBlocked } from "../../api.js";
 import { prewarmAllowed, trackInput } from "../../components/ui/idle-gate.js";
 import { rememberedValue } from "../../section-memory.js";
 import { shellHoldReason } from "../hibernation/useShellHibernation.js";
 import { workshopInstallsWriting } from "../workshop/install-queue/queue.js";
-import { chooseDistance, chooseView } from "../workshop/fx-frame/useFxScene.js";
+import { pickLoop } from "./loop-pick.js";
 import { loopSource, loopWarmUrl } from "./loop-source.js";
 
-/* Что откроет каждый редактор: режим, кость и запомненный ракурс/расстояние (ключи — как у самих редакторов). Порядок — порядок прогрева. */
+/* Что откроет каждый редактор: режим, кость и запомненные оружие/ракурс/расстояние (ключи — как у самих редакторов). Порядок — порядок прогрева. */
 export const WARM_EDITORS = Object.freeze([
   {
     mode: "tracer",
+    weapon: () => rememberedValue("fxFrame:tracer:weapon", ""),
     view: () => rememberedValue("fxFrame:tracer:view", ""),
     distance: () => rememberedValue("fxFrame:tracer:distance", ""),
   },
@@ -35,10 +31,15 @@ export const WARM_EDITORS = Object.freeze([
   {
     mode: "hit",
     bone: "head",
+    weapon: () => rememberedValue("fxFrame:hit:weapon", ""),
     view: () => rememberedValue("fxFrame:hit:view", ""),
     distance: () => rememberedValue("fxFrame:hit:distance", ""),
   },
-  { mode: "kill", view: () => rememberedValue("killEffect:frameView", "") },
+  {
+    mode: "kill",
+    weapon: () => rememberedValue("fxFrame:kill:weapon", ""),
+    view: () => rememberedValue("killEffect:frameView", ""),
+  },
   {
     mode: "screen-hit",
     view: () =>
@@ -90,22 +91,8 @@ export function createWarmGate({
 }
 
 /** Запись, которую откроет редактор (как `useFxLoop`), или `null`. */
-export function pickWarmEntry(
-  all,
-  { view: wantedView, distance: wantedDistance } = {},
-) {
-  const choices = loopChoices(all);
-  const view = chooseView(wantedView || undefined, choices.views);
-  const distance = chooseDistance(
-    wantedDistance || undefined,
-    loopChoices(all, { view }).distances,
-  );
-  return (
-    all.find(
-      (item) =>
-        viewOf(item) === view && (!distance || item.distance === distance),
-    ) || null
-  );
+export function pickWarmEntry(all, wanted = {}) {
+  return pickLoop(all, wanted).entry;
 }
 
 /**
@@ -132,6 +119,7 @@ export async function warmLoops({
       .list({ mode: editor.mode, bone: editor.bone })
       .catch(() => []);
     const entry = pickWarmEntry(all, {
+      weapon: editor.weapon?.(),
       view: editor.view?.(),
       distance: editor.distance?.(),
     });

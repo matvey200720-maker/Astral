@@ -1,0 +1,181 @@
+/*
+ * Новый вид мастерской «Вариант 1 — на месте строки» (только альфа, слово владельца 10.12.2026): расписание, флаги, банкоматы, логотип, дирижабли.
+ * Русская строка → [uk, en, de, pl]. Французский — `fr/zone-workshop-v1-world-places-b-1012.js`.
+ */
+export const zoneWorkshopV1WorldPlacesB1012 = {
+  "Один облик на всё табло": [
+    "Один вигляд на все табло",
+    "One look for the whole board",
+    "Ein Look für die ganze Tafel",
+    "Jeden wygląd na całą tablicę",
+  ],
+  "Готовый облик · Буквы одним цветом · Прозрачность": [
+    "Готовий вигляд · Літери одним кольором · Прозорість",
+    "Ready look · Letters in one colour · Opacity",
+    "Fertiger Look · Buchstaben in einer Farbe · Deckkraft",
+    "Gotowy wygląd · Litery jednym kolorem · Przezroczystość",
+  ],
+  "Заголовок как на сервере": [
+    "Заголовок як на сервері",
+    "Title as on the server",
+    "Überschrift wie auf dem Server",
+    "Nagłówek jak na serwerze",
+  ],
+  "Буквы · Строки · Табло": [
+    "Літери · Рядки · Табло",
+    "Letters · Rows · Board",
+    "Buchstaben · Zeilen · Tafel",
+    "Litery · Wiersze · Tablica",
+  ],
+  "Один флаг на все · Складки ткани · Свои правки флагов": [
+    "Один прапор на всі · Складки тканини · Власні зміни прапорів",
+    "One flag for all · Cloth folds · Your own flag edits",
+    "Eine Flagge für alle · Stofffalten · Eigene Flaggenänderungen",
+    "Jedna flaga na wszystkie · Fałdy tkaniny · Własne zmiany flag",
+  ],
+  "Один флаг на все": [
+    "Один прапор на всі",
+    "One flag for all",
+    "Eine Flagge für alle",
+    "Jedna flaga na wszystkie",
+  ],
+  "в кадре": ["у кадрі", "in view", "im Bild", "w kadrze"],
+  "Один облик на все банкоматы · Корпуса одним цветом": [
+    "Один вигляд на всі банкомати · Корпуси одним кольором",
+    "One look for all ATMs · Bodies in one colour",
+    "Ein Look für alle Geldautomaten · Gehäuse in einer Farbe",
+    "Jeden wygląd na wszystkie bankomaty · Obudowy jednym kolorem",
+  ],
+  "Один облик на все банкоматы": [
+    "Один вигляд на всі банкомати",
+    "One look for all ATMs",
+    "Ein Look für alle Geldautomaten",
+    "Jeden wygląd na wszystkie bankomaty",
+  ],
+  "Корпуса всех банкоматов": [
+    "Корпуси всіх банкоматів",
+    "Bodies of all ATMs",
+    "Gehäuse aller Geldautomaten",
+    "Obudowy wszystkich bankomatów",
+  ],
+  "Части банкомата": [
+    "Частини банкомата",
+    "ATM parts",
+    "Teile des Geldautomaten",
+    "Części bankomatu",
+  ],
+  "Как на картинке": [
+    "Як на картинці",
+    "As in the picture",
+    "Wie auf dem Bild",
+    "Jak na obrazie",
+  ],
+  "Лого как было": [
+    "Лого як було",
+    "Logo as before",
+    "Logo wie vorher",
+    "Logo jak było",
+  ],
+  "Готовый облик · Одним цветом · Свечение": [
+    "Готовий вигляд · Одним кольором · Світіння",
+    "Ready look · One colour · Glow",
+    "Fertiger Look · Eine Farbe · Leuchten",
+    "Gotowy wygląd · Jednym kolorem · Poświata",
+  ],
+  "Готовый облик лого": [
+    "Готовий вигляд лого",
+    "Ready logo look",
+    "Fertiger Logo-Look",
+    "Gotowy wygląd logo",
+  ],
+  "Лого и надпись одним цветом": [
+    "Лого і напис одним кольором",
+    "Logo and text in one colour",
+    "Logo und Schrift in einer Farbe",
+    "Logo i napis jednym kolorem",
+  ],
+  "Движение как было": [
+    "Рух як було",
+    "Motion as before",
+    "Bewegung wie vorher",
+    "Ruch jak było",
+  ],
+  "Сколько в небе": [
+    "Скільки в небі",
+    "How many in the sky",
+    "Wie viele am Himmel",
+    "Ile na niebie",
+  ],
+  "Тоже в этом облике": [
+    "Теж у цьому вигляді",
+    "Also in this look",
+    "Auch in diesem Look",
+    "Też w tym wyglądzie",
+  ],
+  "Нарисовать лого": [
+    "Намалювати лого",
+    "Draw a logo",
+    "Logo zeichnen",
+    "Narysuj logo",
+  ],
+  "Нарисовать текстуру": [
+    "Намалювати текстуру",
+    "Draw a texture",
+    "Textur zeichnen",
+    "Narysuj teksturę",
+  ],
+  "Готовое небо · Где летают · Выше крыш · Скорость": [
+    "Готове небо · Де літають · Вище дахів · Швидкість",
+    "Ready sky · Where they fly · Above the roofs · Speed",
+    "Fertiger Himmel · Wo sie fliegen · Über den Dächern · Tempo",
+    "Gotowe niebo · Gdzie latają · Nad dachami · Prędkość",
+  ],
+  "Готовое небо": [
+    "Готове небо",
+    "Ready sky",
+    "Fertiger Himmel",
+    "Gotowe niebo",
+  ],
+  "Дирижабль как было": [
+    "Дирижабль як було",
+    "Blimp as before",
+    "Luftschiff wie vorher",
+    "Sterowiec jak było",
+  ],
+  "Полосы как было": [
+    "Смуги як було",
+    "Stripes as before",
+    "Streifen wie vorher",
+    "Paski jak było",
+  ],
+  "Надпись как было": [
+    "Напис як було",
+    "Text as before",
+    "Schrift wie vorher",
+    "Napis jak było",
+  ],
+  "Что на борту": [
+    "Що на борту",
+    "What is on the side",
+    "Was auf der Seite steht",
+    "Co na burcie",
+  ],
+  "Что ещё летает": [
+    "Що ще літає",
+    "What else flies",
+    "Was sonst noch fliegt",
+    "Co jeszcze lata",
+  ],
+  "Пожарные LSFD": [
+    "Пожежники LSFD",
+    "LSFD firefighters",
+    "Feuerwehr LSFD",
+    "Straż pożarna LSFD",
+  ],
+  "Полиция SAPD": [
+    "Поліція SAPD",
+    "SAPD police",
+    "Polizei SAPD",
+    "Policja SAPD",
+  ],
+};

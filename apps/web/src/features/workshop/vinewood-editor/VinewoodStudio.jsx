@@ -28,6 +28,8 @@ import { usePlaceModels } from "../models/usePlaceModels.jsx";
 import { useVinewoodLogo } from "./vinewood-art.js";
 import { vinewoodImages } from "./vinewood-images.js";
 import VinewoodInspector from "./VinewoodInspector.jsx";
+import VinewoodLayersV1, { vinewoodV1RowOfAim, vinewoodV1Selected, vinewoodV1Selection } from "./VinewoodLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import VinewoodStage from "./VinewoodStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -141,6 +143,31 @@ export default function VinewoodStudio({ onExit, onNotice }) {
   const selected = useMemo(() => (aimed && aimed.mode === mode && AIM_TOOLS[aimed.kind] === tool ? aimed : null), [aimed, tool, mode]);
   const letter = aimed?.kind === "letter" ? aimed.letter : null;
   const onLetter = useCallback((index) => setAimed(index === null ? null : { kind: "letter", mode, letter: index }), [mode]);
+
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои на месте панели. Раскрытая строка — только вид:
+     строка «Свои модели» берёт инструмент «Модели», щелчок по букве, надписи или логотипу в кадре раскрывает их строку. */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => (remembered === "models" ? "models" : "sign"));
+  const onV1Open = useCallback(
+    (row) => {
+      setV1Open(row);
+      if (row === "models") setTool("models");
+      else if (tool === "models") setTool("word");
+    },
+    [setTool, tool],
+  );
+  const onAimV1 = useCallback(
+    (target, hit) => {
+      if (models.onAim?.(hit)) {
+        setV1Open("models");
+        return;
+      }
+      if (models.active || !target) return;
+      onV1Open(vinewoodV1RowOfAim(target));
+    },
+    [models, onV1Open],
+  );
+  const v1Selected = useMemo(() => vinewoodV1Selected(v1Open, mode), [v1Open, mode]);
   return (
     <EditorShell
       toolCards={false}
@@ -149,9 +176,10 @@ export default function VinewoodStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская Вайнвуда")}
       status={editor.status}
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? vinewoodV1Selection(v1Open) : undefined}
       guide={models.active ? models.guide : editor.guide(false, { aim: tr("править надпись под курсором") })}
       guideKey="vinewood"
       guideFlash={editor.cameraMode}
@@ -161,7 +189,22 @@ export default function VinewoodStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
-        models.active ? (
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderVinewoodLive}>
+            <VinewoodLayersV1
+              project={project}
+              logo={logo}
+              open={v1Open}
+              onOpen={onV1Open}
+              onChange={onChange}
+              onPreset={onPreset}
+              onReset={editor.resetToMod}
+              onNotice={onNotice}
+              modelsPanel={models.panel}
+              modelsCount={project.models?.length || 0}
+            />
+          </StudioLiveProvider>
+        ) : models.active ? (
           models.panel
         ) : (
           <StudioLiveProvider project={project} render={renderVinewoodLive}>
@@ -183,12 +226,12 @@ export default function VinewoodStudio({ onExit, onNotice }) {
       <VinewoodStage
         project={deferred}
         logo={logo}
-        onLogo={tool === "logo" ? null : openLogo}
+        onLogo={v1 ? (v1Open === "logo" ? null : () => onV1Open("logo")) : tool === "logo" ? null : openLogo}
         onCamera={editor.onCamera}
         {...models.stageProps}
         /* После свойств «Моделей»: щелчок сам спрашивает их первыми. */
-        onAim={onAim}
-        selected={selected}
+        onAim={v1 ? onAimV1 : onAim}
+        selected={v1 ? v1Selected : selected}
         canAim={!models.active}
         overlay={models.bar}
       />

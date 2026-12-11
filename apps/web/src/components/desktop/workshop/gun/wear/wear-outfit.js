@@ -14,6 +14,7 @@ import { CLOTHING_DRAFTS_KEY, draftOwner, draftSlot, readGunDraftEntries } from 
 export { draftOwner, draftSlot };
 import { tr } from "../../../../../locales/ui.js";
 import { BERD_RIVAL, WEAR_ARC_ORDER } from "./wear-slots.js";
+import { activeRowOf, idleRows, rowKey } from "./wear-rows.js";
 
 const PREVIEWS_KEY = "astral.wear.previews.v1";
 const COLOURS_KEY = "astral.wear.colours.v1";
@@ -147,7 +148,7 @@ export const rivalNotice = (rival) =>
  * Вещи комплекта для окна «Установить комплект»: всё, что надето, — а не только изменённое: заменёнкой может встать и вещь каталога как есть. Проект вещи — из живого слота или его
  * черновика; нет черновика или в нём другая вещь — чистый проект на эту вещь. Тату — только если на теле что-то нарисовано. Порядок — по телу сверху вниз.
  */
-export function wornItems({ worn = {}, live = null, gender = "male", storage = globalThis.localStorage } = {}) {
+export function wornItems({ worn = {}, live = null, gender = "male", storage = globalThis.localStorage, rows = null } = {}) {
   let drafts = {};
   try {
     drafts = readGunDraftEntries(storage, CLOTHING_DRAFTS_KEY);
@@ -159,8 +160,15 @@ export function wornItems({ worn = {}, live = null, gender = "male", storage = g
     .filter(([slot]) => slot !== "tattoos")
     .map(([slot, id]) => {
       const project = projectOf(slot);
-      return { slot, project: project && String(project.modelId) === id ? project : createGunProject({ modelId: id }), ...modelOfId(id) };
+      return { slot, key: rowKey(slot, activeRowOf(rows, slot)), project: project && String(project.modelId) === id ? project : createGunProject({ modelId: id }), ...modelOfId(id) };
     });
+  /* Несколько замен в месте (`wear-rows.js`): невыбранные строки — тоже вещи комплекта, каждая со своими правками и своим ключом строки. */
+  for (const row of idleRows(rows)) {
+    if (row.slot === "tattoos") continue;
+    /* `pick` — своя расцветка строки (номер текстуры вещи игры или буква вещи каталога): у невыбранной замены она своя, не общая студии. */
+    /* `idle` — не надетая сейчас: кадр правок места снят с надетой, не с неё (`outfitRows`). */
+    items.push({ slot: row.slot, key: row.key, idle: true, project: row.project && String(row.project.modelId) === row.item ? row.project : createGunProject({ modelId: row.item }), ...modelOfId(row.item), ...(row.pick ? { pick: row.pick } : {}) });
+  }
   const tattoo = projectOf("tattoos");
   if (tattoo && !untouched(tattoo)) items.push({ slot: "tattoos", project: tattoo, ...modelOfProject(tattoo) });
   return items.sort((a, b) => rank(a.slot) - rank(b.slot));
@@ -197,6 +205,10 @@ export function outfitRows(items, { describe, previews = {}, title = (slot) => s
     const name = info.name || title(item.slot);
     return {
       slot: item.slot,
+      /* Ключ строки (`wear-rows.js`): у места с одной вещью — само место; у второй и дальше замены в месте — `место~id`. Выбор окна, пропуск и черновик — по нему. */
+      key: item.key || item.slot,
+      /* Своя расцветка невыбранной строки места (`wear-rows.js`): установка ставит вещь в ней, а не в общей расцветке студии. */
+      pick: item.pick || null,
       title: title(item.slot),
       project: item.project,
       source: item.source,
@@ -209,7 +221,11 @@ export function outfitRows(items, { describe, previews = {}, title = (slot) => s
       wear: info.wear || null,
       base: info.base || null,
       names: info.names || [],
-      cover: previews[item.slot] || info.cover || "",
+      /*
+       * Кадр правок места (`previews`) снят с надетой вещи — только её строке. Невыбранная замена того же места — своя картинка (11.12.2026, кадр
+       * ведущей к альфе 157: у трёх строк «Обуви» стояли мокасины раскрытой строки вместо своих кед).
+       */
+      cover: (item.idle ? "" : previews[item.slot]) || info.cover || "",
       game: info.game || null,
       /* Под каким ключом студия пишет запись установки этой вещи (в её расцветке) и какая расцветка вещи каталога выбрана: по ним окно находит, что уже стоит в игре (`installedChoice`). */
       installKey: info.key || "",
@@ -334,22 +350,51 @@ export function initialChoices(rows) {
     if (!row.installable) continue;
     const { draft, installed } = row;
     const fresh = draft?.targets?.length && !(installed?.targets?.length && installed.at && installed.at > draft.at);
-    if (fresh) choices[row.slot] = { targets: draft.targets, server: draft.server || "", replace: [...new Set([...(draft.replace || []), ...(installed?.recolour ? installed.replace || [] : [])])] };
-    else if (installed?.targets?.length) choices[row.slot] = { targets: installed.targets, server: installed.server || "", replace: installed.replace || [] };
+    const key = row.key || row.slot;
+    if (fresh) choices[key] = { targets: draft.targets, server: draft.server || "", replace: [...new Set([...(draft.replace || []), ...(installed?.recolour ? installed.replace || [] : [])])] };
+    else if (installed?.targets?.length) choices[key] = { targets: installed.targets, server: installed.server || "", replace: installed.replace || [] };
   }
   return choices;
 }
 
 /** Сколько вещей ждёт выбора, что она заменит: ставимые, не пропущенные и без выбора. */
 export function outfitPending(rows, choices = {}, skipped = new Set()) {
-  return rows.filter((row) => row.installable && !skipped.has(row.slot) && !choices[row.slot]?.targets?.length).length;
+  return rows.filter((row) => row.installable && !skipped.has(row.key || row.slot) && !choices[row.key || row.slot]?.targets?.length).length;
 }
 
 /** Что ставить: ставимые строки с выбором, не пропущенные; порядок — как в окне. */
 export function outfitInstalls(rows, choices = {}, skipped = new Set()) {
   return rows
-    .filter((row) => row.installable && !skipped.has(row.slot) && choices[row.slot]?.targets?.length)
-    .map((row) => ({ row, choice: choices[row.slot] }));
+    .filter((row) => row.installable && !skipped.has(row.key || row.slot) && choices[row.key || row.slot]?.targets?.length)
+    .map((row) => ({ row, choice: choices[row.key || row.slot] }));
+}
+
+/*
+ * Одна и та же наша вещь в одной расцветке в двух строках (две замены разных вещей игры одной вещью): ключ установки у неё один (`row.installKey`), и вторая
+ * установка сменила бы первую. Такие строки идут одной установкой со всеми местами обеих (`targets`, без повторов) и общим согласием
+ * заменить (`replace`). Порядок — по первой строке.
+ */
+export function mergeInstalls(installs) {
+  const out = [];
+  const byKey = new Map();
+  for (const entry of installs || []) {
+    /* Склеиваются только одинаковые вещи в одной расцветке: у вещи каталога ключ установки — её id без расцветки, а панама синяя
+       и панама красная — две разные замены (альфа 154, п. 17). */
+    const key = entry.row?.installKey
+      ? `${entry.row.installKey}|${entry.row.colour || ""}`
+      : "";
+    const first = key ? byKey.get(key) : null;
+    if (!first) {
+      const copy = { row: entry.row, choice: { ...entry.choice, targets: [...(entry.choice?.targets || [])], replace: [...(entry.choice?.replace || [])] } };
+      if (key) byKey.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    const seen = new Set(first.choice.targets.map((target) => JSON.stringify(target)));
+    for (const target of entry.choice?.targets || []) if (!seen.has(JSON.stringify(target))) first.choice.targets.push(target);
+    first.choice.replace = [...new Set([...first.choice.replace, ...(entry.choice?.replace || [])])];
+  }
+  return out;
 }
 
 /* --- Память: кадры вещей и расцветки каталога --- */

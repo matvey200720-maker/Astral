@@ -167,7 +167,6 @@
 @import "../components/desktop/workshop/workshop.css" layer(overrides);
 @import "../features/downloads/failure-details.css" layer(overrides);
 /* «Применить»: кадр редактора сминается и улетает в «Загрузки». */
-@import "../features/downloads/work-crumple.css" layer(overrides);
 @import "../features/downloads/fast-install.css" layer(overrides);
 @import "../features/a11y/focus-tip.css" layer(overrides);
 @import "../components/desktop/workshop/workshop-shelves.css" layer(overrides);

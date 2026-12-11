@@ -131,7 +131,7 @@ function FailureCard({ failure }) {
         <Icon aria-hidden="true" />
         <span>{failure.title}</span>
       </div>
-      <p title={failure.detail || undefined}>{failure.text}</p>
+      <p>{failure.text}</p>
       {failure.extra}
       <div className="dl-fcard-actions">{failure.actions}</div>
     </div>

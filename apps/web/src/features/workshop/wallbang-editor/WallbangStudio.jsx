@@ -88,6 +88,11 @@ import { useWallbangTiles } from "./useWallbangTiles.js";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import WallbangLayersV1, {
+  wallbangV1IsObject,
+  wallbangV1Selection,
+} from "./WallbangLayersV1.jsx";
 
 const WALLBANG_STORAGE_KEY = "astral.wallbang.project.v1";
 const OBJECT_IDS = WALLBANG_OBJECTS.map((item) => item.id);
@@ -195,6 +200,26 @@ export default function WallbangStudio({ onExit, onNotice }) {
   /* Прежний «Укрытия в игре» — теперь часть «Укрытий». */
   const activeTool = tool === "covers" ? "cover" : TOOL_IDS.includes(tool) ? tool : TOOL_IDS[0];
   const stageView = view === "all" ? "all" : "object";
+  /*
+   * Новый вид мастерской (V1 «на месте строки», слово владельца 10.12.2026, только альфа): слева слои прострелов, открытая строка
+   * укрытия — укрытие в кадре; плитка «Все укрытия» и список над кадром раскрывают его строку. Сразу открыто укрытие в кадре.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => selected);
+  const onV1Open = useCallback(
+    (id) => {
+      setV1Open(id);
+      if (wallbangV1IsObject(id)) setObjectId(id);
+    },
+    [setObjectId],
+  );
+  const onV1Pick = useCallback(
+    (id) => {
+      setObjectId(id);
+      setV1Open(id);
+    },
+    [setObjectId],
+  );
 
   /* Нажали укрытие в списке или плитку — оно в кадре и в правке справа:
      панель сама становится «Укрытием». */
@@ -294,6 +319,25 @@ export default function WallbangStudio({ onExit, onNotice }) {
           ),
         }),
         null,
+      ),
+    [commit],
+  );
+
+  /* V1, «Всё сразу»: подсветка всех укрытий одним цветом — общий цвет, своей подсветки ни у кого, одним шагом отмены. */
+  const paintAllV1 = useCallback(
+    (colour) =>
+      commit(
+        (current) => ({
+          ...current,
+          look: { ...current.look, colour },
+          objects: Object.fromEntries(
+            Object.entries(current.objects).map(([id, item]) => [
+              id,
+              { ...item, own: false },
+            ]),
+          ),
+        }),
+        "Цвет подсветки",
       ),
     [commit],
   );
@@ -511,9 +555,11 @@ export default function WallbangStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская прострелов")}
       status={status}
-      tools={WALLBANG_TOOLS}
-      tool={activeTool}
-      onTool={setTool}
+      tools={v1 ? null : WALLBANG_TOOLS}
+      tool={v1 ? undefined : activeTool}
+      onTool={v1 ? undefined : setTool}
+      /* V1: укрытие — одно из шестнадцати, его обводит тонкий контур; весь набор — без подсветки. */
+      selection={v1 ? wallbangV1Selection(v1Open) : undefined}
       guide={stageView === "all" ? GRID_GUIDE : cameraGuide(cameraMode)}
       guideKey="wallbang"
       actions={
@@ -551,6 +597,24 @@ export default function WallbangStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <WallbangLayersV1
+            project={project}
+            presetProject={settled}
+            shapes={shapes}
+            tiles={tiles}
+            objectId={selected}
+            open={v1Open}
+            onOpen={onV1Open}
+            onLook={patchLook}
+            onObject={patchObject}
+            onKind={copyToKind}
+            onShowAll={showAll}
+            onAllColour={paintAllV1}
+            onPreset={onPreset}
+            onStock={resetToMod}
+          />
+        ) : (
         <WallbangInspector
           tool={activeTool}
           project={project}
@@ -565,13 +629,14 @@ export default function WallbangStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onCovers={() => setTool("cover")}
         />
+        )
       }
     >
       <WallbangStage
         project={deferred}
         objectId={selected}
-        onObject={setObjectId}
-        onPick={openCover}
+        onObject={v1 ? onV1Pick : setObjectId}
+        onPick={v1 ? onV1Pick : openCover}
         view={stageView}
         onView={onView}
         scene={scene}

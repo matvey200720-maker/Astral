@@ -1,0 +1,221 @@
+/*
+ * Студия оружия, вариант 1 «на месте строки» (`GunStudioV1.jsx`, только альфа). Лист едет вместе с ленивым куском V1: в release
+ * не грузится. Правила — под `.ui-editor-shell[data-v1]`, как у общего листа V1 (`components/ui/v1/v1.css`).
+ */
+@layer overrides {
+  /* Панель: шапка раздела, список и переключатель разделов, прижатый к низу панели. */
+  .ui-editor-shell[data-v1] .gun-v1 {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    gap: 10px;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 2px 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-head h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-body);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-back {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    /* Мишень не меньше пальца (`__astralAudit`, hit-target 28). */
+    min-height: var(--astral-control-h-xs);
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--astral-radius-xs);
+    background: none;
+    color: var(--astral-ink-muted);
+    font: inherit;
+    font-size: var(--astral-text-small);
+    cursor: pointer;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-back span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-back:hover {
+    color: var(--astral-ink);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-body {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-sections {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 8px 0 2px;
+    background: var(--astral-bg);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-sections .ui-segmented {
+    width: 100%;
+  }
+
+  /* Подписи разделов — в одну строку: длинное многоточием, полный текст в подсказке. */
+  .ui-editor-shell[data-v1] .gun-v1-sections button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Плитка размера: снимок ствола, уменьшенный в той же доле, что и ствол в кадре (200 % — во всю плитку). */
+  .ui-editor-shell[data-v1] .gun-v1-size-shot {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-size-shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform: scale(calc(var(--gun-v1-scale, 1) / 2));
+  }
+
+  /* «Загрузить .glb» и его «?» — одной строкой (альфа 155, п. 9). */
+  .ui-editor-shell[data-v1] .gun-v1-own-empty {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Прежние секции панелей внутри раскрытой строки — без своей карточки: строка и есть карточка. */
+  .ui-editor-shell[data-v1] .gun-v1 .ui-v1-row-body .ui-panel,
+  .ui-editor-shell[data-v1] .gun-v1 .ui-v1-row-body .gun-panel,
+  .ui-editor-shell[data-v1] .gun-v1 .ui-v1-row-body .gun-model-panel {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-dock {
+    margin-top: 8px;
+  }
+
+  /* «Деталь ствола»: детали — плашками; у каждой подпись в одну строку, число слоёв справа. */
+  .ui-editor-shell[data-v1] .gun-v1-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    min-height: var(--astral-control-h-xs);
+    padding: 4px 10px;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface-sunken);
+    color: var(--astral-ink-muted);
+    font: inherit;
+    font-size: var(--astral-text-small);
+    cursor: pointer;
+    transition:
+      border-color var(--astral-duration-fast) var(--astral-ease),
+      color var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part em {
+    flex: 0 0 auto;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    font-style: normal;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part:hover {
+    border-color: var(--astral-line-strong);
+    color: var(--astral-ink);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part.is-on {
+    border-color: var(--astral-line-focus);
+    background: var(--astral-surface-raised);
+    color: var(--astral-ink);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-part:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 1px;
+  }
+
+  /* Эмблема на плитке и в строке — рисунок своим цветом наклейки. */
+  .ui-editor-shell[data-v1] .gun-v1-glyph {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+    color: var(--astral-ink);
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-glyph svg {
+    width: 70%;
+    height: 70%;
+  }
+
+  /* Своя картинка наклейки в плитке — целиком, с полями, как значки эмблем. */
+  .ui-editor-shell[data-v1] .gun-v1-own-picture {
+    display: block;
+    width: 80%;
+    height: 80%;
+    margin: auto;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-set-art {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .ui-editor-shell[data-v1] .gun-v1-set-art > * {
+    width: 34%;
+    height: 34%;
+  }
+
+  /* Выбранная наклейка или надпись в своей строке: имя уже в шапке строки — свой заголовок секции не повторяем. */
+  .ui-editor-shell[data-v1] .gun-v1-selected > section > h2 {
+    display: none;
+  }
+}

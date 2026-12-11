@@ -19,6 +19,8 @@ import { studioProfile } from "../studio-profiles.js";
 import { READ_DEADLINE_MS, withDeadline } from "../read-deadline.js";
 import { lendModel, recallModels } from "./model-handoff.js";
 import { projectStamp, readPackPaint } from "./pack-store.js";
+import { STANDARD_LOOK, projectLook, sceneLook } from "./pack-look.js";
+import { lendStickerPrints } from "./pack-stickers.js";
 import { tr } from "../../../../../locales/ui.js";
 
 const PAINT_SIZE = 1024;
@@ -61,8 +63,8 @@ export function createPackModels({ library, catalogOf = () => [] }) {
 
   const blobUrl = (result) => URL.createObjectURL(new Blob([result.bytes], { type: "model/gltf-binary" }));
 
-  function modelOf(slot, project) {
-    const catalogItems = catalogOf(slot) || [];
+  /* Все модели, что могут стоять на этом стволе: те же плитки, что «Модели» редактора (игра, «Мои паки», каталог с донорами, свои .glb). */
+  function variantsOf(slot, catalogItems = catalogOf(slot) || []) {
     const registry = buildModelRegistry({
       builtin: profile.models(),
       game: profile.gameModels(slot),
@@ -73,14 +75,22 @@ export function createPackModels({ library, catalogOf = () => [] }) {
     });
     const own = registry.slots.find((item) => item.slot === normalizeSlot(slot))?.variants || [];
     const custom = registry.entries.filter((entry) => entry.source === "custom" && entry.slot !== normalizeSlot(slot));
-    const variants = [...own, ...custom];
+    return [...own, ...custom];
+  }
+
+  function modelOf(slot, project) {
+    const catalogItems = catalogOf(slot) || [];
+    const variants = variantsOf(slot, catalogItems);
     const model = variants.find((entry) => entry.id === project?.modelId) || standardGunVariant(variants, slot);
-    if (!model) return { model: null, selection: {} };
-    const mode = attachmentMode(model, profile.skin.target(model, slot, { catalogItems, serverTattoos: [] }));
+    if (!model) return { model: null, selection: {}, variants, shapeable: false };
+    const target = profile.skin.target(model, slot, { catalogItems, serverTattoos: [] });
+    const mode = attachmentMode(model, target);
+    /* Материал и непрозрачность едут в игру у того же ствола, что и в редакторе (`shapeReachesGame` в GunStudio): модель игры, не пак и не своя .glb. */
+    const shapeable = Boolean(target && !target.pack && target.installable && (typeof profile.skin.shapeInGame === "function" ? profile.skin.shapeInGame(target) : profile.skin.shapeInGame));
     /* Донор — модель другого ствола на этом (`gun-donors.js`): обвесы те же, что откроет студия. */
     const donor = donorModelOf(model, slot);
     const selection = attachmentSelection(attachmentWeapon(model, slot, mode, donor), mode, project?.attachments, donor);
-    return { model, mode, selection };
+    return { model, mode, selection, variants, shapeable };
   }
 
   async function readUrl(slot, { model, mode, selection }) {
@@ -102,7 +112,7 @@ export function createPackModels({ library, catalogOf = () => [] }) {
     throw new Error(tr("У модели нет файла."));
   }
 
-  async function paintOf(slot, project, stamp, bases) {
+  async function paintOf(slot, project, stamp, bases, model) {
     if (!project || projectIsEmpty(project)) return null;
     const kept = handed.get(slot);
     if (kept?.stamp === stamp) return kept.paint;
@@ -112,13 +122,37 @@ export function createPackModels({ library, catalogOf = () => [] }) {
     const usable = new Map();
     const detached = normalizeDetached(project.detached);
     for (const [name, image] of bases) if (image) usable.set(name, movedBase(image, detached[name]));
-    const baked = await bakeOutfitDraft(project, usable, patterns);
+    /* Наклейки — отпечатками сцены редактора (`pack-stickers.js`): без них кадр после правки вне редактора выходил без наклеек, а в игре они есть. */
+    const owner = await lendStickerPrints(slot, project, model).catch(() => "");
+    const baked = await bakeOutfitDraft(owner ? { ...project, modelId: owner } : project, usable, patterns);
     const out = new Map();
     for (const [name, canvas] of baked) out.set(name, paintCopy(canvas));
     return out;
   }
 
   return {
+    /**
+     * Что стоит на стволе и из чего выбирать (вариант 1 мастерской: «Какой ствол в паке» прямо в строке ствола): `variants` — плитки моделей, `model` — выбранная,
+     * `sizable` — размер этой модели уезжает в игру (ствол игры, «Мои паки», скин каталога; своя .glb подгоняется в редакторе), `scale` — размер из черновика.
+     */
+    choiceOf(slot) {
+      const project = readGunDraft(slot);
+      const { model, variants = [], shapeable } = modelOf(slot, project);
+      const sizable = Boolean(model) && model.source !== "custom";
+      return {
+        model,
+        variants,
+        sizable,
+        scale: project ? normalizeModelScale(project.modelScale) : 1,
+        /* `look` — материал, непрозрачность, свой цвет и свечение из черновика; у ствола, чей материал в игру не едет, — штатный. */
+        shapeable,
+        look: shapeable ? projectLook(project) : STANDARD_LOOK,
+      };
+    },
+    /** Адрес модели плитки для её миниатюры: без обвесов, тем же чтением, что ствол на доске. */
+    urlOfVariant(slot, entry) {
+      return readUrl(slot, { model: entry, mode: "", selection: {} });
+    },
     /** Задание сцене на этот ствол, `null` — модели нет. `stamp` — подпись: та же, что в прошлый раз, значит кадр и так верный. */
     jobOf(slot) {
       const project = readGunDraft(slot);
@@ -132,6 +166,7 @@ export function createPackModels({ library, catalogOf = () => [] }) {
         key,
         stamp: `${key}|${stamp}|${scale}`,
         scale,
+        look: chosen.shapeable ? sceneLook(projectLook(project)) : STANDARD_LOOK,
         detached: project ? normalizeDetached(project.detached) : {},
         url: () => {
           if (!urls.has(key)) {
@@ -151,7 +186,7 @@ export function createPackModels({ library, catalogOf = () => [] }) {
           }
           return urls.get(key);
         },
-        paint: (bases) => paintOf(slot, project, stamp, bases),
+        paint: (bases) => paintOf(slot, project, stamp, bases, key),
       };
     },
     /** Кадр покраски, снятый со студии при уходе из ствола. */

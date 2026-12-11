@@ -94,13 +94,158 @@ const stands = (state, targetId, modId) =>
     (item) => item?.modId === modId,
   );
 
+const MiB = 1024 * 1024;
+
+/**
+ * Сколько байт в update.rpf записей из `files` манифеста пакета (`target: "update/update.rpf"`, у записи есть `size`). Записи в другие архивы
+ * (пакеты `dlcpacks`, полосы) не считаются: место нужно только в update.rpf. Нет манифеста или размеров — ноль, и шаг «освободить место» пропускается.
+ */
+export function updateWantedBytes(manifest) {
+  let bytes = 0;
+  for (const file of manifest?.files || [])
+    if (
+      String(file?.target || "").toLowerCase() === UPDATE_TARGET &&
+      Number.isFinite(file?.size) &&
+      file.size > 0
+    )
+      bytes += file.size;
+  return bytes;
+}
+
+/**
+ * Сколько update.rpf освободили бы дороги и растительность, если бы очередь увела их в полосы (`freeUpdateRoom`): размеры их записей в update.rpf,
+ * только у слоёв, чью работу можно собрать заново (`readWork`), и только при включённых полосах. Полос нет — ноль. Сборки интерьеров и мест
+ * прибавляют это к «освободится при замене»: набор, которому не хватает места, не отказывает на сборке, а ждёт шага «Применить».
+ */
+export async function movableUpdateBytes({
+  stateDir,
+  targetId,
+  env = process.env,
+  readState = readStateOf,
+  readWork = readLayerWork,
+} = {}) {
+  if (!updateLastInQueue(enabledCarrierIds(env))) return 0;
+  const state = await readState({ stateDir }).catch(() => null);
+  const modIds = [];
+  for (const { set, modId } of movableLayers(state, targetId)) {
+    const work = await readWork({ stateDir, targetId, set }).catch(() => null);
+    if (work && work.modId === modId) modIds.push(modId);
+  }
+  return releasedUpdateBytes(state, targetId, modIds);
+}
+
+/* Свои наборы мастерской — по слову в id (`local-legacy-<набор>-<хэш>`), одежда, ганпаки и скины — по приставке; мод каталога — его id как есть. */
+const kindOf = (modId) => {
+  const id = String(modId);
+  const set = /^local-legacy-([a-z0-9]+)-[a-f0-9]{12}$/.exec(id)?.[1];
+  if (set) return set;
+  if (id.startsWith("local-clothing-")) return "clothing";
+  if (id.startsWith("local-gunpack-")) return "gunpack";
+  if (id.startsWith("local-weapon-skin-")) return "weapon-skin";
+  return id;
+};
+
+/**
+ * Что занимает update.rpf больше всего: `[{ kind, bytes }]`, по убыванию, до `limit` штук. Считаются записи работ Astral в update.rpf (размеры из состояния);
+ * несколько работ одного набора складываются. Нужно словам «Архив игры заполнен»: что снять, чтобы влезло, с размерами.
+ */
+export function updateOccupants(state, targetId, { limit = 3 } = {}) {
+  const byKind = new Map();
+  for (const item of state?.targets?.[targetId]?.installed || []) {
+    let bytes = 0;
+    for (const entry of item?.archiveEntries || [])
+      if (
+        String(entry?.target || "").toLowerCase() === UPDATE_TARGET &&
+        Number.isFinite(entry?.size)
+      )
+        bytes += entry.size;
+    if (bytes > 0)
+      byKind.set(
+        kindOf(item.modId),
+        (byKind.get(kindOf(item.modId)) || 0) + bytes,
+      );
+  }
+  return [...byKind]
+    .map(([kind, bytes]) => ({ kind, bytes }))
+    .sort((a, b) => b.bytes - a.bytes || (a.kind < b.kind ? -1 : 1))
+    .slice(0, limit);
+}
+
+/** Метка в конце сообщения отказа: окно разбирает её (`utils/installFailure.js: refineArchiveFull`) и называет числа словами на языке человека. */
+export const ROOM_MARK = "[astral-room";
+
+/**
+ * Метка с числами (МБ): `need` — сколько не влезло (0 — неизвестно), `free` — сколько свободно сейчас, `archive` и `limit` — сколько занято и предел формата,
+ * `top` — что занимает больше всего (`вид|МБ;вид|МБ`). Вид — слово набора или id мода без `;|]` и переводов строки.
+ */
+export function roomMark({
+  wantedBytes = 0,
+  archiveBytes,
+  releasedBytes = 0,
+  occupants = [],
+}) {
+  const room = rpf7Room({ archiveBytes, releasedBytes, wantedBytes });
+  const clean = (text) =>
+    String(text)
+      .replace(/[;|\]\r\n]+/g, " ")
+      .trim();
+  const top = occupants
+    .map(({ kind, bytes }) => `${clean(kind)}|${Math.ceil(bytes / MiB)}`)
+    .join(";");
+  return `${ROOM_MARK} need=${Math.ceil(wantedBytes / MiB)} free=${Math.floor(room.freeBytes / MiB)} archive=${Math.ceil(archiveBytes / MiB)} limit=${Math.floor(room.limitBytes / MiB)}${top ? ` top=${top}` : ""}]`;
+}
+
+/**
+ * Метка с числами к любому отказу про место (`error.message` дополняется): что не влезло, сколько свободно, что занимает больше всего. Уже с меткой или длину
+ * update.rpf не прочитать — отказ как был. Сообщение остаётся первым: по нему окно узнаёт семейство `archive-full`, метка — только добавка.
+ */
+export async function markRoomRefusal(
+  error,
+  {
+    stateDir,
+    targetId,
+    gameRoot,
+    wantedBytes = 0,
+    releasedBytes = 0,
+    releasedModIds = [],
+    archiveBytes = null,
+    readState = readStateOf,
+    stat = statUpdate,
+  } = {},
+) {
+  if (!error || String(error.message).includes(ROOM_MARK)) return error;
+  try {
+    const archive = archiveBytes ?? (await stat(gameRoot));
+    if (archive === null) return error;
+    const state = await readState({ stateDir }).catch(() => null);
+    /* Заменяемые работы уйдут с установкой: их место свободно, и число «свободно» считается с ним. */
+    const released =
+      releasedBytes || releasedUpdateBytes(state, targetId, releasedModIds);
+    error.message = `${error.message} ${roomMark({
+      wantedBytes,
+      archiveBytes: archive,
+      releasedBytes: released,
+      occupants: updateOccupants(state, targetId),
+    })}`;
+  } catch {
+    /* числа — добавка к отказу, не его причина */
+  }
+  return error;
+}
+
+/** Отказ движка «архив за пределом» с числами (`markRoomRefusal`); чужой отказ — как был. */
+export async function explainArchiveFull(error, options = {}) {
+  if (!error || !isArchiveFull(error)) return error;
+  return markRoomRefusal(error, options);
+}
+
 /**
  * Освободить место в update.rpf: дороги, потом растительность собираются заново той же работой, новая очередь уводит их в полосы.
  * `wantedBytes`/`releasedBytes` — если даны, следующий слой не трогается, как только место есть. `onStage({ set, state })` — ход для окна.
  * Полос нет (режим без подпакетов, Majestic) — уводить некуда, ничего не делается.
  * Ответ: `{ moved: [наборы], archiveBytes }`.
  */
-export async function freeUpdateRoom({
+async function freeLayers({
   stateDir,
   targetId,
   gameRoot,
@@ -180,6 +325,24 @@ export async function freeUpdateRoom({
   return { moved, archiveBytes: await stat(gameRoot) };
 }
 
+/* Пересборка слоя сама ставит набор, а установка набора освобождает место ПЕРЕД собой (`applyStock`): второй вход изнутри первого — пустой, иначе
+   дороги пересобирали бы растительность, а она — дороги. Флаг на процесс: пересборки идут по одной (замок установки). */
+let freeing = false;
+
+export async function freeUpdateRoom(options = {}) {
+  if (freeing)
+    return {
+      moved: [],
+      archiveBytes: await (options.stat || statUpdate)(options.gameRoot),
+    };
+  freeing = true;
+  try {
+    return await freeLayers(options);
+  } finally {
+    freeing = false;
+  }
+}
+
 /**
  * Перед установкой в update.rpf: влезает ли `wantedBytes` (место работ `releasedModIds` уйдёт с заменой). Не влезает — освобождается место
  * (`freeUpdateRoom`). Ответ — сверка после (`rpf7Room`) с `moved`; не влезло и после — решает движок (оценка по размерам файлов
@@ -239,8 +402,20 @@ export async function withUpdateRoom(run, options = {}) {
     return await run();
   } catch (error) {
     if (!isArchiveFull(error) || options.signal?.aborted) throw error;
-    const { moved } = await (options.free || freeUpdateRoom)(options);
-    if (!moved.length || options.signal?.aborted) throw error;
-    return run();
+    /* Движок уже сказал «не влезло»: оценка по размерам файлов промахнулась, поэтому освобождается всё, что можно, а не «пока оценка не сойдётся». Размер набора нужен только словам отказа. */
+    const {
+      wantedBytes: _wantedBytes,
+      releasedBytes: _releasedBytes,
+      ...forFree
+    } = options;
+    const { moved } = await (options.free || freeUpdateRoom)(forFree);
+    /* Некуда уводить или и после не влезло: отказ остаётся, но с числами — что не влезло и что занимает больше всего (`explainArchiveFull`). */
+    if (!moved.length || options.signal?.aborted)
+      throw await explainArchiveFull(error, options);
+    try {
+      return await run();
+    } catch (again) {
+      throw await explainArchiveFull(again, options);
+    }
   }
 }

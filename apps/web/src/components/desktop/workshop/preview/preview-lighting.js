@@ -19,6 +19,7 @@ import {
   referenceKeyframeDocument,
   resolveSkyState,
   tonemapPreview,
+  viewZenithShare,
 } from "@modovik/timecycle";
 
 /*
@@ -223,6 +224,20 @@ export function displayFogColour(linear, exposureStops) {
   });
 }
 
+/*
+ * Сколько зенита видит камера окна — `viewZenithShare` пакета (как у вида неба
+ * мастерской), шагом в 1/25. Окно пересчитывает свет, только когда доля
+ * перешла шаг, а не на каждый кадр протяжки: пересчёт заново разбирает
+ * таймцикл часа. `pitch` — наклон взгляда вверх, `fov` — поле по вертикали,
+ * оба в радианах.
+ */
+const ZENITH_SHARE_STEPS = 25;
+
+export function cameraZenithShare(sky, { pitch = 0, fov = 0.9 } = {}) {
+  const share = viewZenithShare(sky, { pitch, fov });
+  return Math.round(share * ZENITH_SHARE_STEPS) / ZENITH_SHARE_STEPS;
+}
+
 /**
  * Состояние света и неба на конкретный час.
  *
@@ -244,6 +259,13 @@ export function previewLighting({
    */
   exposureMode = "sky",
   exposureStops: fixedStops = 0,
+  /*
+   * Сколько зенита видит камера окна, 0…1 (`viewZenithShare` пакета по её
+   * взгляду, считает окно): столько его и входит в небо глаза, как у вида неба
+   * мастерской и у кадра квартала. Без камеры — 0: зенит не ярче горизонта,
+   * камера игры у земли его не видит, а у облачных погод он в полдень белый.
+   */
+  zenithShare = 0,
 } = {}) {
   const hour = normalizeHour(timeOfDay);
   const sky = resolveSkyState({
@@ -305,7 +327,10 @@ export function previewLighting({
       ? Number(fixedStops) || 0
       : exposureMode === "enclosed"
         ? enclosedExposureStops(sky)
-        : Math.min(autoExposureStops(sky), NIGHT_EXPOSURE_CEILING);
+        : Math.min(
+            autoExposureStops(sky, { zenithShare }),
+            NIGHT_EXPOSURE_CEILING,
+          );
   /* Собственная экспозиция таймцикла (`postfx_exposure`) добавляется ко всем
      режимам, кроме заданного вручную: там число редактора — это уже ответ. */
   const exposureStops =
@@ -351,6 +376,7 @@ export function previewLighting({
       falloff: fogFalloff(sky),
     },
     exposureMode,
+    zenithShare,
     exposureStops,
     toneMappingExposure: 2 ** exposureStops * ACES_EXPOSURE_MATCH,
     /* Множитель для собственного света закрытой сцены — см. `interiorGainFor`.

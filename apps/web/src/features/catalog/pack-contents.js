@@ -43,8 +43,9 @@ const GROUP_OF_SECTION = pairsOf("gunpacks:weapons clothing:clothing");
 const GROUP_OF_CATEGORY = pairsOf("timecycle:sky optimization:optimization world:world");
 // Вид каталога → группа и добавочные имена части по виду — обычные объекты: имя из прототипа даёт значение прототипа.
 const GROUP_OF_KIND = Object.fromEntries(pairsOf("skins:weapons sounds:sounds clothing:clothing effects:effects interface:interface"));
-/* «Без трейсеров» — общая карточка полки «Трейсеры» (слово владельца 05.12.2026): имя — сам вид. */
-const EXTRA_NAMES = { vegetation: ["Трава и россыпь", "Трава", "Россыпь"], tracers: ["Без трейсеров"] };
+/* «Без трейсеров» — общая карточка полки «Трейсеры» (слово владельца 05.12.2026): имя — сам вид.
+   «Облака №1» — общая карточка одинаковых файлов на полке таймцикла, слово вида у неё своё. */
+const EXTRA_NAMES = { vegetation: ["Трава и россыпь", "Трава", "Россыпь"], tracers: ["Без трейсеров"], timecycle: ["Облака"] };
 // Слоты, которые не указывают на конкретное место в игре.
 const COMMON_SLOTS = new Set(["", "gunpack", "redux-pack", "outfit-pack", "mapping"]);
 
@@ -94,11 +95,20 @@ const bundleTiles = (parts, allMods) =>
     return shown ? tiles : [...tiles, { mod: pieces[0], separate: false, pieces }];
   }, []);
 
-// Сборка: части по группам, затем моды того же поста вне сборки (не сборки) — тоже по группам.
+/* Общие карточки вне сборки, которые она называет сама (`domain.separate` — слаги): по ссылке на пост их не найти, у общей карточки поста нет. */
+const namedSeparate = (bundle, allMods) => {
+  const names = bundle.domain?.separate;
+  if (!Array.isArray(names) || names.length === 0) return [];
+  const wanted = new Set(names);
+  return allMods.filter((mod) => wanted.has(mod.slug) || wanted.has(mod.id));
+};
+
+// Сборка: части по группам, затем вне сборки — названные ею общие карточки и моды того же поста (не сборки) — тоже по группам.
 const bundleContents = (bundle, allMods) => {
   const parts = byGroup(bundleTiles(packMembers(bundle, allMods), allMods));
   const taken = new Set(parts.flatMap((tile) => (tile.pieces ?? [tile.mod]).map((one) => one.id)));
-  const mates = postMates(bundle, allMods).filter((mate) => !taken.has(mate.id) && !isCatalogBundle(mate));
+  const outside = new Set([...namedSeparate(bundle, allMods), ...postMates(bundle, allMods)]);
+  const mates = [...outside].filter((mate) => !taken.has(mate.id) && !isCatalogBundle(mate));
   return [...parts, ...byGroup(mates.map((mate) => ({ mod: mate, separate: true })))];
 };
 

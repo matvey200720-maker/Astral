@@ -1149,6 +1149,16 @@
   object-fit: contain;
 }
 
+/* Вписывание по рамке вещи (`PairFitImage`, владелец 10.12.2026: «по размерам слева и справа одинаковыми»): пока поток меряет рамку, картинка не показывается — не прыгает
+   из «целиком» во «вписано»; поле и сдвиг ставит сама картинка (стиль из замера), рамки нет — остаётся «целиком» с полем выше. */
+.clothing-pair.is-split img[data-fit] {
+  transition: opacity var(--astral-duration-fast) var(--astral-ease);
+}
+
+.clothing-pair.is-split img[data-fit-ready="false"] {
+  opacity: 0;
+}
+
 .clothing-pair.is-split .clothing-pair-side > svg {
   width: 40%;
   height: 40%;

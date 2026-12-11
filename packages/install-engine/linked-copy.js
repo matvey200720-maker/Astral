@@ -118,7 +118,12 @@ async function existingParent(target) {
 /**
  * План второй папки: сколько файлов ссылками и копиями, хватит ли места, на
  * том ли диске. `problems` — коды отказа (`same-folder`, `not-empty`,
- * `other-volume`, `no-space`, `no-game`).
+ * `other-volume`, `no-space`, `no-game`, `no-update-rpf`).
+ *
+ * `no-update-rpf` — в исходной игре нет `update/update.rpf` (журнал игрока
+ * 09.12.2026): вторая папка повторяет файлы один в один, и без файла в
+ * источнике она выходит такой же неполной, а метка выглядит целой. Такую
+ * папку не собираем — сначала игру восстанавливают проверкой целостности.
  */
 export async function planLinkedCopy({ source, destination, mode = "link", smallBytes = LINKED_COPY_SMALL_BYTES }) {
   const from = path.resolve(String(source || ""));
@@ -126,6 +131,10 @@ export async function planLinkedCopy({ source, destination, mode = "link", small
   const problems = [];
   const exe = await fs.stat(path.join(from, "GTA5.exe")).catch(() => null);
   if (!exe?.isFile()) problems.push("no-game");
+  const update = await fs
+    .stat(path.join(from, "update", "update.rpf"))
+    .catch(() => null);
+  if (exe?.isFile() && !update?.isFile()) problems.push("no-update-rpf");
   if (foldersOverlap(from, to)) problems.push("same-folder");
   const existing = await fs.readdir(to).catch(() => null);
   if (existing?.length && !existing.includes(LINKED_COPY_MARKER)) problems.push("not-empty");

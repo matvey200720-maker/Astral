@@ -19,3 +19,9 @@ func isBusy(err error) bool {
 		errors.Is(err, windows.ERROR_SHARING_VIOLATION) || // 32: файл открыт без права на удаление или переименование
 		errors.Is(err, windows.ERROR_LOCK_VIOLATION) // 33: часть файла заблокирована другим процессом
 }
+
+// isSharingViolation: файл открыт другим процессом без нужного права (32) или заблокирован (33).
+// Это точно «занято», а не нехватка прав.
+func isSharingViolation(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}

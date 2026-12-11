@@ -148,7 +148,8 @@ function OptimizationHero({
             aria-checked={state.on}
             aria-label={`${state.on ? copy.disable : copy.enable}: ${title}`}
             icon={state.on ? <Prohibit /> : <Check weight="bold" />}
-            disabled={!supported || busy}
+            /* Пока карточка ставится, кнопка живая (10.12.2026): нажатие ляжет в её ждущую работу. */
+            disabled={!supported}
             onClick={() => onToggle(card, !state.on)}
           >
             {state.on ? copy.disable : tr("Включить в игру")}

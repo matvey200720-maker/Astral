@@ -8,7 +8,7 @@ import { useFxLoop } from "./useFxLoop.js";
 
 /*
  * Живой вид «Полного предпросмотра» части-эффекта (трассер, попадания, килл-эффект): запись из игры идёт петлёй, эффект автора рисует Astral поверх (`docs/fx-loops.md`, `LoopEffectStage`).
- * Данные — ровно то, что нужно рисовальщику (`loop-preview-source.js`): картинка следа, зоны попаданий, проект килла. Ракурс и расстояние помнятся теми же ключами, что в редакторе.
+ * Данные — ровно то, что нужно рисовальщику (`loop-preview-source.js`): картинка следа, зоны попаданий, проект килла. Вкладка оружия, ракурс и расстояние помнятся теми же ключами, что в редакторе.
  *
  * Вид отвечает окну (`PreviewWindow`) один раз: `onReady` — первый кадр петли на экране; `onFail(слова)` — петли нет или она не открылась: окно снимает вид и оставляет фото.
  * Пока манифест читается, вид молчит (на месте фото и загрузчик окна): пустых плашек нет.
@@ -29,11 +29,14 @@ export default function LoopPreviewView({ data, onReady, onFail }) {
     prefetchPtfxBase();
   }, []);
   const [zone, setZone] = useState("body");
+  const [rememberedWeapon, setRememberedWeapon] = useRememberedState(`fxFrame:${mode}:weapon`, "");
   const [rememberedView, setRememberedView] = useRememberedState(`fxFrame:${mode}:view`, "");
   const [rememberedDistance, setRememberedDistance] = useRememberedState(`fxFrame:${mode}:distance`, "");
   const loop = useFxLoop({
     mode,
     bone: mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined,
+    weaponGroups: data.weaponGroups,
+    weapon: rememberedWeapon || undefined,
     view: rememberedView || undefined,
     distance: rememberedDistance || undefined,
   });
@@ -60,6 +63,7 @@ export default function LoopPreviewView({ data, onReady, onFail }) {
         controls
         zone={zone}
         onZone={setZone}
+        onWeapon={setRememberedWeapon}
         onView={setRememberedView}
         onDistance={setRememberedDistance}
         onStatus={onStatus}

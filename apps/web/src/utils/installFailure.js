@@ -95,6 +95,22 @@ const KEY_TRIMMED_FOLDER =
 const TRIMMED_MINIMAP_PART = /^scaleform_minimap\.rpf$/i;
 const TRIMMED_SOUND_PART = /^audio$/i;
 const DEFAULT_TRIMMED_ARCHIVE = "update.rpf";
+// В выбранной копии игры нет update\update.rpf: метка главного процесса (`apps/desktop/src/game-update-missing.js`) с папкой до конца строки
+// (в пути бывают пробелы) или сырой ENOENT с путём к файлу — из него берётся та же папка.
+const UPDATE_MISSING_MARK =
+  /ASTRAL_GAME_UPDATE_MISSING(?:\s+folder=([^\n]+?))?\s*$/;
+const UPDATE_MISSING_ENOENT =
+  /ENOENT[^\n]*?['"`]([^'"`\n]*?)[\\/]update[\\/]update\.rpf['"`]/i;
+const KEY_UPDATE_MISSING_FOLDER = "Папка: {folder}";
+// update.rpf держит у себя лаунчер RP: метка главного процесса с лаунчером и папкой (папка — до конца строки). Имена лаунчеров
+// не переводятся; без метки — оба.
+const UPDATE_HELD_MARK =
+  /ASTRAL_GAME_UPDATE_HELD\s+holder=(majestic|ragemp|both)(?:\s+folder=([^\n]+?))?\s*$/;
+const UPDATE_HOLDER_NAMES = {
+  majestic: "Majestic Launcher",
+  ragemp: "RAGE MP",
+  both: "Majestic Launcher / RAGE MP",
+};
 
 // Признаки читаемости: первый сработавший решает, показывать ли текст.
 const READABILITY = [
@@ -330,6 +346,39 @@ const WORDS = [
     "Файлы игры в {archive} заменены урезанной сборкой",
     "Astral собирает своё поверх штатных файлов игры, а в этой сборке их нет. Верните оригинальные файлы проверкой целостности игры: {verify} Моды из update.rpf при этом пропадут — потом поставьте нужное через Astral. Остальное в Astral работает и без этого. В игру ничего не записано.",
   ],
+  /* В выбранной копии игры нет update\update.rpf (журнал игрока 09.12.2026: вторая папка «Grant Theft Auto V (Astral)» без этого файла; вода и эффекты
+     отказывали сырым ENOENT). Метка главного процесса `ASTRAL_GAME_UPDATE_MISSING folder=…` (`game-update-missing.js`); папка — в совет (`refineUpdateMissing`). */
+  /* Слова с 10.12.2026 (журнал игрока 1.0.31: «Установить» без update.rpf отказывал сырым «Базовый RPF-архив для проверки не найден»):
+     что не так — нет основного файла GTA V, что делать — проверка целостности и перезапуск Astral. */
+  [
+    "game-update-missing",
+    "В папке игры нет основного файла GTA V — update\\update.rpf",
+    "Восстановите его проверкой целостности игры: {verify} Потом перезапустите Astral. Если это вторая папка Astral, после проверки удалите её и соберите заново — она повторяет файлы исходной игры. Или выберите другую игру: Настройки → GTA V → «Сделать основной». В игру ничего не записано.",
+  ],
+  /* update.rpf нет, а рядом лаунчер RP (журнал игрока 11.12.2026, 1.0.29, Majestic: лаунчер держал update.rpf у себя, Astral собрал
+     архив заново, а Majestic потом положил свою копию поверх — поставленное пропало). Метка главного процесса
+     `ASTRAL_GAME_UPDATE_HELD holder=… folder=…` (`game-update-missing.js`); имя лаунчера и папка — в совет (`refineUpdateHeld`). */
+  [
+    "game-update-held",
+    "{launcher} сейчас держит update.rpf у себя",
+    "Закройте {launcher} полностью, и в трее тоже, и нажмите \u00abПовторить\u00bb. Если update.rpf так и не вернулся в папку игры — проверьте файлы игры: {verify} Сам Astral архив заново не собирает: {launcher} потом положил бы свою копию поверх, и поставленное пропало бы. В игру ничего не записано.",
+  ],
+  /* Нет штатного файла базовой игры (журнал игрока 10.12.2026: одежда — «Archive entry was not found: models/cdimages/streamedpeds_mp.rpf/…»):
+     такие записи лежат только в базовых архивах x64*.rpf, их редуксы не трогают — копия игры урезана или недокачана. Метка главного
+     процесса `ASTRAL_GAME_INCOMPLETE entry=…` (`game-update-missing.js`); имя файла — в совет (`refineIncompleteGame`). */
+  [
+    "game-incomplete",
+    "Копия игры неполная",
+    "В архивах игры нет штатного файла {file} — так бывает с урезанными или недокачанными копиями GTA V. Восстановите игру проверкой целостности: {verify} Потом перезапустите Astral и нажмите «Повторить». Путь к файлу — в «Подробностях». В игру ничего не записано.",
+  ],
+  /* update.rpf открылся, а реестра игры (common/data/dlclist.xml, content.xml) в нём нет (журнал игрока 10.12.2026: редукс каталога —
+     «RPF entry not found: common/data/dlclist.xml»). Метка `ASTRAL_GAME_UPDATE_BROKEN entry=…` — главный процесс (`game-update-missing.js`)
+     и слой Astral (`install-engine/astral-layer.js`); имя файла — в совет (`refineBrokenUpdate`). */
+  [
+    "game-update-broken",
+    "update.rpf повреждён или не от этой игры",
+    "В нём нет реестра игры {file} — так бывает, если update.rpf подменили файлом под другую версию GTA V или он скачался не целиком. Проверьте целостность файлов игры: {verify} Моды из update.rpf при этом пропадут. Затем перезапустите Astral и нажмите «Повторить».",
+  ],
   [
     "foreign-archive",
     "Архив игры переделан другой сборкой",
@@ -552,6 +601,12 @@ const RULES = [
   ["clip-table-counts", /ASTRAL_CLIP_TABLE_COUNTS/],
   /* Только по метке главного процесса: голое «RPF directory not found» бывает и у сборки пакета, решает тот, кто читал. */
   ["game-trimmed", /ASTRAL_GAME_TRIMMED/],
+  /* В выбранной копии игры нет update\update.rpf (`game-update-missing.js`, журнал игрока 09.12.2026). */
+  ["game-update-missing", /ASTRAL_GAME_UPDATE_MISSING/],
+  /* update.rpf нет, а рядом лаунчер RP (`game-update-missing.js`, журнал игрока 11.12.2026). */
+  ["game-update-held", /ASTRAL_GAME_UPDATE_HELD/],
+  ["game-incomplete", /ASTRAL_GAME_INCOMPLETE/],
+  ["game-update-broken", /ASTRAL_GAME_UPDATE_BROKEN/],
   /* Отказ сборщика мини-карты `apps/desktop/src/minimap-gfx-compiler.js` — английская фраза про выбранную, но не переданную картинку. */
   [
     "minimap-image-missing",
@@ -678,8 +733,25 @@ const RULES = [
   ],
   /* Отказ проверки перед установкой с кодом (`rpf-preflight-exists`: запись уже есть; `rpf-preflight-missing`: записи нет) — по коду в сообщении; без кода — общее семейство. */
   ["game-entry-present", /rpf-preflight-exists/],
+  /* Запись базового архива: движок называет его (`x64v:/models/…`, `common:/data/…`, журнал игрока 10.12.2026) или путь идёт от `models/`, `levels/`,
+     `anim/` без архива — копия неполная; записи update.rpf и пакетов DLC (`update:/…`, `x64/…`) переделывают редуксы. */
+  [
+    "game-incomplete",
+    /Archive entry was not found:\s*(?:(?:x64[a-z]|common):\/|(?:models|levels|anim)\/)/i,
+  ],
+  /* Страховка без метки: реестр DLC update.rpf не нашёлся в открытом архиве (главный процесс не узнал папку игры). */
+  [
+    "game-update-broken",
+    /(?:RPF entry not found|Archive entry was not found):\s*(?:update:\/)?common\/data\/dlclist\.xml/i,
+  ],
   ["game-file-missing", /Archive entry was not found:\s*\S|rpf-preflight-missing/i],
   ["game-entry-conflict", /RPF preflight failed:\s*\S/i],
+  /* Страховка без метки: сырой ENOENT на update\update.rpf (канал событий очереди, старая запись), текст сборки выборочного архива,
+     план установки («Базовый RPF-архив для проверки не найден», журнал игрока 10.12.2026) и помощник («Archive was not found»). */
+  [
+    "game-update-missing",
+    /ENOENT[^\n]*update[\\/]update\.rpf|Не найден исходный RPF-архив[^\n]*update[\\/]update\.rpf|Базовый RPF-архив для проверки не найден:\s*update[\\/]update\.rpf|Archive was not found:\s*update[\\/]update\.rpf|update[\\/]update\.rpf (?:is missing|не найден)/i,
+  ],
   ["game-archive-missing", /Archive was not found:\s*\S/i],
   ["timecycle-broken", /в игре испорчен другим модом/i],
   /* Тот же разбор таймцикла, но негоден файл пакета каталога: изъян публикации, проверка целостности игры его не чинит (журнал тестера 27.11.2026). */
@@ -690,7 +762,7 @@ const RULES = [
   ],
   [
     "astral-storage",
-    /путь вне защищённого хранилища|Файл базы восстановления недоступен|Файл контрольной точки недоступен|Payload RPF-entry недоступен|Состояние RPF-архива повреждено|пропала из кэша Astral|update\/update\.rpf is missing/i,
+    /путь вне защищённого хранилища|Файл базы восстановления недоступен|Файл контрольной точки недоступен|Payload RPF-entry недоступен|Состояние RPF-архива повреждено|пропала из кэша Astral/i,
   ],
   ["points-moving", /Astral переносит точки отката/i],
   ["points-mismatch", /Копия точки отката на новом месте не совпала/i],
@@ -856,6 +928,62 @@ function refineMissingArchive({ text, reason, advice }) {
   return { reason: reason.replace(FILE_SLOT, path ? ` ${path}` : ""), advice };
 }
 
+/* Запись, которой нет в базовом архиве: из метки главного процесса (`entry=…`, последняя в тексте) или из сырого отказа движка. */
+const INCOMPLETE_MARK = /ASTRAL_GAME_INCOMPLETE\s+entry=(\S+)/;
+/* Реестр, которого нет в update.rpf: из метки или из сырого «RPF entry not found». */
+const BROKEN_UPDATE_MARK =
+  /(?:ASTRAL_GAME_UPDATE_BROKEN\s+entry=|RPF entry not found:\s*|Archive entry was not found:\s*)(\S+)/;
+function refineBrokenUpdate({ text, reason, advice }) {
+  const path = (BROKEN_UPDATE_MARK.exec(text)?.[1] ?? "").replace(
+    TRAILING_PUNCTUATION,
+    "",
+  );
+  const name = path.split(PATH_SEPARATORS).filter(Boolean).pop() ?? "";
+  return {
+    reason,
+    advice: advice.replace(FILE_SLOT, name ? ` ${name}` : ""),
+  };
+}
+function refineIncompleteGame({ text, reason, advice }) {
+  const path = (
+    INCOMPLETE_MARK.exec(text)?.[1] ??
+    ENTRY_NOT_FOUND.exec(text)?.[1] ??
+    ""
+  ).replace(TRAILING_PUNCTUATION, "");
+  const name = path.split(PATH_SEPARATORS).filter(Boolean).pop() ?? "";
+  return {
+    reason,
+    advice: advice.replace(FILE_SLOT, name ? ` ${name}` : ""),
+  };
+}
+
+// Нет update\update.rpf: в совет — папка этой копии игры (из метки или из пути сырого ENOENT); папки нет — слова без неё.
+function refineUpdateMissing({ text, reason, advice, code }) {
+  const folder = (
+    UPDATE_MISSING_MARK.exec(text)?.[1] ??
+    UPDATE_MISSING_ENOENT.exec(text)?.[1] ??
+    ""
+  ).trim();
+  if (!folder) return { reason, advice };
+  const line = trIn(code, KEY_UPDATE_MISSING_FOLDER).replace(
+    "{folder}",
+    folder,
+  );
+  return { reason, advice: `${line}. ${advice}` };
+}
+
+// update.rpf держит у себя лаунчер RP: в причину и совет — его имя, в совет — папка этой копии игры.
+function refineUpdateHeld({ text, reason, advice, code }) {
+  const found = UPDATE_HELD_MARK.exec(text);
+  const launcher = UPDATE_HOLDER_NAMES[found?.[1]] ?? UPDATE_HOLDER_NAMES.both;
+  const folder = (found?.[2] ?? "").trim();
+  const named = advice.replaceAll("{launcher}", launcher);
+  const line = folder
+    ? `${trIn(code, KEY_UPDATE_MISSING_FOLDER).replace("{folder}", folder)}. `
+    : "";
+  return { reason: reason.replaceAll("{launcher}", launcher), advice: `${line}${named}` };
+}
+
 function refineRunningGame({ text, reason, advice, code }) {
   const found = RUNNING_PROCESS.exec(text);
   if (!found) return { reason, advice };
@@ -986,12 +1114,122 @@ const INTERIORS_ARCHIVE_FULL_REASON =
 const INTERIORS_ARCHIVE_FULL_ADVICE =
   "Снимите другие наборы Astral (в мастерской — «Снять из игры») или часть правок интерьера и нажмите «Повторить». В игру ничего не записано.";
 
+/* Отказ «архив за пределом» с числами (`update-room.js: roomMark`, 09.12.2026): что не влезло, сколько свободно и что занимает больше всего.
+ * Метка — в конце сообщения движка: `[astral-room need=МБ free=МБ archive=МБ limit=МБ top=вид|МБ;вид|МБ]`. Числа и названия наборов — словами языка человека;
+ * без метки (старые журналы, чужой отказ) — прежние слова семейства. */
+const ROOM_MARK =
+  /\[astral-room need=(\d+) free=(\d+) archive=(\d+) limit=(\d+)(?: top=([^\]]*))?\]/;
+const KEY_ROOM_NEED =
+  "Не влезло: {need} МБ, свободно {free} МБ (архив занят на {archive} из {limit} МБ).";
+const KEY_ROOM_FREE =
+  "Свободно {free} МБ из {limit} МБ (архив занят на {archive} МБ).";
+const KEY_ROOM_TOP = "Больше всего места занимают: {top}.";
+/* Порядок языков в таблицах ниже: ru, uk, en, de, pl, fr. Единица — «МБ»; у французского «Mo» и неразрывный пробел перед ней (в исходнике — только escape `\xa0`). */
+const ROOM_LANGUAGES = ["ru", "uk", "en", "de", "pl", "fr"];
+const ROOM_UNITS = ["МБ", "МБ", "MB", "MB", "MB", "Mo"];
+/* Названия наборов, что занимают update.rpf (`update-room.js: kindOf`); незнакомое слово — мод каталога, его id показывается как есть. */
+const ROOM_KINDS = {
+  roads: ["дороги", "дороги", "roads", "Straßen", "drogi", "routes"],
+  vegetation: [
+    "растительность",
+    "рослинність",
+    "vegetation",
+    "Vegetation",
+    "roślinność",
+    "végétation",
+  ],
+  arenas: ["арены", "арени", "arenas", "Arenen", "areny", "arènes"],
+  water: ["вода", "вода", "water", "Wasser", "woda", "eau"],
+  fonts: ["шрифты", "шрифти", "fonts", "Schriften", "czcionki", "polices"],
+  servint: [
+    "интерьеры серверов",
+    "інтер’єри серверів",
+    "server interiors",
+    "Server-Interieurs",
+    "wnętrza serwerów",
+    "intérieurs de serveurs",
+  ],
+  projint: [
+    "интерьеры проектов",
+    "інтер’єри проєктів",
+    "project interiors",
+    "Projekt-Interieurs",
+    "wnętrza projektów",
+    "intérieurs de projets",
+  ],
+  majint: [
+    "интерьеры Majestic",
+    "інтер’єри Majestic",
+    "Majestic interiors",
+    "Majestic-Interieurs",
+    "wnętrza Majestic",
+    "intérieurs Majestic",
+  ],
+  clothing: ["одежда", "одяг", "clothing", "Kleidung", "ubrania", "vêtements"],
+  gunpack: [
+    "ганпаки",
+    "ганпаки",
+    "gun packs",
+    "Gunpacks",
+    "gunpacki",
+    "packs d’armes",
+  ],
+  "weapon-skin": [
+    "скины оружия",
+    "скіни зброї",
+    "weapon skins",
+    "Waffen-Skins",
+    "skórki broni",
+    "skins d’armes",
+  ],
+  mapping: ["маппинг", "мапінг", "mapping", "Mapping", "mapping", "mapping"],
+  shops: ["магазины", "магазини", "shops", "Läden", "sklepy", "magasins"],
+  factory: ["завод", "завод", "factory", "Fabrik", "fabryka", "usine"],
+  megamall: [
+    "мегамолл",
+    "мегамол",
+    "megamall",
+    "Megamall",
+    "megamall",
+    "mégamall",
+  ],
+};
+
+function roomWords(mark, code) {
+  const at = Math.max(0, ROOM_LANGUAGES.indexOf(code));
+  const gap = ROOM_LANGUAGES[at] === "fr" ? "\xa0" : " ";
+  const unit = `${gap}${ROOM_UNITS[at]}`;
+  const [, need, free, archive, limit, top] = mark;
+  const fill = (template) =>
+    template
+      .replace("{need}", need)
+      .replace("{free}", free)
+      .replace("{archive}", archive)
+      .replace("{limit}", limit)
+      .replaceAll(" МБ", unit);
+  const numbers = fill(
+    trIn(code, Number(need) > 0 ? KEY_ROOM_NEED : KEY_ROOM_FREE),
+  );
+  const named = String(top || "")
+    .split(";")
+    .map((part) => part.split("|"))
+    .filter(([kind, size]) => kind && /^\d+$/.test(size || ""))
+    .map(([kind, size]) => `${ROOM_KINDS[kind]?.[at] || kind} ${size}${unit}`);
+  return named.length
+    ? `${numbers} ${trIn(code, KEY_ROOM_TOP).replace("{top}", named.join(", "))}`
+    : numbers;
+}
+
 function refineArchiveFull({ text, reason, advice, code }) {
-  if (!INTERIORS_ARCHIVE_FULL.test(text)) return { reason, advice };
-  return {
-    reason: trIn(code, INTERIORS_ARCHIVE_FULL_REASON),
-    advice: trIn(code, INTERIORS_ARCHIVE_FULL_ADVICE),
-  };
+  const mark = ROOM_MARK.exec(text);
+  const numbers = mark ? `${roomWords(mark, code)} ` : "";
+  /* Интерьеры (отказ сборки набора) числа несут и сами; метка добавляет, что занимает больше всего, — что снять. */
+  if (INTERIORS_ARCHIVE_FULL.test(text))
+    return {
+      reason: trIn(code, INTERIORS_ARCHIVE_FULL_REASON),
+      advice: `${numbers}${trIn(code, INTERIORS_ARCHIVE_FULL_ADVICE)}`,
+    };
+  return { reason, advice: `${numbers}${advice}` };
 }
 
 const REFINERS = new Map([
@@ -1008,6 +1246,10 @@ const REFINERS = new Map([
   ["timecycle-broken", refineBrokenTimecycle],
   ["timecycle-package", refinePackageTimecycle],
   ["game-trimmed", refineTrimmedGame],
+  ["game-update-missing", refineUpdateMissing],
+  ["game-update-held", refineUpdateHeld],
+  ["game-incomplete", refineIncompleteGame],
+  ["game-update-broken", refineBrokenUpdate],
   ["folder-denied", refineDeniedFolder],
 ]);
 

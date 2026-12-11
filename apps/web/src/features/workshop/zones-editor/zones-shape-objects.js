@@ -17,6 +17,7 @@
 
 import * as THREE from "three";
 import {
+  ZONE_KINDS,
   ZONES_MOD_SHAPE,
   ZONES_RISE_MOTION,
   ZONES_RISE_SHEET,
@@ -99,16 +100,20 @@ function riseObject(source, rise, width) {
   return { mesh, update, disposables: [geometry, material, texture] };
 }
 
+/* Пусто — один и тот же ответ: кадр не получает новый список объектов (рамка и тени заново) на каждый пересчёт. */
+const NO_SHAPES = Object.freeze({ objects: Object.freeze([]), hidden: new Set() });
+
 /**
  * Объекты кадра для зон части `partIndex` сцены (вида `kind`): `{ objects: [{ object, dispose }], hidden: Set(id зон) }`.
  * Форма вида как у мода — пусто: кадр рисует сетку мода из сцены. `partIndex: null` — местность: зоны всех видов,
  * что лежат в сцене места (у каждой — форма её вида), а `shiftOf(зона)` — на сколько их сетка сдвинута от точки зоны.
  */
 export function buildZoneShapeObjects({ asset, partIndex, project, kind, shiftOf = null }) {
-  const none = { objects: [], hidden: new Set() };
   const everywhere = partIndex === null;
-  if (!asset || (!everywhere && partIndex < 0)) return none;
-  if (!everywhere && !zonesRebuilt(project, kind)) return none;
+  if (!asset || (!everywhere && partIndex < 0)) return NO_SHAPES;
+  if (!everywhere && !zonesRebuilt(project, kind)) return NO_SHAPES;
+  /* На месте из игры сеток тысячи, а форма у всех видов как у мода — обходить нечего (10.12: обход шёл на каждую правку). */
+  if (everywhere && !ZONE_KINDS.some((item) => zonesRebuilt(project, item))) return NO_SHAPES;
   const objects = [];
   const hidden = new Set();
   for (const source of asset.meshes) {

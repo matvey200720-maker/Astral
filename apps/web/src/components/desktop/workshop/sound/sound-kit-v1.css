@@ -1,0 +1,75 @@
+/*
+ * Мастерская звуков, вариант 1 «на месте строки» (`SoundKitV1.jsx`, только альфа). Лист едет вместе с ленивым куском V1: в release
+ * не грузится. Правила — под `.ui-editor-shell[data-v1]`, как у общего листа V1 (`components/ui/v1/v1.css`).
+ */
+@layer overrides {
+  /* Кадр — только своя колонка справа от списка (замечание владельца по альфе 154: приклад карабина лежал на строках, таблица
+     «Окружения» — под левой панелью). У окна (`data-fit="window"`) каркас ставит колонке кадра `position: static`, и сцена
+     (`.snd-kit-stage`, `inset: 0`) мерилась от всего тела редактора — шириной окна, вместе со списком. Колонка кадра — сама
+     рамка сцены: модель, пульт окружения и попадания вписываются в неё на любом размере окна. */
+  .ui-editor-shell[data-v1].snd-kit > .ui-editor-body > .ui-editor-canvas {
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Картинка ствола в строке — целиком, а не срезанная квадратом (у значка 34×34 длинный ствол терял приклад и ствол): значок
+     стволов шире, картинка вписана в него по ширине, у всех строк одинаково. */
+  .ui-editor-shell[data-v1]
+    .snd-v1-weapons
+    .ui-v1-row.is-layer
+    .ui-v1-row-thumb {
+    width: 56px;
+  }
+
+  .ui-editor-shell[data-v1] .snd-v1-weapons .ui-v1-row-thumb > img {
+    padding: 3px 4px;
+    object-fit: contain;
+  }
+
+  /* ▶ и «свой файл» у строки — квадратные, в одну строку с «⋯». */
+  .ui-editor-shell[data-v1] .snd-v1-tool {
+    flex: 0 0 auto;
+  }
+
+  /* Две кнопки рядом («Без выстрела у всех» · «Вернуть голос игры», «Выключить» · «Как в игре»): в одну строку, длинное — многоточием. */
+  .ui-editor-shell[data-v1] .snd-v1-all {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .snd-v1-all > .ui-button {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  .ui-editor-shell[data-v1] .snd-v1-all > .ui-button > span,
+  .ui-editor-shell[data-v1] .snd-v1-file-actions > .ui-button > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Свой файл под галереей: волна, «Обрезать тишину», подгонка длины. */
+  .ui-editor-shell[data-v1] .snd-v1-file {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .snd-v1-file-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  /* Ручки звучания внутри «Тонкой настройки» — без второй пластины: пластина уже у строки. */
+  .ui-editor-shell[data-v1] .ui-v1-row-body .snd-kit-tone {
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+}

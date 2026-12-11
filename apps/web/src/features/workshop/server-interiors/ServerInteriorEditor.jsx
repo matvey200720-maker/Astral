@@ -83,6 +83,8 @@ import { sheetPlace } from "./server-interiors-sheet-place.js";
 import ServerItemsInspector from "./ServerItemsInspector.jsx";
 import ServerSheetsInspector from "./ServerSheetsInspector.jsx";
 import ServerSimpleInspector from "./ServerSimpleInspector.jsx";
+import ServerInteriorLayersV1 from "./ServerInteriorLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import { useServerSimpleMode } from "./use-server-simple-mode.js";
 import { groupOfSurface } from "./server-interiors-simple.js";
 import {
@@ -135,6 +137,9 @@ const NO_FLOORS = Object.freeze([]);
 export default function ServerInteriorEditor({ interior, card = null, onRecord = null, onExit, onNotice }) {
   useTr();
   const project = interior.project;
+  /* Новый вид мастерской (V1, только альфа): слева слои — покраска групп, свет, «Предметы», «Листы», «Модели» строками; справа кадр.
+     Покраска и свет — всё помещение: кадр не подсвечивает; вещь или лист — одна из многих: тонкая обводка. */
+  const v1 = workshopV1Enabled();
   /* Первый экран — простой режим; взятый инструмент помнится у интерьера, пока открыто окно. */
   const [savedTool, setTool] = useRememberedState(`serverinteriors:tool:${interior.key}`, "simple");
   const [simpleTab, setSimpleTab] = useRememberedState(`serverinteriors:simple:${interior.key}`, "walls");
@@ -337,6 +342,8 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
     editWork,
     overModels: modelsAllowed,
     frameEntry: frame.whole ? entry : null,
+    /* Новый вид (V1): выбранная вещь — своей копией, где она ставится; где нет — страница так и говорит. */
+    oneFirst: v1,
   });
   const itemsKit = items.kit;
   /* «Свет» есть только внутри: снаружи у вкладки нет ламп наших моделей, и память о ней уступает «Стенам». */
@@ -641,11 +648,14 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
     [frame.whole, numbers, room],
   );
   replayRef.current = (hit) => {
-    /* Простой режим: щелчок открывает группу того, по чему щёлкнули. */
+    /* Простой режим: щелчок открывает группу того, по чему щёлкнули. В новом виде (V1) вещь — не группа: щелчок по ней открывает «Предметы» на
+       ней самой (слово владельца 11.12: «я выбираю конкретный предмет… а у меня всё равно меняются все аппараты»). */
     if (tool === "simple") {
       const shell = shellNumbers(panelAsset).has(hit.entity);
-      setSimpleTab(shell ? groupOfSurface(hit.info?.surface) : "objects");
-      return;
+      if (shell || !v1) {
+        setSimpleTab(shell ? groupOfSurface(hit.info?.surface) : "objects");
+        return;
+      }
     }
     /* «Листы»: стены, пол и потолок берутся листом (и плашки на них — наклейки своих файлов), всё прочее — вещью, как щелчок в своём зале. */
     const sheet = tool === "sheets" ? editableSheet(hit.info, { decals: true }) : "";
@@ -784,6 +794,40 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
   const soleRoom =
     sceneOptions.length === 1 && !canOutside ? sceneOptions[0].label : "";
 
+  /* Колонки «Предметы» и «Листы» — одни и те же в прежнем виде и внутри строк нового (V1). */
+  const itemsInspector = (
+    <ServerItemsInspector
+      onFlyToThing={flyToThing}
+      hideDeadSwitches={v1}
+      interior={interior}
+      outside={outside}
+      diamond={diamond}
+      caps={items.caps}
+      report={
+        entry?.report
+          ? { ...scene.report, ...entry.report }
+          : scene.report
+      }
+      work={work}
+      editWork={editWork}
+      label={label}
+      panel={itemsKit.panel}
+    />
+  );
+  const sheetsInspector = (
+    <ServerSheetsInspector
+      onFlyToSheet={flyToSheet}
+      sheets={sheets}
+      outside={outside}
+      loading={scene.state === "loading"}
+      project={project}
+      unitId={unitId}
+      label={label}
+      onNotice={onNotice}
+      absent={sceneAbsent}
+    />
+  );
+
   return (
     <EditorShell
       toolCards={false}
@@ -811,9 +855,10 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
           />
         ) : null
       }
-      tools={[...translatedTools(), ...(models.tool ? [models.tool] : [])]}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : [...translatedTools(), ...(models.tool ? [models.tool] : [])]}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? (tool === "simple" ? "none" : "outline") : undefined}
       guide={
         tool === SERVER_INTERIOR_MODELS_TOOL_ID
           ? models.guide
@@ -853,6 +898,27 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
             <p className="fx-hint" role="status" data-server-frame-waiting="">
               {(frame.segment === OUTSIDE_VALUE) !== outside ? tr("Собираем…") : tr("Собираем следующее помещение…")}
             </p>
+          ) : v1 ? (
+            <ServerInteriorLayersV1
+              tool={tool}
+              onTool={setTool}
+              tab={simpleView}
+              onTab={setSimpleTab}
+              simple={simple}
+              loading={scene.state === "loading" && !frame.asset}
+              outside={outside}
+              label={label}
+              layerWork={layerWork}
+              editLayer={editLayer}
+              editWork={editWork}
+              sheets={sheets}
+              asset={panelFrame.unit === unitId ? panelFrame.asset : null}
+              exterior={interior.exterior}
+              stock={items.simple}
+              itemsPanel={itemsInspector}
+              sheetsPanel={sheetsInspector}
+              models={models.tool ? models : null}
+            />
           ) : tool === SERVER_INTERIOR_MODELS_TOOL_ID ? (
             models.panel
           ) : tool === "simple" ? (
@@ -864,34 +930,9 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
               loading={scene.state === "loading" && !frame.asset}
             />
           ) : tool === "items" ? (
-            <ServerItemsInspector
-              onFlyToThing={flyToThing}
-              interior={interior}
-              outside={outside}
-              diamond={diamond}
-              caps={items.caps}
-              report={
-                entry?.report
-                  ? { ...scene.report, ...entry.report }
-                  : scene.report
-              }
-              work={work}
-              editWork={editWork}
-              label={label}
-              panel={itemsKit.panel}
-            />
+            itemsInspector
           ) : (
-            <ServerSheetsInspector
-              onFlyToSheet={flyToSheet}
-              sheets={sheets}
-              outside={outside}
-              loading={scene.state === "loading"}
-              project={project}
-              unitId={unitId}
-              label={label}
-              onNotice={onNotice}
-              absent={sceneAbsent}
-            />
+            sheetsInspector
           )}
         </>
       }
@@ -922,7 +963,8 @@ export default function ServerInteriorEditor({ interior, card = null, onRecord =
             ? null
             : (number, hit) => {
                 if (roomGate(hit || { entity: number })) return;
-                if (tool === "simple") setSimpleTab("objects");
+                /* В новом виде (V1) щелчок по вещи берёт эту вещь, а не группу «Всё сразу» — как в любом другом инструменте. */
+                if (tool === "simple" && !v1) setSimpleTab("objects");
                 else items.onThing(number, hit);
               }
         }

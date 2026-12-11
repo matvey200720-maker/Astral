@@ -216,6 +216,20 @@
     object-fit: contain;
   }
 
+  /* Плитка программы вместо картинки части (оптимизация): значок вида посередине или картинка мастерской во весь кадр. */
+  .desktop-app .mod-wide .xw-slide-sign {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .mod-wide .xw-slide-sign > svg {
+    width: 18%;
+    height: auto;
+  }
+
   .desktop-app .mod-wide .xw-slide-empty {
     position: absolute;
     inset: 0;
@@ -357,6 +371,12 @@
 
   .desktop-app .mod-wide .xw-gallery.is-single .xw-live {
     width: 100%;
+  }
+
+  .desktop-app .mod-wide .xw-live-still {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
 
   .desktop-app .mod-wide .xw-live-chip {

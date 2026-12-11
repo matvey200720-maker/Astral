@@ -301,8 +301,8 @@ mod tests {
 
     #[test]
     fn table_sizes_and_consistency() {
-        assert_eq!(lists::SHADERS.len(), 124);
-        assert_eq!(tables().names.len(), 248);
+        assert_eq!(lists::SHADERS.len(), 126);
+        assert_eq!(tables().names.len(), 252);
         let sampler_total: usize = [
             lists::DIFFUSE_SAMPLERS.len(),
             lists::NORMAL_SAMPLERS.len(),

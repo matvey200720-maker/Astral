@@ -128,9 +128,10 @@ func classifyRemoval(err error) *bridge.Error {
 // share — доля done из total в процентах.
 func share(done, total int) int { return done * 100 / total }
 
-// within: цель лежит в корне или совпадает с ним (без учёта регистра).
+// within: цель лежит в корне или совпадает с ним (без учёта регистра и формы имён: ярлык хранит
+// длинный путь, а корень мог прийти короткими именами 8.3 — тогда свой ярлык оставался, 10.12.2026).
 func within(root, target string) bool {
-	low, base := strings.ToLower(target), strings.ToLower(root)
+	low, base := strings.ToLower(layout.LongPath(target)), strings.ToLower(layout.LongPath(root))
 	if !strings.HasPrefix(low, base) {
 		return false
 	}

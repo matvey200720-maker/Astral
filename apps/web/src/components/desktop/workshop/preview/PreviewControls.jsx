@@ -81,9 +81,10 @@ function sampleSpan(index) {
  * и полдень по яркости и получить ряд одинаково блёклых пятен вместо дуги
  * «темно → тепло → светло → тепло → темно».
  */
-const TimeBand = memo(function TimeBand({ weather, onPick }) {
+const TimeBand = memo(function TimeBand({ weather, skyDocument, onPick }) {
   const swatches = useMemo(() => {
-    const document = baselineDocument(weather);
+    /* Тот же документ, что у кадра: файлы игры, без игры — эталон. */
+    const document = skyDocument || baselineDocument(weather);
     const exposure = dayExposureStops({ document, project: null, weather });
     return TIMECYCLE_SAMPLES.map((sample) => ({
       ...sample,
@@ -95,7 +96,7 @@ const TimeBand = memo(function TimeBand({ weather, onPick }) {
         exposure,
       }),
     }));
-  }, [weather]);
+  }, [weather, skyDocument]);
 
   return (
     <div className="preview-window-band">
@@ -206,6 +207,7 @@ const QualityRow = memo(function QualityRow({ value, onPick }) {
  * @param {object} props
  * @param {number} props.timeOfDay Часы 0…24.
  * @param {string} props.weather Ключ погоды таймцикла.
+ * @param {object|null} [props.skyDocument] Документ погоды из файлов игры — тот же, что у кадра; нет — эталон.
  * @param {"auto"|"low"|"medium"|"high"} props.quality
  * @param {Function} [props.onTimeOfDayChange] Есть — показывается шкала суток.
  * @param {Function} [props.onWeatherChange] Есть — показывается ряд погоды.
@@ -218,6 +220,7 @@ const QualityRow = memo(function QualityRow({ value, onPick }) {
 export default memo(function PreviewControls({
   timeOfDay = 12,
   weather = "EXTRASUNNY",
+  skyDocument = null,
   quality = "auto",
   onTimeOfDayChange = null,
   onWeatherChange = null,
@@ -238,7 +241,11 @@ export default memo(function PreviewControls({
          * неба — расчёт цвета полосы: он взят из пакета, а не переписан.
          */
         <div className="preview-window-timeline ui-slider">
-          <TimeBand weather={weather} onPick={onTimeOfDayChange} />
+          <TimeBand
+            weather={weather}
+            skyDocument={skyDocument}
+            onPick={onTimeOfDayChange}
+          />
           <input
             type="range"
             min={0}

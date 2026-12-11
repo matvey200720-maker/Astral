@@ -65,7 +65,7 @@ import {
 import { gameSourceMissing } from "./game-source-missing.js";
 import { setSkyRainbow } from "./sky-rainbow.js";
 import { setSkyDome } from "./sky-moon-body.js";
-import { inspectSkyGroundSnow, setSkyGroundSnow, snowGroundTarget } from "./snow-ground-customizer.js";
+import { inspectSkyGroundSnow, setSkyGroundSnow, snowGroundWanted } from "./snow-ground-customizer.js";
 import { listSkySources, takeSkySource } from "./sky-sources.js";
 
 /*
@@ -765,7 +765,7 @@ export async function applyTimecycleCustomization(
   const wantsDome = moonBody !== null || look.starSheet !== null;
   /* Снег на земле — тоже отдельный файл (шейдер в `update2.rpf`): поставить или вернуть, если стоял наш. */
   const groundStands =
-    snowGroundTarget(look.snowGround) !== null ||
+    snowGroundWanted({ share: look.snowGround, colour: look.snowGroundColour }) !== null ||
     (await inspectSkyGroundSnow({ gameRoot: generated.gameRoot }, stateDir)).installed;
   if (!generated.patch && !wantsRainbow && !wantsDome && !groundStands)
     throw new Error("Небо совпадает с игрой — ставить нечего.");
@@ -832,7 +832,7 @@ export async function applyTimecycleCustomization(
   let groundSnowResult;
   try {
     groundSnowResult = await groundSnow(
-      { gameRoot: generated.gameRoot, share: look.snowGround, keys: input.keys },
+      { gameRoot: generated.gameRoot, share: look.snowGround, colour: look.snowGroundColour, keys: input.keys },
       context,
       stateDir,
       { assertRuntimeSafety, native, archiveSupport },

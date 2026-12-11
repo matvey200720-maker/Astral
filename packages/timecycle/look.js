@@ -31,7 +31,7 @@ import { IMAGE_BODY_KIND, MOON_SIZE_LIMIT, normalizeBody } from "./sky-body.js";
 import { OWN_PICTURE_BRIGHTNESS } from "./sky-image.js";
 import { normalizeStarSheet } from "./sky-stars.js";
 import { atmosphereIsNeutral, normalizeAtmosphere } from "./atmosphere.js";
-import { normalizeSnowGround, normalizeSnowfall, snowfallIsNeutral } from "./snow.js";
+import { normalizeSnowGround, normalizeSnowGroundColour, normalizeSnowfall, snowfallIsNeutral } from "./snow.js";
 import { lightIsNeutral, normalizeLight } from "./light.js";
 import { cloudSizeIsNeutral, normalizeCloudSize } from "./cloud-size.js";
 import { auroraIsNeutral, normalizeAurora } from "./aurora.js";
@@ -375,6 +375,8 @@ export function createLook() {
     snowfall: null,
     /* Снег на земле (`snow.js: normalizeSnowGround`): доля покрова 0..1, правка шейдера игры; `null` — как в игре. */
     snowGround: null,
+    /* Цвет снега на земле (`snow.js: normalizeSnowGroundColour`): `#rrggbb`, та же правка шейдера; `null` — белый игры. */
+    snowGroundColour: null,
   };
 }
 
@@ -511,6 +513,7 @@ export function normalizeLook(raw) {
     starSheet: normalizeStarSheet(raw.starSheet),
     snowfall: normalizeSnowfall(raw.snowfall),
     snowGround: normalizeSnowGround(raw.snowGround),
+    snowGroundColour: normalizeSnowGroundColour(raw.snowGroundColour),
   };
 }
 
@@ -584,6 +587,7 @@ export function lookIsNeutral(look) {
     it.starSheet === null &&
     snowfallIsNeutral(it.snowfall) &&
     it.snowGround === null &&
+    it.snowGroundColour === null &&
     weatherIsNeutral(it.weather)
   );
 }
@@ -846,6 +850,11 @@ export function setSnowfall(look, patch) {
 /** Снег на земле: доля покрова 0..1; `null` или 1 — как в игре. */
 export function setSnowGround(look, share) {
   return normalizeLook({ ...normalizeLook(look), snowGround: normalizeSnowGround(share) });
+}
+
+/** Цвет снега на земле: `#rrggbb`; `null` или белый — как в игре. */
+export function setSnowGroundColour(look, colour) {
+  return normalizeLook({ ...normalizeLook(look), snowGroundColour: normalizeSnowGroundColour(colour) });
 }
 
 /*

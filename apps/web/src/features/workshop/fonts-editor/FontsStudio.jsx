@@ -30,6 +30,8 @@ import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import { fontCoverage, fontsImages, saveFontFile } from "./font-file.js";
 import { useGameFonts, useSourceFont, useTemplateList } from "./font-sources.js";
 import FontsInspector from "./FontsInspector.jsx";
+import FontsLayersV1, { FONTS_V1_FILE, FONTS_V1_STOCK, fontsBaseSettings } from "./FontsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import FontsStage from "./FontsStage.jsx";
 import { fontsDoneText, fontsStatusText } from "./fonts-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -136,6 +138,37 @@ export default function FontsStudio({ onExit, onNotice }) {
     [commit],
   );
 
+  /* Вид V1 (только альфа): плитка галереи, корзинка своего файла и «Вернуть всё». Прежний вид их не зовёт. */
+  const v1 = workshopV1Enabled();
+  const onChoiceV1 = useCallback(
+    (id) => {
+      if (id === FONTS_V1_STOCK) return onEnabled(false);
+      if (id === FONTS_V1_FILE)
+        return commit(
+          (current) => ({ ...current, enabled: true, source: { ...current.source, kind: "file" } }),
+          `${tr("Свой шрифт")}: ${project.source.file.family || project.source.file.name}`,
+        );
+      return onTemplate(fontTemplate(id));
+    },
+    [commit, onEnabled, onTemplate, project],
+  );
+  const onRemoveFileV1 = useCallback(
+    (wasSelected) =>
+      commit(
+        (current) => ({
+          ...current,
+          enabled: wasSelected ? false : current.enabled,
+          source: { ...current.source, kind: "template", file: { asset: "", name: "", family: "" } },
+        }),
+        tr("Свой файл шрифта убран"),
+      ),
+    [commit],
+  );
+  const onStockV1 = useCallback(
+    () => commit((current) => ({ ...current, enabled: false, settings: { ...fontsBaseSettings(current) } }), tr("Шрифты как в игре")),
+    [commit],
+  );
+
   /* Кадр догоняет ползунок, когда рука остановилась: буквы пересобираются
      тем же разбором, что у установщика, и на каждом шаге ползунка это лишнее. */
   const settled = useSettledValue(project, 120);
@@ -158,7 +191,24 @@ export default function FontsStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
-        <FontsInspector
+        v1 ? (
+          <FontsLayersV1
+            tool={tool}
+            project={project}
+            sourceStatus={source.status}
+            templates={templates}
+            coverage={coverage}
+            uploading={uploading}
+            onEnabled={onEnabled}
+            onChoice={onChoiceV1}
+            onRemoveFile={onRemoveFileV1}
+            onUpload={onUpload}
+            onSetting={onSetting}
+            onResetSettings={onResetSettings}
+            onStock={onStockV1}
+          />
+        ) : (
+          <FontsInspector
           tool={tool}
           project={project}
           sourceStatus={source.status}
@@ -171,6 +221,7 @@ export default function FontsStudio({ onExit, onNotice }) {
           onSetting={onSetting}
           onResetSettings={onResetSettings}
         />
+        )
       }
     >
       <FontsStage project={settled} source={source.font} game={game} />

@@ -148,6 +148,7 @@ import PreviewControls from "./PreviewControls.jsx";
 import { normalizeHour } from "./preview-lighting.js";
 import { loadPreviewAssets } from "./preview-assets.js";
 import { createPreviewStage } from "./preview-stage.js";
+import { useGameWeather } from "./game-weather.js";
 import { tr, useTr } from "../../../../locales/ui.js";
 import { useStageBusy } from "../../../ui/stage-busy.js";
 import StageLoader from "../../../../features/workshop/stage-loader/StageLoader.jsx";
@@ -179,6 +180,19 @@ function normalizeShade(loading) {
     progress: loading.progress && loading.progress.total > 0 ? loading.progress : null,
   };
 }
+
+/*
+ * Сколько первый кадр ждёт небо игры. Основа читается один раз на сеанс, и
+ * обычно раньше, чем доезжают покрытия; не успела — кадр встаёт на эталоне с
+ * подписью и переходит на игру, как только она прочитается.
+ */
+const GAME_SKY_WAIT_MS = 2000;
+
+/* Подпись источника неба в строке над кадром: игра или эталон, пока игры нет. */
+const SKY_SOURCE_NOTE = Object.freeze({
+  game: " · небо из игры",
+  reference: " · небо: эталон Astral",
+});
 
 function formatHour(hour) {
   const total = Math.round(normalizeHour(hour) * 60);
@@ -241,6 +255,14 @@ export default function PreviewWindow({
   loading = null,
 }) {
   useTr();
+  /* Небо на погоду окна — файлы игры игрока (`game-weather.js`), без игры — эталон. */
+  const gameSky = useGameWeather(weather);
+  const [skyWaitOver, setSkyWaitOver] = useState(false);
+  useEffect(() => {
+    if (gameSky.source !== "pending") return undefined;
+    const timer = setTimeout(() => setSkyWaitOver(true), GAME_SKY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [gameSky.source]);
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const [failure, setFailure] = useState("");
@@ -259,7 +281,14 @@ export default function PreviewWindow({
   const settingsRef = useRef({ timeOfDay, weather, quality, camera });
   readyRef.current = onReady;
   errorRef.current = onError;
-  settingsRef.current = { timeOfDay, weather, quality, camera, postProcess };
+  settingsRef.current = {
+    timeOfDay,
+    weather,
+    quality,
+    camera,
+    postProcess,
+    skyDocument: gameSky.document,
+  };
 
   /*
    * По той же причине к постоянным приводятся и обработчики органов.
@@ -326,6 +355,7 @@ export default function PreviewWindow({
           camera: settings.camera,
           timeOfDay: settings.timeOfDay,
           weather: settings.weather,
+          skyDocument: settings.skyDocument,
           postProcess: settings.postProcess,
           onFrame: setMetrics,
         });
@@ -358,6 +388,11 @@ export default function PreviewWindow({
     };
   }, [scene]);
 
+  /* Раньше времени: сменилась погода — свет считается уже по её документу. */
+  useEffect(() => {
+    stageRef.current?.setSkyDocument(gameSky.document);
+  }, [gameSky.document]);
+
   useEffect(() => {
     stageRef.current?.setTime(timeOfDay, weather);
   }, [timeOfDay, weather]);
@@ -384,9 +419,11 @@ export default function PreviewWindow({
   /* Шторка редактора главнее шторки первого кадра: он знает, что именно
      едет; окно — только то, что кадра ещё нет. Под заглушкой ошибки шторки
      нет: размывать нечего, а два сообщения разом читаются как два сбоя. */
+  const skyPending = gameSky.source === "pending" && !skyWaitOver;
   const shade = failure
     ? null
-    : normalizeShade(loading) || (booting ? BOOT_SHADE : null);
+    : normalizeShade(loading) ||
+      (booting || skyPending ? BOOT_SHADE : null);
   /* Полная шторка — заставка загрузки (ТЗ 42В): анимация Astral и полоса; инструменты редактора приглушены, пока она стоит.
      Мягкая шторка (метка в углу) остаётся меткой: кадр под ней живой. */
   const full = Boolean(shade && !shade.soft);
@@ -443,6 +480,9 @@ export default function PreviewWindow({
             <span title={tr("Качество подбирается по скорости кадра")}>
               {metrics.fps} к/с · {metrics.quality}
               {metrics.assetSource === "game" ? tr(" · текстуры из игры") : ""}
+              {SKY_SOURCE_NOTE[gameSky.source]
+                ? tr(SKY_SOURCE_NOTE[gameSky.source])
+                : ""}
             </span>
           ) : null}
         </div>
@@ -455,6 +495,7 @@ export default function PreviewWindow({
       <PreviewControls
         timeOfDay={timeOfDay}
         weather={weather}
+        skyDocument={gameSky.document}
         quality={quality}
         onTimeOfDayChange={onTimeOfDayChange ? pickTime : null}
         onWeatherChange={onWeatherChange ? pickWeather : null}

@@ -248,12 +248,64 @@ export const HIT_PRESETS = Object.freeze({
   ]),
 });
 
+/*
+ * Шаблоны звука стволов для вида «на месте строки» (V1, только альфа; замечание владельца по альфе 154, п. 10): любой готовый
+ * звук — любому стволу. Водный пистолет, гвоздомёт, игрушечный и остальные выстрелы-фантазии — синтез, ствол им не нужен
+ * (`sound-kit-audio.js`: синтез рендерится одним буфером и ложится в банк того ствола, которому его поставили), поэтому у каждой
+ * группы к своим готовым звукам добавлены рецепты соседних групп — с их названием и ручками (первое определение по порядку групп).
+ * Свой рецепт группа держит со своей подстройкой. Ключ шаблона (`quiet`, `nailgun`) один на все группы: «Всё сразу» ставит
+ * `${group}:${key}` каждому стволу. Прежний вид (release) по-прежнему берёт `WEAPON_PRESETS`.
+ */
+function borrowedFantasies(group) {
+  const own = new Set(WEAPON_FANTASIES[group].map(([recipe]) => recipe));
+  const taken = new Set();
+  const borrowed = [];
+  for (const source of WEAPON_PRESET_GROUPS) {
+    if (source === group) continue;
+    for (const [recipe, title, hint, fx] of WEAPON_FANTASIES[source]) {
+      if (own.has(recipe) || taken.has(recipe)) continue;
+      taken.add(recipe);
+      borrowed.push(preset(`${group}:${recipe}`, title, hint, synth(recipe), fx));
+    }
+  }
+  return borrowed;
+}
+
+export const WEAPON_TEMPLATES = Object.freeze(
+  Object.fromEntries(
+    WEAPON_PRESET_GROUPS.map((group) => [
+      group,
+      Object.freeze([...WEAPON_PRESETS[group], ...borrowedFantasies(group)]),
+    ]),
+  ),
+);
+
+/** Ключи шаблонов для «Всё сразу»: `{ key, title, hint }` — обработки голоса игры, затем все выстрелы-фантазии без повторов. */
+export const WEAPON_TEMPLATE_KEYS = Object.freeze(
+  (() => {
+    const seen = new Set();
+    const keys = [];
+    const add = (key, title, hint) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      keys.push(Object.freeze({ key, title, hint }));
+    };
+    for (const [key, title, hint] of WEAPON_ARCHETYPES) add(key, title, hint);
+    for (const group of WEAPON_PRESET_GROUPS)
+      for (const [key, title, hint] of WEAPON_FANTASIES[group]) add(key, title, hint);
+    return keys;
+  })(),
+);
+
 const ALL_PRESETS = new Map(
   [
-    ...Object.values(WEAPON_PRESETS).flat(),
+    ...Object.values(WEAPON_TEMPLATES).flat(),
     ...Object.values(HIT_PRESETS).flat(),
   ].map((item) => [item.id, item]),
 );
 
 /** Готовый звук по id или null. */
 export const findSoundPreset = (id) => ALL_PRESETS.get(String(id || "")) || null;
+
+/** Шаблон `key` для группы ствола (`${group}:${key}`) или null. */
+export const weaponTemplate = (group, key) => findSoundPreset(`${group}:${key}`);

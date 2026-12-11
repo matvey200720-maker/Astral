@@ -67,6 +67,10 @@ const FLY_FOV_RATE = 24;
 /* Скорость полёта — множитель к скорости по размеру сцены. */
 const SPEED_RANGE = [0.25, 8];
 const SPEED_STEP = 1.25;
+/* Слово владельца 11.12 (интерьеры, альфа 155): «скорость полёта понизь… и сенсу, когда крутишь камеру, тоже чуть-чуть поменьше».
+   Полёт — на 2,2 / 3,2 от прежнего (как `FLY_SPEED` прежнего кадра: 3,2 → 2,2), Shift по-прежнему ×3; поворот — на 28 % тише. */
+const FLY_PACE = 2.2 / 3.2;
+const TURN_GAIN = 0.72;
 /* Щелчок, а не протяжка: меньше стольких точек — рука дрогнула. */
 const CLICK_SLOP = 4;
 /* Сам поворот: полный круг за минуту — видно форму, не укачивает. */
@@ -374,7 +378,7 @@ export function createStageCamera({
     }
     if (mode !== "fly" || !keys.size) return;
     if (fly.fov !== FLY_FOV) fly.fov += Math.sign(FLY_FOV - fly.fov) * Math.min(Math.abs(FLY_FOV - fly.fov), FLY_FOV_RATE * dt);
-    const metres = Math.max(4, radius * 0.35) * speed * (keys.has("Shift") ? 3 : 1);
+    const metres = Math.max(4, radius * 0.35) * FLY_PACE * speed * (keys.has("Shift") ? 3 : 1);
     const forward = lookDirection(fly.yaw, fly.pitch);
     const right = new THREE.Vector3(Math.cos(fly.yaw), -Math.sin(fly.yaw), 0);
     const move = new THREE.Vector3();
@@ -538,13 +542,13 @@ export function createStageCamera({
   function rotate(dx, dy) {
     settleHome();
     if (mode === "fly") {
-      fly.yaw += dx * 0.0035;
-      fly.pitch = clamp(fly.pitch - dy * 0.0035, LOOK_PITCH);
+      fly.yaw += dx * 0.0035 * TURN_GAIN;
+      fly.pitch = clamp(fly.pitch - dy * 0.0035 * TURN_GAIN, LOOK_PITCH);
     } else if (mode === "inside" && inside) {
-      inside.yaw -= dx * 0.004;
-      inside.pitch = clamp(inside.pitch + dy * 0.004, LOOK_PITCH);
+      inside.yaw -= dx * 0.004 * TURN_GAIN;
+      inside.pitch = clamp(inside.pitch + dy * 0.004 * TURN_GAIN, LOOK_PITCH);
     } else {
-      view = { ...view, yaw: view.yaw - dx * 0.008, pitch: clamp(view.pitch + dy * 0.006, pitchRange) };
+      view = { ...view, yaw: view.yaw - dx * 0.008 * TURN_GAIN, pitch: clamp(view.pitch + dy * 0.006 * TURN_GAIN, pitchRange) };
       spinVelocity = 0;
       pitchVelocity = 0;
     }
@@ -629,8 +633,8 @@ export function createStageCamera({
     drag.time = now;
     rotate(dx, dy);
     if (mode === "orbit") {
-      drag.velocity = (-dx * 0.008) / (elapsed / 1000);
-      drag.pitchVelocity = (dy * 0.006) / (elapsed / 1000);
+      drag.velocity = (-dx * 0.008 * TURN_GAIN) / (elapsed / 1000);
+      drag.pitchVelocity = (dy * 0.006 * TURN_GAIN) / (elapsed / 1000);
     }
     onChange();
   };

@@ -35,7 +35,7 @@
  * выстрелы и попадания — одна работа, свои файлы в код не уходят.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowCounterClockwise,
   Crosshair,
@@ -88,7 +88,12 @@ import SoundKitPresets from "./SoundKitPresets.jsx";
 import { WeaponChip, WeaponSheet } from "./WeaponPicker.jsx";
 import WeaponStage, { useRangeEffects } from "./WeaponStage.jsx";
 import { FX_DEFAULTS, fxIsNeutral } from "./sound-fx.js";
-import { HIT_PRESETS, WEAPON_PRESETS } from "./sound-presets.js";
+import {
+  HIT_PRESETS,
+  WEAPON_PRESETS,
+  WEAPON_TEMPLATES,
+  weaponTemplate,
+} from "./sound-presets.js";
 import {
   SOUND_KIT_HITS_KEY,
   SOUND_KIT_MIX_KEY,
@@ -148,8 +153,9 @@ import {
 } from "./sound-kit-model.js";
 import { useSoundKitAudio } from "./useSoundKitAudio.js";
 import useHistoryKeys from "../../../../hooks/useHistoryKeys.js";
+import { workshopV1Enabled } from "../../../../features/workshop/workshop-v1/enabled.js";
 import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
-import { soundLower } from "./sound-copy.js";
+import { soundLower, soundTitle, weaponTitle } from "./sound-copy.js";
 
 const TABS = Object.freeze([
   { value: "weapons", label: "Оружие", icon: <Crosshair /> },
@@ -297,6 +303,13 @@ function presetSelected(design, presets) {
 
 const isLive = (status) => status === "running" || status === "queued";
 
+/* Вид «на месте строки» (вариант 1, только альфа) — своим куском: release его не грузит, лист V1 вместе с ним. */
+const v1Part = (name) =>
+  lazy(() => import("./SoundKitV1.jsx").then((module) => ({ default: module[name] })));
+const WeaponSoundsV1 = v1Part("WeaponSoundsV1");
+const HitSoundsV1 = v1Part("HitSoundsV1");
+const MixSoundsV1 = v1Part("MixSoundsV1");
+
 export default function SoundKitStudio({
   onExit,
   onNotice,
@@ -360,6 +373,20 @@ export default function SoundKitStudio({
   const closePicker = useCallback(() => setPickerOpen(false), []);
   const history = useSkyHistory(restoreEdits);
   const edits = history.state;
+  /* Вариант 1: решение на всю жизнь окна; раскрытая строка списка — у стволов и попаданий она же взятый ствол или часть. */
+  const v1 = useMemo(() => workshopV1Enabled(), []);
+  const [v1Open, setV1Open] = useState(() =>
+    tab === "hits" ? part : tab === "mix" ? null : weaponId,
+  );
+  /* Другая вкладка — свой список: раскрыт взятый ствол или часть, у окружения — ничего. */
+  const v1Tab = useRef(tab);
+  useEffect(() => {
+    if (v1Tab.current === tab) return;
+    v1Tab.current = tab;
+    setV1Open(tab === "hits" ? part : tab === "mix" ? null : weaponId);
+    // Только смена вкладки: ствол и часть читаются на этот миг.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   /* Плитка звука открывает свою вкладку: «Звуки при попадании» — попадания. */
   useEffect(() => {
@@ -658,7 +685,7 @@ export default function SoundKitStudio({
       const forTarget = target;
       if (tab !== "hits" && !voiced) {
         onNotice?.(
-          tr("У «{title}» нет своего голоса в игре — свой звук ставить некуда.").replace("{title}", weapon.title),
+          tr("У «{title}» нет своего голоса в игре — свой звук ставить некуда.").replace("{title}", soundTitle(weapon.title)),
           "error",
         );
         return;
@@ -814,6 +841,29 @@ export default function SoundKitStudio({
         }
         return { ...current, weapons };
       }, "mute:all");
+    },
+    [history, stop],
+  );
+
+  /* Вариант 1, «Всё сразу» (замечание владельца по альфе 154, п. 10): один шаблон всем стволам одним шагом «Отменить». `key` —
+     «original» (голос игры), «silent» (без выстрела) или ключ шаблона (`quiet`, `nailgun`): каждому стволу — свой
+     `${group}:${key}`. Свой файл у ствола остаётся; ствол без своего голоса в игре (PDW) берёт только тишину. */
+  const onWeaponTemplateAll = useCallback(
+    (key) => {
+      stop();
+      history.commit((current) => {
+        const weapons = { ...current.weapons };
+        for (const item of WEAPON_SOUNDS) {
+          if (weapons[item.id]?.source?.kind === "file") continue;
+          if (key === "original") delete weapons[item.id];
+          else if (key === "silent") weapons[item.id] = SILENT_DESIGN;
+          else if (item.voice.length > 0) {
+            const preset = weaponTemplate(item.group, key);
+            if (preset) weapons[item.id] = designFromPreset(preset);
+          }
+        }
+        return { ...current, weapons };
+      }, `template:all:${key}`);
     },
     [history, stop],
   );
@@ -1037,7 +1087,7 @@ export default function SoundKitStudio({
   }
 
   const weaponName = (id) =>
-    WEAPON_SOUND_MAP[id]?.title || installs.weapons[id]?.title || "";
+    soundTitle(WEAPON_SOUND_MAP[id]?.title || installs.weapons[id]?.title || "");
   const pendingNames = [
     ...pending.weapons.map(weaponName),
     ...pending.removals.map((id) => tr("{name} — как в игре").replace("{name}", weaponName(id))),
@@ -1153,7 +1203,7 @@ export default function SoundKitStudio({
   const weaponHint = muted
     ? ""
     : !voiced
-    ? tr("У «{title}» нет своего голоса в игре — выберите другой ствол").replace("{title}", weapon.title)
+    ? tr("У «{title}» нет своего голоса в игре — выберите другой ствол").replace("{title}", weaponTitle(weapon))
     : !canFire
       ? tr("Голос ствола читается из вашей GTA V — подключите игру или выберите готовый звук в «Шаблонах»")
       : weaponBusy
@@ -1171,7 +1221,7 @@ export default function SoundKitStudio({
       : weaponDesign.source.kind === "original"
         ? tr("Звучит голос «{title}» из вашей GTA V с вашей обработкой.")
         : tr("Звучит ваш звук в длинах дорожек «{title}», как его сыграет игра.")
-  ).replace("{title}", weapon.title);
+  ).replace("{title}", weaponTitle(weapon));
 
   const stageDrop = {
     onDragOver: (event) => {
@@ -1202,6 +1252,149 @@ export default function SoundKitStudio({
     tab === "weapons" && Boolean(installs.weapons[weapon.id]) && Boolean(host);
   const mixRemovable = mixTab && Boolean(installs.mix?.modId) && Boolean(host);
 
+  /* --- Вариант 1: список «на месте строки» --- */
+
+  /* Строка раскрыта — её ствол или часть взяты: кадр стреляет им, правка — его. У окружения строка — группа, канал — первый в ней. */
+  const v1OpenRow = (id) => {
+    setV1Open(id);
+    if (!id || id === "all") return;
+    if (tab === "weapons" && WEAPON_SOUND_MAP[id]) setWeaponId(id);
+    if (tab === "hits") setPart(id);
+    if (mixTab && SOUND_MIX_CHANNEL_MAP[mixChannel]?.group !== id) {
+      const first = SOUND_MIX_CHANNELS.find((item) => item.group === id);
+      if (first) setMixChannel(first.id);
+    }
+  };
+  /* ▶ строки: ствол берётся и звучит сразу — проигрывателю он передаётся здесь же, не дожидаясь отрисовки. */
+  const v1ListenWeapon = (id) => {
+    const item = WEAPON_SOUND_MAP[id];
+    if (!item) return;
+    setWeaponId(id);
+    setWeapon(item, edits.weapons[id] || null);
+    void shoot();
+  };
+  const v1ListenHit = (id) => {
+    setPart(id);
+    void hit(id);
+  };
+  /* Свой файл из строки не взятого ствола: сначала ствол берётся, файл ложится, когда студия перешла на него. */
+  const queuedFiles = useRef(null);
+  const v1Files = (key, files) => {
+    const wanted = tab === "hits" ? `hit:${key}` : `weapon:${key}`;
+    setV1Open(key);
+    if (wanted === target) {
+      void importFiles(files);
+      return;
+    }
+    queuedFiles.current = { target: wanted, files };
+    if (tab === "hits") setPart(key);
+    else setWeaponId(key);
+  };
+  useEffect(() => {
+    const queued = queuedFiles.current;
+    if (!queued || queued.target !== target) return;
+    queuedFiles.current = null;
+    void importFiles(queued.files);
+  }, [target, importFiles]);
+  const v1ChooseWeapon = (choice, preset) => {
+    if (choice === "silent") onWeaponMute(true);
+    else if (preset) onWeaponPreset(preset);
+    else if (choice === "original") {
+      /* «Голос игры» — голос как в игре, без обработки: ручки потом кладутся поверх него. */
+      if (weaponDesign) setWeaponDesign(weapon.id, null);
+      if (canHearGame && voiced) auditionWeapon(null);
+    }
+  };
+  const v1ChooseHit = (choice, preset) => {
+    if (choice === "off") onHitRevert(part);
+    else if (preset) onHitPreset(preset);
+  };
+  const v1Weapons = {
+    open: v1OpenRow,
+    listen: v1ListenWeapon,
+    files: v1Files,
+    choose: v1ChooseWeapon,
+    trim: onWeaponTrim,
+    fit: openFit,
+    fx: onWeaponFx,
+    resetFx: onWeaponResetFx,
+    revert: (id) => setWeaponDesign(id, null),
+    remove: (id) => void queueWeaponRemoval({ host, weaponId: id, notify: onNotice }),
+    muteAll: onWeaponMuteAll,
+    templateAll: onWeaponTemplateAll,
+    resetAll: () => history.commit((current) => ({ ...current, weapons: {} }), null),
+  };
+  const v1Hits = {
+    open: v1OpenRow,
+    listen: v1ListenHit,
+    files: v1Files,
+    choose: v1ChooseHit,
+    trim: onHitTrim,
+    fit: openFit,
+    fx: onHitFx,
+    resetFx: onHitResetFx,
+    revert: onHitRevert,
+    resetAll: () =>
+      history.commit(
+        (current) => ({
+          ...current,
+          hits: Object.fromEntries(HIT_SOUND_PART_IDS.map((id) => [id, null])),
+        }),
+        null,
+      ),
+  };
+  const v1Mix = {
+    open: v1OpenRow,
+    channel: setMixChannel,
+    level: onMixLevel,
+    toggle: onMixToggle,
+    preset: onMixPreset,
+    groupReset: onMixGroupReset,
+    resetAll: onMixReset,
+  };
+  const v1Inspector = !v1 ? null : (
+    <Suspense fallback={null}>
+      {mixTab ? (
+        <MixSoundsV1
+          open={v1Open}
+          levels={edits.mix?.levels || {}}
+          channel={mixChannel}
+          presetId={soundMixPresetOf(edits.mix)}
+          actions={v1Mix}
+        />
+      ) : tab === "hits" ? (
+        <HitSoundsV1
+          open={v1Open}
+          hits={edits.hits}
+          presets={HIT_PRESETS}
+          states={hitStates}
+          asset={assetHash ? assets[assetHash] : undefined}
+          budget={hitTarget(part)}
+          combat={combat?.key === `${part}|${hitDesignKey}` ? combat : null}
+          need={need}
+          importing={Boolean(importing)}
+          importNotes={importNotes.target === target ? importNotes.notes : []}
+          actions={v1Hits}
+        />
+      ) : (
+        <WeaponSoundsV1
+          open={v1Open}
+          designs={edits.weapons}
+          presets={WEAPON_TEMPLATES}
+          stateOf={weaponState}
+          removable={(id) => Boolean(installs.weapons[id]) && Boolean(host)}
+          canHearGame={canHearGame}
+          asset={assetHash ? assets[assetHash] : undefined}
+          need={need}
+          importing={Boolean(importing)}
+          importNotes={importNotes.target === target ? importNotes.notes : []}
+          total={WEAPON_SOUNDS.length}
+          actions={v1Weapons}
+        />
+      )}
+    </Suspense>
+  );
+
   return (
     <EditorShell
       className="fx-editor snd-kit"
@@ -1219,10 +1412,12 @@ export default function SoundKitStudio({
           onChange={setTab}
         />
       }
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
-      guide={guide}
+      /* Вариант 1: инструментов нет — список слева от кадра, всё в нём. */
+      tools={v1 ? null : tools}
+      tool={v1 ? null : tool}
+      onTool={v1 ? null : setTool}
+      fit={v1 ? "window" : undefined}
+      guide={v1 ? null : guide}
       /* У «Окружения» свой проход: инструменты у пульта другие. */
       guideKey={mixTab ? "sound-mix" : "sound-kit"}
       actions={
@@ -1252,7 +1447,7 @@ export default function SoundKitStudio({
               ? [
                   {
                     value: "remove",
-                    label: tr("Снять «{title}» из игры").replace("{title}", weapon.title),
+                    label: tr("Снять «{title}» из игры").replace("{title}", weaponTitle(weapon)),
                     icon: <Trash />,
                   },
                 ]
@@ -1297,7 +1492,9 @@ export default function SoundKitStudio({
         </EditorActions>
       }
       inspector={
-        mixTab ? (
+        v1 ? (
+          v1Inspector
+        ) : mixTab ? (
           <MixInspector
             panel={tool}
             levels={edits.mix?.levels || {}}
@@ -1396,23 +1593,29 @@ export default function SoundKitStudio({
             <MixStage
               levels={edits.mix?.levels || {}}
               selected={mixChannel}
-              onSelect={selectMixChannel}
+              onSelect={(id) => {
+                selectMixChannel(id);
+                if (v1) setV1Open(SOUND_MIX_CHANNEL_MAP[id]?.group || null);
+              }}
               onChange={onMixLevel}
               onToggle={onMixToggle}
               onGroupToggle={onMixGroupToggle}
             />
-            <StageBar label={tr("Окружение")}>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<ArrowCounterClockwise />}
-                disabled={!Object.keys(edits.mix?.levels || {}).length}
-                title={tr("Все каналы — как в игре")}
-                onClick={onMixReset}
-              >
-                {tr("Всё как в игре")}
-              </Button>
-            </StageBar>
+            {/* Вариант 1: «Вернуть всё» — внизу списка, второй кнопки на кадре нет. */}
+            {!v1 && (
+              <StageBar label={tr("Окружение")}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<ArrowCounterClockwise />}
+                  disabled={!Object.keys(edits.mix?.levels || {}).length}
+                  title={tr("Все каналы — как в игре")}
+                  onClick={onMixReset}
+                >
+                  {tr("Всё как в игре")}
+                </Button>
+              </StageBar>
+            )}
             <StageNote>{tr("Здесь звук не играет: громкость каналов изменится в вашей GTA V после «Применить».")}</StageNote>
           </>
         ) : tab === "hits" ? (
@@ -1422,12 +1625,16 @@ export default function SoundKitStudio({
               body: { enabled: Boolean(edits.hits.body) },
             }}
             selected={part}
-            onSelect={setPart}
+            onSelect={(id) => {
+              setPart(id);
+              if (v1) setV1Open(id);
+            }}
             onPlay={(id) => void hit(id)}
             feed={audio.hitFeed}
           >
             <StageBar label={tr("Попадания")}>
-              {HIT_SOUND_PART_IDS.map((id) => (
+              {/* Вариант 1: голова и тело слушаются ▶ своих строк — на кадре только «Серия». */}
+              {(v1 ? [] : HIT_SOUND_PART_IDS).map((id) => (
                 <Button
                   key={id}
                   variant="ghost"
@@ -1458,16 +1665,18 @@ export default function SoundKitStudio({
               </Button>
             </StageBar>
             {hitHint && <p className="snd-stage-hint is-busy">{hitHint}</p>}
-            <StageNote>{tr("Звучит ваш звук: в игре он заменит штатный удар пули.")}</StageNote>
+            {!v1 && <StageNote>{tr("Звучит ваш звук: в игре он заменит штатный удар пули.")}</StageNote>}
           </HitStage>
         ) : (
           <WeaponStage weapon={weapon} feed={audio.weaponFeed}>
             <StageBar label={tr("Стрельба")}>
-              <WeaponChip
-                weapon={weapon}
-                open={pickerOpen}
-                onToggle={() => setPickerOpen((open) => !open)}
-              />
+              {!v1 && (
+                <WeaponChip
+                  weapon={weapon}
+                  open={pickerOpen}
+                  onToggle={() => setPickerOpen((open) => !open)}
+                />
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -1505,12 +1714,15 @@ export default function SoundKitStudio({
                 {weaponHint}
               </p>
             )}
-            <StageNote tone={rangeEffects ? undefined : "warning"}>
-              {rangeEffects
-                ? tr("Вспышка, дым и гильзы — частицы вашей GTA V.")
-                : tr("Вспышку, дым и гильзы Astral берёт из вашей GTA V: подключите игру, и они появятся.")}
-            </StageNote>
-            <StageNote>{weaponVoiceLine}</StageNote>
+            {/* Вариант 1 (правка 5: «меньше подписей»): на кадре только то, что мешает, — нет частиц игры. */}
+            {(!v1 || !rangeEffects) && (
+              <StageNote tone={rangeEffects ? undefined : "warning"}>
+                {rangeEffects
+                  ? tr("Вспышка, дым и гильзы — частицы вашей GTA V.")
+                  : tr("Вспышку, дым и гильзы Astral берёт из вашей GTA V: подключите игру, и они появятся.")}
+              </StageNote>
+            )}
+            {!v1 && <StageNote>{weaponVoiceLine}</StageNote>}
           </WeaponStage>
         )}
       </div>

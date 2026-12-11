@@ -192,6 +192,14 @@ export function soundTitle(title) {
   return text;
 }
 
+/*
+ * Название ствола на языке окна. Таблицы стволов (`WEAPON_SOUNDS`) и записи установок хранят его по-русски — переводится здесь, в
+ * месте отрисовки, а не при загрузке модуля (ведущая 10.12.2026: «Боевой PDW — Keine eigene Stimme im Spiel» на de).
+ */
+export function weaponTitle(weapon) {
+  return soundTitle(weapon?.title || "");
+}
+
 export function soundReason(text) {
   if (typeof text !== "string") return text;
   const codec = codecNameIn(text);

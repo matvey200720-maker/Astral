@@ -209,6 +209,35 @@ function foreignLayerMessage(registrations) {
 }
 
 
+/*
+ * update.rpf открылся, а реестра игры в нём нет (журнал игрока 10.12.2026, 1.0.31: редукс каталога упал сырым «RPF entry not
+ * found: common/data/dlclist.xml»). content.xml и common/data/dlclist.xml есть в любом update.rpf игры: без них архив повреждён
+ * или подменён файлом не от этой игры. Метка в конце — как у отказов главного процесса (`apps/desktop/src/game-update-missing.js`,
+ * тот же код): окно говорит словами семейства «game-update-broken».
+ */
+const REGISTRY_ENTRY_GONE = /(?:RPF|Archive) entry (?:was )?not found/i;
+export const UPDATE_BROKEN_CODE = "ASTRAL_GAME_UPDATE_BROKEN";
+
+function updateRegistryBroken(entry, cause) {
+  const error = new AstralLayerError(
+    `update.rpf повреждён или не от этой игры: в нём нет ${entry} — проверьте целостность файлов игры в Steam, Epic Games или Rockstar Games Launcher и перезапустите Astral. ${UPDATE_BROKEN_CODE} entry=${entry}`,
+    UPDATE_BROKEN_CODE,
+    { entry },
+  );
+  error.cause = cause;
+  return error;
+}
+
+async function readRegistry(provider, entry, request) {
+  try {
+    await provider(request);
+  } catch (error) {
+    if (REGISTRY_ENTRY_GONE.test(String(error?.message || error || "")))
+      throw updateRegistryBroken(entry, error);
+    throw error;
+  }
+}
+
 /**
  * Регистрации Astral в произвольном архиве update.rpf. Провайдеры вынимают
  * XML во временные файлы рядом с базами профиля; файлы удаляются всегда.
@@ -235,13 +264,13 @@ export async function inspectAstralRegistrations({
   const contentStage = path.join(directory, `${stamp}.content.xml.stage`);
   const dlcListStage = path.join(directory, `${stamp}.dlclist.xml.stage`);
   try {
-    await contentXmlProvider({
+    await readRegistry(contentXmlProvider, "content.xml", {
       baseArchive: archivePath,
       gameRoot,
       edition,
       output: contentStage,
     });
-    await dlcListProvider({
+    await readRegistry(dlcListProvider, "common/data/dlclist.xml", {
       baseArchive: archivePath,
       gameRoot,
       edition,

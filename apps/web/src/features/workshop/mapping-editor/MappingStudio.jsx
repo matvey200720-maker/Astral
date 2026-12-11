@@ -63,6 +63,8 @@ import { usePatternStamp } from "../finish/PatternStamp.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { wallFromHit } from "../texture-studio/wall-pick.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import MappingLayersV1, { mappingV1Row, mappingV1Target } from "./MappingLayersV1.jsx";
 
 const MAPPING_STORAGE_KEY = "astral.mapping.project.v1";
 /* У вещей мест нет «Удалить» (ТЗ 26.10.2026): убранных нет. */
@@ -327,11 +329,105 @@ export default function MappingStudio({ onExit, onNotice }) {
     [replace],
   );
 
+  /*
+   * Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои вместо колонки инструментов. Раскрытая строка —
+   * прежний инструмент и вид «Рисунков», поэтому кадр, эмблемы, узоры и предметы работают как были. Свёрнутая строка помнится (`v1Shut`),
+   * пока инструмент тот же; щелчок по месту или вещи в кадре раскрывает её строку снова. Место — переключателем в шапке окна.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Shut, setV1Shut] = useState(null);
+  const v1Now = mappingV1Row(tool, decal);
+  const v1Open = v1Shut === v1Now ? null : v1Now;
+  const onV1Open = useCallback(
+    (id) => {
+      if (!id) {
+        /* Свернули строку с вещью «в руке» (эмблема, узор, модели, предметы) — в руке снова облик места, щелчок по кадру ничего не ставит. */
+        const look = tool === "look" || tool === "templates";
+        if (!look) setTool("look");
+        setV1Shut(look ? mappingV1Row(tool, decal) : "place");
+        return;
+      }
+      const next = mappingV1Target(id);
+      setV1Shut(null);
+      setTool(next.tool);
+      if (next.decal) setDecal(next.decal);
+    },
+    [tool, decal, setTool, setDecal],
+  );
+  const onV1Aim = useCallback(
+    (hit, target) => {
+      if (target || hit?.model) setV1Shut(null);
+      onAim(hit, target);
+    },
+    [onAim],
+  );
+  /* «Весь маппинг одним цветом»: все места своим цветом с яркостью как в игре. */
+  const onOneColour = useCallback(
+    (colour) =>
+      replace(
+        (current) => ({
+          ...current,
+          locations: Object.fromEntries(
+            Object.entries(current.locations).map(([id, item]) => [id, { ...item, mode: "colour", colour, brightness: 100 }]),
+          ),
+        }),
+        tr("Весь маппинг одним цветом"),
+      ),
+    [replace],
+  );
+
   const deferred = useDeferredValue(project);
   /* Честная строка: сколько мест как в игре, как в моде и своим цветом. */
   const status = mappingStatusText(project, project.name || tr("Маппинг"));
   /* Кадр маппинга для «Студии»: тот же кадр (то же место) с работой, где на месте поверхности стоит холст студии. */
   const renderLive = useCallback((live, hint) => <MappingStage project={live} locationId={selected} focus={hint?.focus} wall={hint?.wall} />, [selected]);
+
+  /* «Предметы» — одна панель на оба вида: в «Варианте 1» она живёт в своей строке слоя. */
+  const itemsPanel = (
+    <SceneItemsSection
+      adapter={itemsAdapter}
+      objects={itemObjects}
+      asset={sceneAsset}
+      shots={itemShots}
+      selection={sceneItems.selection}
+      onSelect={sceneItems.onSelect}
+      onScope={sceneItems.onScope}
+      onFind={sceneItems.onFind}
+      onHover={sceneItems.onHover}
+      onNotice={onNotice}
+      onTool={v1 ? onV1Open : setTool}
+      home={itemsHome}
+      note={MAPPING_ITEMS_COPY.editorNote}
+      links={[{ tool: "look", label: MAPPING_ITEMS_COPY.link }]}
+      removalReason={MAPPING_ITEMS_COPY.removal}
+      renderLook={({ item, model, scope, element, part }) => (
+        <PlaceItemLook
+          adapter={lookAdapter}
+          item={mappingLookItem(selected, item)}
+          scope={scope}
+          looks={project.items}
+          removed={NO_REMOVED}
+          name={tr(model.name)}
+          onLook={onItemLook}
+          onNotice={onNotice}
+          element={element}
+          part={part}
+          elements={elementsOf(item.key)}
+        />
+      )}
+      partsOf={sceneItems.partsOf}
+      onPiece={sceneItems.onPiece}
+      elementsOf={elementsOf}
+      onElement={sceneItems.onElement}
+      looks={project.items}
+      lookKeyOf={(key) => mappingItemKey(selected, key)}
+      onUp={sceneItems.onUp}
+      onToggle={sceneItems.onToggle}
+      renderMulti={({ keys }) => (
+        <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={NO_REMOVED} onLook={onItemLook} onNotice={onNotice} lookKeyOf={(key) => mappingItemKey(selected, key)} />
+      )}
+    />
+  );
 
   return (
     <EditorShell
@@ -342,10 +438,22 @@ export default function MappingStudio({ onExit, onNotice }) {
       title={tr("Мастерская маппинга")}
       status={status}
       /* Имя панели — имя группы на рейке («Рисунки»), а не первый пункт переключателя под ним (критик 30.10.2026, повтор). */
-      tools={MAPPING_TOOLS}
-      tool={tool}
-      panelHead={models.active ? null : lookHead}
-      onTool={setTool}
+      tools={v1 ? null : MAPPING_TOOLS}
+      tool={v1 ? undefined : tool}
+      panelHead={v1 || models.active ? null : lookHead}
+      onTool={v1 ? undefined : setTool}
+      /* Место целиком — ясно, что правишь; обводка — только у предмета, одного из многих. */
+      selection={v1 ? (tool === "items" ? "outline" : "none") : undefined}
+      scene={
+        v1
+          ? {
+              label: tr("Место"),
+              options: MAPPING_LOCATIONS.map((location) => ({ value: location.id, label: tr(location.title) })),
+              value: selected,
+              onChange: setLocationId,
+            }
+          : undefined
+      }
       guide={models.active ? models.guide : editor.guide(placing, { aim: tool === "items" ? tr(MAPPING_ITEMS_COPY.aim) : tr("править место под курсором") })}
       guideKey="mapping"
       actions={
@@ -354,52 +462,30 @@ export default function MappingStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
-        models.active ? (
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderLive} wall={shownWall}>
+            <MappingLayersV1
+              project={project}
+              locationId={selected}
+              openId={v1Open}
+              onOpen={onV1Open}
+              onLocation={patchLocation}
+              onCopyAll={copyAll}
+              onPreset={onPreset}
+              onOneColour={onOneColour}
+              onSelect={setLocationId}
+              onStock={editor.resetToMod}
+              emblems={emblems}
+              patterns={stamp.panel}
+              models={models.panel}
+              items={itemsPanel}
+              onNotice={onNotice}
+            />
+          </StudioLiveProvider>
+        ) : models.active ? (
           models.panel
         ) : tool === "items" ? (
-          <SceneItemsSection
-            adapter={itemsAdapter}
-            objects={itemObjects}
-            asset={sceneAsset}
-            shots={itemShots}
-            selection={sceneItems.selection}
-            onSelect={sceneItems.onSelect}
-            onScope={sceneItems.onScope}
-            onFind={sceneItems.onFind}
-            onHover={sceneItems.onHover}
-            onNotice={onNotice}
-            onTool={setTool}
-            home={itemsHome}
-            note={MAPPING_ITEMS_COPY.editorNote}
-            links={[{ tool: "look", label: MAPPING_ITEMS_COPY.link }]}
-            removalReason={MAPPING_ITEMS_COPY.removal}
-            renderLook={({ item, model, scope, element, part }) => (
-              <PlaceItemLook
-                adapter={lookAdapter}
-                item={mappingLookItem(selected, item)}
-                scope={scope}
-                looks={project.items}
-                removed={NO_REMOVED}
-                name={tr(model.name)}
-                onLook={onItemLook}
-                onNotice={onNotice}
-                element={element}
-                part={part}
-                elements={elementsOf(item.key)}
-              />
-            )}
-            partsOf={sceneItems.partsOf}
-            onPiece={sceneItems.onPiece}
-            elementsOf={elementsOf}
-            onElement={sceneItems.onElement}
-            looks={project.items}
-            lookKeyOf={(key) => mappingItemKey(selected, key)}
-            onUp={sceneItems.onUp}
-            onToggle={sceneItems.onToggle}
-            renderMulti={({ keys }) => (
-              <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={NO_REMOVED} onLook={onItemLook} onNotice={onNotice} lookKeyOf={(key) => mappingItemKey(selected, key)} />
-            )}
-          />
+          itemsPanel
         ) : (
           <StudioLiveProvider project={project} render={renderLive} wall={shownWall}>
             {/* Что ставим — пунктами значком над словом, как пункты групп у остальных редакторов (п. 13 `design-qa.md`). */}
@@ -451,7 +537,7 @@ export default function MappingStudio({ onExit, onNotice }) {
         items={{ ...sceneItems, active: tool === "items" && !models.active, objects: itemObjects, shots: itemShots, onMove: onItemMove }}
         onAsset={setSceneAsset}
         /* После свойств «Моделей»: щелчок сам спрашивает их первыми. */
-        onAim={mode === "patterns" ? stamp.onAim : onAim}
+        onAim={mode === "patterns" ? stamp.onAim : v1 ? onV1Aim : onAim}
         wall={shownWall}
         tool={mode}
         overlay={models.bar}

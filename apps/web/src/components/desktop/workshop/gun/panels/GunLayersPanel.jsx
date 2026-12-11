@@ -1,4 +1,4 @@
-import { createElement, Fragment } from "react";
+import { createElement, Fragment, useRef } from "react";
 
 import ColourEffectField from "../../../../../features/workshop/colour-effects/ColourEffectField.jsx";
 import SectionHeading from "../../../../../features/workshop/section-help.jsx";
@@ -15,6 +15,7 @@ import Checkbox from "../../../../ui/Checkbox.jsx";
 import { fill, trKey, trValues, weaponNoun } from "../gun-copy.js";
 import Button from "../../../../ui/Button.jsx";
 import Slider from "../../../../ui/Slider.jsx";
+import { V1Part } from "../../../../ui/v1/index.js";
 import { gunPartName } from "../part-names.js";
 
 const h = createElement;
@@ -283,31 +284,21 @@ function GlowSection({ glowGame, glowing, onGlowGame }) {
 
 // ───────── панель ─────────
 
-export default function GunLayersPanel({
+/* Команды стопки и обстановка полей слоя — у панели и у строки слоя варианта 1 одни и те же. */
+function layerContext({
   onLayerPatch,
   onLayerMove,
   onLayerRemove,
   onLayerDuplicate,
   onAddLayer,
   onUploadUvImage,
-  onActiveMaterial,
-  onActiveLayer,
-  onGlowGame,
   onMask,
   onNotice = null,
-  layers,
-  activeLayerId,
-  materials,
-  activeMaterial,
   noun = weaponNoun,
   maskMode = "off",
   patterns = true,
-  glowing = 0,
   glowGame = null,
 }) {
-  useTr();
-
-  const current = layers.find((layer) => layer.id === activeLayerId);
   const commands = {
     patch: (id, delta) => onLayerPatch(id, delta),
     move: (id, step) => onLayerMove(id, step),
@@ -321,7 +312,55 @@ export default function GunLayersPanel({
       add: (id) => onMask.add(id),
     },
   };
-  const ctx = { commands, noun, patterns, glowGame, maskMode, onNotice, hasMask: Boolean(onMask) };
+  return { commands, ctx: { commands, noun, patterns, glowGame, maskMode, onNotice, hasMask: Boolean(onMask) } };
+}
+
+/* Вариант 1 мастерской (только альфа): поля одного слоя (имя, наложение, непрозрачность, свечение, обтравка, поля вида, маска) — тело строки слоя.
+   `props` — те же, что у панели. */
+export function GunLayerOptions({ layer, ...props }) {
+  useTr();
+  const { ctx } = layerContext(props);
+  return h(OptionsSection, { layer, ctx });
+}
+
+/* Вариант 1: «Свечение в игре» всего ствола — в «Всё сразу». «Нет» — не третий вариант, а глаз у заголовка части (альфа 155,
+   п. 3: «показывать / не показывать» — глазом); внутри — настоящий выбор «Всегда / Ночью». Глаз возвращает прежний выбор. */
+export function GunGlowSection({ glowGame, glowing = 0, onGlowGame }) {
+  useTr();
+  const lastOn = useRef("always");
+  if (glowGame && glowGame !== "off") lastOn.current = glowGame;
+  const on = Boolean(glowGame) && glowGame !== "off";
+  return h(
+    V1Part,
+    {
+      title: tr("Свечение в игре"),
+      help: glowHelp(glowing, glowGame),
+      visible: on,
+      onVisibleChange: (next) => onGlowGame?.(next ? lastOn.current : "off"),
+    },
+    h(SegmentedControl, {
+      label: tr("В игре"),
+      size: "sm",
+      options: GLOW_GAME_MODES.filter((mode) => mode.id !== "off").map((mode) => ({ value: mode.id, label: tr(mode.label.ru) })),
+      value: glowGame,
+      onChange: (mode) => onGlowGame?.(mode),
+    }),
+  );
+}
+
+/* Вид слоя словами и значком — для строк слоёв варианта 1. */
+export const layerKindName = (kind) => tr(kindName(kind));
+export const layerKindGlyph = (kind) => KIND_GLYPHS.get(kind) ?? Glyph.PaintBrush;
+/* Виды нового слоя: `[{ value, label, icon, title }]`. */
+export const newLayerKinds = () => newLayerOptions();
+
+export default function GunLayersPanel(props) {
+  const { onActiveMaterial, onActiveLayer, onGlowGame, layers, activeLayerId, materials, activeMaterial } = props;
+  const { noun = weaponNoun, glowing = 0, glowGame = null } = props;
+  useTr();
+
+  const current = layers.find((layer) => layer.id === activeLayerId);
+  const { commands, ctx } = layerContext(props);
 
   return h(
     Fragment,

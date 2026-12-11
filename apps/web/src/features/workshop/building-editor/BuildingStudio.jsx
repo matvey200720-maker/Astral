@@ -44,6 +44,8 @@ import { modelsTool } from "../models/models-tool.jsx";
 import { usePlaceModels } from "../models/usePlaceModels.jsx";
 import { buildingImages } from "./building-art.js";
 import BuildingInspector, { SIDES_ALL } from "./BuildingInspector.jsx";
+import BuildingLayersV1, { buildingV1Selection } from "./BuildingLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import BuildingStage from "./BuildingStage.jsx";
 import { buildingAimSpec, buildingAimTarget } from "./building-aim.js";
 import { BUILDING_ITEMS_COPY, buildingItemsAdapter, buildingSceneObjects, buildingSelectionKind, buildingViewYaw } from "./building-items.js";
@@ -182,6 +184,9 @@ export default function BuildingStudio({ place = "megamall", onExit, onNotice })
   /* Открытая страница «Текста»: «» — свои надписи, `title` — название здания. */
   const [textPage, setTextPage] = useState("");
   const titlePage = tool === "text" && textPage === "title";
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои на месте панели; раскрытая строка — только вид. */
+  const v1 = workshopV1Enabled();
+  const [v1Row, setV1Row] = useState(null);
   /* Раздел колонки, на который щёлкнули в кадре (часть здания, надпись, табличка): подсветка и прокрутка идут за ним. */
   const [aim, setAim] = useState({ count: 0, key: "" });
   /* Стена, по которой щёлкнули в кадре (3Б ТЗ 18.10.2026): связная плоская группа внутри части; «Студия» этой части откроется на ней. */
@@ -458,6 +463,46 @@ export default function BuildingStudio({ place = "megamall", onExit, onNotice })
   const deferred = useDeferredValue(project);
   /* Кадр здания для «Студии»: тот же кадр с работой, где на месте поверхности стоит холст студии. */
   const renderLive = useCallback((live, hint) => <BuildingStage place={place} project={live} focus={hint?.focus} wall={hint?.wall} />, [place]);
+  /* Панель «Предметов»: у прежнего вида ссылки ведут через колонку, у V1 — прямо в инструмент (колонки нет). */
+  const itemsSection = (onToolLink) => (
+    <SceneItemsSection
+      adapter={itemsAdapter}
+      objects={itemObjects}
+      asset={sceneAsset}
+      shots={itemShots}
+      selection={sceneItems.selection}
+      onSelect={sceneItems.onSelect}
+      onScope={sceneItems.onScope}
+      onFind={sceneItems.onFind}
+      onHover={sceneItems.onHover}
+      onNotice={onNotice}
+      onTool={onToolLink}
+      home={itemsHome}
+      note={BUILDING_ITEMS_COPY.editorNote}
+      links={[{ tool: "building", label: BUILDING_ITEMS_COPY.link }]}
+      removalReason={itemsKnown ? BUILDING_ITEMS_COPY.removalShell : BUILDING_ITEMS_COPY.removal}
+      {...(itemsKnown
+        ? {
+            removed: project.removed,
+            removable: removableItem,
+            onRemove: onItemRemove,
+            onRestore: onItemRestore,
+            removeLabels: { removed: BUILDING_ITEMS_COPY.removed },
+            renderLook: ({ item, model, scope, element, part }) => (
+              <PlaceItemLook adapter={lookAdapter} item={item} scope={scope} looks={project.items} removed={project.removed} name={tr(model.name)} onLook={onItemLook} onNotice={onNotice} element={element} part={part} elements={elementsOf?.(item.key)} />
+            ),
+            partsOf: sceneItems.partsOf,
+            onPiece: sceneItems.onPiece,
+            elementsOf,
+            onElement: sceneItems.onElement,
+            looks: project.items,
+            onUp: sceneItems.onUp,
+            onToggle: sceneItems.onToggle,
+            renderMulti: ({ keys }) => <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={project.removed} onLook={onItemLook} onNotice={onNotice} />,
+          }
+        : {})}
+    />
+  );
   if (!buildingInventory(place)) return <p className="model-stage-note">{tr("Этого здания нет в этой версии Astral.")}</p>;
 
   return (
@@ -468,12 +513,13 @@ export default function BuildingStudio({ place = "megamall", onExit, onNotice })
       backLabel={tr("Назад в мастерскую")}
       title={words.studio}
       status={editor.status}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
-      toolShortcuts={rail.shellShortcuts}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      toolShortcuts={v1 ? undefined : rail.shellShortcuts}
+      selection={v1 ? buildingV1Selection(v1Row) : undefined}
       panelHead={
-        tool === "building" && partPage && !models.active
+        v1 ? undefined : tool === "building" && partPage && !models.active
           ? {
               label: tr(partLabel(partPage)),
               note: partCount > 1 ? `${tr("Часть здания")} · ${countedIn(partCount, THING_WORDS)}` : tr("Часть здания"),
@@ -492,48 +538,52 @@ export default function BuildingStudio({ place = "megamall", onExit, onNotice })
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderLive} wall={wall}>
+            <BuildingLayersV1
+              place={place}
+              project={project}
+              open={v1Row}
+              onOpenChange={setV1Row}
+              nav={{ tool, partPage, side, billboard, sign, textPage, aim }}
+              onTool={onTool}
+              onPartPage={setPartPage}
+              onSideId={setSide}
+              onBillboardId={setBillboard}
+              onSignId={onSignPick}
+              onTextPage={setTextPage}
+              onSwitch={onSwitch}
+              commit={commit}
+              onBuilding={onBuilding}
+              onPart={onPart}
+              onSide={onSide}
+              onBillboard={onBillboard}
+              onTitle={onTitle}
+              onSign={onSign}
+              onSignPlace={onSignPlace}
+              onStandard={onStandard}
+              onPreset={onPreset}
+              onNotice={onNotice}
+              placing={placing}
+              onPlacing={setPlacing}
+              emblems={emblems}
+              onResetEmblem={onResetEmblem}
+              stampPanel={<PatternStampSection stamp={stamp} onStamp={setStamp} last={stampedOn} />}
+              modelsPanel={models.panel}
+              itemsPanel={itemsSection(onTool)}
+              itemsCount={itemObjects?.total || 0}
+              sceneAsset={sceneAsset}
+              onWallPlace={onWallPlace}
+              onWallRemove={onWallRemove}
+            />
+          </StudioLiveProvider>
+        ) : (
         <>
           {rail.switcher}
           {models.active ? (
           models.panel
         ) : tool === "items" ? (
-          <SceneItemsSection
-            adapter={itemsAdapter}
-            objects={itemObjects}
-            asset={sceneAsset}
-            shots={itemShots}
-            selection={sceneItems.selection}
-            onSelect={sceneItems.onSelect}
-            onScope={sceneItems.onScope}
-            onFind={sceneItems.onFind}
-            onHover={sceneItems.onHover}
-            onNotice={onNotice}
-            onTool={rail.onTool}
-            home={itemsHome}
-            note={BUILDING_ITEMS_COPY.editorNote}
-            links={[{ tool: "building", label: BUILDING_ITEMS_COPY.link }]}
-            removalReason={itemsKnown ? BUILDING_ITEMS_COPY.removalShell : BUILDING_ITEMS_COPY.removal}
-            {...(itemsKnown
-              ? {
-                  removed: project.removed,
-                  removable: removableItem,
-                  onRemove: onItemRemove,
-                  onRestore: onItemRestore,
-                  removeLabels: { removed: BUILDING_ITEMS_COPY.removed },
-                  renderLook: ({ item, model, scope, element, part }) => (
-                    <PlaceItemLook adapter={lookAdapter} item={item} scope={scope} looks={project.items} removed={project.removed} name={tr(model.name)} onLook={onItemLook} onNotice={onNotice} element={element} part={part} elements={elementsOf?.(item.key)} />
-                  ),
-                  partsOf: sceneItems.partsOf,
-                  onPiece: sceneItems.onPiece,
-                  elementsOf,
-                  onElement: sceneItems.onElement,
-                  looks: project.items,
-                  onUp: sceneItems.onUp,
-                  onToggle: sceneItems.onToggle,
-                  renderMulti: ({ keys }) => <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={project.removed} onLook={onItemLook} onNotice={onNotice} />,
-                }
-              : {})}
-          />
+          itemsSection(rail.onTool)
         ) : (
           <StudioLiveProvider project={project} render={renderLive} wall={wall}>
             <BuildingInspector
@@ -572,6 +622,7 @@ export default function BuildingStudio({ place = "megamall", onExit, onNotice })
           </StudioLiveProvider>
         )}
         </>
+        )
       }
     >
       <BuildingStage

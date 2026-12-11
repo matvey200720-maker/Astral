@@ -50,6 +50,8 @@ import {
   resolveScreenView,
 } from "../../../features/workshop/game-screen/game-screen-view.js";
 import GameScreenFrame from "../../../features/workshop/game-screen/GameScreenFrame.jsx";
+import { registerFrameShot } from "../../../features/workshop/frame-shot.js";
+import { whenEditorFrameReady } from "../../../features/workshop/frame-ready.js";
 import {
   minimapShownConfig,
   minimapWithScreenForm,
@@ -128,6 +130,7 @@ import {
 import MinimapGpsStage from "./minimap-tools/MinimapGpsStage.jsx";
 import GamePixelNotes from "./minimap-tools/GamePixelNotes.jsx";
 import {
+  LargeZoomNote,
   RealResolutionMenu,
   RealSizeSwitch,
 } from "./minimap-tools/RealSizeBar.jsx";
@@ -135,12 +138,16 @@ import {
   realScreenBox,
   realScrollTarget,
   realViewAvailable,
+  realViewByDefault,
   realViewSizeText,
 } from "./minimap-tools/real-size.js";
 import useDevicePixelRatio from "./minimap-tools/useDevicePixelRatio.js";
+import useLargeZoom from "./minimap-tools/useLargeZoom.js";
 import { minimapGameResolution } from "@modovik/minimap-contract/game-pixels";
 import { AimMark, ScreenWidgetHandles } from "./minimap-tools/ScreenHandles.jsx";
 import { withWidgetPlace } from "./minimap-tools/screen-indicator.js";
+import { ScreenPick } from "./minimap-tools/ScreenPick.jsx";
+import { withScreenMove } from "./minimap-tools/screen-move.js";
 import {
   createDoubleRingMemory,
   insideNumberSeat,
@@ -149,6 +156,14 @@ import {
 import useMinimapGps from "./minimap-tools/useMinimapGps.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { useMinimapCopy } from "./minimap-lang.js";
+import { useWorkshopV1 } from "../../../features/workshop/workshop-v1/enabled.js";
+import MinimapV1Panel, {
+  minimapV1Tools,
+} from "./minimap-v1/MinimapV1Panel.jsx";
+import {
+  minimapV1StageTool,
+  minimapV1Tab,
+} from "./minimap-v1/minimap-v1-model.js";
 
 /*
  * Редактор мини-карты: что лежит на карте и где карта стоит на экране.
@@ -512,6 +527,13 @@ function ScreenPositionStage({
      `realBar` — переключатель вида и выбор разрешения в органах кадра. */
   real = false,
   realBar = null,
+  /* Вид V1 (только альфа): без оговорок на кадре — происхождение сцены читается в подсказке (`CLAUDE.md`: «подписи-оговорки на кадрах» убраны). */
+  v1 = false,
+  /* Вид V1, строка «Где стоят» при «Двигать по экрану» (владелец 11.12.2026): каждый элемент и сама карта берутся щелчком и тянутся,
+     Ctrl + щелчок собирает выбор (`ScreenPick`). `group` — выбранные, `onScreenMove(move, label)` — сдвиг одним шагом истории. */
+  group = [],
+  onGroup = null,
+  onScreenMove = null,
 }) {
   useTr();
   /*
@@ -524,17 +546,18 @@ function ScreenPositionStage({
   const [draft, setDraft] = useState(null);
   /* То же у ручки элемента HP: место одного элемента `{ id, x, y }`, пока ручку тянут. */
   const [placeDraft, setPlaceDraft] = useState(null);
+  /* То же у выбора «Где стоят» (V1): новое место карты и элементов HP (`moveScreenGroup`), пока выбор тянут. */
+  const [moveDraft, setMoveDraft] = useState(null);
   /* Проект с черновиком карты, но без черновика ручки: от него считается кадр на экране, а он не зависит от того, какой элемент тянут. */
-  const mapConfig = useMemo(
-    () =>
-      draft
-        ? syncLegacyMinimapFields({
-            ...savedConfig,
-            layout: { ...savedConfig.layout, map: draft.map },
-          })
-        : savedConfig,
-    [draft, savedConfig],
-  );
+  const mapConfig = useMemo(() => {
+    const moved = withScreenMove(savedConfig, moveDraft);
+    if (draft)
+      return syncLegacyMinimapFields({
+        ...moved,
+        layout: { ...moved.layout, map: draft.map },
+      });
+    return moved === savedConfig ? savedConfig : syncLegacyMinimapFields(moved);
+  }, [draft, moveDraft, savedConfig]);
   /* Холст — той формы, под которой человек двигает рамку (`targetViewport.aspect`), и у каждой из девяти он свой (ТЗ H1,
      14.11.2026): 5:4 и 32:9 больше не падают на 16:9. Растянутый экран игры — кадр монитора с холстом внутри
      (`GameScreenFrame`, растяжение — одно число контракта). */
@@ -655,8 +678,16 @@ function ScreenPositionStage({
   };
   const currentLeft = rect.left / design.width;
   const currentTop = rect.top / design.height;
+  /* «Двигать по экрану» в виде V1: вместо ручек и рамки всей группы — коробка у каждого элемента и у карты, пунктир только у выбранных. */
+  const pick =
+    v1 && screenHp && !map.hidden && Boolean(onScreenMove && onGroup);
   /* Ручки элементов: пока HP отдельно от карты и сама карта на месте (скрытая едет вместе с HP, там ручек нет). */
-  const handles = screenHp && !map.hidden && Boolean(onWidget);
+  const handles = !pick && screenHp && !map.hidden && Boolean(onWidget);
+  /* Щелчок по пустому месту экрана снимает выбор. */
+  const clearPick = (event) => {
+    if (pick && event.button === 0 && event.target === event.currentTarget)
+      onGroup([]);
+  };
   /* Правка элемента ручкой — место в мини-карте. */
   const placeHandle = (id, place, label) => onWidget(id, place, label);
 
@@ -747,6 +778,7 @@ function ScreenPositionStage({
             <div
               ref={layerRef}
               className="mmc-screen"
+              onPointerDown={pick ? clearPick : undefined}
               onPointerMove={drag}
               onPointerUp={stopDrag}
               onPointerCancel={stopDrag}
@@ -800,7 +832,7 @@ function ScreenPositionStage({
                     open={screenHp}
                     assetUrls={assetUrls}
                   />
-                  {config.layout.vitalsDetached && !map.hidden && onVitals && (
+                  {!pick && config.layout.vitalsDetached && !map.hidden && onVitals && (
                     <VitalsHandle
                       config={config}
                       onVitals={onVitals}
@@ -812,6 +844,19 @@ function ScreenPositionStage({
               {/* Середина экрана — там в игре стоит прицел; метка мышь не берёт. */}
               <AimMark />
               {/* Ручка на каждый видимый элемент HP: тянет только его, вся группа — рамкой выше. На увеличенном радаре место элемента уходит в `layout.bigScreen`. */}
+              {pick && (
+                <ScreenPick
+                  config={config}
+                  baseConfig={savedConfig}
+                  screen={screenOfGame}
+                  group={group}
+                  onGroup={onGroup}
+                  selected={selected}
+                  onSelect={onSelect}
+                  onDraft={setMoveDraft}
+                  onMove={onScreenMove}
+                />
+              )}
               {handles && (
                 <ScreenWidgetHandles
                   config={config}
@@ -870,6 +915,13 @@ function ScreenPositionStage({
           "Крестик — середина экрана, где стоит ваш прицел; в игре его рисует прицел",
         )}
       </StageNote>
+      {pick ? (
+        <StageNote>
+          {tr(
+            "Щелчок берёт элемент или карту, Ctrl + щелчок — ещё один: выбранные тянутся вместе. Стрелки — на 1 %, с Shift — на 5 %.",
+          )}
+        </StageNote>
+      ) : null}
       {handles ? (
         <StageNote>
           {tr(
@@ -891,11 +943,13 @@ function ScreenPositionStage({
               ).replace("{0}", String(Math.round(ratio * 100)))}
             </StageNote>
           ) : null}
-          <StageNote>
-            {tr(
-              "Фон — постановочная сцена Astral, не кадр игры: радар, значки и цифры на нём настоящего размера.",
-            )}
-          </StageNote>
+          {v1 ? null : (
+            <StageNote>
+              {tr(
+                "Фон — постановочная сцена Astral, не кадр игры: радар, значки и цифры на нём настоящего размера.",
+              )}
+            </StageNote>
+          )}
           <GamePixelNotes config={config} screenInfo={screenInfo} here />
         </>
       ) : toMonitor > 1.05 ? (
@@ -941,6 +995,9 @@ export default function MinimapCustomizer({
   /* «Мои работы» и коды — от студии (workshop-studio/studio-works.js). */
   works,
   onAsset,
+  /* Корзинка своей картинки (V1, эталон «Лого»): сброс поля места и запись из проекта — одной правкой студии
+     (`workshop-studio/own-assets.js`). Без неё корзинка только сбрасывает поле. */
+  onDeleteAsset = null,
 }) {
   useTr();
   const copy = useMinimapCopy();
@@ -969,18 +1026,49 @@ export default function MinimapCustomizer({
   /* Взятый инструмент переживает уход из редактора; незнакомое имя (старая
      память) — «Структура». Плитка «Метки и GPS» открывает редактор сразу на
      «Метке GPS» — она кладёт имя инструмента в ту же память. */
-  const [rememberedTool, setTool] = useRememberedState("minimap:tool", "bars");
-  const tool = toolOf(rememberedTool);
+  const [rememberedTool, setRememberedTool] = useRememberedState(
+    "minimap:tool",
+    "bars",
+  );
+  /* Вид V1 («на месте строки», только альфа): семь вкладок; кадр решает раскрытая строка (`minimap-v1/minimap-v1-model.js`), а всё, что окно
+     считает по инструменту, считается по кадровому — как у прежних девяти. Выключенный вид живёт по-прежнему. */
+  const v1 = useWorkshopV1();
+  const [v1Row, setV1Row] = useState(null);
+  const v1Tab = minimapV1Tab(rememberedTool);
+  const tool = v1 ? minimapV1StageTool(v1Tab, v1Row) : toolOf(rememberedTool);
+  const setTool = (next) => {
+    setV1Row(null);
+    setRememberedTool(next);
+  };
   const onScreen = tool === "screen" || tool === "hp";
   const onGps = GPS_TOOLS.has(tool);
   const [selected, setSelected] = useState("healthBar");
+  /* Выбор на экране «Где стоят» (V1, владелец 11.12.2026): элементы HP и `"map"`; Ctrl + щелчок собирает несколько. Живёт, пока открыт
+     редактор: смена строки или вкладки его не сбрасывает. */
+  const [screenGroup, setScreenGroup] = useState([]);
   /* «Держать вспышку в предпросмотре» (ТЗ 05.11.2026): только в окне, в проект не идёт. */
   const [holdFlash, setHoldFlash] = useState(false);
   /* Какие цифры ставит щелчок по карте и ставит ли он их вообще: в «Значках» щелчок по карте — выбор элемента, пока не
      включено «Ставить щелчком по карте» (ТЗ 22.10). */
   const [numberTarget, setNumberTarget] = useState("healthNumber");
   const [placingNumbers, setPlacingNumbers] = useState(false);
-  const placing = tool === "icons" && placingNumbers;
+  /* Снимок работы (`frame-shot.js`: «Сохранить», «Применить»): радар крупно — как открывается редактор и как снята штатная плитка, — а не
+     экран «1:1 в игре», «Положение карты» или GPS, где радар мелкий или его нет (владелец, 10.12.2026: «превью мелкое»). Снимается сам
+     радар (`works/cover-shots.js`), без выбранного элемента и направляющих; потом вид человека на место. */
+  const [coverPose, setCoverPose] = useState(false);
+  useEffect(
+    () =>
+      registerFrameShot({
+        pose: async () => {
+          setCoverPose(true);
+          /* Радар встал заново: дождаться его картинок, иначе в снимок попадёт пустая плита. */
+          await whenEditorFrameReady({ timeout: 1500, settle: 2 });
+          return () => setCoverPose(false);
+        },
+      }),
+    [],
+  );
+  const placing = !coverPose && tool === "icons" && placingNumbers;
   /* Ушли из «Значков» — щелчок по карте снова только выбирает: вернувшись, человек не ставит цифры нечаянно. */
   useEffect(() => {
     if (tool !== "icons") setPlacingNumbers(false);
@@ -1005,20 +1093,44 @@ export default function MinimapCustomizer({
   const [mapView, setMapView] = useState("small");
   /* «Большая карта» (16.11.2026) — места самих элементов (полосы, цифры, значки) на развёрнутом радаре; нужна только там, где эти элементы ставят: «Линии HP» и «Значки». В остальных инструментах переключателя нет. */
   const bigAllowed = tool === "bars" || tool === "icons";
-  const bigView = bigAllowed && mapView === "big";
+  const bigView = !coverPose && bigAllowed && mapView === "big";
   /* «1:1 в игре» (09.12.2026, 1.0.30): радар-вкладки показывают радар крупным планом, а в игре кадр мини-карты — 0,15 ширины экрана; этот вид кладёт экран игры
-     в окно в настоящих пикселях. Выбор переживает уход из редактора (память окна); где он неприменим (большая карта, цифры щелчком, тексты, GPS), показан обычный кадр. */
+     в окно в настоящих пикселях. Выбор переживает уход из редактора (память окна); где он неприменим (большая карта, цифры щелчком, тексты, GPS), показан обычный кадр.
+     Пока человек не выбирал (`null`), вид сам — «1:1», если разрешение игры известно: прочитано из settings.xml или указано в проекте (ведущая, 10.12.2026);
+     без разрешения — «Крупно», как раньше. Явный выбор помнится и главнее. */
   const [realView, setRealView] = useRememberedState(
     "minimap:real-size",
-    false,
+    null,
   );
   const realAvailable = realViewAvailable({ tool, bigView, placing });
-  const real = realView === true && realAvailable;
+  /* «HP и броня» вида V1 всегда открывается в «1:1 в игре» (ведущая по слову владельца, альфа 155): настоящий размер полос, цифр
+     и значков под разрешение игрока сразу. «Крупно» — по выбору, до ухода с вкладки; запомненный «Крупно» её не перебивает. */
+  const hpRealFirst = v1 && v1Tab === "bars";
+  const [hpLarge, setHpLarge] = useState(false);
+  useEffect(() => {
+    if (!hpRealFirst) setHpLarge(false);
+  }, [hpRealFirst]);
+  const real =
+    !coverPose &&
+    realAvailable &&
+    (hpRealFirst
+      ? !hpLarge
+      : (realView ?? realViewByDefault(screenInfo)) === true);
+  const pickRealView = (next) =>
+    hpRealFirst ? setHpLarge(!next) : setRealView(next);
   const [assetUrls, rememberAssetUrl] = useMinimapAssetUrls(project, config);
   /* Чего в игре не будет, видно до «Применить» (ТЗ H1, 14.11.2026). */
   const previewOnly = useMemo(() => previewOnlyKeys(config), [config]);
   const dragRef = useRef(null);
   const radarRef = useRef(null);
+  /* «Крупно ×N» (замечание владельца к альфе 154): во сколько раз радар во весь кадр больше, чем в игре у игрока. */
+  const largeZoom = useLargeZoom({
+    radarRef,
+    config,
+    screenInfo,
+    active: realAvailable && !real && !onScreen && !coverPose,
+    stageKey: tool,
+  });
   /* Направляющие магнита — видны, только пока элемент тянут. */
   const [snapGuides, setSnapGuides] = useState(NO_GUIDES);
   const gpsScene = useMinimapGps({ active: onGps, gps: config.gps });
@@ -1035,11 +1147,20 @@ export default function MinimapCustomizer({
       return setDragDraft({ config: synced, label, property });
     return onPatch(synced, label, property);
   };
-  const patchEffects = (patch, label) =>
-    commit(
+  /* `dropAsset` — id своей картинки, которую правка отпускает (корзинка V1): правка уходит в студию вместе с удалением записи.
+     Записи нет в проекте — студия ничего бы не сделала, поле сбрасывается обычной правкой. */
+  const commitDropping = (next, label, section, dropAsset) =>
+    dropAsset &&
+    onDeleteAsset &&
+    (project?.assets || []).some((asset) => asset.id === dropAsset)
+      ? onDeleteAsset(dropAsset, () => next)
+      : commit(next, label, section);
+  const patchEffects = (patch, label, dropAsset = "") =>
+    commitDropping(
       { ...config, effects: { ...config.effects, ...patch } },
       label,
       "effects",
+      dropAsset,
     );
   const patchMap = (map, label) =>
     commit(
@@ -1060,8 +1181,8 @@ export default function MinimapCustomizer({
     );
   };
   /* Метка и маршрут GPS (задача 10): правка сливается в блок `gps`. */
-  const patchGps = (values, label) =>
-    commit(
+  const patchGps = (values, label, dropAsset = "") =>
+    commitDropping(
       {
         ...config,
         gps: normalizeMinimapGps({
@@ -1071,6 +1192,7 @@ export default function MinimapCustomizer({
       },
       label,
       "gps",
+      dropAsset,
     );
   /*
    * Сдвиг полосы делает структуру «Свободно»: полосы больше не там, где их
@@ -1787,6 +1909,23 @@ export default function MinimapCustomizer({
       </Section>
     </Fine>
   );
+  /* Сдвиг выбора на экране «Где стоят» — одним шагом истории: место карты и места элементов HP вместе (`moveScreenGroup`). Элемент,
+     сдвинутый вручную, делает структуру «Свободно», как любая протяжка полосы. */
+  const moveOnScreen = (move, label) =>
+    commit(
+      {
+        ...config,
+        layout: {
+          ...config.layout,
+          ...(move.map ? { map: move.map } : {}),
+          ...(move.widgets
+            ? { widgets: move.widgets, vitalsLayout: "independent" }
+            : {}),
+        },
+      },
+      label,
+      move.widgets ? "layout.widgets" : "layout.map",
+    );
   const detachVitals = (on) =>
     commit(
       { ...config, layout: detachMinimapVitals(config, on) },
@@ -2012,7 +2151,7 @@ export default function MinimapCustomizer({
   /* Органы вида «1:1 в игре» — переключатель и, в самом виде, выбор разрешения; одни на все кадры, где вид применим. */
   const realBar = realAvailable ? (
     <>
-      <RealSizeSwitch real={real} onChange={setRealView} />
+      <RealSizeSwitch real={real} onChange={pickRealView} />
       {real ? (
         <RealResolutionMenu
           config={config}
@@ -2037,8 +2176,8 @@ export default function MinimapCustomizer({
         <MinimapPreview
           config={config}
           demo={demo}
-          view={mapView}
-          selected={bigView ? null : selected}
+          view={coverPose ? "small" : mapView}
+          selected={bigView || coverPose ? null : selected}
           onSelect={bigView ? null : setSelected}
           onWidgetPointerDown={bigView ? startBigDrag : startWidgetDrag}
           damageImage={assetUrls.damage}
@@ -2046,9 +2185,9 @@ export default function MinimapCustomizer({
           assetUrls={assetUrls}
           radarRef={radarRef}
           zoomState={zoomState}
-          guides={bigView ? null : snapGuides}
+          guides={bigView || coverPose ? null : snapGuides}
           others={tool === "view"}
-          selectedOverlay={tool === "text" && !bigView ? selectedOverlay : null}
+          selectedOverlay={tool === "text" && !bigView && !coverPose ? selectedOverlay : null}
           onOverlayPointerDown={
             tool === "text" && !bigView ? startOverlayDrag : null
           }
@@ -2103,6 +2242,8 @@ export default function MinimapCustomizer({
           )}
         </StageNote>
       )}
+      {/* «Крупно»: во сколько раз кадр больше игры у игрока (замечание владельца к альфе 154) — разрешение прочитанное, иначе 1920 × 1080. */}
+      {largeZoom ? <LargeZoomNote zoom={largeZoom} screenInfo={screenInfo} /> : null}
       {/* Сколько пикселей это в игре на разрешении игрока (09.12.2026): кадр радара здесь крупнее, чем на экране. */}
       {bigView ? null : (
         <GamePixelNotes config={config} screenInfo={screenInfo} />
@@ -2133,8 +2274,8 @@ export default function MinimapCustomizer({
       status={dirty ? tr("Есть несохранённые изменения") : null}
       backLabel={tr("Назад в мастерскую")}
       onBack={onCancel}
-      tools={tools}
-      tool={tool}
+      tools={v1 ? minimapV1Tools(tools) : tools}
+      tool={v1 ? v1Tab : tool}
       onTool={setTool}
       guide={guide}
       guideKey="minimap"
@@ -2198,9 +2339,67 @@ export default function MinimapCustomizer({
         />
       }
       inspectorClassName="mmc-inspector"
-      inspector={panels[tool]()}
+      inspector={
+        v1 ? (
+          <MinimapV1Panel
+            tab={v1Tab}
+            open={v1Row}
+            onOpen={setV1Row}
+            ctx={{
+              config,
+              commit,
+              patchEffects,
+              patchFrame,
+              patchOutline,
+              patchZoom,
+              patchGps,
+              patchMap,
+              patchWidget,
+              toggleWidget,
+              uploadVisualAsset,
+              assetUrls,
+              detachVitals,
+              gpsScene,
+              pictureBusy,
+              pictureError,
+              importGpsPicture,
+              overlays,
+              selectedOverlay,
+              setSelectedOverlay,
+              addOverlayText,
+              addOverlayPicture,
+              patchOverlay,
+              removeOverlay,
+              overlayBusy,
+              overlayError,
+              selected,
+              setSelected,
+              barAspect,
+              patchFill,
+              uploadFillVideo,
+              numberTarget,
+              setNumberTarget,
+              placingNumbers,
+              setPlacingNumbers,
+              previewHealth: demo.health,
+              previewLevel,
+              damageControls,
+              holdFlash,
+              setHoldFlash,
+              doubleRingMemory,
+              bigPlacesRow,
+              mapToggle,
+              screenInfo,
+              gameInfo,
+            }}
+          />
+        ) : (
+          panels[tool]()
+        )
+      }
     >
-      {onScreen ? (
+      {/* Снимок работы — крупный радар при любом инструменте (`coverPose`). */}
+      {coverPose ? elementsStage : onScreen ? (
         <ScreenPositionStage
           config={config}
           demo={demo}
@@ -2224,11 +2423,15 @@ export default function MinimapCustomizer({
           onWidget={patchWidget}
           selected={selected}
           onSelect={setSelected}
+          group={screenGroup}
+          onGroup={v1 && tool === "hp" ? setScreenGroup : null}
+          onScreenMove={v1 && tool === "hp" ? moveOnScreen : null}
           screenInfo={screenInfo}
           previewOnly={previewOnly}
           lockMap={tool === "hp"}
           real={real}
           realBar={realBar}
+          v1={v1}
         />
       ) : onGps ? (
         <MinimapGpsStage gps={config.gps} scene={gpsScene} />
@@ -2245,6 +2448,7 @@ export default function MinimapCustomizer({
           lockMap
           real
           realBar={realBar}
+          v1={v1}
         />
       ) : (
         elementsStage

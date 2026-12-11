@@ -10,7 +10,6 @@ import {
   isBuildCodeTooLarge,
 } from "../../../features/builds/portable-code.js";
 import { shortenCode } from "../../../features/workshop/works/work-code-share.js";
-import { modPhoto } from "../../../features/builds/mod-faces.js";
 import { importBuildWorks } from "../../../features/builds/build-works.js";
 import {
   forgetBuildWorks,
@@ -113,24 +112,15 @@ export async function importFlow(source, words, after) {
   }
 }
 
-// Установка открытой сборки: анимация, моды, затем работы мастерской.
+// Установка открытой сборки: моды, затем работы мастерской. Без полёта к «Загрузкам» (владелец 10.12): ход — на кнопке.
 export async function installFlow(event, shown, calls) {
-  const { build, view, enabledIds } = shown;
-  const { animateInstall, setOpened, onInstallBuild, onNotice, announce, worksCopy } = calls;
-  const button = event?.currentTarget;
-  const dialogBox = button?.closest?.(".ui-dialog, .builds-open");
-  const photo = dialogBox?.querySelector(".ui-pick-tile.is-selected img");
-  const animation = animateInstall({
-    source: photo || button,
-    cover: modPhoto(view.mods[0] || null),
-    label: build.name,
-  });
+  const { build, enabledIds } = shown;
+  const { setOpened, onInstallBuild, onNotice, announce, worksCopy } = calls;
   setOpened(null);
   const works = build.works || [];
   const replaced = await partsReplacedByWorks(works);
   const target = { ...build };
   target.modIds = installableIds(build, enabledIds, replaced);
-  await animation;
   // Сборку из одних работ модами не трогаем: пустой набор снял бы всё установленное.
   const hasMods = target.modIds.length > 0;
   if (hasMods || works.length === 0) onInstallBuild(target);

@@ -31,6 +31,11 @@ const FIELDS = Object.freeze({
   shellFx: { tag: "ShellFx", kind: "effect" },
   /* Вид от первого лица: свои поля у вспышки, дыма и гильз. */
   flashFxFP: { tag: "FlashFxFP", kind: "effect" },
+  /* Вторая вспышка ствола: игра ставит её вместо `<FlashFx>` с шансом
+     `<FlashFxAltChance>` (у автоматов, SMG и винтовок — звёздочка
+     `muz_alternate_star` на каждом пятом выстреле). «Без вспышки и дыма»
+     гасит и её (11.12.2026: у калаша вспышка оставалась). */
+  flashFxAlt: { tag: "FlashFxAlt", kind: "effect" },
   smokeFxFP: { tag: "MuzzleSmokeFxFP", kind: "effect" },
   shellFxFP: { tag: "ShellFxFP", kind: "effect" },
 });
@@ -282,5 +287,6 @@ export function helperLook(look) {
   if (look.flashFxFP !== undefined) result.flashFxFP = look.flashFxFP;
   if (look.smokeFxFP !== undefined) result.smokeFxFP = look.smokeFxFP;
   if (look.shellFxFP !== undefined) result.shellFxFP = look.shellFxFP;
+  if (look.flashFxAlt !== undefined) result.flashFxAlt = look.flashFxAlt;
   return result;
 }

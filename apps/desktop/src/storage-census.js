@@ -1,4 +1,6 @@
-import fs from "node:fs/promises";
+/* Обход мимо подмены asar: `app.old/resources/app.asar` — файл, а не папка; иначе Electron открывает архив прежней версии
+   и держит его до выхода, и стереть `app.old` не может уже никто (`updates/plain-fs.js`). */
+import { plainFs as fs } from "./updates/plain-fs.js";
 import path from "node:path";
 import { listBesideCopies } from "./restore-point-beside.js";
 

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TShirt } from "../../../../ui/icons.jsx";
 import Button from "../../../../ui/Button.jsx";
 import Dialog from "../../../../ui/Dialog.jsx";
 import ClothingInstallDialog from "../../../catalog/ClothingInstallDialog.jsx";
 import ReplacePairRow from "../../../clothing/ReplacePairRow.jsx";
+import { cancelItemShooterIntent, prepareItemShooter } from "../../../clothing/item-shots.js";
 import TattooPaintParts from "../../../catalog/TattooPaintParts.jsx";
 import { TattooRetiredNote } from "../../../catalog/TattooPaintDialog.jsx";
 import OutfitTargetPicture from "./OutfitTargetPicture.jsx";
@@ -13,6 +14,7 @@ import { currentUiLanguage, tr, useTr } from "../../../../../locales/ui.js";
 import { pluralWord } from "../../../../../plural.js";
 import { count, fill, trKey } from "../gun-copy.js";
 import { initialChoices, outfitInstalls, outfitPending, writeOutfitChoice } from "./wear-outfit.js";
+import { outfitClashes } from "./wear-packs.js";
 import "./wear-studio.css";
 
 /*
@@ -42,6 +44,8 @@ const itemsText = (amount) => `${amount} ${pluralWord(amount, OUTFIT_ITEM_WORDS[
 
 /* Имя вещи для глаз: название на языке окна (`shown`); `name` у вещи игры — русское имя Desktop (установка, крой), показывать его нельзя (17.11.2026). */
 const shownOf = (row) => row.shown || row.name;
+/* Ключ строки окна: место, у второй и дальше замены в месте — `место~id` (`wear-rows.js`). Выбор, пропуск и окно выбора — по нему. */
+const keyOf = (row) => row.key || row.slot;
 
 /* Части тела в окне комплекта (голос владельца 01.11.2026: «вместе с одеждой каждая татуировка у него бы по отдельности предлагалось поменяться»): те же строки, что в «Куда поставить татуировки». */
 function OutfitTattoos({ tattoos, gameRoot, onChoice }) {
@@ -62,7 +66,11 @@ function OutfitTattoos({ tattoos, gameRoot, onChoice }) {
   );
 }
 
-export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", mods, storage = globalThis.localStorage, onClose, onInstall }) {
+/*
+ * «Вариант 1» (только альфа, `guard`): две вещи комплекта на одну вещь игры — отказ до установки: «Установить» гаснет, строка состояния говорит, какие
+ * две и на что (вторая молча перезаписала бы первую). Без `guard` окно прежнее.
+ */
+export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", mods, storage = globalThis.localStorage, onClose, onInstall, guard = false }) {
   useTr();
   /* Части тела: пока окно их не прочитало, выбора нет. */
   const [tattooChoice, setTattooChoice] = useState(() => ({ picks: [], retired: [], pending: Boolean(tattoos), waiting: 0 }));
@@ -75,7 +83,21 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
   const [picking, setPicking] = useState("");
   const pending = outfitPending(rows, choices, skipped) + tattoosWaiting;
   const installs = useMemo(() => outfitInstalls(rows, choices, skipped), [rows, choices, skipped]);
-  const open = rows.find((row) => row.slot === picking) || null;
+  const clashes = useMemo(() => (guard ? outfitClashes(rows, choices, skipped) : []), [guard, rows, choices, skipped]);
+  /* В одном месте бывает несколько замен: в споре называется вещь строки, а у вещей разных мест — само место, как было. */
+  const titleOfSlot = (key) => {
+    const row = rows.find((item) => keyOf(item) === key);
+    if (!row) return key;
+    return rows.some((item) => item !== row && item.slot === row.slot) ? shownOf(row) : row.title;
+  };
+  const clashText = clashes.length
+    ? fill(tr("«{a}» и «{b}» встают на одну вещь игры «{target}»: выберите другую для одной из них или пропустите её"), {
+        a: titleOfSlot(clashes[0].slots[0]),
+        b: titleOfSlot(clashes[0].slots[1]),
+        target: shownTargetName(clashes[0].target),
+      })
+    : "";
+  const open = rows.find((row) => keyOf(row) === picking) || null;
 
   const toggleSkip = (slot) =>
     setSkipped((current) => {
@@ -94,7 +116,9 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
     setPicking("");
   };
 
-  const status = pending
+  const status = clashText
+    ? clashText
+    : pending
     ? fill(tr("Выберите, какую вещь заменит каждая: осталось {n}"), { n: pending })
     : tattoosReading
       ? tr("Читаю тату вашей игры…")
@@ -106,18 +130,38 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
             ? fill(tr("Всё выбрано — снимаем тату: {n}"), { n: tattooRetired.length })
             : tr("Нечего ставить: все вещи пропущены");
   const nothing = installs.length === 0 && tattooPicks.length === 0 && tattooRetired.length === 0;
+  /*
+   * «Применить» одежды ведёт сюда (11.12.2026, владелец: «нажимаю Применить — высветится менюшка, где неустановленная одежда, подсветится, где
+   * надо поставить заменёнку»): первая вещь без цели — в фокусе и на виду, её «?» выбирает цель тут же. Один раз, при открытии: дальше фокус ведёт человек.
+   */
+  const firstMissingShown = useRef(false);
+  const rowsList = useCallback((node) => {
+    if (!node || firstMissingShown.current) return;
+    firstMissingShown.current = true;
+    /* Кадр спустя: окно ставит фокус на себя, а этот — поверх. */
+    const later = globalThis.requestAnimationFrame || ((run) => setTimeout(run, 0));
+    later(() => {
+      const pick = node.querySelector(".wear-outfit-row.is-missing .wear-outfit-from");
+      if (!pick?.isConnected) return;
+      pick.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      pick.focus?.({ preventScroll: true });
+    });
+  }, []);
 
   return (
     <>
       <Dialog
         open
         onClose={onClose}
+        /* Закрывается только «Отменой» или установкой: щелчок мимо окна не теряет выбранное. */
+        dismissible={false}
+        showClose={false}
         title={tr("Установить комплект")}
         kicker={itemsText(rows.length)}
         className="wear-outfit-dialog"
         size="wide"
         status={
-          <span className={`wear-outfit-status${pending ? " is-waiting" : ""}`} role="status">
+          <span className={`wear-outfit-status${pending || clashText ? " is-waiting" : ""}`} role="status">
             {status}
           </span>
         }
@@ -128,8 +172,8 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
             </Button>
             <Button
               variant="primary"
-              disabled={pending > 0 || nothing || tattoosReading}
-              title={pending ? fill(tr("Сначала выберите, какую вещь заменит каждая: осталось {n}"), { n: pending }) : tattoosReading ? tr("Читаю тату вашей игры…") : undefined}
+              disabled={pending > 0 || nothing || tattoosReading || Boolean(clashText)}
+              title={clashText || (pending ? fill(tr("Сначала выберите, какую вещь заменит каждая: осталось {n}"), { n: pending }) : tattoosReading ? tr("Читаю тату вашей игры…") : undefined)}
               onClick={() => onInstall(installs, tattooPicks, tattooRetired)}
             >
               {pending > 0 ? fill(tr("Установить · осталось {n}"), { n: pending }) : tr("Установить комплект")}
@@ -137,22 +181,23 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
           </>
         }
       >
-        <ul className="wear-outfit-rows" aria-label={tr("Вещи комплекта")}>
+        <ul ref={rowsList} className="wear-outfit-rows" aria-label={tr("Вещи комплекта")}>
           {rows.map((row) => {
-            const chosen = choices[row.slot]?.targets?.[0] || null;
-            const skip = skipped.has(row.slot);
+            const rowKey = keyOf(row);
+            const chosen = choices[rowKey]?.targets?.[0] || null;
+            const skip = skipped.has(rowKey);
             /* Выбор не тронут: он тот самый, что стоит в игре (`row.installed`). Сменили вещь в окне выбора — пометка уходит. */
-            const inGame = Boolean(chosen && row.installed && choices[row.slot]?.targets === row.installed.targets);
+            const inGame = Boolean(chosen && row.installed && choices[rowKey]?.targets === row.installed.targets);
             /* Выбор тот самый, что человек делал раньше и не поставил (`row.draft`): пометка, чтобы было видно, что он не новый. */
-            const remembered = Boolean(chosen && !inGame && row.draft && choices[row.slot]?.targets === row.draft.targets);
+            const remembered = Boolean(chosen && !inGame && row.draft && choices[rowKey]?.targets === row.draft.targets);
             return (
               <ReplacePairRow
-                key={row.slot}
+                key={rowKey}
                 slot={row.slot}
                 on={!skip}
                 installable={row.installable}
                 checkLabel={fill(tr("Ставить «{name}»"), { name: row.title })}
-                onToggle={() => toggleSkip(row.slot)}
+                onToggle={() => toggleSkip(rowKey)}
                 title={row.title}
                 note={
                   <>
@@ -161,6 +206,8 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
                   </>
                 }
                 chosen={Boolean(chosen)}
+                /* Ставится, а цели нет: строка подсвечена, «?» выбирает цель прямо здесь. */
+                missing={!chosen && !skip && row.installable && !row.reason}
                 from={
                   chosen ? (
                     <OutfitTargetPicture chosen={chosen} gender={row.wear?.gender || "male"} />
@@ -172,7 +219,9 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
                     : fill(tr("Выбрать, какую вещь GTA заменит «{name}»"), { name: shownOf(row) })
                 }
                 fromTitle={chosen ? shownTargetName(chosen) : tr("Выбрать вещь GTA, на место которой встанет заменёнка")}
-                onPick={() => setPicking(row.slot)}
+                onIntent={row.wear ? prepareItemShooter : null}
+                onIntentCancel={row.wear ? cancelItemShooterIntent : null}
+                onPick={() => setPicking(rowKey)}
                 to={row.cover ? <img src={row.cover} alt="" loading="lazy" decoding="async" /> : <TShirt aria-hidden="true" />}
                 meta={
                   row.reason ? (
@@ -197,10 +246,10 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
       </Dialog>
       {open && (
         <ClothingInstallDialog
-          mod={{ id: `work:outfit-${open.slot}`, name: shownOf(open), tags: [] }}
+          mod={{ id: `work:outfit-${keyOf(open)}`, name: shownOf(open), tags: [] }}
           mods={mods}
           work={{
-            key: `outfit:${open.slot}`,
+            key: `outfit:${keyOf(open)}`,
             name: shownOf(open),
             cover: open.cover,
             slot: open.slot,
@@ -211,8 +260,8 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
             /* Прежний пакет этой же вещи окно выбора не считает чужой заменёнкой на её же месте (как у одиночного «Применить»: `own`). */
             own: open.installed?.own || [],
             tattoo: false,
-            selection: selections[open.slot] || null,
-            onSelection: (next) => setSelections((current) => ({ ...current, [open.slot]: next })),
+            selection: selections[keyOf(open)] || null,
+            onSelection: (next) => setSelections((current) => ({ ...current, [keyOf(open)]: next })),
           }}
           onClose={() => setPicking("")}
           onConfirm={confirmPick}

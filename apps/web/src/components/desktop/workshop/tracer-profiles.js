@@ -13,6 +13,7 @@
 
 import {
   TRACER_PROFILE_LIMIT,
+  defaultTracer,
   defaultTracerProfile,
   tracerAssignments,
   tracerProfileActive,
@@ -25,6 +26,25 @@ import {
 } from "@modovik/tracer-contract";
 import { tr } from "../../../locales/ui.js";
 import { effectsCopyFor } from "./effects-lang.js";
+
+/* Трассер игры — один пустой трассер окна без стволов: от него считается «Изменено» у «Вернуть всё». */
+const { id: _stockId, ...STOCK_PROFILE } = defaultTracer().profiles[0];
+const asStock = (profile) =>
+  Object.keys(STOCK_PROFILE).every(
+    (key) =>
+      JSON.stringify(profile[key]) === JSON.stringify(STOCK_PROFILE[key]),
+  );
+/** Правок у трассеров: трассер со стволами или не того вида, что у пустого; один пустой трассер — как в игре. */
+export const tracerEdits = (profiles) => {
+  const edited = profiles.filter(
+    (profile) => tracerProfileActive(profile) || !asStock(profile),
+  ).length;
+  return edited || (profiles.length > 1 ? 1 : 0);
+};
+
+/** Трассеры как в игре: правок нет (`tracerEdits` = 0) — ставить нечего, выбор стволов не нужен. */
+export const tracerIsStock = (tracer) =>
+  tracerEdits(tracer?.profiles || []) === 0;
 
 /*
  * Цвет нового трассера — не такой, как у соседей: зелёный и красный в

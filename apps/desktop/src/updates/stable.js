@@ -1,13 +1,21 @@
 // Отметка «версия стабильна»: надзор за первым временем работы новой версии, откат после вылетов, остатки прежней.
 import { writeFileAtomicSync } from '../atomic-file.js';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import fsp from 'node:fs/promises';
+import { staleAppDirs } from './leftover-processes.js';
+import { plainFs } from './plain-fs.js';
 
 export const STABLE_AFTER_MS = 45000;
 export const STRIKES_TO_ROLL_BACK = 2;
+/* Не убралась прежняя версия (её держит процесс или антивирус) — ещё попытки через 2, 10 и 30 минут, потом запись в
+ * журнал: остаток уберёт установщик при следующем обновлении (он умеет снять держателя или обойти занятую папку). */
+export const RETRY_LATER_MS = Object.freeze([2 * 60_000, 10 * 60_000, 30 * 60_000]);
 
 const BRANCH_NAMES = ['alpha', 'beta', 'release'];
-const APP_OLD_REMOVAL = { recursive: true, force: true, maxRetries: 3, retryDelay: 500 };
+const APP_OLD_REMOVAL = { recursive: true, force: true, maxRetries: 5, retryDelay: 500 };
+/* Запасные места прежней версии (`app.old-N`, установщик 1.0.19) и откатанная новая (`app.bad`); `app.new` не трогаем:
+ * его в эту минуту может распаковывать установщик. */
+const SPARE_COPY = /^app\.(?:old-[1-9]|bad)$/i;
 const FORCE = { force: true };
 
 const noop = () => {};
@@ -73,11 +81,18 @@ class StableFolder {
     return Promise.all([this.#where.pending, this.#where.run].map((file) => fsp.rm(file, FORCE)));
   }
 
+  // Стирание мимо подмены asar (`plain-fs.js`): иначе `app.old/resources/app.asar` читается как папка, не стирается
+  // и остаётся открытым в самом лаунчере. Пробуются все места; первая ошибка — наружу.
   async dropLeftovers() {
-    await fsp.rm(this.#where.appOld, APP_OLD_REMOVAL);
-    for (const file of this.#where.betaOld) {
-      await fsp.rm(file, FORCE);
+    const spares = staleAppDirs(this.#paths.root).filter((dir) => SPARE_COPY.test(basename(dir)));
+    const failures = [];
+    for (const dir of [this.#where.appOld, ...spares]) {
+      await plainFs.rm(dir, APP_OLD_REMOVAL).catch((error) => failures.push(error));
     }
+    for (const file of this.#where.betaOld) {
+      await plainFs.rm(file, FORCE).catch((error) => failures.push(error));
+    }
+    if (failures.length) throw failures[0];
   }
 
   async decideOnStart(version, now) {
@@ -149,13 +164,29 @@ class Overseer {
 
   constructor(settings) {
     const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
-    this.#cfg = { onQuit: noop, log: noop, stableAfterMs: STABLE_AFTER_MS, pid: process.pid, ...given };
+    this.#cfg = { onQuit: noop, log: noop, stableAfterMs: STABLE_AFTER_MS, retryLaterMs: RETRY_LATER_MS, pid: process.pid, ...given };
   }
 
-  #later(job) {
-    const handle = setTimeout(job, this.#cfg.stableAfterMs);
+  #later(job, delay = this.#cfg.stableAfterMs) {
+    const handle = setTimeout(job, delay);
     handle.unref?.();
     return handle;
+  }
+
+  // Уборка остатков с повторами; каждый отказ — в журнал, последний — с тем, кто уберёт дальше.
+  #sweepLater(attempt, delay) {
+    const { paths, log, retryLaterMs } = this.#cfg;
+    return this.#later(async () => {
+      const failure = await cleanupLeftovers({ paths }).then(() => null, (error) => error);
+      if (failure === null) return;
+      const next = retryLaterMs[attempt];
+      if (next === undefined) {
+        log(`прежнюю версию убрать не вышло и после повторов (${reasonText(failure)}): её уберёт установщик при следующем обновлении`);
+        return;
+      }
+      log(`прежнюю версию убрать не вышло (${reasonText(failure)}): повтор через ${Math.max(1, Math.round(next / 60_000))} мин`);
+      this.#sweepLater(attempt + 1, next);
+    }, delay);
   }
 
   async start() {
@@ -167,7 +198,7 @@ class Overseer {
       case 'watch':
         return this.#watch(verdict);
       default:
-        this.#later(() => cleanupLeftovers({ paths }).catch(noop));
+        this.#sweepLater(0, this.#cfg.stableAfterMs);
         return verdict;
     }
   }
@@ -192,10 +223,14 @@ class Overseer {
     let settled = false;
     const timer = this.#later(async () => {
       settled = true;
-      await commitStable({ paths }).then(
-        () => log(`обновление ${version} стабильно: прежняя версия убрана`),
-        (error) => log(`прежнюю версию убрать не вышло: ${reasonText(error)}`),
-      );
+      const failure = await commitStable({ paths }).then(() => null, (error) => error);
+      if (failure === null) {
+        log(`обновление ${version} стабильно: прежняя версия убрана`);
+        return;
+      }
+      const [next] = this.#cfg.retryLaterMs;
+      log(`обновление ${version} стабильно, но прежнюю версию убрать не вышло (${reasonText(failure)})${next === undefined ? '' : `: повтор через ${Math.max(1, Math.round(next / 60_000))} мин`}`);
+      if (next !== undefined) this.#sweepLater(1, next);
     });
     onQuit(() => {
       if (settled) return;

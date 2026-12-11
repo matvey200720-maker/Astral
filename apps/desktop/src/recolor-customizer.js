@@ -2380,17 +2380,38 @@ export function createRecolorService({
     /* Штатный набор арены, что стоял прежде, при работе из одних листов мода уходит той же записью. */
     const previous = built.overlayOnly ? (await installedRecolor(tools.readState, stateDir, targetId, "arenas")).map((item) => item.modId) : [];
     if (!standsAlready || previous.length) {
-      await (tools.installArenaMod || installLocalArenaModOverlayPackage)({
-        manifest: overlay.manifest,
-        packageRoot: overlay.packageRoot,
-        gameRoot,
-        targetId,
-        edition: "Legacy",
+      /* Правка листов — второй записью в update.rpf: упёрлась в предел — дороги и растительность уезжают в полосы, запись идёт ещё раз (`update-room.js`). */
+      const replaceModIds = [...new Set([...stale, ...previous])].sort();
+      const room = await import("./update-room.js");
+      const roomOptions = {
         stateDir,
-        replaceModIds: [...new Set([...stale, ...previous])].sort(),
-        ...(typeof tools.probeRpf === "function" ? { rpfProbe: tools.probeRpf } : {}),
-        ...common,
-      });
+        targetId,
+        gameRoot,
+        assertRuntimeSafety,
+        wantedBytes: room.updateWantedBytes(overlay.manifest),
+        releasedModIds: replaceModIds,
+        readState: tools.readState,
+        onStage: (stage) => report?.({ dependent: { ...stage, base: "room" } }),
+      };
+      if (roomOptions.wantedBytes > 0)
+        await (tools.ensureUpdateRoom || room.ensureUpdateRoom)(roomOptions);
+      await (tools.withUpdateRoom || room.withUpdateRoom)(
+        () =>
+          (tools.installArenaMod || installLocalArenaModOverlayPackage)({
+            manifest: overlay.manifest,
+            packageRoot: overlay.packageRoot,
+            gameRoot,
+            targetId,
+            edition: "Legacy",
+            stateDir,
+            replaceModIds,
+            ...(typeof tools.probeRpf === "function"
+              ? { rpfProbe: tools.probeRpf }
+              : {}),
+            ...common,
+          }),
+        roomOptions,
+      );
     } else for (const modId of stale) await (tools.uninstall || uninstallPackage)({ modId, targetId, stateDir, ...common });
     await fs.rm(overlay.packageRoot, { recursive: true, force: true }).catch(() => {});
     /* Подписанный манифест мода — рядом с работой: пересборка берёт его отсюда, сети не просит (подпись проверяется при каждом использовании). */
@@ -2513,7 +2534,32 @@ export function createRecolorService({
           }),
         install: (removed) => runInstall(replaceModIds.filter((modId) => !removed.has(modId))),
       });
-    } else await runInstall(replaceModIds);
+    } else if (built.setId === "roads" || built.setId === "vegetation")
+      await runInstall(replaceModIds);
+    else {
+      /* Место в update.rpf (`update-room.js`, слово владельца 06.12 «всё должно влезать»): набору, что пишет в update.rpf (арены, интерьеры, места, вода, шрифты),
+         место освобождается ЗАРАНЕЕ — дороги и растительность собираются заново той же работой и уезжают в полосы; движок всё же отказал «архив за пределом» (до записи
+         в игру) — то же и установка ещё раз. Дороги и растительность — сами носители этого места, им шага нет. Нет полос — ничего не делается, отказ несёт числа и что снять. */
+      const room = await import("./update-room.js");
+      const wantedBytes = room.updateWantedBytes(built.manifest);
+      const roomOptions = {
+        stateDir,
+        targetId,
+        gameRoot,
+        assertRuntimeSafety,
+        wantedBytes,
+        releasedModIds: replaceModIds,
+        readState: tools.readState,
+        onStage: (stage) =>
+          onProgress?.({ dependent: { ...stage, base: "room" } }),
+      };
+      if (wantedBytes > 0)
+        await (tools.ensureUpdateRoom || room.ensureUpdateRoom)(roomOptions);
+      await (tools.withUpdateRoom || room.withUpdateRoom)(
+        () => runInstall(replaceModIds),
+        roomOptions,
+      );
+    }
     await releasePackage(built, plans, stateDir);
     await remember();
     const covered = await underVegetation(tools.readState, stateDir, targetId, built, current).catch(() => null);

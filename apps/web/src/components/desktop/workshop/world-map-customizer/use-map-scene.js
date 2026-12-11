@@ -7,6 +7,7 @@ import { perfTimed } from "../../../../perf-count.js";
 import { labelCrowding } from "../world-map-density.js";
 import { islandColourReport, withIslandLayer } from "../world-map-island.js";
 import { useLabelTonesState, pendingLabelIds } from "../world-map-label-tones.js";
+import { neutralTone } from "../world-map/tone-preview.js";
 import { useTextAdvance } from "../world-map-text-measure.js";
 import { useIslandLayer } from "../useIslandLayer.js";
 import { useIslandMap } from "../useIslandMap.js";
@@ -14,8 +15,10 @@ import useLabelMeshes from "../world-map/useLabelMeshes.js";
 import { pull } from "./bindings.js";
 import { snap } from "./frame-math.js";
 import { ISLAND_DELAY_MS } from "./panel-data.js";
+import { useSceneConfig } from "./scene-config.js";
 
 const NO_PAIRS = [];
+const NEUTRAL_TONE = neutralTone();
 
 // Пары цветов острова: пустой общий массив или прежние, если ничего не изменилось
 function pairsReducer(prev, next) {
@@ -94,6 +97,33 @@ function sharpPatch(parts) {
   };
 }
 
+// Тон запечки у картинок подложки: тон под рукой кадр показывает фильтром поверх них (`MapTonePreview.jsx`).
+// Растр и резкий кусок несут тон, с которым их считали; плитки и картинка «как есть» — нейтральный, если тон
+// проекта им не положен стилем слоя (иначе пометки нет и фильтра тоже: такой кадр живёт до первой запечки).
+function tonePatch(parts) {
+  const { scene, baseRaster, detail } = parts;
+  const layerOf = (id) => scene.layers.find((layer) => layer.id === id);
+  const base = layerOf("base");
+  if (!base) return null;
+  const styled = (base.filter && base.filter !== "none") || layerOf("tint")?.items?.length > 0;
+  const toneFor = (item) => {
+    if (item.kind !== "image") return null;
+    if (baseRaster?.href && item.href === baseRaster.href) return baseRaster.tone || null;
+    if (item.id === "base-detail") return detail?.tone || null;
+    return styled ? null : NEUTRAL_TONE;
+  };
+  return {
+    ids: ["base"],
+    edit(layer) {
+      const items = layer.items.map((item) => {
+        const tone = toneFor(item);
+        return tone ? { ...item, tone } : item;
+      });
+      return { ...layer, items };
+    },
+  };
+}
+
 // Подписи, чей цвет ещё считается, на кадр не попадают
 function waitingPatch(parts) {
   const { pending } = parts;
@@ -111,7 +141,9 @@ function waitingPatch(parts) {
 // Итоговая сцена кадра: ключ раскладки, резкий кусок, остров, подписи без цвета
 function composeStageScene(scene, layoutKey, extras) {
   const keyed = { ...scene, layoutZoom: layoutKey };
-  const patches = [sharpPatch({ scene, ...extras }), waitingPatch(extras)].filter(Boolean);
+  const patches = [sharpPatch({ scene, ...extras }), tonePatch({ scene, ...extras }), waitingPatch(extras)].filter(
+    Boolean,
+  );
   if (!patches.length && !extras.place) return keyed;
 
   const layers = [];
@@ -172,13 +204,15 @@ function useGameScene(config, mapContext) {
   return [pair.scene, pair.crowding];
 }
 
-// Цвета подписей по фону: замер читает свежий адрес растра в момент замера
+// Цвета подписей по фону: замер читает свежий адрес растра в момент замера и повторяется,
+// когда растр сменился (новая запечка тона приехала без новой сцены)
 const pinTo = (box) => (target) => withBaseRasterHref(target, box.current.href);
 
-function useLabelTones(gameScene, rasterBox) {
+function useLabelTones(gameScene, rasterBox, rasterAddress) {
   const state = useLabelTonesState(
     gameScene,
     useMemo(() => pinTo(rasterBox), [rasterBox]),
+    rasterAddress,
   );
   const waiting = useMemo(() => {
     const ids = pendingLabelIds(gameScene, state);
@@ -254,14 +288,16 @@ export function useMapScene(input) {
     majesticReady,
     meshReady,
   });
-  const [gameScene, crowding] = useGameScene(config, worldCtx);
-  const labels = useLabelTones(gameScene, rasterBox);
+  // Правка только тона запечённой подложки и подложки как есть сцены не пересобирает (`scene-config.js`)
+  const sceneConfig = useSceneConfig(config, worldCtx.baseProcessed, raster.baseAsIs);
+  const [gameScene, crowding] = useGameScene(sceneConfig, worldCtx);
+  const labels = useLabelTones(gameScene, rasterBox, rasterAddress);
   const sceneContext = useMemo(
     () => Object.assign({}, worldCtx, { labelTones: labels.tones }),
     [worldCtx, labels.tones],
   );
   const windowKit = useWindowScene({
-    config,
+    config: sceneConfig,
     sceneContext,
     view: input.view,
     fontStamp: input.fontStamp,

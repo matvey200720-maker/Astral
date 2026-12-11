@@ -1,6 +1,7 @@
 import { createRoot as mountRoot } from "react-dom/client";
 import { createElement as h } from "react";
 import { tr } from "../../../../locales/ui.js";
+import { standardGunModelId } from "./gun-models.js";
 
 // Вне экрана, но с размером: у холста без размера сцена не собирается.
 const OFFSCREEN_STYLE = Object.fromEntries([
@@ -27,6 +28,8 @@ const FALLBACKS = {
   catalogItems: null,
   asIs: false,
   parts: null,
+  /* Своя расцветка вещи (замена места в фоне, альфа 154, п. 17): `{ texture }` вещи игры или `{ colour }` вещи каталога. */
+  pick: null,
   notify: () => undefined,
   timeoutMs: 90000,
   mount: null,
@@ -54,10 +57,11 @@ function claimHost(mount, kind) {
 }
 
 // Заменёнка, замены и «как есть» имеют смысл только вместе с целями.
-function seedFrom(project, { name, parts, targets, replace, asIs }) {
+function seedFrom(project, { name, parts, targets, replace, asIs, pick }) {
   return Object.fromEntries([
     ["project", project],
     ["name", name],
+    ...gated(pick, [["pick", pick]]),
     ...gated(parts?.length, [["parts", parts]]),
     ...gated(targets?.length, [
       ["targets", targets],
@@ -112,16 +116,30 @@ function retire(root, host) {
   host.remove();
 }
 
+/*
+ * Ствол без модели в черновике — штатная модель полки (`standardGunModelId`: тот же выбор, что у студии и у доски пака V1).
+ * Доска альфы 155 заводила черновик с `modelId: ""`, и студия отказывала ему «модели из сборки нет на этом компьютере»
+ * (заход 11.12). Донор и модель, выбранная в редакторе, едут как есть; у одежды пустой `modelId` не подменяется.
+ */
+function withModel(kind, slot, project) {
+  if (kind !== "weapon" || !project || project.modelId) return project;
+  return { ...project, modelId: standardGunModelId(slot) };
+}
+
 export async function installGunSkinHeadless(request) {
   const GunStudio = (await import("./GunStudio.jsx")).default;
-  const { kind, slot, project } = request;
+  const { kind, slot } = request;
+  const project = withModel(kind, slot, request.project);
   const cfg = withFallbacks(request);
   const host = claimHost(cfg.mount, kind);
   const root = mountRoot(host);
   try {
     return await new OutcomeLatch(cfg.timeoutMs).run((finish) => {
       const seed = seedFrom(project, cfg);
-      const element = h(GunStudio, studioProps({ kind, slot, seed, cfg, finish }));
+      const element = h(
+        GunStudio,
+        studioProps({ kind, slot, seed, cfg, finish }),
+      );
       root.render(element);
     });
   } finally {

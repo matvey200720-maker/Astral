@@ -208,6 +208,13 @@ function normalizeColourTarget(target, folder, info) {
   };
 }
 
+/* Номер выбранной расцветки вещи-цели: целое 0…25 и меньше её расцветок. */
+function shownColourOf(target) {
+  const shown = target?.shownColour;
+  const textures = Math.max(1, Math.min(26, Number(target?.textures) || 1));
+  return Number.isInteger(shown) && shown >= 0 && shown < textures ? { shownColour: shown } : {};
+}
+
 /** Вещь сервера из запроса окна: папка персонажа, номер, буквы, суффиксы. */
 export function normalizeReplaceTarget(target = {}) {
   const folder = String(target.folder || "").toLowerCase();
@@ -240,6 +247,9 @@ export function normalizeReplaceTarget(target = {}) {
     textures: Math.max(1, Math.min(26, Number(target.textures) || 1)),
     /* Свои пары цветов у этой вещи: на нескольких бронежилетах заменёнка стоит на своих расцветках каждого (02.11.2026). */
     mapping: normalizeColourMapping(target.mapping),
+    /* Расцветка вещи, которую человек выбрал в окне (номер с нуля, владелец 10.12.2026): в запись установки (`origin.itemColour`) — «Загрузки» показывают
+       вещь игры слева в ней, а не в штатной. Нет числа или вне расцветок вещи — поля нет, и слева штатная. */
+    ...shownColourOf(target),
     /* Проект вещи (14.11.2026): маршрут установки берётся из цели, а не из вкладки окна; пусто — штатная вещь игры (`clothing-route.js`). Нет поля — вещь от старого окна: берётся `request.server`. */
     ...(Object.hasOwn(target, "server") ? { server: serverOfTarget(target) } : {}),
   };
@@ -608,7 +618,7 @@ function buildManifest({ source, name, targetName, target, component, files }) {
 }
 
 /* Веса тела из архивов игры игрока: читатель архивов и хост — только когда модели они нужны. */
-const gameBodySkin = (stateDir) => async (input) => {
+export const gameBodySkin = (stateDir) => async (input) => {
   if (!needsBodySkin(input.name, input.bytes)) return input.bytes;
   const { clothingArchiveTools } = await import("./clothing-models.js");
   return withGameBodySkin({ ...input, tools: clothingArchiveTools(stateDir), work: path.join(stateDir, "clothing-replacements", "work") });
@@ -637,6 +647,8 @@ export async function writeClothingReplacePackage({
   targetPicture = "",
   /* Названия вещи-цели на языках игры — в запись установки (`origin.itemNames`). */
   targetNames = null,
+  /* Выбранная расцветка вещи-цели — в запись установки (`origin.itemColour`). */
+  targetColour = null,
   /* Веса тела для модели без привязки (`clothing-body-skin.js`): `({ name, bytes, target, gameRoot }) → bytes`; `false` — не трогать. */
   skinModel = undefined,
   /* Маршрут вещи (`clothing-route.js`): в результат установки — окно говорит словами, кто увидит заменёнку. */
@@ -750,6 +762,7 @@ export async function writeClothingReplacePackage({
     targetName,
     targetPicture,
     targetNames,
+    targetColour,
     gameRoot,
     targetId,
     /* Куда писать: пак игры (Majestic) или Astral Clothing DLC. */
@@ -844,6 +857,7 @@ async function buildForPack(opened, request, stateDir, deps, routed) {
       targetName: request.target.name,
       targetPicture: request.target.picture,
       targetNames: request.target.names,
+      targetColour: request.target.shownColour ?? null,
       target,
       component: target.component,
       files,
@@ -877,6 +891,7 @@ async function buildForPack(opened, request, stateDir, deps, routed) {
     targetName: request.target.name,
     targetPicture: request.target.picture,
       targetNames: request.target.names,
+      targetColour: request.target.shownColour ?? null,
     target: { ...target, textures: place.textures.length },
     component: target.component,
     files,
@@ -908,7 +923,7 @@ async function widenToGame(request, deps) {
   return wider === target && !alternates.length ? request : { ...request, target: { ...wider, ...(alternates.length ? { alternates } : {}) } };
 }
 
-async function buildForTarget(opened, request, stateDir, deps = {}) {
+export async function buildForTarget(opened, request, stateDir, deps = {}) {
   /* Маршрут — по вещи-цели (`clothing-route.js`): штатная вещь — на месте в паке игры, Majestic — пак или overlay, GTA 5 RP — Astral Clothing DLC. */
   const server = serverOfTarget(request.target, request.server);
   const routed = await routeOfTarget({ target: request.target, server, deps });
@@ -931,6 +946,7 @@ async function buildForTarget(opened, request, stateDir, deps = {}) {
     targetName: request.target.name,
     targetPicture: request.target.picture,
       targetNames: request.target.names,
+      targetColour: request.target.shownColour ?? null,
     target,
     component: target.component,
     files,
@@ -1087,6 +1103,7 @@ export async function installClothingReplacePackages(
           ...(item.targetName ? { item: item.targetName } : {}),
           ...(item.targetPicture ? { itemPicture: item.targetPicture } : {}),
           ...(item.targetNames ? { itemNames: item.targetNames } : {}),
+          ...(Number.isInteger(item.targetColour) ? { itemColour: item.targetColour } : {}),
         }
       : { title: item.manifest.name, source: "workshop" };
   const common = {
@@ -1103,22 +1120,29 @@ export async function installClothingReplacePackages(
    * заранее по размерам файлов. Не влезает — дороги и растительность молча уезжают в полосы (ход — «Освобождаю место в архиве игры…»),
    * и вещь встаёт. Оценка промахнулась и движок всё же отказал «архив за пределом» (до записи в игру) — то же и установка ещё раз.
    */
+  const containerBytes = built
+    .filter(toContainer)
+    .reduce(
+      (sum, item) =>
+        sum +
+        (item.manifest.files || []).reduce(
+          (total, file) => total + (Number(file?.size) || 0),
+          0,
+        ),
+      0,
+    );
+  /* `wantedBytes` и `releasedModIds` — и словам отказа «Архив игры заполнен»: что не влезло и сколько свободно (`update-room.js: explainArchiveFull`). */
   const room = {
     stateDir,
     targetId: first.targetId,
     gameRoot: first.gameRoot,
     assertRuntimeSafety: () => deps.assertRuntimeSafety?.(game),
+    wantedBytes: containerBytes,
+    releasedModIds: plans.flatMap((plan) => replacementIds(plan)),
     onStage: (stage) => deps.onProgress?.({ dependent: { ...stage, base: "room" } }),
   };
-  const containerBytes = built
-    .filter(toContainer)
-    .reduce((sum, item) => sum + (item.manifest.files || []).reduce((total, file) => total + (Number(file?.size) || 0), 0), 0);
   if (containerBytes > 0)
-    await (deps.ensureUpdateRoom || ensureUpdateRoom)({
-      ...room,
-      wantedBytes: containerBytes,
-      releasedModIds: plans.flatMap((plan) => replacementIds(plan)),
-    });
+    await (deps.ensureUpdateRoom || ensureUpdateRoom)(room);
   const installed = new Array(built.length);
   const installAll = async () => {
     /*

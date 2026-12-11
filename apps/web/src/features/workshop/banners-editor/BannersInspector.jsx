@@ -269,3 +269,5 @@ const BannersInspector = (given) => {
 };
 
 export default BannersInspector;
+/* Вид V1 «на месте строки» (10.12.2026) — те же подписи и пояснения полотна. */
+export { canvasNotes, rowTitleOf, stateText, isStockLook, KIND_WORDS };

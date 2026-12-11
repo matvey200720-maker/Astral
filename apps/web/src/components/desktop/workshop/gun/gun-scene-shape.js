@@ -10,14 +10,15 @@ import * as THREE from "three";
 
 export const DEFAULT_FINISH = "metal";
 
-const XRAY_GLOW_FACTOR = 0.6;
+// Доля свечения рентгена и блеск стекла — общие со сценой ганпака (`pack/pack-look.js`): вид один и тот же.
+export const XRAY_GLOW_FACTOR = 0.6;
 const XRAY_REFRESH_DELAY_MS = 250;
 const MIN_OPACITY = 0.05;
 const WHITE = "#ffffff";
 
 // Три числа блеска: их меняют и отделка, и стекло.
 const GLOSS_KEYS = ["roughness", "metalness", "envMapIntensity"];
-const GLASS_SURFACE = { roughness: 0.06, metalness: 0, envMapIntensity: 2.2 };
+export const GLASS_SURFACE = { roughness: 0.06, metalness: 0, envMapIntensity: 2.2 };
 
 const glossOf = (mat) => ({
   roughness: mat.roughness,

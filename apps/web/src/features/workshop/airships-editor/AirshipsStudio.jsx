@@ -31,6 +31,8 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import AirshipsInspector from "./AirshipsInspector.jsx";
+import AirshipsLayersV1 from "./AirshipsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import AirshipsStage from "./AirshipsStage.jsx";
 import { AirshipKindThumb } from "./AirshipsArt.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
@@ -111,12 +113,24 @@ export default function AirshipsStudio({ onExit, onNotice }) {
   /* Щелчок по вещи в кадре (18.10.2026): инструмент, которым её правят; у своей модели
      запоминаем часть — «Цвет» подсвечивает её, пока открыт. */
   const [aimed, setAimed] = useState(null);
+  /* Новый вид мастерской (V1, только альфа): раскрытая строка слоёв ставит свой вид в кадр; щелчок в кадре раскрывает строку. */
+  const v1 = workshopV1Enabled();
+  const [openRow, setOpenRow] = useState(() => (kind === "blimp" || !airshipKind(kind) ? "blimp" : kind));
+  const onOpenRow = useCallback(
+    (id) => {
+      setOpenRow(id);
+      if (id === "blimp" || id === "stripe" || id === "sign") onKind("blimp");
+      else if (id && airshipKind(id)) onKind(id);
+    },
+    [onKind],
+  );
   const onAim = useCallback(
     (target) => {
       onTool(target.tool === "blimp" && shown !== "blimp" ? "look" : target.tool);
       if (target.kind !== "blimp") setAimed({ kind: target.kind, role: target.role || "" });
+      if (v1) setOpenRow(target.kind === "blimp" ? "blimp" : target.kind);
     },
-    [onTool, shown],
+    [onTool, shown, v1],
   );
   const deferred = useDeferredValue(project);
   const settled = useSettledValue(project);
@@ -144,10 +158,11 @@ export default function AirshipsStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская дирижаблей")}
       status={status}
-      scene={{ label: tr("Что в кадре"), className: "airships-stage-kinds", options: kindOptions, value: shown, onChange: onKind }}
-      tools={tools}
-      tool={activeTool}
-      onTool={onTool}
+      scene={v1 ? undefined : { label: tr("Что в кадре"), className: "airships-stage-kinds", options: kindOptions, value: shown, onChange: onKind }}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : activeTool}
+      onTool={v1 ? undefined : onTool}
+      selection={v1 ? "none" : undefined}
       guide={editor.guide(false, { aim: tr("править то, что под курсором") })}
       guideKey="airships"
       actions={
@@ -157,11 +172,15 @@ export default function AirshipsStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={normal} render={renderLive}>
-          <AirshipsInspector tool={activeTool} project={normal} presetProject={settled} kind={shown} onKind={onKind} onTool={onTool} onPatch={onPatch} onPreset={onPreset} onStandard={onStandard} onNotice={onNotice} />
+          {v1 ? (
+            <AirshipsLayersV1 project={normal} thumbs={settled} open={openRow} onOpen={onOpenRow} onPatch={onPatch} onPreset={onPreset} onReset={editor.resetToMod} onNotice={onNotice} />
+          ) : (
+            <AirshipsInspector tool={activeTool} project={normal} presetProject={settled} kind={shown} onKind={onKind} onTool={onTool} onPatch={onPatch} onPreset={onPreset} onStandard={onStandard} onNotice={onNotice} />
+          )}
         </StudioLiveProvider>
       }
     >
-      <AirshipsStage project={editor.shown(deferred)} thumbs={settled} kind={shown} onCamera={editor.onCamera} onAim={onAim} tool={activeTool} aimed={aimed} />
+      <AirshipsStage project={editor.shown(deferred)} thumbs={settled} kind={shown} onCamera={editor.onCamera} onAim={onAim} tool={v1 ? "" : activeTool} aimed={aimed} />
       {editor.works.dialogs}
     </EditorShell>
   );

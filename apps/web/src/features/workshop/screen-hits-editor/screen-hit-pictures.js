@@ -11,7 +11,7 @@
 
 import { SCREEN_HITS_EDGE } from "@modovik/kill-effects/screen-hits.js";
 import { READBACK, context2d } from "../../../components/desktop/workshop/canvas-surface.js";
-import { getWorkshopAsset, putWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
+import { deleteWorkshopAsset, getWorkshopAsset, putWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
 import { tr } from "../../../locales/ui.js";
 
 const ASSET_PREFIX = "screen-hit:";
@@ -107,6 +107,13 @@ export async function screenHitPicture(asset) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** Убрать квадрат своей картинки из хранилища и из памяти (корзинка V1, когда картинку больше никто не держит). */
+export async function deleteScreenHitPicture(asset) {
+  if (!asset) return;
+  cache.delete(asset);
+  await deleteWorkshopAsset(`${ASSET_PREFIX}${asset}`);
 }
 
 /** Квадрат своей картинки для установщика — PNG base64 или `null`. */

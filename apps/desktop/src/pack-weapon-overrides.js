@@ -171,7 +171,11 @@ export async function deriveWeaponOverrides(request) {
     const slot = `sound-weapon-${soundStudio.weaponSlug(weapon.id)}`;
     return [{ id: weapon.id, slot, weapon }];
   }
-  const voiced = soundStudio.WEAPON_SOUNDS.flatMap(voiceEntry);
+  /* Голос пака — только стволам прежней полки (PACK_VOICE_WEAPONS, альфа 155): стволы, добавленные 10.12, — только
+     в мастерской звуков, пока серию установок не замерили. */
+  const voiced = soundStudio.WEAPON_SOUNDS.filter((weapon) => soundStudio.PACK_VOICE_WEAPONS.has(weapon.id)).flatMap(
+    voiceEntry,
+  );
   const candidates = weaponPack.weaponsFreeForPack(voiced, { links, installed });
 
   const job = { packId, streams, studio, context, stateDir, gameRoot, targetId, sourceSha };

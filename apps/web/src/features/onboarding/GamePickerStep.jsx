@@ -85,8 +85,18 @@ function PathLabel({ path }) {
   );
 }
 
+/* Без `update\update.rpf` Astral в копию ничего не поставит (журнал игрока 09.12.2026): помечаем сразу, а не после первой ошибки. */
+const NO_UPDATE_RPF_PILL = "attention|Нет update.rpf";
+const lacksUpdateRpf = (copy) =>
+  Array.isArray(copy?.missingFiles) &&
+  copy.missingFiles.includes("update/update.rpf");
+
 function Facts({ copy, shop }) {
-  const [tone, word] = PILLS[copy.installReadiness]?.split("|") ?? [];
+  const [tone, word] =
+    (lacksUpdateRpf(copy)
+      ? NO_UPDATE_RPF_PILL
+      : PILLS[copy.installReadiness]
+    )?.split("|") ?? [];
   const { buildId, store } = copy;
   return (
     <span className="fr-fc">

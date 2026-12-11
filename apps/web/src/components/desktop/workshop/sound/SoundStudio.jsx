@@ -1,4 +1,4 @@
-import { createElement, useState, useCallback, useEffect, useRef, useMemo } from "react";
+import { createElement, lazy, Suspense, useState, useCallback, useEffect, useRef, useMemo } from "react";
 import EditorActions from "../../../ui/EditorActions.jsx";
 import EditorShell from "../../../ui/EditorShell.jsx";
 import PageTabs from "../../../ui/PageTabs.jsx";
@@ -6,6 +6,7 @@ import { Playlist, UploadSimple, GameController, Package } from "../../../ui/ico
 import useHistoryKeys from "../../../../hooks/useHistoryKeys.js";
 import { useRememberedState } from "../../../../section-memory.js";
 import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
+import { workshopV1Enabled } from "../../../../features/workshop/workshop-v1/enabled.js";
 import { SOUND_SECTIONS, sectionEvents } from "@modovik/sound-studio";
 import { SOUND_FILE_ACCEPT } from "./sound-drop.js";
 import { useSoundAudio } from "./useSoundAudio.js";
@@ -42,6 +43,19 @@ import {
 } from "./sound-studio/index.js";
 
 const h = createElement;
+
+/* Вариант 1 «на месте строки» (только альфа): список банков слева — свой кусок, в release не грузится. */
+const SoundStudioV1 = lazy(() => import("./SoundStudioV1.jsx"));
+
+/* Кадр варианта 1, пока банк не раскрыт: что сделать слева. */
+function v1HintFor(section, station) {
+  if (section.id === "radio")
+    return station
+      ? tr("Выберите песню слева — её место займёт ваш трек той же длины.")
+      : tr("Выберите станцию слева, потом песню — её место займёт ваш трек той же длины.");
+  if (section.kind === "bank") return tr("Выберите слева, что заменить: музыку экрана загрузки или меню паузы.");
+  return tr("Выберите банк слева — его дорожки встанут сюда: ▶ — послушать, файл на дорожку — заменить.");
+}
 
 // Инструмент панели справа; подписи — русские ключи, переводятся при сборке.
 const tool = (id, Icon, shortcut, group, label, note, hint) => ({
@@ -103,6 +117,7 @@ const isAddressed = (item) => Boolean(item && item.archive && item.bank);
 export default function SoundStudio({ onExit, initialSection = "" }) {
   useTr();
   const lang = useUiLanguage();
+  const v1 = useMemo(() => workshopV1Enabled(), []);
   const [notice, setNotice] = useState("");
   const announce = useCallback((text) => setNotice(text), []);
   const { view, setView, history, advanced, setAdvanced, project } = useStudioView();
@@ -338,6 +353,7 @@ export default function SoundStudio({ onExit, initialSection = "" }) {
     plan: openBank ? plans[stateKey] || null : null,
     staleShown: feed.stale && feed.worksKnown && !feed.banks.some((b) => touched.has(b.archive)),
     railTitle: shelfTitle(section, view.station),
+    v1Hint: v1 ? v1HintFor(section, view.station) : "",
   };
 
   const frame = h(
@@ -371,13 +387,21 @@ export default function SoundStudio({ onExit, initialSection = "" }) {
       onChange: nav.switchSection,
       options: full ? allTabs : simpleTabs,
     }),
-    tools,
-    tool: currentTool,
-    onTool: setTool,
-    guide,
+    /* Вариант 1: инструментов нет — список банков слева от кадра, всё в нём. */
+    tools: v1 ? null : tools,
+    tool: v1 ? null : currentTool,
+    onTool: v1 ? null : setTool,
+    guide: v1 ? null : guide,
+    fit: v1 ? "window" : undefined,
   };
   const lower = {
-    inspector: inspectorFor(currentTool, env),
+    inspector: v1 ? (
+      <Suspense fallback={null}>
+        <SoundStudioV1 env={env} />
+      </Suspense>
+    ) : (
+      inspectorFor(currentTool, env)
+    ),
     actions: (
       <EditorActions {...actionBarProps(env)} apply={applyButtonOf(env)}>
         {betaBadge(env)}

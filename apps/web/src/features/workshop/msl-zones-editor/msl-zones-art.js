@@ -27,6 +27,7 @@ import {
 import { loadSceneAsset } from "../model-stage/scene-asset.js";
 import { mslZonesMeshAsync } from "./msl-zones-mesh-client.js";
 import { createSelectionHighlight } from "../model-stage/selection-highlight.js";
+import { useStageSelection } from "../../../components/ui/v1/stage-selection.js";
 import { MSL_PICK_WIDTH, mslColourPick, mslLinesPick, splitMslByColour } from "./msl-zones-aim.js";
 
 /* Ленты района из сцены описи: `{ positions, uvs, indices }` — один объект
@@ -184,8 +185,9 @@ export function mslZonesObjectFromMesh(source, project, mesh) {
  * Подсветка линий цвета мода `colourId` в районе (штрихами кадра, тем же
  * слоем, что у сеток сцены): мишень цвета — лента шире ленты мода, чтобы
  * подсветку было видно и с высоты района. `null` — у района нет такого цвета.
+ * `outline` — только тонкий контур без заливки (новый вид мастерской V1, правило выделения «outline»).
  */
-export function mslColourHalo(source, colourId) {
+export function mslColourHalo(source, colourId, { outline = false } = {}) {
   const index = MSL_PALETTE.findIndex((item) => item.id === colourId);
   const geometry = source && index >= 0 ? targetsOf(source)[index] : null;
   if (!geometry) return null;
@@ -193,7 +195,7 @@ export function mslColourHalo(source, colourId) {
   group.name = "msl-zones-selection";
   /* Слою нужны геометрия и мировая матрица: мишень лежит в координатах района, как и сетка. */
   const layer = createSelectionHighlight({ parent: group, invalidate: () => {} });
-  layer.set("select", [{ geometry, matrixWorld: new THREE.Matrix4(), updateWorldMatrix() {} }]);
+  layer.set("select", [{ geometry, matrixWorld: new THREE.Matrix4(), updateWorldMatrix() {} }], null, { outline });
   return {
     object: group,
     dispose() {
@@ -243,9 +245,13 @@ export function useMslZonesObjects({ asset, districtId, project, selected = null
       cancelled = true;
     };
   }, [source, selected]);
+  /* В новом виде мастерской (V1) подсветка — тонкий контур без заливки, а при правиле «none» её нет вовсе; в прежней — как была. */
+  const look = useStageSelection();
+  const outline = !look.legacy && look.outline;
+  const hidden = !look.legacy && !look.outline;
   const halo = useMemo(
-    () => (haloReady && haloReady.source === source && haloReady.selected === selected ? mslColourHalo(source, selected) : null),
-    [source, selected, haloReady],
+    () => (!hidden && haloReady && haloReady.source === source && haloReady.selected === selected ? mslColourHalo(source, selected, { outline }) : null),
+    [source, selected, haloReady, outline, hidden],
   );
   useEffect(() => () => halo?.dispose(), [halo]);
   return useMemo(() => [...(item ? [item] : []), ...(halo ? [halo] : [])], [item, halo]);

@@ -5,7 +5,7 @@ import {
   Waveform,
 } from "../../../ui/icons.jsx";
 import { weaponVoiceSeconds } from "@modovik/sound-studio";
-import { soundCounted, soundDecimal } from "./sound-copy.js";
+import { soundCounted, soundDecimal, weaponTitle } from "./sound-copy.js";
 import Button from "../../../ui/Button.jsx";
 import SegmentedControl from "../../../ui/SegmentedControl.jsx";
 import Slider from "../../../ui/Slider.jsx";
@@ -145,7 +145,7 @@ const TONE_GROUPS = Object.freeze([
  * длиннее места, который ещё не подгоняли, сказан предупреждением: игра
  * молча отрежет лишнее.
  */
-function FitLine({ design, asset, need, disabled = false, onFit }) {
+export function FitLine({ design, asset, need, disabled = false, onFit }) {
   useTr();
   const fx = normalizeFx(design.fx);
   const length = fittedSeconds(asset.duration, fx);
@@ -338,7 +338,7 @@ function SourceSection({
  * дня панель была «лёгкой», сейчас ползунки лежат на виду, а группы отделяют
  * заголовок и волосок). Одна и та же панель — у звуков оружия и у попаданий.
  */
-function ToneSection({ fx, disabled = false, normalizeLocked = false, onChange, onReset }) {
+export function ToneSection({ fx, disabled = false, normalizeLocked = false, onChange, onReset }) {
   useTr();
   const stored = fx || FX_DEFAULTS;
   const value = normalizeFx(stored);
@@ -564,13 +564,13 @@ function WeaponInspectorView({
         <SourceSection
           design={design}
           asset={asset}
-          originalLabel={tr("голос «{title}» из вашей игры").replace("{title}", weapon.title)}
+          originalLabel={tr("голос «{title}» из вашей игры").replace("{title}", weaponTitle(weapon))}
           guideSeconds={shot}
           hint={
             muted
               ? ""
               : !voiced
-              ? tr("У «{title}» нет своего голоса в игре — свой звук ставить некуда. Выберите другой ствол.").replace("{title}", weapon.title)
+              ? tr("У «{title}» нет своего голоса в игре — свой звук ставить некуда. Выберите другой ствол.").replace("{title}", weaponTitle(weapon))
               : design?.source?.kind === "original" || !design
                 ? ""
                 : /* У своего файла длину и место показывает подгонка. */
@@ -596,7 +596,7 @@ function WeaponInspectorView({
         <StateLine state={state} text={tr(STATE_TEXT[state])} />
         {muted ? (
           <p className="fx-hint snd-kit-hint">
-            {tr("Выстрелы «{title}» у вас выключены: звучат гильзы, перезарядка и щелчок — сам выстрел, отзвук, эхо и слой помещения тихие.").replace("{title}", weapon.title)}{" "}
+            {tr("Выстрелы «{title}» у вас выключены: звучат гильзы, перезарядка и щелчок — сам выстрел, отзвук, эхо и слой помещения тихие.").replace("{title}", weaponTitle(weapon))}{" "}
             {tr("Чужие выстрелы — NPC и других игроков — звучат как в игре: копируются только ваши настройки, запасные остаются прежними. На сервере это ещё не проверено.")}
           </p>
         ) : voiced ? (
@@ -605,7 +605,7 @@ function WeaponInspectorView({
             <p className="fx-hint snd-kit-hint">
               {tr("Звук встаёт только на этот ствол: соседи с теми же дорожками в игре, NPC и другие игроки стреляют как прежде.")}{" "}
               {tr("Выстрел «{title}» звучит только вашим звуком ({tracks}) — и очередью, и с глушителем, и в замедленной съёмке: слои игры, отзвук вдали и эхо улицы заглушены. С глушителем он тише и слышен ближе, как у игры.")
-                .replace("{title}", weapon.title)
+                .replace("{title}", weaponTitle(weapon))
                 .replace("{tracks}", soundCounted(weapon.voice.length, "track"))}
             </p>
             {outdated && !legacy && (
@@ -617,14 +617,14 @@ function WeaponInspectorView({
               <p className="snd-kit-hint is-warning">
                 {tr("В игре стоит звук от прежней версии Astral: он заменил дорожки, общие с соседними стволами, и звучит и у них.")}{" "}
                 {design
-                  ? tr("«Применить» переставит его только на «{title}».").replace("{title}", weapon.title)
+                  ? tr("«Применить» переставит его только на «{title}».").replace("{title}", weaponTitle(weapon))
                   : tr("Уберите его из игры или выберите звук заново — «Применить» поставит его только на этот ствол.")}
               </p>
             )}
           </>
         ) : (
           <p className="snd-kit-hint is-warning">
-            {tr("У «{title}» нет своего голоса: весь выстрел собран из общих слоёв игры, которые звучат разом и у десятков других стволов, — свой звук лёг бы в него несколькими копиями. Выберите другой ствол.").replace("{title}", weapon.title)}
+            {tr("У «{title}» нет своего голоса: весь выстрел собран из общих слоёв игры, которые звучат разом и у десятков других стволов, — свой звук лёг бы в него несколькими копиями. Выберите другой ствол.").replace("{title}", weaponTitle(weapon))}
           </p>
         )}
         {canRemove && (
@@ -674,7 +674,7 @@ const listOf = (items) =>
  * Слышно ли звук в бою — мерка студии по записи игры. Молчит, пока мерки
  * нет: лучше ничего не сказать, чем угадать.
  */
-function CombatHint({ combat, part }) {
+export function CombatHint({ combat, part }) {
   useTr();
   if (!combat) return null;
   if (combat.heard)
@@ -697,7 +697,7 @@ function CombatHint({ combat, part }) {
 }
 
 /* Слишком короткий звук: эхо выстрела в бою его заглушает. */
-function ShortHint() {
+export function ShortHint() {
   useTr();
   return (
     <p className="snd-kit-hint is-warning">

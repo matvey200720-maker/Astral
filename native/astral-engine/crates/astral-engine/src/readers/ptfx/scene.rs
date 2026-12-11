@@ -21,7 +21,8 @@ use serde_json::{Map, Value};
 use super::{
     clip_regions::{grid_for, Grid},
     environment::{
-        base64, block_format, object_of, png_of, scaled, ByName, Family, Originals, FAMILIES,
+        base64, block_format, grenade_smoke_copy, grenade_smoke_source, object_of, png_of, scaled,
+        ByName, Family, Originals, FAMILIES,
     },
     pixels::{self, Dxt},
 };
@@ -58,7 +59,7 @@ const RANGE_RULES: [&str; 12] = [
 ];
 
 /// Кандидаты эффекта-витрины по семействам окружения, в порядке предпочтения.
-const SHOWCASES: [(&str, &[&str]); 15] = [
+const SHOWCASES: [(&str, &[&str]); 16] = [
     (
         "fire",
         &[
@@ -219,6 +220,33 @@ const SHOWCASES: [(&str, &[&str]); 15] = [
             "ent_amb_cig_smoke",
         ],
     ),
+    (
+        "grenade-smoke",
+        &[
+            "exp_grd_grenade_smoke",
+            "exp_grd_bzgas_smoke",
+            "env_smoke_grenade",
+            "weap_smoke_grenade",
+            "proj_grenade_smoke",
+            "proj_grenade_trail",
+        ],
+    ),
+];
+
+/// Частицы правил гранат (`GRENADE_SMOKE_PARTICLES` в `packages/ptfx-studio/grenade-smoke.js`):
+/// в сцене окружения их листы дыма — копии гранат, как встанут в игре.
+const GRENADE_SMOKE_PARTICLES: [&str; 11] = [
+    "exp_grd_grenade_smoke_jet",
+    "exp_grd_bzgas_smoke_haze",
+    "exp_grd_bzgas_smoke_jet",
+    "exp_grd_bzgas_fog",
+    "proj_grenade_smoke_line",
+    "proj_grenade_smoke",
+    "env_smoke_grenade_wall",
+    "env_smoke_grenade",
+    "weap_smoke_grenade_jet",
+    "weap_smoke_grenade_haze",
+    "weap_gren_trails",
 ];
 
 /// Сколько имён в одной порции выгрузки сцены окружения.
@@ -404,6 +432,35 @@ pub(super) fn export_of(resource: &Resource, rules: &[&str]) -> Result<Value> {
     ]))
 }
 
+/// Частицы гранат в выгрузке рисуют копии листов (`withGrenadeSmokeCopies`): текстура штатного
+/// листа «Дыма» у такой частицы заменяется его копией. Переменные частицы — всегда массив, как
+/// у JS: одна переменная без массива становится массивом из одной, нет переменных — пустым.
+fn with_grenade_smoke_copies(dump: &mut Value) {
+    let Some(particles) = dump.get_mut("particles").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for name in GRENADE_SMOKE_PARTICLES {
+        let Some(particle) = particles.get_mut(name).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let vars = match particle.get_mut("ShaderVars").map(Value::take) {
+            Some(Value::Array(vars)) => vars,
+            Some(Value::Null) | None => Vec::new(),
+            Some(one) => vec![one],
+        };
+        let vars = vars.into_iter().map(|mut var| {
+            let copy = (text_at(&var, "Type") == "Texture")
+                .then(|| grenade_smoke_copy(text_at(&var, "TextureName")))
+                .flatten();
+            if let (Some(copy), Some(fields)) = (copy, var.as_object_mut()) {
+                fields.insert("TextureName".to_owned(), Value::from(copy));
+            }
+            var
+        });
+        particle.insert("ShaderVars".to_owned(), Value::Array(vars.collect()));
+    }
+}
+
 /// Без повторов, в порядке первого появления.
 fn first_seen<T: Eq + Hash + Clone>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut seen = HashSet::new();
@@ -579,17 +636,28 @@ impl<'a> Stage<'a> {
     }
 
     /// Листы по именам (нижний регистр), по порядку: нет текстуры или записи — пропуск.
-    /// Ключ — имя текстуры словаря как есть.
+    /// Ключ — имя текстуры словаря как есть. В сцене окружения копия гранат — пиксели и сетка
+    /// её штатного листа, ключ — имя копии.
     fn gather(&self, wanted: &[String], kind: SheetKind) -> Result<Map<String, Value>> {
         let press = Press::new(self.resource, self.originals, kind);
         let catalogue = ByName::of(self.textures);
+        let copies = matches!(kind, SheetKind::Environment);
         wanted
             .iter()
             .filter_map(|name| {
-                let texture = catalogue.find(name)?;
-                let entry = press.entry(texture, grid_for(self.grids, name));
+                let source = copies.then(|| grenade_smoke_source(name)).flatten();
+                let texture = catalogue.find(source.unwrap_or(name.as_str()))?;
+                let entry = press.entry(
+                    texture,
+                    grid_for(self.grids, source.unwrap_or(name.as_str())),
+                );
+                let key = if source.is_some() {
+                    name.clone()
+                } else {
+                    texture.name.clone()
+                };
                 entry
-                    .map(|sheet| sheet.map(|value| (texture.name.clone(), value)))
+                    .map(|sheet| sheet.map(|value| (key, value)))
                     .transpose()
             })
             .collect()
@@ -617,13 +685,16 @@ impl<'a> Stage<'a> {
     /// Сцена окружения: эффект-витрина для каждого семейства и его листы.
     fn environment(&self) -> Result<Value> {
         // Порция, которую не удалось выгрузить, молча пропускается.
-        let batches: Vec<Value> = showcase_names()
+        let mut batches: Vec<Value> = showcase_names()
             .chunks(EXPORT_BATCH)
             .filter_map(|chunk| export_of(self.resource, chunk).ok())
             .collect();
         if batches.is_empty() {
             return Ok(Value::Null);
         }
+        // Частицы гранат рисуют копии листов — как встанут в игре: кадр красит их настройкой
+        // «Дыма от гранат», а не «Дыма».
+        batches.iter_mut().for_each(with_grenade_smoke_copies);
         let dumps = Dumps(&batches);
         let picks: Vec<(&str, &str)> = FAMILIES
             .iter()

@@ -93,4 +93,111 @@
   .gun-pack-board .weapon-pick-tools {
     padding-top: 16px;
   }
+
+  /* Вариант 1: ствол раскрыт на месте — галерея моделей, «Модель из другого ганпака», тонкая настройка (`PackGunBody.jsx`). */
+  .gun-pack-body {
+    display: grid;
+    gap: 14px;
+    padding-bottom: 14px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--astral-line);
+  }
+
+  .gun-pack-body-title {
+    margin: 0 0 8px;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* Весь список моделей листается здесь же, без «Показать ещё». */
+  .gun-pack-model-grid {
+    max-height: 340px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .gun-pack-tune {
+    display: grid;
+    gap: 10px;
+  }
+
+  .gun-pack-donor,
+  .gun-pack-studio {
+    justify-self: stretch;
+  }
+
+  .gun-pack-donor .ui-button-label,
+  .gun-pack-studio .ui-button-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Вариант 1, альфа 155 (п. 15): карандаш и корзина в шапке строки ствола — того же размера, что глаз и «⋯». */
+  .ui-editor-shell[data-v1] .gun-pack-tool {
+    flex: 0 0 auto;
+    min-width: var(--astral-control-h-xs);
+    min-height: var(--astral-control-h-xs);
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-tool.is-danger:hover {
+    color: var(--astral-danger);
+  }
+
+  /* «Вернуть всё» пака (альфа 156): вопрос сверху «Всё сразу», две кнопки в ряд. */
+  .ui-editor-shell[data-v1] .gun-pack-reset-ask {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-reset-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* «Добавить оружие» (п. 15 и 17): заголовок раздела и поиск сверху, ниже — сетка стволов крупными плитками. */
+  .ui-editor-shell[data-v1] .gun-pack-add {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add-top {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: grid;
+    gap: 10px;
+    padding-bottom: 10px;
+    background: var(--astral-bg);
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add-head b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add-head small {
+    flex: none;
+    color: var(--astral-ink-faint);
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add-scroll {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
 }

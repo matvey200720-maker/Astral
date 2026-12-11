@@ -139,10 +139,10 @@ export function frameKids(e) {
   return [
     e.readState === "unavailable" && blockedNotice(),
     layered ? h(Fragment, null, weaponPanel(e), e.full && allTracksButton(e)) : null,
-    e.bankSection &&
+    (e.bankSection || e.v1Hint) &&
       !opened &&
       e.readState === "ready" &&
-      guideBlock(chooseHint(e.section, e.station)),
+      guideBlock(e.v1Hint || chooseHint(e.section, e.station)),
     e.bankSection && opened ? bankCard(e) : null,
     opened && !e.wholeBank && e.trackListShown ? trackBrowser(e) : null,
   ];
@@ -150,7 +150,7 @@ export function frameKids(e) {
 
 /* ---------- панель справа ---------- */
 
-function editorPanel(e) {
+export function editorPanel(e) {
   const target = e.selectedTarget;
   if (!target) return hint(emptyEditHint(e.readState === "unavailable"));
   const first = target.streams[0];
@@ -195,7 +195,7 @@ function editorPanel(e) {
   );
 }
 
-function packsPanel(e) {
+export function packsPanel(e) {
   if (e.gameRoot) {
     return h(SoundPackPanel, {
       gameRoot: e.gameRoot,
@@ -241,7 +241,7 @@ function shelfPanel(e) {
   });
 }
 
-function gamePanel(e) {
+export function gamePanel(e) {
   return h(SoundInspector, {
     plan: e.plan,
     describeStream: e.describeStream,

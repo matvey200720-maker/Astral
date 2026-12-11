@@ -86,7 +86,63 @@ const RAW_WEAPONS = [
   { id: "WEAPON_MG", title: "Пулемёт", group: "mg", model: "mg", auto: true, rpm: 438, clip: 54, audio: "AUDIO_ITEM_MG" },
   { id: "WEAPON_GUSENBERG", title: "Автомат Гузенберга", group: "mg", model: "gusenberg-sweeper", auto: true, rpm: 556, clip: 30, audio: "AUDIO_ITEM_GUSENBERG" },
   { id: "WEAPON_GRENADELAUNCHER", title: "Гранатомёт", group: "heavy", model: "grenade-launcher", auto: false, rpm: 49, clip: 10, audio: "AUDIO_ITEM_GRENADELAUNCHER" },
+  /* Остальные огнестрельные стволы игры (альфа 155, 10.12: 31 → 64 из 76). Предмет звука, темп и автомат — из
+     weapons*.meta игры (заплатка последней), магазин — из данных игры; плитка полки — только где она есть. Двенадцати
+     стволов здесь нет: голос из настроек звука игры не собрался (scripts/build-weapon-voices.mjs, «Без своего голоса»):
+     пистолет WM 29, перико-пистолет, марксманский пистолет, атомизатор, военная и тяжёлая винтовки, боевой дробовик,
+     звёздный карабин, миниган, вдоводел, ЭМИ-гранатомёт, рельсотрон XM3 — строка без голоса ничего не умеет. */
+  { id: "WEAPON_PISTOL", title: "Пистолет", group: "pistols", model: "pistol", auto: false, rpm: 162, clip: 12, audio: "AUDIO_ITEM_PISTOL" },
+  { id: "WEAPON_COMBATPISTOL", title: "Боевой пистолет", group: "pistols", model: "combat-pistol", auto: false, rpm: 162, clip: 12, audio: "AUDIO_ITEM_COMBATPISTOL" },
+  { id: "WEAPON_APPISTOL", title: "Автоматический пистолет", group: "pistols", model: "ap-pistol", auto: true, rpm: 600, clip: 18, audio: "AUDIO_ITEM_APPISTOL" },
+  { id: "WEAPON_PISTOL_MK2", title: "Пистолет MK2", group: "pistols", model: "pistol-mk2", auto: false, rpm: 162, clip: 12, audio: "AUDIO_ITEM_PISTOL_MK2" },
+  { id: "WEAPON_PISTOL50", title: "Пистолет .50", group: "pistols", model: "pistol-50", auto: false, rpm: 115, clip: 9, audio: "AUDIO_ITEM_PISTOL50" },
+  { id: "WEAPON_SNSPISTOL", title: "Карманный пистолет", group: "pistols", model: "", auto: false, rpm: 162, clip: 6, audio: "AUDIO_ITEM_SNSPISTOL" },
+  { id: "WEAPON_SNSPISTOL_MK2", title: "Карманный пистолет MK2", group: "pistols", model: "", auto: false, rpm: 162, clip: 6, audio: "AUDIO_ITEM_SNS_PISTOL_MK2" },
+  { id: "WEAPON_VINTAGEPISTOL", title: "Винтажный пистолет", group: "pistols", model: "", auto: false, rpm: 150, clip: 7, audio: "AUDIO_ITEM_VINTAGE_PISTOL" },
+  { id: "WEAPON_CERAMICPISTOL", title: "Керамический пистолет", group: "pistols", model: "", auto: false, rpm: 162, clip: 12, audio: "audio_item_ceramic_pistol" },
+  { id: "WEAPON_REVOLVER_MK2", title: "Револьвер MK2", group: "pistols", model: "", auto: false, rpm: 45, clip: 6, audio: "AUDIO_ITEM_HEAVY_REVOLVER_MK2" },
+  { id: "WEAPON_DOUBLEACTION", title: "Револьвер двойного действия", group: "pistols", model: "", auto: false, rpm: 129, clip: 6, audio: "AUDIO_ITEM_DOUBLEACTION_REVOLVER" },
+  { id: "WEAPON_NAVYREVOLVER", title: "Флотский револьвер", group: "pistols", model: "", auto: false, rpm: 45, clip: 6, audio: "audio_item_navy_revolver" },
+  { id: "WEAPON_FLAREGUN", title: "Ракетница", group: "pistols", model: "", auto: false, rpm: 143, clip: 1, audio: "AUDIO_ITEM_FLARE_GUN" },
+  { id: "WEAPON_STUNGUN_MP", title: "Тазер (онлайн)", group: "pistols", model: "", auto: false, rpm: 5, clip: 1, audio: "AUDIO_ITEM_STUNGUN_MP" },
+  { id: "WEAPON_MACHINEPISTOL", title: "Автоматический пистолет-пулемёт", group: "smg", model: "", auto: true, rpm: 508, clip: 12, audio: "AUDIO_ITEM_MACHINE_PISTOL" },
+  { id: "WEAPON_TECPISTOL", title: "Тактический ПП", group: "smg", model: "", auto: true, rpm: 522, clip: 33, audio: "audio_item_tec_pistol" },
+  { id: "WEAPON_ASSAULTRIFLE_MK2", title: "Штурмовая винтовка MK2", group: "rifles", model: "", auto: true, rpm: 380, clip: 30, audio: "AUDIO_ITEM_ASSAULTRIFLE_MK2" },
+  { id: "WEAPON_BULLPUPRIFLE_MK2", title: "Булл-пап винтовка MK2", group: "rifles", model: "", auto: true, rpm: 500, clip: 30, audio: "AUDIO_ITEM_BULLPUP_RIFLE_MK2" },
+  { id: "WEAPON_COMPACTRIFLE", title: "Компактная винтовка", group: "rifles", model: "", auto: true, rpm: 380, clip: 30, audio: "AUDIO_ITEM_COMPACT_RIFLE" },
+  { id: "WEAPON_BATTLERIFLE", title: "Боевая винтовка", group: "rifles", model: "", auto: true, rpm: 444, clip: 20, audio: "AUDIO_ITEM_BATTLE_RIFLE" },
+  { id: "WEAPON_PUMPSHOTGUN_MK2", title: "Помповый дробовик MK2", group: "shotguns", model: "", auto: false, rpm: 75, clip: 8, audio: "AUDIO_ITEM_PUMP_SHOTGUN_MK2" },
+  { id: "WEAPON_AUTOSHOTGUN", title: "Автоматический дробовик", group: "shotguns", model: "", auto: true, rpm: 163, clip: 10, audio: "AUDIO_ITEM_AUTOSHOTGUN" },
+  { id: "WEAPON_MARKSMANRIFLE_MK2", title: "Марксманская винтовка MK2", group: "snipers", model: "", auto: true, rpm: 200, clip: 8, audio: "AUDIO_ITEM_MARKSMAN_RIFLE_MK2" },
+  { id: "WEAPON_PRECISIONRIFLE", title: "Высокоточная винтовка", group: "snipers", model: "", auto: false, rpm: 38, clip: 10, audio: "audio_item_precision_rifle" },
+  { id: "WEAPON_MUSKET", title: "Мушкет", group: "snipers", model: "", auto: false, rpm: 38, clip: 1, audio: "AUDIO_ITEM_MUSKET" },
+  { id: "WEAPON_COMBATMG_MK2", title: "Боевой пулемёт MK2", group: "mg", model: "", auto: true, rpm: 556, clip: 100, audio: "AUDIO_ITEM_COMBATMG_MK2" },
+  { id: "WEAPON_RPG", title: "РПГ", group: "heavy", model: "", auto: false, rpm: 75, clip: 1, audio: "AUDIO_ITEM_RPG" },
+  { id: "WEAPON_HOMINGLAUNCHER", title: "Самонаводящаяся ракетница", group: "heavy", model: "", auto: false, rpm: 75, clip: 1, audio: "AUDIO_ITEM_HOMING_LAUNCHER" },
+  { id: "WEAPON_COMPACTLAUNCHER", title: "Компактный гранатомёт", group: "heavy", model: "", auto: false, rpm: 49, clip: 1, audio: "AUDIO_ITEM_COMPACTLAUNCHER" },
+  { id: "WEAPON_GRENADELAUNCHER_SMOKE", title: "Газовый гранатомёт", group: "heavy", model: "", auto: false, rpm: 49, clip: 10, audio: "AUDIO_ITEM_GRENADELAUNCHER" },
+  { id: "WEAPON_FIREWORK", title: "Фейерверк", group: "heavy", model: "", auto: false, rpm: 75, clip: 1, audio: "AUDIO_ITEM_FIREWORK" },
+  { id: "WEAPON_SNOWLAUNCHER", title: "Снежкомёт", group: "heavy", model: "", auto: false, rpm: 24, clip: 20, audio: "AUDIO_ITEM_SNOWBALL_LAUNCHER" },
+  { id: "WEAPON_RAILGUN", title: "Рельсотрон", group: "heavy", model: "", auto: false, rpm: 30, clip: 1, audio: "AUDIO_ITEM_RAILGUN" },
 ];
+
+/**
+ * Стволы, которым звуковой пак каталога назначает свой голос (`deriveWeaponOverrides`, главный процесс): полка до
+ * 10.12.2026, 31 ствол. На каждый такой ствол пак ставит отдельную установку звука; длительность серии на настоящем
+ * паке не мерили, поэтому стволы, добавленные 10.12, голос пака не получают — только мастерская звуков (решение
+ * ведущей, альфа 155; расширить — после замера числа и длительности установок).
+ */
+export const PACK_VOICE_WEAPONS = Object.freeze(
+  new Set(
+    [
+      "HEAVYPISTOL", "REVOLVER", "STUNGUN", "CARBINERIFLE", "TACTICALRIFLE", "CARBINERIFLE_MK2", "ASSAULTRIFLE",
+      "BULLPUPRIFLE", "SPECIALCARBINE", "SPECIALCARBINE_MK2", "PUMPSHOTGUN", "ASSAULTSHOTGUN", "HEAVYSNIPER",
+      "HEAVYSNIPER_MK2", "MARKSMANRIFLE", "ADVANCEDRIFLE", "COMBATMG", "COMBATPDW", "SMG_MK2", "SMG", "MINISMG",
+      "MICROSMG", "ASSAULTSMG", "HEAVYSHOTGUN", "BULLPUPSHOTGUN", "DBSHOTGUN", "SAWNOFFSHOTGUN", "SNIPERRIFLE", "MG",
+      "GUSENBERG", "GRENADELAUNCHER",
+    ].map((id) => `WEAPON_${id}`),
+  ),
+);
 
 /** Что нужно скрипту таблицы: ствол, его предмет звука, автомат ли он. */
 export const WEAPON_SOUND_TARGETS = Object.freeze(

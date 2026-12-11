@@ -38,10 +38,21 @@ const checkClip = nested("clip", () => [
 ]);
 
 const isRefusalName = (value) => typeof value === "string" && /^[a-z][a-z-]{0,31}$/.test(value);
+const isContentKey = (value) => typeof value === "string" && /^[0-9a-f]{12}$/.test(value);
+const isSlug = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,127}$/.test(value);
+
+// Сборка называет общие карточки, что стоят на её странице отдельно: список слагов, не больше двадцати.
+function checkSeparate(block) {
+  const names = Array.isArray(block) ? block.filter(isSlug).slice(0, 20) : [];
+  return names.length ? names : null;
+}
 
 const OWN_CHECKS = {
   frontend: (block) => (isObject(block) && typeof block.moved === "boolean" ? { moved: block.moved } : null),
   workshop: (block) => (isRefusalName(block?.refused) ? { refused: block.refused } : null),
+  // Общая карточка одинаковых файлов нескольких редуксов: вид и ключ содержимого. По ней окно показывает общий звук в каждом паке.
+  shared: (block) => (isRefusalName(block?.kind) && isContentKey(block?.key) ? { kind: block.kind, key: block.key } : null),
+  separate: checkSeparate,
   timecycle: nested("cycle", () => [
     ["sha256", isSha256],
     ["frames", whole(2, 96)],

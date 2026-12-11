@@ -74,9 +74,9 @@ function Section({ title = null, label, help = null, toggle = null, children }) 
 }
 
 /* Подпись органа с пояснением в `title`: у разделов без своего заголовка «?» не к чему повесить. */
-const withTip = (text, label) => (text ? <span title={text}>{label}</span> : label);
+export const withTip = (text, label) => (text ? <span title={text}>{label}</span> : label);
 
-function OpacityField({ label, value, onChange }) {
+export function OpacityField({ label, value, onChange }) {
   const hint = opacityHint(value);
   return (
     <>

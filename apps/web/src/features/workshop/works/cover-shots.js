@@ -20,6 +20,9 @@ export const COVER_SHOTS = Object.freeze({
   "screen-hits": Object.freeze({ target: ".fx-frame-canvas" }),
   sky: Object.freeze({ crop: { left: 0, top: 0.1, width: 1, height: 0.737 } }),
   "world-map": Object.freeze({ inset: 0.94 }),
+  /* Сам радар с полосами (сцена 191×136), а не весь кадр: в широком окне и в виде «1:1 в игре» он в кадре мелкий (владелец, 10.12.2026:
+     «превью мелкое»). Ложится целиком на 0,68 высоты обложки — как на штатной плитке; вид «Крупно» на время снимка ставит сам редактор. */
+  minimap: Object.freeze({ target: ".mmc-preview-frame > .mmc-map", inset: 0.68 }),
 });
 
 export const coverShotOf = (kind) => COVER_SHOTS[kind] || null;

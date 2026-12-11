@@ -2,9 +2,16 @@ import { usePanelHelp } from "../../components/ui/panel-help.js";
 import { tr, useTr } from "../../locales/ui.js";
 import { Question } from "../../components/ui/icons.jsx";
 import Button from "../../components/ui/Button.jsx";
-import { createElement as h, Fragment, useId, useState } from "react";
+import { createContext, createElement as h, Fragment, useContext, useId, useState } from "react";
 
 const NO_LINES = Object.freeze([]);
+
+/*
+ * В теле строки нового вида мастерской (V1) подсказку отдаёт строке и раздел с заголовком: «?» встаёт к заголовку строки, у
+ * раздела остаётся только заголовок (слово владельца 10.12, альфа 154, п. 9: «?» отдельной строкой). Включает тело строки
+ * (`V1HelpRow`); вне него — как прежде: раздел с заголовком держит свой «?».
+ */
+export const SectionHelpToRow = createContext(false);
 
 // Подсказка бывает строкой или списком строк: пустые отбрасываем, остальные переводим.
 const paragraphsOf = (help) => [].concat(help).flatMap((text) => (text ? [tr(text)] : []));
@@ -53,8 +60,9 @@ const SectionHeading = (props) => {
 
   const paragraphs = paragraphsOf(help);
   // Колонке редактора подсказку отдаём только у раздела без заголовка.
-  const inPanel = usePanelHelp(title ? NO_LINES : paragraphs);
-  if (inPanel && !(actions || note)) return null;
+  const toRow = useContext(SectionHelpToRow);
+  const inPanel = usePanelHelp(title && !toRow ? NO_LINES : paragraphs);
+  if (inPanel && !(title || actions || note)) return null;
 
   const lines = inPanel ? NO_LINES : paragraphs;
   const hasLines = lines.length > 0;
@@ -64,7 +72,13 @@ const SectionHeading = (props) => {
   return h(
     Fragment,
     null,
-    h("header", { className: "fx-section-head section-help-head" }, headline, helpButton, actions),
+    h(
+      "header",
+      { className: toRow && !hasLines ? "fx-section-head" : "fx-section-head section-help-head" },
+      headline,
+      helpButton,
+      actions,
+    ),
     note ? h("p", { className: "section-help-note" }, note) : null,
     disclosure.open && hasLines ? helpText(disclosure.id, lines) : null,
   );

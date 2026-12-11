@@ -64,7 +64,7 @@ import { useEffectsCopy } from "./effects-lang.js";
 
 const percent = (value) => `${Math.round(value * 100)}%`;
 
-const TINT_SWATCHES = Object.freeze([
+export const TINT_SWATCHES = Object.freeze([
   "#ffffff",
   "#ff7a1a",
   "#ff2d2d",
@@ -121,7 +121,7 @@ function decodePreview(sheet) {
 }
 
 /** Холст листа под правкой: те же пиксели, что уйдут в ядро. */
-function SheetCanvas({ sheet, settings, className }) {
+export function SheetCanvas({ sheet, settings, className }) {
   const canvasRef = useRef(null);
   const [pixels, setPixels] = useState(null);
 
@@ -489,7 +489,7 @@ export function EnvironmentStage({
 
 /* Выбор цвета общий (`ui/ColorField`) — с тем же быстрым рядом, что был
    здесь до него. */
-function ColourRow({ value, onChange }) {
+export function ColourRow({ value, onChange }) {
   useTr();
   return (
     <ColorField

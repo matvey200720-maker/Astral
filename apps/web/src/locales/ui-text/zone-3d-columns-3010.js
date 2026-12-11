@@ -320,7 +320,7 @@ export const zone3dColumns3010 = {
     "Як у всіх стовпів",
     "Like all the poles",
     "Wie alle Masten",
-    "Jak wszystkie słupy",
+    "Jak inne słupy",
   ],
   "как у всех зон": [
     "як у всіх зон",

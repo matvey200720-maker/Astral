@@ -29,6 +29,8 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_APPLY_CLOTHING_SKIN: "modovik:workshop-apply-clothing-skin",
   WORKSHOP_REMOVE_CLOTHING_SKIN: "modovik:workshop-remove-clothing-skin",
   CLOTHING_REPLACE_APPLY: "modovik:clothing-replace-apply",
+  /* Несколько своих вещей на одной вещи игры (мастерская V1, только альфа). */
+  CLOTHING_COMBO_APPLY: "modovik:clothing-combo-apply",
   WORKSHOP_APPLY_SERVER_TATTOO: "modovik:workshop-apply-server-tattoo",
   WORKSHOP_GAME_WEAPON_MODEL: "modovik:workshop-game-weapon-model",
   /* «В руках»: ствол игры в руке персонажа из игры (задача 2 ТЗ 06.10, вечер). */

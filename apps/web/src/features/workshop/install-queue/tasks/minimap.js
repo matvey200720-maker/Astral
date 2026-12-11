@@ -230,6 +230,14 @@ export function minimapWarnings(installed) {
      вышло — мини-карта всё равно встала, но знать об этом человек должен. */
   if (installed?.blur?.mode === "none" && !installed.blur.removed)
     notes.push("размытие вокруг карты осталось штатным");
+  /* «Как в игре» (11.12.2026): маски возвращаются из игры до Astral. Её нет,
+     а прежняя «Скрыть карту» в игре осталась — человек увидит пустой радар. */
+  if (installed?.blur?.hiddenLeft)
+    notes.push(
+      tr(
+        "карта осталась скрытой прежней работой — верните игру в настройках: «Вернуть GTA V без модов»",
+      ),
+    );
   /* Слова расстояния (задача 1 ТЗ 17.10.2026) — таблицы текста игры. */
   if (installed?.distance?.active && !installed.distance.languages)
     notes.push(

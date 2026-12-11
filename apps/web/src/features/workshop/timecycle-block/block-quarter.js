@@ -14,12 +14,17 @@
 
 import { makeVolume } from "./block-void.js";
 
-export const QUARTER_FLIGHT = makeVolume({ centre: [0, -45], yaw: 0, half: [220, 220], top: 180 });
+/*
+ * Граница полёта камеры — 140 м в стороны (11.12.2026, было 220). По ней же сцена секции берёт HD-детали молла (`reach` в
+ * `apps/desktop/src/mega-mall-section-model.js`): всё, чья сфера охвата задевает полёт, — в сцене, домов без крыш и труб без
+ * домов у края нет. При 220 м деталей выходило втрое больше (5701 размещение против 1948) и квартал собирался на 83 % дольше.
+ */
+export const QUARTER_FLIGHT = makeVolume({ centre: [0, -45], yaw: 0, half: [140, 140], top: 180 });
 
 /**
  * Место квартала в мире игры — якорь секции Davis Mega Mall (`apps/desktop/src/mega-mall-section-model.js`), оси игры.
  * По нему выбирается регион таймцикла, как в игре (`urbanStrength`): квартал лежит в первой коробке URBAN, сила 1.
- * Камера кадра летает в пределах `QUARTER_FLIGHT` (220 м вбок, 180 м вверх) — внутри той же коробки.
+ * Камера кадра летает в пределах `QUARTER_FLIGHT` (140 м вбок, 180 м вверх) — внутри той же коробки.
  */
 export const QUARTER_PLACE = Object.freeze({ x: 70.89937, y: -1773.2747, z: 35.434685 });
 

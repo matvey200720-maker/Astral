@@ -3,6 +3,7 @@ import { weaponCatalogSlots } from "../../../../catalog-taxonomy.js";
 import { STAGE_IDLE, startStageLoop } from "../stage-loop.js";
 import { loadPtfxBase, usePtfxBase } from "../ptfx/ptfx-base-store.js";
 import { tr, useTr } from "../../../../locales/ui.js";
+import { weaponTitle } from "./sound-copy.js";
 
 /*
  * Кадр стрельбища: ствол сбоку и выстрелы в такт звуку.
@@ -156,7 +157,7 @@ function WeaponStage({ weapon, feed, children = null }) {
         <p className="snd-range-empty">
           {weapon?.model
             ? tr("Модель ствола не загрузилась — звук слышен и без неё.")
-            : tr("Модели «{title}» в Astral нет — звук слышен и без неё.").replace("{title}", weapon?.title || tr("ствола"))}
+            : tr("Модели «{title}» в Astral нет — звук слышен и без неё.").replace("{title}", weaponTitle(weapon) || tr("ствола"))}
         </p>
       )}
       {state === "failed" && (

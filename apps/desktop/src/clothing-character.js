@@ -154,6 +154,15 @@ export const CHARACTER_PARTS = Object.freeze({
   }),
   /* У штатных шлёпанцев модель — `_r` (`feet_005_u` в игре нет). */
   flipFlops: part("feet", "feet_005_r.ydd", "feet_diff_005_a_whi.ytd"),
+  /*
+   * Босые ноги (11.12.2026, владелец к альфе 156: «удалил всю обувь — персонаж сразу обувается», снял всё с места — место пустое): в игре это
+   * своя обувь-кожа `feet_001_r` дополнения mpapartment (ступни с пальцами, один лист кожи). У мужской модели есть заплатка patchday9ng —
+   * вершины и развёртка в ней те же (сверено 11.12), поэтому читается исходная, рядом со своей текстурой.
+   */
+  bareFeet: part("feet", "feet_001_r.ydd", "feet_diff_001_a_whi.ytd", {
+    archive: "update/x64/dlcpacks/mpapartment/dlc.rpf",
+    folder: "x64/models/cdimages/mpapt01.rpf/mp_m_freemode_01_male_apt01",
+  }),
   /* «Белые боксеры» (CLO_V2M_L_1_0) — бельё «На модельке» и у тела тату. */
   underwear: part("lowr", "lowr_001_r.ydd", "lowr_diff_001_a_whi.ytd", {
     archive: "update/x64/dlcpacks/mpvalentines2/dlc.rpf",
@@ -199,6 +208,11 @@ export function characterPartsFor(style = null) {
     shorts: part("lowr", "lowr_014_r.ydd", "lowr_diff_014_a_whi.ytd", own),
     sneakers: part("feet", "feet_001_u.ydd", "feet_diff_001_a_uni.ytd", own),
     flipFlops: part("feet", "feet_005_r.ydd", "feet_diff_005_a_whi.ytd", own),
+    /* Босые ноги — женская `feet_001_r` того же дополнения (`CHARACTER_PARTS.bareFeet`). */
+    bareFeet: part("feet", "feet_001_r.ydd", "feet_diff_001_a_whi.ytd", {
+      archive: "update/x64/dlcpacks/mpapartment/dlc.rpf",
+      folder: "x64/models/cdimages/mpapt01.rpf/mp_f_freemode_01_female_apt01",
+    }),
     /* Бельё: верх и низ купальника — чёрные, как «белые боксёры» у мужчины: ровная ткань без рисунка. */
     bra: part("jbib", "jbib_015_u.ydd", "jbib_diff_015_a_uni.ytd", own),
     underwear: part("lowr", "lowr_015_r.ydd", "lowr_diff_015_a_whi.ytd", own),
@@ -208,14 +222,14 @@ export function characterPartsFor(style = null) {
 /*
  * «На модельке» (фикс 3 ТЗ 07.10.2026): на персонаже ровно то, что человек
  * сделал, — без майки, джинсов и кроссовок «для вида». Основа — тело в
- * белье (босых ног у мужского персонажа игры нет — штатные шлёпанцы); вещь
- * снимает с основы то, что закрывает (`ON_MODEL_REPLACES`). У тела тату
- * торс и бельё уже в самой вещи.
+ * белье и босиком (с 11.12.2026 — босые ноги игры `bareFeet`, а не штатные
+ * шлёпанцы: снял обувь — ноги босые); вещь снимает с основы то, что
+ * закрывает (`ON_MODEL_REPLACES`). У тела тату торс и бельё уже в самой вещи.
  */
-export const ON_MODEL_BASE = Object.freeze(["head", "hair", "bareTorso", "underwear", "flipFlops"]);
+export const ON_MODEL_BASE = Object.freeze(["head", "hair", "bareTorso", "underwear", "bareFeet"]);
 /* У женщины бельё из двух частей: верх и низ. */
-export const ON_MODEL_BASE_FEMALE = Object.freeze(["head", "hair", "bareTorso", "bra", "underwear", "flipFlops"]);
-const ON_MODEL_BODY = Object.freeze(["head", "hair", "flipFlops"]);
+export const ON_MODEL_BASE_FEMALE = Object.freeze(["head", "hair", "bareTorso", "bra", "underwear", "bareFeet"]);
+const ON_MODEL_BODY = Object.freeze(["head", "hair", "bareFeet"]);
 
 /*
  * Карточка «Тела» с моделью части тела (01.12.2026, жалоба из Discord: «на женском персонаже туловище пропадает — видны голова, косы, маска, ступни и шлёпанцы»). В слоте тату вещь мода
@@ -261,13 +275,17 @@ export function tattooBodyPartsFor(style = null) {
 /*
  * Тело тату «На модельке» (у «Тела» вещи игры нет — тату игры лишь
  * наложения на кожу): части тела тату без закрытых вещами, что человек
- * правил. Торс остаётся и под верхом: в вырез верха видна грудь.
+ * правил. Торс остаётся и под верхом: в вырез верха видна грудь. Стопы — босые, как у основы (`bareFeet`, 11.12.2026): шлёпанцы
+ * остаются только у тела редактора тату (`TATTOO_BODY_PARTS`, его зоны и кэш — свои).
  */
 export function onModelTattooParts(others = [], style = null) {
   const gender = pedGender(style?.gender);
   const table = style ? characterPartsFor({ ...style, gender }) : CHARACTER_PARTS;
   const replaced = new Set(others.flatMap((item) => ON_MODEL_REPLACES[item] || []));
-  return TATTOO_BODY_NAMES[gender].filter((name) => !replaced.has(name)).map((name) => table[name]);
+  return TATTOO_BODY_NAMES[gender]
+    .map((name) => (name === "flipFlops" ? "bareFeet" : name))
+    .filter((name) => !replaced.has(name))
+    .map((name) => table[name]);
 }
 /*
  * Верх лежит на голом торсе, а не на одних руках (02.11.2026, владелец: «когда я кофту одевал, у меня на бюсте пропадала часть тела, только горло»). `uppr_000` — руки без груди, шея кончается на голове, и в вырез кофты
@@ -277,7 +295,7 @@ export const ON_MODEL_REPLACES = Object.freeze({
   tshirts: ["bra"],
   "government-clothing": ["bareTorso", "bra"],
   pants: ["underwear"],
-  shoes: ["flipFlops"],
+  shoes: ["bareFeet"],
   hats: ["hair"],
   masks: ["hair"],
   /* Причёска-вещь стоит вместо причёски облика (14.11.2026). */
@@ -330,7 +348,7 @@ export const OUTFIT_REPLACES = Object.freeze({
   tshirts: ["tee", "shirt", "arms"],
   "government-clothing": ["tee", "shirt", "bareTorso", "arms"],
   pants: ["jeans", "shorts"],
-  shoes: ["sneakers", "flipFlops"],
+  shoes: ["sneakers", "flipFlops", "bareFeet"],
   hats: ["hair"],
   masks: ["hair"],
   hair: ["hair"],
@@ -433,8 +451,9 @@ export function outfitAnswer(others, worn, covered) {
  * c14 (14.11.2026): причёска и борода — вещи комплекта; у волос и бород с вырезом по альфе цвет затекает в прозрачные точки листа (`cutout-bleed.js`).
  * c16 (09.12.2026): лист с прозрачным фоном больше не шахматка (`looksLikeChecker`) — персонажи с белой расцветкой, собранной на соседней тёмной, лежат в кэше под c15.
  * c15 (01.12.2026): вещь каталога слота тату с головой в пакете стоит вместо головы на теле в белье (`TATTOO_ITEM_PARTS`), у пакета с обеими фигурами — модель пола фигуры; прежние такие персонажи были без туловища.
+ * c17 (11.12.2026): без обуви персонаж босой (`bareFeet`), а не в штатных шлёпанцах — у прежних в кэше шлёпанцы.
  */
-const CHARACTER_BUILD = "c16";
+const CHARACTER_BUILD = "c17";
 const MAX_CHARACTER_BYTES = 96 * 1024 * 1024;
 
 /*
@@ -697,7 +716,7 @@ async function readBodyPart(gameRoot, piece, stance, resolved, context, work, co
 async function fittedToBody(item, stance, style, gameRoot, resolved, context, work) {
   if (!wantsSkin(stance) || isHeadProp(item.component) || !lacksSkin(item.drawable)) return item;
   const table = characterPartsFor(style);
-  const references = (await Promise.all(["bareTorso", "jeans", "flipFlops", "head"].map((name) => readPart(gameRoot, table[name], BIND_WITH_SKIN, resolved, context, work)))).map((part) => part.drawable);
+  const references = (await Promise.all(["bareTorso", "jeans", "bareFeet", "head"].map((name) => readPart(gameRoot, table[name], BIND_WITH_SKIN, resolved, context, work)))).map((part) => part.drawable);
   return { ...item, drawable: withBodySkin(item.drawable, references) };
 }
 

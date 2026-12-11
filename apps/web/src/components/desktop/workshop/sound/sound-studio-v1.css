@@ -1,0 +1,29 @@
+/*
+ * Прежняя студия звуков, вариант 1 «на месте строки» (`SoundStudioV1.jsx`, только альфа). Лист едет вместе с ленивым куском V1: в
+ * release не грузится. Правила — под `.ui-editor-shell[data-v1]`, как у общего листа V1 (`components/ui/v1/v1.css`).
+ */
+@layer overrides {
+  /* ▶, «свой файл» и «Обновить банки» — квадратные, в одну строку с «⋯». */
+  .ui-editor-shell[data-v1] .snd-v1-tool {
+    flex: 0 0 auto;
+  }
+
+  /* Поиск по полке — над строками, на всю ширину списка. */
+  .ui-editor-shell[data-v1] .snd-v1-search {
+    min-width: 0;
+    margin: 0 0 4px;
+  }
+
+  .ui-editor-shell[data-v1] .snd-v1-search input {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  /* Правка звука под раскрытой строкой — без своей пластины: пластина уже у строки. */
+  .ui-editor-shell[data-v1] .ui-v1-row-body .snd-section {
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+}

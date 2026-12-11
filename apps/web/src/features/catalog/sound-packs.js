@@ -20,6 +20,7 @@ export const isSoundMod = (mod) => Boolean(mod) && SOUND_SIGNS.some((sign) => si
 const holdsList = (mod) => Boolean(mod.includedModIds?.length);
 
 // Паки по порядку списка; звук достаётся первому паку, назвавшему его, а id в индексе — последнему мода с таким id.
+// Общий звук (`domain.shared`: один и тот же файл у нескольких редуксов) стоит в составе каждого пака, что его назвал.
 const regroup = (mods) => {
   const byId = new Map(mods.map((mod) => [mod.id, mod]));
   const folded = mods.reduce(
@@ -27,10 +28,10 @@ const regroup = (mods) => {
       if (!isSoundMod(pack) || !holdsList(pack) || acc.packOf.has(pack.id)) return acc;
       const list = pack.includedModIds
         .map((id) => byId.get(id))
-        .filter((one) => one && one !== pack && isSoundMod(one) && !holdsList(one) && !acc.packOf.has(one.id));
+        .filter((one) => one && one !== pack && isSoundMod(one) && !holdsList(one) && (one.domain?.shared || !acc.packOf.has(one.id)));
       if (list.length > 0) {
         acc.members.set(pack.id, Object.freeze(list));
-        list.forEach((one) => acc.packOf.set(one.id, pack.id));
+        list.forEach((one) => acc.packOf.has(one.id) || acc.packOf.set(one.id, pack.id));
       }
       return acc;
     },

@@ -26,6 +26,8 @@ import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import AtmsInspector from "./AtmsInspector.jsx";
+import AtmsLayersV1 from "./AtmsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import AtmsStage from "./AtmsStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { ATM_PART_TOOLS, atmPartSpec } from "./atms-aim.js";
@@ -103,16 +105,33 @@ export default function AtmsStudio({ onExit, onNotice }) {
 
   /* Щелчок по части банкомата в кадре (18.10.2026): её инструмент, вкладка её модели и раздел части в колонке правок. */
   const [picked, setPicked] = useState(null);
+  /* Новый вид мастерской (V1, только альфа): раскрытая строка слоёв; щелчок по части в кадре раскрывает её строку. */
+  const v1 = workshopV1Enabled();
+  const [openRow, setOpenRow] = useState(null);
   const onAim = useCallback(
     (aim) => {
       setTool(aim.tool);
       setTarget(aim.target);
       setPicked({ part: aim.part, at: Date.now() });
+      if (v1) setOpenRow(`part:${aim.part}`);
     },
-    [setTool, setTarget],
+    [setTool, setTarget, v1],
   );
-  /* Выбранная часть подсвечена, пока взят её инструмент; «Все» — у всех моделей. Не выбрано — нигде (не по последнему щелчку кадра). */
-  const selected = useMemo(() => (picked && ATM_PART_TOOLS[picked.part] === tool ? atmPartSpec(target, picked.part) : null), [picked, tool, target]);
+  /* Строка модели берёт её в кадр, как вкладка над кадром. */
+  const onOpenRow = useCallback(
+    (id) => {
+      setOpenRow(id);
+      if (id?.startsWith("model:")) setTarget(id.slice("model:".length));
+    },
+    [setTarget],
+  );
+  /* Выбранная часть подсвечена, пока взят её инструмент; «Все» — у всех моделей. Не выбрано — нигде (не по последнему щелчку кадра).
+     В V1 — пока раскрыта строка части. */
+  const openPart = v1 && openRow?.startsWith("part:") ? openRow.slice("part:".length) : "";
+  const selected = useMemo(
+    () => (v1 ? (openPart ? atmPartSpec(target, openPart) : null) : picked && ATM_PART_TOOLS[picked.part] === tool ? atmPartSpec(target, picked.part) : null),
+    [v1, openPart, picked, tool, target],
+  );
 
   /* Правка облика взятой вкладки: у модели — её свой облик. */
   const editLook = useCallback(
@@ -170,9 +189,10 @@ export default function AtmsStudio({ onExit, onNotice }) {
       title={tr("Банкоматы")}
       status={editor.status}
       tabs={tabs}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "outline" : undefined}
       guide={editor.guide(false, { aim: tr("править часть банкомата под курсором") })}
       guideKey="atms"
       guideFlash={editor.cameraMode}
@@ -183,6 +203,22 @@ export default function AtmsStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={project} render={renderLive}>
+          {v1 ? (
+            <AtmsLayersV1
+              project={project}
+              target={target}
+              open={openRow}
+              onOpen={onOpenRow}
+              onSurface={onSurface}
+              onGlow={onGlow}
+              onOwn={onOwn}
+              onTargetStandard={onTargetStandard}
+              onTarget={setTarget}
+              onPreset={onPreset}
+              onReset={editor.resetToMod}
+              onNotice={onNotice}
+            />
+          ) : (
           <AtmsInspector
             tool={tool}
             project={project}
@@ -197,6 +233,7 @@ export default function AtmsStudio({ onExit, onNotice }) {
             onNotice={onNotice}
             focus={picked}
           />
+          )}
         </StudioLiveProvider>
       }
     >

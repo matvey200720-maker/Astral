@@ -152,6 +152,8 @@ uniform float uFlash;
 uniform float uSnowCover;
 uniform float uWetness;
 uniform vec3 uUpLight;
+/* Цвет снега на земле (вкладка «Снег на земле», линейный; белый — [1, 1, 1]). */
+uniform vec3 uGroundSnowTint;
 uniform vec3 uGroundEye;
 uniform vec2 uPixel;
 
@@ -276,7 +278,7 @@ vec3 groundWeather(vec3 lit, vec3 dir) {
   float covered = 0.0;
   if (uSnowCover > 0.0) {
     covered = clamp(uSnowCover * 1.7 - 0.1 + (spots - 0.5) * 0.45, 0.0, 1.0) * flatUp;
-    vec3 snow = uUpLight * 0.86;
+    vec3 snow = uUpLight * 0.86 * uGroundSnowTint;
     float shade = 0.82 + 0.18 * clamp(dot(lit, vec3(0.3333)) * 4.0 / max(dot(uUpLight, vec3(0.3333)), 1.0e-4), 0.0, 1.0);
     result = mix(result, snow * shade * (0.94 + 0.06 * spots), covered);
   }

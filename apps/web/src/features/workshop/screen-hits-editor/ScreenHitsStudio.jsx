@@ -14,7 +14,7 @@
  * матовая стена с тремя попаданиями. «Стандарт GTA» — в «Шаблонах».
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwise, Clock, Drop, Palette, SlidersHorizontal, Swatches, Trash } from "../../../components/ui/icons.jsx";
 import {
   applyScreenHitsPreset,
@@ -50,6 +50,9 @@ import { WorksStoreError, linkedEditorWork, saveEditorWorkToWorks, unlinkEditorW
 import { screenHitsCode } from "../works/work-transfer.js";
 import { useWorkActions } from "../works/useWorkActions.jsx";
 import ScreenHitsInspector from "./ScreenHitsInspector.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+/* Вариант 1 (только альфа): лениво — в release кусок и его лист не грузятся. */
+const ScreenHitsInspectorV1 = lazy(() => import("./ScreenHitsInspectorV1.jsx"));
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import { prefetchPtfxBase, usePtfxBase } from "../../../components/desktop/workshop/ptfx/ptfx-base-store.js";
 import CombatScreenHitsStage from "../combat-stage/CombatScreenHitsStage.jsx";
@@ -58,6 +61,7 @@ import FxScreenHitsFrameStage from "../fx-frame/FxScreenHitsFrameStage.jsx";
 import ScreenHitsStage from "./ScreenHitsStage.jsx";
 import { dropField } from "./screen-hits-painter.js";
 import { importScreenHitPicture, screenHitPicture, screenHitPicturePng } from "./screen-hit-pictures.js";
+import { sweepScreenHitAssets } from "./screen-hit-assets.js";
 import { currentUiLanguage, tr, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
 
@@ -164,6 +168,8 @@ function useGameDrop(png) {
 export default function ScreenHitsStudio({ onExit, onNotice }) {
   useTr();
   const [tool, setTool] = useRememberedState("screen-hits:tool", "shape");
+  /* Вариант 1 (только альфа): решение на всю жизнь окна. */
+  const v1 = useMemo(() => workshopV1Enabled(), []);
   const [view, setView] = useRememberedState("screen-hits:view", "third");
   /* Кадр: объёмный (сцена боя с людьми из игры) или плоский (матовая стена). */
   const [stageMode, setStageMode] = useRememberedState("screen-hits:stage", "3d");
@@ -291,6 +297,14 @@ export default function ScreenHitsStudio({ onExit, onNotice }) {
     },
     [commit, onNotice],
   );
+  /* V1: корзинка своей картинки — картинка уходит из проекта одним шагом истории (была выбрана — `normalize` ставит каплю
+     игры). Её файл в хранилище — при выходе из редактора, если его не вернули отменой и не держит другое место. */
+  const droppedPictures = useRef(new Set());
+  const onDropPicture = useCallback(() => {
+    if (pictureAsset) droppedPictures.current.add(pictureAsset);
+    setPictureError("");
+    commit((current) => ({ ...current, own: { asset: "", name: "", invert: false } }), null);
+  }, [commit, pictureAsset]);
 
   /* --- Шаблоны и «Стандарт GTA» --- */
 
@@ -329,6 +343,13 @@ export default function ScreenHitsStudio({ onExit, onNotice }) {
       saveDraft();
     };
   }, [saveDraft]);
+  /* Выход из редактора: файлы своих картинок, убранных корзинкой, — из хранилища, если их не держит ни проект (вернули
+     отменой, загрузили ту же), ни работа, ни запись установки (`screen-hit-assets.js`). */
+  const sweepDropped = useCallback(() => {
+    const dropped = [...droppedPictures.current];
+    if (dropped.length) void sweepScreenHitAssets(dropped, projectRef.current.own.asset);
+  }, []);
+  useEffect(() => () => sweepDropped(), [sweepDropped]);
   useHistoryKeys(history);
 
   /* --- Мои работы --- */
@@ -502,10 +523,11 @@ export default function ScreenHitsStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Эффекты попадания на экране")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
-      guide={GUIDE}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? null : tool}
+      onTool={v1 ? null : setTool}
+      fit={v1 ? "window" : undefined}
+      guide={v1 ? null : GUIDE}
       guideKey="screen-hits"
       actions={
         <EditorActions
@@ -546,6 +568,22 @@ export default function ScreenHitsStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <Suspense fallback={null}>
+            <ScreenHitsInspectorV1
+              project={project}
+              drop={drop}
+              picture={picture}
+              pictureBusy={pictureBusy}
+              pictureError={pictureError}
+              onPicture={onPicture}
+              onDropPicture={onDropPicture}
+              onChange={onChange}
+              onPreset={onPreset}
+              onStandard={onStandard}
+            />
+          </Suspense>
+        ) : (
         <ScreenHitsInspector
           tool={tool}
           project={project}
@@ -558,12 +596,14 @@ export default function ScreenHitsStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onStandard={onStandard}
         />
+        )
       }
     >
       {stageNode}
-      <StageNote tone={dropMissing ? "warning" : undefined}>{dropLine}</StageNote>
-      <StageNote>{liveLine}</StageNote>
-      <StageNote>{numbersLine}</StageNote>
+      {v1 && !dropMissing ? null : <StageNote tone={dropMissing ? "warning" : undefined}>{dropLine}</StageNote>}
+      {/* Вариант 1: на кадре меньше слов (правка 5 владельца) — числа и «живой» кадр не подписываются. */}
+      {v1 ? null : <StageNote>{liveLine}</StageNote>}
+      {v1 ? null : <StageNote>{numbersLine}</StageNote>}
       {works.dialogs}
     </EditorShell>
   );

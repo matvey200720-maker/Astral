@@ -5,6 +5,7 @@
  * петли для тестов нарисованы мелко.
  */
 import { BONES, DISTANCES, HIT_BONES, SCENE_ID, TARGET_KINDS, WEAPON_CLASSES } from "@modovik/fx-scenes/format.js";
+import { DEFAULT_LOOP_WEAPON_GROUP, loopWeaponGroup } from "./weapon-groups.js";
 
 export const FORMAT_VERSION = "v2";
 /** Кодировка глубины петли: u16 линейно по `far`, `depth.bin` (`depth-codec.js`). */
@@ -70,15 +71,17 @@ export const loopPath = ({ mode, id }) => `${mode}/${id}`;
 export const colorFileName = (size) => `color-${LOOP_SIZES[size].dir}.ivf`;
 export const DEPTH_FILE_NAME = "depth.bin";
 export const depthFileName = () => DEPTH_FILE_NAME;
-export const isLoopFileName = (name) => name === "loop.json" || name === DEPTH_FILE_NAME || COLOR_FILE.test(String(name));
-/** Все файлы петли (число кадров на имена не влияет: кадры лежат внутри файлов). */
+/** Постер петли: кадр, с которого окно начинает ролик (`docs/fx-loops.md`, §1.3). Необязателен: набор без него играет как раньше. */
+export const POSTER_FILE_NAME = "poster.webp";
+export const isLoopFileName = (name) => name === "loop.json" || name === DEPTH_FILE_NAME || name === POSTER_FILE_NAME || COLOR_FILE.test(String(name));
+/** Обязательные файлы петли (число кадров на имена не влияет: кадры лежат внутри файлов). */
 export function requiredLoopFiles() {
   return ["loop.json", colorFileName("full"), colorFileName("card"), DEPTH_FILE_NAME];
 }
 /** Вес петли по записи манифеста, МБ: карточке нужны малый цвет и глубина, полному предпросмотру — большой цвет и глубина. */
 export function loopWeightMb(entry) {
   const mb = (name) => (entry.files?.[name]?.bytes ?? 0) / (1024 * 1024);
-  const shared = mb(DEPTH_FILE_NAME) + mb("loop.json");
+  const shared = mb(DEPTH_FILE_NAME) + mb("loop.json") + mb(POSTER_FILE_NAME);
   return { card: mb(colorFileName("card")) + shared, full: mb(colorFileName("full")) + shared, depth: mb(DEPTH_FILE_NAME), total: mb(colorFileName("card")) + mb(colorFileName("full")) + shared };
 }
 
@@ -332,9 +335,12 @@ export function parseManifest(source) {
   return manifest;
 }
 
-/** Петли набора под выбор: `{ mode, bone?, view?, distance? }` → записи манифеста в порядке манифеста. */
+/**
+ * Петли набора под выбор: `{ mode, bone?, view?, distance? }` → записи манифеста. Сначала запасная группа оружия (`rifle`), дальше — порядок манифеста:
+ * кто берёт «первую петлю режима», не зная об оружии, получает винтовку.
+ */
 export function pickLoops(manifest, { mode, weaponClass, bone, view, distance } = {}) {
-  return manifest.loops.filter(
+  const found = manifest.loops.filter(
     (entry) =>
       entry.mode === mode &&
       (!weaponClass || entry.weaponClass === weaponClass) &&
@@ -342,6 +348,8 @@ export function pickLoops(manifest, { mode, weaponClass, bone, view, distance } 
       (!view || viewOf(entry) === view) &&
       (!distance || entry.distance === distance),
   );
+  const spare = (entry) => (loopWeaponGroup(entry) === DEFAULT_LOOP_WEAPON_GROUP ? 0 : 1);
+  return found.sort((a, b) => spare(a) - spare(b));
 }
 
 /** Что в наборе можно переключить: ракурсы и расстояния записей `entries` (результат `pickLoops` без `view` и `distance`). */

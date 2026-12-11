@@ -73,7 +73,7 @@ import {
   legacyRuntimeGuard,
 } from "./legacy-runtime-guard.js";
 import { desktopShooters } from "./service-shooters.js";
-import { appWindow, applyTitlebarTheme, raiseAppWindow, serverInteriorsArguments } from "./app-window.js";
+import { appWindow, applyTitlebarTheme, raiseAppWindow, serverInteriorsArguments, workshopV1Arguments } from "./app-window.js";
 import { applyGpuPreference, guardStartup, guardWindow } from "./startup-guards.js";
 import { showStartupFailure } from "./startup-failure-words.js";
 import { createAppPresence, registerAppPresenceIpc } from "./app-presence.js";
@@ -92,7 +92,7 @@ const {
   settleIpc,
   holdIpc,
   releaseIpc,
-} = createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard: ipcCrashGuard });
+} = createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard: ipcCrashGuard, gameFolderOf: async (input) => (typeof input?.targetId === "string" ? (await findGame(input.targetId)).path : null) }); // папка цели для отказа «нет update.rpf»: окно шлёт только targetId (`game-update-missing.js`)
 /* Моды в копию из Rockstar Games Launcher (задача 7): пока Astral пишет в игру, архив с модами на месте. */
 const rockstar = createDesktopRockstarDelivery({ app, IPC, findGame, handleIpc: boundaryHandleIpc, projectRoot: () => projectRoot, installOptions: () => desktopStorage().installOptions() });
 const { handleIpc } = rockstar;
@@ -354,7 +354,7 @@ function createWindow({ splash = false } = {}) {
         ...(demoMode ? ["--astral-demo=1"] : []),
         ...(localDeveloperMode ? ["--astral-local-developer=1"] : []),
         ...(localFirstRunQaMode ? ["--astral-local-first-run-qa=1"] : []),
-        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []), ...serverInteriorsArguments({ channel: ownBranch, packaged: app.isPackaged }), // «Интерьеры серверов»: alpha, release и dev
+        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []), ...serverInteriorsArguments({ channel: ownBranch, packaged: app.isPackaged }), ...workshopV1Arguments({ channel: ownBranch, packaged: app.isPackaged }), // «Интерьеры серверов»: alpha, release и dev; «Мастерская V1» (и склейка вещей): alpha, beta, release
       ],
     },
   });

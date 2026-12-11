@@ -7,6 +7,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { resolveRustExecutable } from "../native-engine-rust.js";
+import { rustReaderFor } from "../rust-readers.js";
 
 export const READERS_ENGINE_VARIABLE = "ASTRAL_RUST_READERS_ENGINE";
 
@@ -20,6 +21,16 @@ export function engineExecutable(context, env = process.env) {
   const given = String(env?.[READERS_ENGINE_VARIABLE] ?? "").trim();
   if (given) return fs.existsSync(given) ? given : null;
   return resolveRustExecutable(context ?? {});
+}
+
+/**
+ * Движок, который прочтёт вызов `module` + `exportName` (`ASTRAL_RUST_READERS`), или `null`, если читает прежний читатель. Кэш прочитанного
+ * сверяет его сборку: таблицы семейств и сцен у движка свои (альфа 156: «Дым от гранат» без листов — движок семейства не знал).
+ * `context` — контекст приложения или функция, которая его отдаёт (`nativeContext` в `main.js`).
+ */
+export function readerEngine(module, exportName, context, env = process.env) {
+  if (!rustReaderFor(module, exportName, env)) return null;
+  return engineExecutable(typeof context === "function" ? context() : context, env);
 }
 
 /** Ответ движка из его вывода: последняя строка вида `{ ok, result }`; отказ — ошибкой с кодом движка. */

@@ -128,6 +128,9 @@ const sideWord = (normal) => {
  * `editWork` — правка всей работы интерьера (`useServerInteriorWork`); `overModels` — ставятся ли здесь свои объекты (политика проекта): тогда своя
  * картинка вещи с общим листом или на наложении встаёт плашкой поверх неё (`picture-over.js`); `frameEntry` — строка помещения общей сцены (перевод
  * грани в оси помещения), без общей сцены — `null`.
+ * `oneFirst` — новый вид (V1, слово владельца 11.12: «чтобы я мог редачить только конкретные предметы»): выбранная вещь правится своей копией по
+ * умолчанию, где установка её ставит; где не ставит (Majestic) — страница вещи прямо говорит, что правка ляжет на все такие вещи, и где есть плашки,
+ * предлагает «Свою картинку» плашкой поверх.
  * Ответ: `kit` (панель и то, что отдать кадру, `useInteriorsItems`), `onThing(номер)` — щелчок по вещи в кадре, `hiddenEntities` и `entityLooks`
  * (свои облики вещей) кадру, `caps`, `simple` — штатные вещи для простого режима.
  */
@@ -160,6 +163,7 @@ export function useServerInteriorItems({
   editWork = null,
   overModels = false,
   frameEntry = null,
+  oneFirst = false,
 }) {
   const codec = useMemo(
     () => given || frameNumbers({ unit, table: null, room }),
@@ -808,9 +812,9 @@ export function useServerInteriorItems({
       if (isStock(number) && parts.get(number)?.copyable === false) return null;
       const key = codec.keyOf(number);
       const own = ownOfKey(layerWork.entities, key);
-      return ownScopes[key] ?? (Object.keys(own).length ? "item" : "all");
+      return ownScopes[key] ?? (oneFirst || Object.keys(own).length ? "item" : "all");
     },
-    [ownAllowed, isAdded, isStock, stockOn, parts, codec, layerWork.entities, ownScopes],
+    [ownAllowed, isAdded, isStock, stockOn, parts, codec, layerWork.entities, ownScopes, oneFirst],
   );
   /* Подсветка выбранного листа — ровно то, что изменит правка: общий лист светится везде, своя копия — только на вещи. Выключатель штатных вещей
      выключен — у штатной вещи без «Листов» подсветки нет (альфа 132). */
@@ -922,6 +926,12 @@ export function useServerInteriorItems({
           ? { shared: overs.has(pageTexture) || sharedOf(item.key, pageTexture) }
           : null;
       const runs = part?.runs || null;
+      /* Своей копии здесь нет (V1): сколько вещей заденет правка — строкой сверху, и чем поменять только эту. */
+      const sharing = itemsSharing(sheetsByNumber, names);
+      const oneNote =
+        oneFirst && !caps.itemOnly && !outside && !isStock(item.key) && sharing > 1
+          ? { count: sharing, over: Boolean(over) }
+          : null;
       const pictureAt = (look, texture) => look?.elements?.find((one) => one.texture === texture) || null;
       const look = (
         <ServerItemLook
@@ -944,7 +954,8 @@ export function useServerInteriorItems({
           glossy={caps.gloss && (!outside || caps.glossOutside) && !stockSheets}
           glossSheets={names.length}
           shineless={names.length - glossNames.length}
-          sharing={itemsSharing(sheetsByNumber, names)}
+          sharing={sharing}
+          oneNote={oneNote}
           removed={removed}
           scope={scope}
           surface={picked}
@@ -1107,6 +1118,7 @@ export function useServerInteriorItems({
       scopeOf,
       ownAdapter,
       editLayer,
+      oneFirst,
       isStock,
       stockOn,
       stockCount,

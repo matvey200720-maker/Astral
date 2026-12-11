@@ -772,6 +772,12 @@ const defaultTools = () => ({
   archiveSize: async (root) =>
     (await fs.stat(path.join(root, "update", "update.rpf")).catch(() => null))
       ?.size ?? null,
+  /* Сколько update.rpf освободили бы дороги и растительность, уйдя в полосы (`update-room.js`): сборка не отказывает набору, которому место даст шаг «Применить». Подмена — тесты. */
+  freeableBytes: async (options) =>
+    (await import("../update-room.js")).movableUpdateBytes(options),
+  /* Метка с числами к отказу «не хватает места»: что снять, с размерами (`update-room.js: markRoomRefusal`); модуль грузится по вызову. Подмена — тесты. */
+  markRoom: async (error, options) =>
+    (await import("../update-room.js")).markRoomRefusal(error, options),
   archiveSupport: provisionArchiveSupport,
   openGameNames,
   openReader: (root, keys) => lazyFolderReader(root, { keys }),
@@ -943,19 +949,39 @@ export async function buildServerInteriorsPackage(
           stateDir,
           targetId,
         }).catch(() => 0);
-  const roomFor = (wantedBytes) =>
+  /* Дороги и растительность, что уйдут в полосы перед установкой (`update-room.js`), тоже освобождают место: основные файлы встанут, а не откажут на сборке.
+     Дальние виды (необязательные) без этого запаса: ради них дороги не пересобираются. */
+  const freeable =
+    archiveBytes === null
+      ? 0
+      : await tools.freeableBytes({ stateDir, targetId }).catch(() => 0);
+  const roomFor = (wantedBytes, extraBytes = 0) =>
     archiveBytes === null
       ? null
-      : rpf7Room({ archiveBytes, releasedBytes: released, wantedBytes });
-  const assertRoom = (wantedBytes) => {
-    const room = roomFor(wantedBytes);
+      : rpf7Room({
+          archiveBytes,
+          releasedBytes: released + extraBytes,
+          wantedBytes,
+        });
+  const assertRoom = async (wantedBytes) => {
+    const room = roomFor(wantedBytes, freeable);
     if (room && !room.fits)
-      throw refuse(
-        "archiveFull",
-        Math.ceil(wantedBytes / MB),
-        Math.floor(room.freeBytes / MB),
-        Math.ceil(room.archiveBytes / MB),
-        Math.floor(room.limitBytes / MB),
+      throw await tools.markRoom(
+        refuse(
+          "archiveFull",
+          Math.ceil(wantedBytes / MB),
+          Math.floor(room.freeBytes / MB),
+          Math.ceil(room.archiveBytes / MB),
+          Math.floor(room.limitBytes / MB),
+        ),
+        {
+          stateDir,
+          targetId,
+          wantedBytes,
+          archiveBytes,
+          releasedBytes: released + freeable,
+          readState: tools.readState,
+        },
       );
   };
 
@@ -2208,7 +2234,7 @@ export async function buildServerInteriorsPackage(
       throw refuse("nothing");
     }
 
-    assertRoom(total);
+    await assertRoom(total);
     const manifest = buildServerInteriorsManifest(units);
     if (!isLocalServerInteriorsManifest(manifest, "Legacy"))
       throw refuse("trust");

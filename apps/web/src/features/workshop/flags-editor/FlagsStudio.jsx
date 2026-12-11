@@ -16,7 +16,7 @@
  * нечего: «Применить» снимает установку.
  */
 
-import { useCallback, useDeferredValue, useMemo } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { CaretLeft, CaretRight, Flag, Swatches } from "../../../components/ui/icons.jsx";
 import { RECOLOR_PROJECTS } from "@modovik/climb-contract/recolor/projects";
 import {
@@ -36,6 +36,9 @@ import MenuButton from "../../../components/ui/MenuButton.jsx";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import FlagsInspector from "./FlagsInspector.jsx";
+import FlagsLayersV1 from "./FlagsLayersV1.jsx";
+import { dropFlagImage } from "./flags-own-picture.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import FlagsStage from "./FlagsStage.jsx";
 import { flagsImages } from "./flags-images.js";
 import { ALL_FLAGS, FLAG_TARGETS, flagsText, kindsText, siblingTarget, targetLabel, targetMenuOptions } from "./flags-text.js";
@@ -77,6 +80,24 @@ export default function FlagsStudio({ onExit, onNotice }) {
   /* «Своя картинка», «Цвет и яркость» и «Ткань» были своими инструментами до 30.10.2026: теперь всё — в «Флаге». */
   const tool = savedTool === "image" ? "flag" : TOOL_IDS.includes(savedTool) ? savedTool : "flag";
   const target = FLAG_TARGETS.includes(savedTarget) ? savedTarget : ALL_FLAGS;
+  /* Новый вид мастерской (V1, только альфа): раскрытая строка слоёв — флаг в кадре; стрелки над кадром раскрывают его строку. */
+  const v1 = workshopV1Enabled();
+  const [openRow, setOpenRow] = useState(() => (target === ALL_FLAGS ? "all" : target));
+  const pickTarget = useCallback(
+    (id) => {
+      setTarget(id);
+      if (v1) setOpenRow(id === ALL_FLAGS ? "all" : id);
+    },
+    [setTarget, v1],
+  );
+  const onOpenRow = useCallback(
+    (id) => {
+      setOpenRow(id);
+      if (id === "all") setTarget(ALL_FLAGS);
+      else if (id && FLAG_TARGETS.includes(id)) setTarget(id);
+    },
+    [setTarget],
+  );
 
   const editor = useRecolorEditor({
     set: "flags",
@@ -104,6 +125,8 @@ export default function FlagsStudio({ onExit, onNotice }) {
     [commit, target],
   );
   const onStock = useCallback(() => commit((current) => updateFlagLook(current, target, { mode: "standard" }), `${targetLabel(target)}: как в игре`), [commit, target]);
+  /* Корзинка своей картинки (V1): картинка уходит из работы одним шагом «Отменить», файл в хранилище остаётся (`flags-own-picture.js`). */
+  const onDropImage = useCallback(() => commit((current) => dropFlagImage(current, target), `${targetLabel(target)}: ${tr("своя картинка удалена")}`), [commit, target]);
   const onOwn = useCallback(
     (id, on) =>
       commit(
@@ -120,9 +143,9 @@ export default function FlagsStudio({ onExit, onNotice }) {
   /* Флаг над кадром: стрелки и меню — строкой кнопок мест (`recolor-actions`). */
   const tabs = (
     <div className="recolor-actions" role="group" aria-label={tr("Какой флаг в кадре")}>
-      <Button size="sm" variant="ghost" icon={<CaretLeft />} aria-label={tr("Предыдущий флаг")} title={tr("Предыдущий флаг")} onClick={() => setTarget(siblingTarget(target, -1))} />
-      <MenuButton label={targetLabel(target)} ariaLabel={tr("Какой флаг в кадре")} options={options} value={target} onSelect={setTarget} />
-      <Button size="sm" variant="ghost" icon={<CaretRight />} aria-label={tr("Следующий флаг")} title={tr("Следующий флаг")} onClick={() => setTarget(siblingTarget(target, 1))} />
+      <Button size="sm" variant="ghost" icon={<CaretLeft />} aria-label={tr("Предыдущий флаг")} title={tr("Предыдущий флаг")} onClick={() => pickTarget(siblingTarget(target, -1))} />
+      <MenuButton label={targetLabel(target)} ariaLabel={tr("Какой флаг в кадре")} options={options} value={target} onSelect={pickTarget} />
+      <Button size="sm" variant="ghost" icon={<CaretRight />} aria-label={tr("Следующий флаг")} title={tr("Следующий флаг")} onClick={() => pickTarget(siblingTarget(target, 1))} />
     </div>
   );
 
@@ -140,9 +163,10 @@ export default function FlagsStudio({ onExit, onNotice }) {
       title={tr("Мастерская флагов")}
       status={status}
       tabs={tabs}
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       guideKey="flags"
       actions={
         <EditorActions {...editor.actionProps()} apply={editor.apply}>
@@ -150,6 +174,22 @@ export default function FlagsStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <FlagsLayersV1
+            project={project}
+            target={target}
+            open={openRow}
+            onOpen={onOpenRow}
+            onLook={onLook}
+            onCountry={onCountry}
+            onStock={onStock}
+            onDropImage={onDropImage}
+            onOwn={onOwn}
+            onClearOwn={onClearOwn}
+            onReset={editor.resetToMod}
+            onNotice={onNotice}
+          />
+        ) : (
         <FlagsInspector
           tool={tool}
           project={project}
@@ -164,6 +204,7 @@ export default function FlagsStudio({ onExit, onNotice }) {
           onTool={setTool}
           onNotice={onNotice}
         />
+        )
       }
     >
       <FlagsStage target={target} look={deferred} />

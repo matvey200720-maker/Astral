@@ -93,7 +93,7 @@ const INPUTS = {
     ],
     last: ({ keys }) => ({ openShortcuts: () => keys.setShortcutsOpen(true) }),
   },
-  icons: { take: [["core", ["config", "tool"]], ["*", ["apply", "notify"]], ["props", ["onAsset"]]] },
+  icons: { take: [["core", ["config", "tool"]], ["*", ["apply", "notify"]], ["props", ["onAsset", "onDeleteAsset", "project"]]] },
   rail: {
     take: [
       ["*", ["language"]],

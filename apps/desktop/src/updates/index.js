@@ -9,7 +9,7 @@ import { createUpdateClient } from './client.js';
 import { readInstalledRelease } from './installed.js';
 import { createStableWatch, leftoverPlaces as stableLeftovers } from './stable.js';
 import { loadKeyring } from './manifest.js';
-import { stopLeftoverProcesses } from './leftover-processes.js';
+import { staleAppDirs, stopLeftoverProcesses } from './leftover-processes.js';
 import { installRootFor, updatePaths } from './paths.js';
 import { refreshSetupHelper } from './setup-refresh.js';
 import { RELEASE_KEYS } from './release-keys.js';
@@ -134,14 +134,29 @@ export function createUpdateService(options) {
     await Promise.resolve(asked).catch((error) => {
       log('warn', `обновление: перед выходом не вышло попросить закрыться фоновых помощников: ${messageOf(error)}`);
     });
+    /* Всё из `app` (движок, нативный хост, rpf-помощник, агент) и из прежних копий (`app.old` и др.): установщик ждёт
+     * выхода только главного процесса, а переживший замену процесс уезжает в `app.old` и держит его до следующего раза. */
     const removed = await Promise.resolve()
-      .then(() => stopLeftovers({ appDir: paths.appDir }))
+      .then(() => stopLeftovers({ appDir: paths.appDir, dirs: [paths.appDir, ...staleAppDirs(paths.root)] }))
       .catch(() => []);
-    if (removed?.length) {
-      const names = removed.map(({ name, pid, stopped }) => `${name} ${pid}${stopped ? '' : ' (отказ)'}`);
-      info(`обновление: перед выходом сняты процессы из папки приложения: ${names.join(', ')}`);
-    }
+    reportSwept('обновление: перед выходом сняты процессы из папки приложения', removed);
     app.exit(0);
+  }
+
+  // Строка журнала о снятых процессах: имя, pid и отказ, если снять не вышло.
+  function reportSwept(prefix, removed) {
+    if (!removed?.length) return;
+    const names = removed.map(({ name, pid, stopped }) => `${name} ${pid}${stopped ? '' : ' (отказ)'}`);
+    info(`${prefix}: ${names.join(', ')}`);
+  }
+
+  // На старте: процессы, запущенные из прежних копий приложения (`app.old`, `app.old-N`, `app.new`, `app.bad`), —
+  // остатки прошлых версий; они держат файлы, которые уберёт надзор «стабильна» и следующее обновление.
+  async function sweepStaleCopies() {
+    const dirs = staleAppDirs(paths.root);
+    if (dirs.length === 0) return;
+    const removed = await Promise.resolve().then(() => stopLeftovers({ dirs })).catch(() => []);
+    reportSwept('при запуске сняты процессы прежних версий', removed);
   }
 
   function requestQuit() {
@@ -293,6 +308,7 @@ export function createUpdateService(options) {
     if (started || !isBetaInstall()) return;
     started = true;
     armSetupRefresh();
+    sweepStaleCopies().catch(reportAs('снятие процессов прежних версий не удалось', undefined));
     await bootService().catch(reportAs('автообновление не запустилось', undefined));
   }
 

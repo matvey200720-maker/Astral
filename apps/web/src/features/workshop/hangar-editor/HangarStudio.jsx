@@ -53,6 +53,8 @@ import { usePatternStamp, patternTool } from "../finish/PatternStamp.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { hangarImages } from "./hangar-images.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import HangarLayersV1, { hangarV1RowOfTarget, hangarV1RowOfTool, hangarV1Target } from "./HangarLayersV1.jsx";
 
 /*
  * Инструменты ангара. Цифры — горячие клавиши: буквы в 3D-кадре заняты
@@ -137,6 +139,9 @@ export default function HangarStudio({ onExit, onNotice }) {
   const [element, setElement] = useState({ tool: "", key: "", count: 0 });
   /* Открытая подвкладка «Внутри» (сообщает панель): на «Доме» кадр светит домик, а не всё нутро. */
   const [insideTab, setInsideTab] = useState("");
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): раскрытая строка слоя. Строка ведёт прежний инструмент и камеру. */
+  const v1 = workshopV1Enabled();
+  const [v1Row, setV1Row] = useState(() => hangarV1RowOfTool(tool));
   const editor = useRecolorEditor({
     set: "hangar",
     contract: RECOLOR_PROJECTS.hangar,
@@ -169,11 +174,19 @@ export default function HangarStudio({ onExit, onNotice }) {
     onNotice,
   });
   const placing = emblems.placing;
+  /* «Вариант 1»: модель, взятая щелчком в кадре, раскрывает строку «Свои модели». */
+  const onV1Tool = useCallback(
+    (next) => {
+      setTool(next);
+      setV1Row(hangarV1RowOfTool(next));
+    },
+    [setTool],
+  );
   const models = usePlaceModels({
     editor,
     scene: "hangar",
     tool,
-    onTool: setTool,
+    onTool: v1 ? onV1Tool : setTool,
     where: "в ангаре и вокруг него",
     onNotice,
   });
@@ -307,6 +320,47 @@ export default function HangarStudio({ onExit, onNotice }) {
     [replace],
   );
 
+  /*
+   * «Вариант 1»: строка — прежний инструмент (`hangarV1Target`) и камера к тому, что правят (снаружи, зал, фермы, потолок, дом, трубы); щелчок по детали в
+   * кадре раскрывает её строку, вид не меняется. Свернули строку с вещью «в руке» (эмблема, узор, модели) — в руке снова стены той стороны, что в кадре.
+   */
+  const onV1Open = useCallback(
+    (id) => {
+      setV1Row(id);
+      if (!id) {
+        if (!["outside", "inside", "structure", "templates"].includes(tool)) onTool(view === "outside" ? "outside" : "inside");
+        return;
+      }
+      const next = hangarV1Target(id);
+      onTool(next.tool);
+      if (next.camera === "outside" || next.camera === "inside" || next.camera === "structure") onSwitch(next.camera);
+      else if (next.camera) onFocusView(next.camera);
+    },
+    [tool, view, onTool, onSwitch, onFocusView],
+  );
+  const onV1Aim = useCallback(
+    (hit, target) => {
+      onAim(hit, target);
+      if (target && !hit?.model) setV1Row(hangarV1RowOfTarget(target));
+    },
+    [onAim],
+  );
+  /* «Стены, потолок и пол одним цветом»: стены снаружи и внутри своим цветом, потолок и пол — как стены внутри. */
+  const onOneColour = useCallback(
+    (colour) =>
+      replace(
+        (current) => ({
+          ...current,
+          outside: { ...current.outside, mode: "colour", colour, brightness: 100 },
+          inside: { ...current.inside, mode: "colour", colour, brightness: 100 },
+          ceiling: { ...current.ceiling, mode: "inside" },
+          floor: { ...current.floor, mode: "inside" },
+        }),
+        tr("Стены, потолок и пол одним цветом"),
+      ),
+    [replace],
+  );
+
   const deferred = useDeferredValue(project);
   /* Кадр ангара для «Студии»: тот же кадр (тот же вид) с работой, где на месте поверхности стоит холст студии. */
   const renderLive = useCallback((live) => <HangarStage project={live} view={view} />, [view]);
@@ -319,11 +373,26 @@ export default function HangarStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская ангара")}
       status={editor.status}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
-      toolShortcuts={rail.shellShortcuts}
-      panelHead={rail.panelHead}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      toolShortcuts={v1 ? undefined : rail.shellShortcuts}
+      panelHead={v1 ? null : rail.panelHead}
+      /* Ангар целиком — ясно, что правишь: без подсветки. Снаружи / внутри — в шапке окна. */
+      selection={v1 ? "none" : undefined}
+      scene={
+        v1
+          ? {
+              label: tr("Вид"),
+              options: [
+                { value: "outside", label: tr("Снаружи") },
+                { value: "inside", label: tr("Внутри") },
+              ],
+              value: view === "outside" ? "outside" : "inside",
+              onChange: onSwitch,
+            }
+          : undefined
+      }
       guide={models.active ? models.guide : editor.guide(placing, { aim: tr("править то, что под курсором") })}
       guideKey="hangar"
       actions={
@@ -332,6 +401,26 @@ export default function HangarStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderLive}>
+            <HangarLayersV1
+              project={project}
+              openId={v1Row}
+              onOpen={onV1Open}
+              onSide={onSide}
+              onFloor={onFloor}
+              onStructure={onStructure}
+              onPreset={onPreset}
+              onOneColour={onOneColour}
+              onStock={editor.resetToMod}
+              emblems={emblems}
+              onPlacing={onPlacing}
+              patterns={stamp.panel}
+              models={models.panel}
+              onNotice={onNotice}
+            />
+          </StudioLiveProvider>
+        ) : (
         <>
           {rail.switcher}
           {models.active ? (
@@ -358,6 +447,7 @@ export default function HangarStudio({ onExit, onNotice }) {
           </StudioLiveProvider>
         )}
         </>
+        )
       }
     >
       <HangarStage
@@ -373,9 +463,9 @@ export default function HangarStudio({ onExit, onNotice }) {
         onCamera={editor.onCamera}
         {...models.stageProps}
         /* После свойств «Моделей»: щелчок сам спрашивает их первыми. */
-        onAim={tool === "patterns" ? stamp.onAim : onAim}
+        onAim={tool === "patterns" ? stamp.onAim : v1 ? onV1Aim : onAim}
         tool={tool}
-        element={tool === "inside" && insideTab === "house" ? "house" : element.tool === tool ? element.key : ""}
+        element={v1 ? hangarV1Target(v1Row)?.element || "" : tool === "inside" && insideTab === "house" ? "house" : element.tool === tool ? element.key : ""}
         overlay={models.bar}
       />
       {editor.works.dialogs}

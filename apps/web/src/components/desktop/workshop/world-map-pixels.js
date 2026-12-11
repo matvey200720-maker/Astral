@@ -17,6 +17,7 @@ import {
   MAP_TEXTURE_SIDE,
   applyColorMap,
   applyTextureLayer,
+  buildBaseColorMap,
   encodeDds,
   generateMapTexture,
   upscaleMapPixels,
@@ -74,6 +75,65 @@ export function processBaseTile(job) {
       job.layer,
     );
   return scaled;
+}
+
+/* Канва запечки — та же, что у окна (`world-map-base.js`, `context2d`): в памяти процессора, без видеочипа. */
+const bakeContext = (width, height) =>
+  new OffscreenCanvas(width, height).getContext("2d", {
+    willReadFrequently: true,
+  });
+
+/**
+ * Предпросмотр подложки целиком — PNG (фоновый поток, 10.12.2026, большая карта: запечка тона в окне шла
+ * секунду-две кусками и отнимала кадры у зума и ползунков). Порядок тот же, что у окна (`world-map-base.js`,
+ * `previewRaw`): таблица цвета, затем текстура, кусок ложится на канву на своё место, мелкая плитка
+ * дотягивается до стороны соседей. Пиксели кусков приходят передачей владения и правятся на месте.
+ *
+ * @param {object} job
+ * @param {number} job.width ширина картинки
+ * @param {number} job.height высота картинки
+ * @param {Array<{pixels: {data: Uint8ClampedArray, width: number, height: number},
+ *   region: object, x: number, y: number, side?: number}>} job.pieces куски
+ *   карты; `side` — сторона, до которой дотянуть кусок
+ * @param {{base: object, recolor: object|null}|null} job.tone из чего
+ *   построить таблицу цвета (`buildBaseColorMap`), `null` — без неё
+ * @param {object|null} job.texture описание текстуры (`resolveTexture`)
+ * @param {object} job.layer наложение текстуры (`applyTextureLayer`)
+ * @returns {Promise<Blob>}
+ */
+export function bakeBaseCanvas(job) {
+  const colorMap = job.tone
+    ? buildBaseColorMap(job.tone.base, job.tone.recolor)
+    : null;
+  const texture = resolveTexture(job.texture);
+  const canvas = new OffscreenCanvas(job.width, job.height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  for (const piece of job.pieces) {
+    const { data, width, height } = piece.pixels;
+    if (colorMap) applyColorMap(data, colorMap);
+    if (texture)
+      applyTextureLayer(data, width, height, piece.region, texture, job.layer);
+    const image = new ImageData(data, width, height);
+    const side = piece.side || 0;
+    if (!side || (width === side && height === side)) {
+      context.putImageData(image, piece.x, piece.y);
+      continue;
+    }
+    const scratch = bakeContext(side, side);
+    scratch.putImageData(image, 0, 0);
+    context.drawImage(
+      scratch.canvas,
+      0,
+      0,
+      width,
+      height,
+      piece.x,
+      piece.y,
+      side,
+      side,
+    );
+  }
+  return canvas.convertToBlob({ type: "image/png" });
 }
 
 const toBase64 = (bytes) => {

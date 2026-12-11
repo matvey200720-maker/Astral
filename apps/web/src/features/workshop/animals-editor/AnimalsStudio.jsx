@@ -32,6 +32,8 @@ import { ANIMALS_INSTALL_KEY, installAnimals } from "../install-queue/tasks/anim
 import AnimalList from "./AnimalList.jsx";
 import AnimalStage from "./AnimalStage.jsx";
 import AnimalsInspector from "./AnimalsInspector.jsx";
+import AnimalsLayersV1 from "./AnimalsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import { useAnimalList, useAnimalModel, useGameRoot, useShownAnimals } from "./animals-data.js";
 import {
   createAnimalsDraft,
@@ -194,6 +196,10 @@ export default function AnimalsStudio({ onExit, onNotice }) {
           ? tr("У метки выбран вид «Своя эмблема», но картинки нет — выберите картинку или другой вид метки")
           : applyButton.hint || tr("Поставить животных в GTA V Legacy");
 
+  /* Новый вид мастерской (V1, только альфа): слева слои животного, справа кадр; список животных — в строке «Животное».
+     Животное в кадре одно — выбор очевиден, кадр его не подсвечивает. */
+  const v1 = workshopV1Enabled();
+
   return (
     <EditorShell
       className="fx-editor animals-editor"
@@ -201,9 +207,10 @@ export default function AnimalsStudio({ onExit, onNotice }) {
       backLabel="Назад в мастерскую"
       title={tr("Животные")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       /* Над настройками нет рисованной карточки инструмента: картинка здесь — сам кадр (design-qa.md, п. 9). */
       toolCards={false}
       guide={GUIDE}
@@ -247,6 +254,24 @@ export default function AnimalsStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <AnimalsLayersV1
+            animal={animal}
+            look={look}
+            installable={installable}
+            animals={shown}
+            currentId={animal.id}
+            query={query}
+            onQuery={setQuery}
+            lookOf={lookOf}
+            onPickAnimal={setCurrentId}
+            onChange={change}
+            edited={Boolean(draft.animals[animal.id])}
+            onResetAnimal={resetAnimal}
+            onResetAll={resetAll}
+            changedAnimals={Object.keys(draft.animals).length}
+          />
+        ) : (
         <fieldset className="animals-fieldset" disabled={!installable}>
           {!installable && (
             <p className="fx-hint animals-preview-only" role="note">
@@ -255,8 +280,9 @@ export default function AnimalsStudio({ onExit, onNotice }) {
           )}
           <AnimalsInspector tool={tool} look={look} animal={animal} onChange={change} />
         </fieldset>
+        )
       }
-      dock={<AnimalList animals={shown} currentId={animal.id} query={query} onQuery={setQuery} lookOf={lookOf} onPick={setCurrentId} />}
+      dock={v1 ? null : <AnimalList animals={shown} currentId={animal.id} query={query} onQuery={setQuery} lookOf={lookOf} onPick={setCurrentId} />}
     >
       <AnimalStage animal={animal} look={look} model={model} />
     </EditorShell>

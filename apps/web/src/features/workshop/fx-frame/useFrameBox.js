@@ -8,9 +8,17 @@ import { useEffect, useRef, useState } from "react";
  * @param {object} options
  * @param {boolean} options.ready — кадр на экране (пока его нет, мерить нечего)
  * @param {number} options.aspect — ширина / высота кадра
+ * @param {"contain"|"cover"} [options.fit] — `contain` — кадр целиком с полями; `cover` — кадр на всё место, лишнее по краям
+ *   срезает место (трассеры и попадания V1: сцена во весь кадр каркаса, без карточки 16:9 внутри)
  * @returns {{ boxRef: object, size: { width: number, height: number } }} `boxRef` — на внешний блок, `size` — размер рамки в CSS-пикселях
  */
-export function useFrameBox({ ready, aspect }) {
+/** Рамка кадра пропорции `aspect` в месте `width × height`: `contain` — целиком внутри, `cover` — на всё место (больше него по одной стороне). */
+export function fitFrame(width, height, aspect, fit = "contain") {
+  const fitted = fit === "cover" ? Math.max(width, height * aspect) : Math.min(width, height * aspect);
+  return { width: Math.round(fitted), height: Math.round(fitted / aspect) };
+}
+
+export function useFrameBox({ ready, aspect, fit = "contain" }) {
   const boxRef = useRef(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -19,13 +27,12 @@ export function useFrameBox({ ready, aspect }) {
     const measure = () => {
       const { width, height } = box.getBoundingClientRect();
       if (!width || !height) return;
-      const fitted = Math.min(width, height * aspect);
-      setSize({ width: Math.round(fitted), height: Math.round(fitted / aspect) });
+      setSize(fitFrame(width, height, aspect, fit));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [ready, aspect]);
+  }, [ready, aspect, fit]);
   return { boxRef, size };
 }

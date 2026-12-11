@@ -42,7 +42,7 @@ import {
   QUALITY_PROFILES,
   rememberQuality,
 } from "../../../../features/workshop/model-stage/quality-profile.js";
-import { previewLighting } from "./preview-lighting.js";
+import { cameraZenithShare, previewLighting } from "./preview-lighting.js";
 import { createSkyDome } from "./sky-dome.js";
 import { markWheel } from "../../../ui/wheel-mark.js";
 
@@ -110,7 +110,9 @@ const ORBIT_BOUNDS = Object.freeze({
  * Нижняя граница по высоте — не «настройка», а тот же предохранитель, что и у
  * орбиты: под полом сцены пусто, а обратно оттуда не выбираются.
  */
-const FLY_SPEED = 3.2;
+/* Слово владельца 11.12: полёт медленнее (было 3,2) и поворот камеры на 28 % тише (`TURN_GAIN`); Shift по-прежнему ×3. */
+const FLY_SPEED = 2.2;
+const TURN_GAIN = 0.72;
 const FLY_BOOST = 3;
 const FLY_FLOOR = 0.3;
 const FLY_PITCH_LIMIT = 1.45;
@@ -157,6 +159,8 @@ export function createPreviewStage(host, options = {}) {
     /* Режим сменила сама сцена (W A S D подняли в полёт, Esc вывел): окну — знать. */
     onCameraMode = null,
     postProcess: postProcessHook = null,
+    /* Документ погоды из файлов игры (`useGameWeather`); `null` — эталон Astral. */
+    skyDocument: initialSkyDocument = null,
   } = options;
 
   let requested = quality;
@@ -270,13 +274,23 @@ export function createPreviewStage(host, options = {}) {
     stops: 0,
     bias: 0,
   };
+  /*
+   * Сколько зенита видит камера (`cameraZenithShare`): у облачных погод зенит
+   * в полдень белый, и глаз окна, как глаз вида неба мастерской, берёт его
+   * той долей, какую камера видит. До первого кадра камеры нет — 0.
+   */
+  let zenithShare = 0;
+  /* Небо игры игрока на погоду окна (`game-weather.js`): без него — эталон. */
+  let skyDocument = initialSkyDocument;
   let lighting = previewLighting({
     timeOfDay,
     weather,
     region,
+    document: skyDocument,
     exposureMode: exposure.mode,
     exposureStops: exposure.stops,
     exposureBias: exposure.bias,
+    zenithShare,
   });
 
   function recomputeLighting() {
@@ -284,11 +298,29 @@ export function createPreviewStage(host, options = {}) {
       timeOfDay: clock.timeOfDay,
       weather: clock.weather,
       region: clock.region,
+      document: skyDocument,
       exposureMode: exposure.mode,
       exposureStops: exposure.stops,
       exposureBias: exposure.bias,
+      zenithShare,
     });
     applyLighting();
+  }
+
+  const lookDirection = new THREE.Vector3();
+
+  /* Взгляд ушёл на другую долю зенита — свет пересчитывается; только для
+     экспозиции по небу, у закрытой и заданной сцены неба в ней нет. */
+  function followZenith() {
+    if (exposure.mode !== "sky") return;
+    camera.getWorldDirection(lookDirection);
+    const share = cameraZenithShare(lighting.sky, {
+      pitch: Math.asin(clamp(lookDirection.y, -1, 1)),
+      fov: THREE.MathUtils.degToRad(camera.fov),
+    });
+    if (share === zenithShare) return;
+    zenithShare = share;
+    recomputeLighting();
   }
 
   /*
@@ -762,9 +794,9 @@ export function createPreviewStage(host, options = {}) {
       rightClick.moved += Math.abs(event.clientX - rightClick.x) + Math.abs(event.clientY - rightClick.y);
     }
     if (fly.looking?.id === event.pointerId) {
-      fly.yaw -= (event.clientX - fly.looking.x) * 0.0042;
+      fly.yaw -= (event.clientX - fly.looking.x) * 0.0042 * TURN_GAIN;
       fly.pitch = clamp(
-        fly.pitch - (event.clientY - fly.looking.y) * 0.0042,
+        fly.pitch - (event.clientY - fly.looking.y) * 0.0042 * TURN_GAIN,
         -FLY_PITCH_LIMIT,
         FLY_PITCH_LIMIT,
       );
@@ -779,11 +811,11 @@ export function createPreviewStage(host, options = {}) {
     if (!dragging || dragging.id !== event.pointerId) return;
     const width = canvas.clientWidth || 1;
     const height = canvas.clientHeight || 1;
-    orbit.yaw = dragging.yaw - ((event.clientX - dragging.x) / width) * 3.4;
+    orbit.yaw = dragging.yaw - ((event.clientX - dragging.x) / width) * 3.4 * TURN_GAIN;
     /* Ниже земли камера не опускается: под сценой пусто, и «провалиться»
        орбитой туда легче, чем выбраться обратно. */
     orbit.pitch = clampPitch(
-      dragging.pitch + ((event.clientY - dragging.y) / height) * 2.2,
+      dragging.pitch + ((event.clientY - dragging.y) / height) * 2.2 * TURN_GAIN,
     );
     applyOrbit();
     requestRender();
@@ -1194,6 +1226,7 @@ export function createPreviewStage(host, options = {}) {
       dirty = true;
     }
     if (homeward) stepHomeward();
+    followZenith();
     /* Замер меряет настоящую отрисовку, а не пустые проходы цикла: иначе
        «авто» выберет качество по скорости, с которой окно ничего не делает. */
     if (probe.active) dirty = true;
@@ -1589,6 +1622,13 @@ export function createPreviewStage(host, options = {}) {
         weather: nextWeather,
         region: nextRegion,
       };
+      recomputeLighting();
+      schedule();
+    },
+    /* Документ погоды сменился (прочиталась игра, другая погода) — свет заново; тот же — ничего. */
+    setSkyDocument(next = null) {
+      if (next === skyDocument) return;
+      skyDocument = next;
       recomputeLighting();
       schedule();
     },

@@ -1021,9 +1021,12 @@ export async function inspectSkyRainbow(input) {
  * только перезапуском Astral: прежний заказал бы радугу новому хосту старым
  * форматом, а готовые облака не узнал бы вовсе. Признак — его новый канал.
  */
-export function skyGroundSnowCurrent() {
+export function skyGroundSnowCurrent(colour = null) {
   const desktop = desktopBridge();
-  return !desktop || typeof desktop.setSkyGroundSnow === "function";
+  if (!desktop) return true;
+  if (typeof desktop.setSkyGroundSnow !== "function") return false;
+  /* Цвет снега на земле (10.12) прежний главный процесс молча не поставил бы: признак — его отметка в мосте. */
+  return !colour || desktop.skyGroundSnowColour === true;
 }
 /* Снег на земле — два числа в шейдере игры (`update2.rpf`). Ставится вместе с небом; отдельным вызовом — снятие. */
 export async function setSkyGroundSnow(input) {
@@ -2376,6 +2379,15 @@ export async function applyClothingReplacement(input) {
   if (!desktop?.applyClothingReplacement)
     throw new Error("Замененки ставит в игру Astral Desktop.");
   return desktop.applyClothingReplacement(input);
+}
+/* Несколько своих вещей на одной вещи игры (склейка, за V1: с 1.0.32 во всех каналах): мост есть, только когда V1 включён (`preload.cjs`). */
+export const clothingComboAvailable = () =>
+  typeof desktopBridge()?.applyClothingCombo === "function";
+export async function applyClothingCombo(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.applyClothingCombo)
+    throw Object.assign(new Error("Несколько вещей на одной вещи игры — пока только в альфе."), { code: "CHANNEL_DENIED" });
+  return desktop.applyClothingCombo(input);
 }
 export async function removeClothingSkin(input) {
   const desktop = desktopBridge();

@@ -66,15 +66,15 @@ import { GROUP_MARKER_PICTURE_TYPES } from "./group-markers-pictures.js";
 import { gifPlaysText } from "./group-markers-text.js";
 import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 
-const SWATCHES = Object.freeze([GROUP_MARKER_DEFAULT_COLOUR, "#e8202a", "#ff7a00", "#2bd96b", "#22d3ee", "#2f6bff", "#a44cf2", "#ff2bd6", "#f0f0f0"]);
+export const SWATCHES = Object.freeze([GROUP_MARKER_DEFAULT_COLOUR, "#e8202a", "#ff7a00", "#2bd96b", "#22d3ee", "#2f6bff", "#a44cf2", "#ff2bd6", "#f0f0f0"]);
 const TEXT_SWATCHES = Object.freeze([GROUP_MARKER_DEFAULT_TEXT_COLOUR, GROUP_MARKER_DEFAULT_COLOUR, "#e8202a", "#ff7a00", "#2bd96b", "#22d3ee", "#2f6bff", "#ff2bd6", "#000000"]);
-const OUTLINE_SWATCHES = Object.freeze([GROUP_MARKER_OUTLINE_COLOUR, "#ffffff", GROUP_MARKER_DEFAULT_COLOUR, "#e8202a", "#22d3ee", "#2bd96b", "#ff2bd6"]);
+export const OUTLINE_SWATCHES = Object.freeze([GROUP_MARKER_OUTLINE_COLOUR, "#ffffff", GROUP_MARKER_DEFAULT_COLOUR, "#e8202a", "#22d3ee", "#2bd96b", "#ff2bd6"]);
 const TEXT_DEBOUNCE_MS = 300;
 /* Свечение по умолчанию светлое (на тёмном фоне кадра чёрное не видно), обводка — тёмная, как у меток игры. */
 const GLOW_COLOUR = "#ffffff";
 
 /* Цвет при смене вида: свой остаётся, умолчание прежнего вида (чёрное ↔ белое) заменяется умолчанием нового. */
-function outlineColourFor(kind, outline) {
+export function outlineColourFor(kind, outline) {
   const own = outline?.color;
   const wanted = kind === "glow" ? GLOW_COLOUR : GROUP_MARKER_OUTLINE_COLOUR;
   const other = kind === "glow" ? GROUP_MARKER_OUTLINE_COLOUR : GLOW_COLOUR;
@@ -92,7 +92,7 @@ function Section({ id, title, help = null, children }) {
 }
 
 /* Что с меткой сделано — подпись строки; у штатной подписи нет (design-qa.md, п. 17: «как в игре» ×10 подряд — шум). */
-function markState(edit) {
+export function markState(edit) {
   if (!edit) return "";
   if (edit.mode === "hidden") return tr("убрана");
   if (edit.mode === "image") return tr("своя картинка");
@@ -105,7 +105,7 @@ function markState(edit) {
  * Знак метки на плашке строки, пока листа игры под окном нет (критик 31.10.2026: строки одним текстом, без значка): у каждой метки свой
  * знак того, что на ней нарисовано. Есть лист игры — на плашке его рисунок.
  */
-const MARK_GLYPHS = Object.freeze({
+export const MARK_GLYPHS = Object.freeze({
   warning: Warning,
   ring: Target,
   "ring-blue": CrosshairSimple,
@@ -158,7 +158,7 @@ const FontTile = memo(function FontTile({ font, sample, selected, onSelect }) {
  * картинку. Пока слов нет, метка в работе остаётся прежней: пустая надпись не «убирает» метку, а ничего не меняет.
  * Набранное уходит в окно через паузу, а не с каждой буквой: каждая правка — рисунок и шаг истории.
  */
-function TextSection({ mark, edit, pictureError, onText, onClear }) {
+export function TextSection({ mark, edit, pictureError, onText, onClear }) {
   useTr();
   const own = edit?.mode === "text" ? edit : null;
   const [text, setText] = useState(own?.text || "");

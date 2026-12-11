@@ -75,6 +75,7 @@ function FxSceneFrameStage({
   createStage = createFrameStage,
   onStatus = null,
   hold = false,
+  fill = false,
 }) {
   useTr();
   const copy = useEffectsCopy();
@@ -174,10 +175,18 @@ function FxSceneFrameStage({
 
   /* Рамка по пропорции кадра, вписанная в место, которое дал редактор. */
   const aspect = scene.frame ? scene.frame.scene.resolution.width / scene.frame.scene.resolution.height : 16 / 9;
-  const { boxRef, size } = useFrameBox({ ready, aspect });
+  const { boxRef, size } = useFrameBox({ ready, aspect, fit: fill ? "cover" : "contain" });
+  const target = scene.frame?.scene?.target?.screen || scene.frame?.scene?.bones?.[bone]?.screen || null;
+  const zoom = mode === "hit" ? hitZoomBox({ zone, point: target, width: size.width, height: size.height }) : null;
+  const canvasWidth = zoom ? zoom.width : size.width;
+  const canvasHeight = zoom ? zoom.height : size.height;
+  const zoomed = Boolean(zoom);
   useEffect(() => {
-    if (size.width) stageRef.current?.resize(size.width, size.height, Math.min(2, window.devicePixelRatio || 1));
-  }, [size.width, size.height, ready]);
+    if (!canvasWidth) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    /* Крупный холст — плотность точек ниже, но не меньше одной точки на пиксель. */
+    stageRef.current?.resize(canvasWidth, canvasHeight, zoomed ? Math.max(1, Math.min(ratio, ZOOM_MAX_PIXELS / canvasWidth)) : ratio);
+  }, [canvasWidth, canvasHeight, ready, zoomed]);
 
   const again = useCallback(() => stageRef.current?.shoot(), []);
 
@@ -189,9 +198,15 @@ function FxSceneFrameStage({
   const viewOptions = choiceOptions(FRAME_VIEW_OPTIONS, scene.choices.views, tr);
   const distanceOptions = choiceOptions(FRAME_DISTANCE_OPTIONS, scene.choices.distances, tr);
   return (
-    <div className="fx-range fx-frame" ref={boxRef} data-fx-view={scene.view || undefined} data-fx-distance={scene.distance || undefined}>
-      <div className="fx-frame-box" style={{ width: size.width || undefined, height: size.height || undefined }}>
-        <canvas ref={canvasRef} className="fx-frame-canvas" role="img" aria-label={tr("Выстрел поверх кадра игры: вспышка, след и попадание. Правила — из вашей игры.")} />
+    <div className="fx-range fx-frame" ref={boxRef} data-fx-view={scene.view || undefined} data-fx-distance={scene.distance || undefined} data-fx-fill={fill ? "" : undefined}>
+      <div className={zoom ? "fx-frame-box is-zoomed" : "fx-frame-box"} data-fx-zoom={zoom ? zone : undefined} style={{ width: size.width || undefined, height: size.height || undefined }}>
+        <canvas
+          ref={canvasRef}
+          className="fx-frame-canvas"
+          role="img"
+          aria-label={tr("Выстрел поверх кадра игры: вспышка, след и попадание. Правила — из вашей игры.")}
+          style={zoom ? { position: "absolute", width: zoom.width, height: zoom.height, left: zoom.left, top: zoom.top } : undefined}
+        />
       </div>
       {scene.switching && <StageStrip phase="in" />}
       <StageBar label={tr("Параметры кадра")}>
@@ -239,13 +254,41 @@ function FxSceneFrameStage({
   );
 }
 
+/*
+ * Камера вкладки попаданий (слово владельца 11.12, альфа 156): «Голова» — крупно голова, «Тело» — корпус. Обе сцены сняты с
+ * одного места, поэтому приближение — холст крупнее рамки, рамка режет его вокруг точки попадания: кадр игры и частицы
+ * рисуются в полном разрешении, а не растягиваются. Точка — посередине рамки, насколько пускают края кадра.
+ */
+export const HIT_ZOOM = Object.freeze({ head: 2, body: 1.35 });
+/* Холст приближения не шире этого числа точек (кроме случая, когда сама рамка шире): на слабых ПК кадр не тяжелеет без меры. */
+const ZOOM_MAX_PIXELS = 2048;
+
+/** Холст приближения в рамке `width × height`: `{ scale, width, height, left, top }` (пиксели CSS) или `null` — без приближения. */
+export function hitZoomBox({ zone, point, width, height }) {
+  const scale = HIT_ZOOM[zone] || 1;
+  if (scale <= 1 || !width || !height) return null;
+  const [u, v] = Array.isArray(point) && point.every(Number.isFinite) ? point : [0.5, 0.5];
+  const w = width * scale;
+  const h = height * scale;
+  const clamp = (value, min) => Math.min(0, Math.max(min, value));
+  return {
+    scale,
+    width: w,
+    height: h,
+    left: clamp(width / 2 - u * w, width - w),
+    top: clamp(height / 2 - v * h, height - h),
+  };
+}
+
 /**
  * Оболочка: есть живая петля (`docs/fx-loops.md`) — показывает её (запись из игры, эффект автора рисуется поверх по её выстрелам); петли нет (набор не выложен, режим не
  * записан, петля не открылась) — прежний кадр сцены, как раньше. Ракурс и расстояние ведутся теми же ключами памяти, что у кадра сцены.
- * @param {object} props — те же, что у кадра сцены; плюс `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
+ * @param {object} props — те же, что у кадра сцены; плюс `weaponGroups` (группы оружия правки: по ним вкладки и запись; без них — любое оружие),
+ *   `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
  */
 function FxFrameStage(props) {
-  const { mode, zone = "body", view, onView = null, distance, onDistance = null, source = null, loops, loopSource: loopsSource = null } = props;
+  const { mode, zone = "body", view, onView = null, distance, onDistance = null, source = null, loops, loopSource: loopsSource = null, weaponGroups = null } = props;
+  const [rememberedWeapon, setRememberedWeapon] = useRememberedState(`fxFrame:${mode}:weapon`, "");
   const [rememberedView, setRememberedView] = useRememberedState(`fxFrame:${mode}:view`, "");
   const [rememberedDistance, setRememberedDistance] = useRememberedState(`fxFrame:${mode}:distance`, "");
   /* Тесты кадра сцены подставляют свой источник сцен: тогда петли не ищем, если не просили. */
@@ -253,6 +296,8 @@ function FxFrameStage(props) {
   const loop = useFxLoop({
     mode,
     bone: mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined,
+    weaponGroups,
+    weapon: rememberedWeapon || undefined,
     view: view ?? (rememberedView || undefined),
     distance: distance ?? (rememberedDistance || undefined),
     enabled: wantLoops,
@@ -266,6 +311,7 @@ function FxFrameStage(props) {
     <FxLoopStage
       mode={mode}
       loop={loop}
+      onWeapon={setRememberedWeapon}
       onView={changeView}
       onDistance={changeDistance}
       zone={zone}
@@ -278,6 +324,7 @@ function FxFrameStage(props) {
       source={loopsSource}
       createStage={props.createLoopStage}
       createPlayer={props.createLoopPlayer}
+      fill={props.fill}
       fallback={<FxSceneFrameStage {...props} />}
     />
   );

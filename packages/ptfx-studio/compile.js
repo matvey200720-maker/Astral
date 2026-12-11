@@ -1156,6 +1156,12 @@ export function planProject({
       ...(smokes.length || muzzleLooks.length || quiet.length
         ? ["weapons-meta-muzzle-look"]
         : []),
+      /* «Без вспышки и дыма» гасит и вторую вспышку `<FlashFxAlt>`: прежний
+         помощник это поле молча пропустил бы (11.12.2026). */
+      /* …и свою вспышку глушителей этих стволов (`weaponcomponents.meta`). */
+      ...(quiet.length
+        ? ["weapons-meta-flash-alt", "weapons-meta-component-flash"]
+        : []),
       ...(clones.some((item) => item.layers.length > 1) ||
       muzzles.some((item) => item.burst?.mode === "with")
         ? ["effect-clone-layers"]

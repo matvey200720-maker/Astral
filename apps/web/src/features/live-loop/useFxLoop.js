@@ -7,18 +7,19 @@
  *   none    — для режима петель нет (SET пуст, набор не выложен, CDN недоступен) — всё остаётся как было;
  *   ready   — `entry` выбрана.
  *
- * `bone`, `view`, `distance` выбирают петлю так же, как у сцен (`chooseView`, `chooseDistance`): желаемого нет — соседнее; что есть — в `choices`, по нему
- * редактор рисует переключатели «Вблизи / Вдали» и «Ракурс кадра» (их нет, пока выбирать не из чего).
+ * `weaponGroups` (группы оружия мода), `weapon` (выбранная вкладка), `bone`, `view`, `distance` выбирают петлю (`loop-pick.js`): желаемого нет — соседнее;
+ * что есть — в `choices`, по нему редактор рисует переключатели «Оружие в кадре», «Вблизи / Вдали» и «Ракурс кадра» (их нет, пока выбирать не из чего).
+ *
+ * `neighbours` — записи, что откроют остальные вкладки оружия: крючок для предзагрузки, чтобы смена вкладки не ждала сети.
  */
 import { useEffect, useMemo, useState } from "react";
-import { loopChoices, viewOf } from "@modovik/fx-loops/format.js";
-import { chooseDistance, chooseView } from "../workshop/fx-frame/useFxScene.js";
+import { pickLoop } from "./loop-pick.js";
 import { loopSource } from "./loop-source.js";
 
 const EMPTY = Object.freeze([]);
 
-export function useFxLoop({ mode, bone, view: wantedView, distance: wantedDistance, enabled = true, source = null }) {
-  const [list, setList] = useState({ key: "", all: EMPTY });
+export function useFxLoop({ mode, bone, weaponGroups = null, weapon: wantedWeapon, view: wantedView, distance: wantedDistance, enabled = true, source = null }) {
+  const [list, setList] = useState({ key: "", mode: "", all: EMPTY });
   const key = `${mode}|${bone || ""}`;
   const loops = source || loopSource();
 
@@ -27,22 +28,26 @@ export function useFxLoop({ mode, bone, view: wantedView, distance: wantedDistan
     let current = true;
     loops
       .list({ mode, bone })
-      .then((all) => current && setList({ key, all }))
-      .catch(() => current && setList({ key, all: EMPTY }));
+      .then((all) => current && setList({ key, mode, all }))
+      .catch(() => current && setList({ key, mode, all: EMPTY }));
     return () => {
       current = false;
     };
   }, [enabled, loops, key, mode, bone]);
 
-  const all = list.key === key ? list.all : EMPTY;
-  const choices = useMemo(() => loopChoices(all), [all]);
-  const view = chooseView(wantedView, choices.views);
-  const distances = useMemo(() => loopChoices(all, { view }).distances, [all, view]);
-  const distance = chooseDistance(wantedDistance, distances);
-  const entry = useMemo(() => all.find((item) => viewOf(item) === view && (!distance || item.distance === distance)) || null, [all, view, distance]);
-  const listed = list.key === key;
+  /* Сменили зону (кость) того же режима — пока читается новый список, держим прежний: вид не снимается и не мигает пустым местом. */
+  const listed = list.key === key || (list.mode === mode && list.all.length > 0);
+  const all = listed ? list.all : EMPTY;
+  /* Список групп приходит новым массивом на каждой отрисовке хозяина: выбор пересчитывается, только когда сменился состав. «Любое» и «никакое» различаются. */
+  const groupsKey = Array.isArray(weaponGroups) ? weaponGroups.join(",") : null;
+  const picked = useMemo(() => {
+    const wanted = { weaponGroups: groupsKey === null ? null : groupsKey.split(",").filter(Boolean), weapon: wantedWeapon, view: wantedView, distance: wantedDistance };
+    const own = pickLoop(all, wanted);
+    const neighbours = own.choices.weapons.filter((group) => group !== own.weapon).map((group) => pickLoop(all, { ...wanted, weapon: group }).entry).filter(Boolean);
+    return { ...own, neighbours };
+  }, [all, groupsKey, wantedWeapon, wantedView, wantedDistance]);
   let status = "listing";
   if (!enabled) status = "off";
-  else if (listed) status = entry ? "ready" : "none";
-  return { status, entry, view, distance, choices: { views: choices.views, distances } };
+  else if (listed) status = picked.entry ? "ready" : "none";
+  return { status, ...picked };
 }

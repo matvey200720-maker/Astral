@@ -16,7 +16,7 @@
  * снова — тумблеры там же.
  */
 
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { SlidersHorizontal, Stack } from "../../../ui/icons.jsx";
 import { localizedText, OPTIMIZER_TWEAK_MAP } from "@modovik/optimizer";
 import { OPTIMIZATION_LAYER_MAP } from "@modovik/optimizer/layers.js";
@@ -30,6 +30,11 @@ import Dialog from "../../../ui/Dialog.jsx";
 import FilterChips from "../../../ui/FilterChips.jsx";
 import PickTile, { PickGrid } from "../../../ui/PickTile.jsx";
 import OptimizationShots from "../../../../features/workshop/OptimizationShots.jsx";
+import { workshopInstallShare } from "../../../../features/workshop/install-queue/index.js";
+import {
+  subscribeWorkshopInstalls,
+  workshopInstallsSnapshot,
+} from "../../../../features/workshop/install-queue/queue.js";
 import "./optimizer-focus.css";
 import { fillCopy } from "./optimizer-copy.js";
 
@@ -45,8 +50,39 @@ export function partText(part, locale) {
   };
 }
 
+/* Что с частью в очереди — коротко, на плашке вместо строки «что меняет» (`optimizer-focus.css`). Отказ плашки не
+   носит: он сам словами на месте этой строки. */
+function statusChip(status, copy) {
+  if (status?.phase === "running") return status.on ? copy.partInstalling : copy.partRemoving;
+  return status?.phase === "queued" ? copy.partQueued : "";
+}
+
+const quiet = () => () => {};
+
+/*
+ * Идущая часть заливается по ходу работы: доля — та же, что у строки «В процессе». На байты подписана только она, и
+ * плитка перерисовывается, когда меняется целый процент, а не на каждый кусок записи. Плитка остаётся тем же
+ * компонентом, что ни случись с частью: фокус с клавиатуры не теряется, когда она встаёт в работу.
+ */
+function useRunningShare(jobId) {
+  const subscribe = useCallback(
+    (listener) => (jobId ? subscribeWorkshopInstalls(listener) : quiet()),
+    [jobId],
+  );
+  const read = useCallback(() => {
+    const job = jobId
+      ? workshopInstallsSnapshot().jobs.find((item) => item.id === jobId)
+      : null;
+    return job ? Math.round(workshopInstallShare(job) * 100) : null;
+  }, [jobId]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
 /** Пункт карточки — плитка общей сетки (`PickTile`) с тумблером. */
-export function PartTile({ card, part, title, locale, copy, on, disabled, onToggle, readOnly = false, fromMod = "" }) {
+export function PartTile({ card, part, title, locale, copy, on, disabled, onToggle, readOnly = false, fromMod = "", status = null }) {
+  const fill = useRunningShare(
+    !readOnly && status?.phase === "running" ? status.job.id : null,
+  );
   const text = partText(part, locale);
   const Icon = part.kind === "tweak" ? SlidersHorizontal : Stack;
   /* Слой, который делает и мод страницы, откуда пришли (`optimizer-focus.js`). */
@@ -78,16 +114,31 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
         selected={on}
       />
     );
+  /* Пока часть ставится или ждёт, тумблер живой (10.12.2026): нажатие меняет
+     желаемое, очередь его догоняет. Отказ — словами под именем, пока часть не
+     нажали снова. */
+  const chip = statusChip(status, copy);
+  const phase = status?.phase || (status?.failure ? "failed" : "");
   return (
     <PickTile
       mode="switch"
-      className={`optimization-part-tile${fromMod ? " is-from-mod" : ""}`}
+      className={[
+        "optimization-part-tile",
+        fromMod && "is-from-mod",
+        phase && `is-${phase}`,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       ariaLabel={`${on ? copy.disable : copy.enable}: ${title} — ${text.title}`}
       title={text.title}
       meta={meta}
+      note={phase === "failed" ? status.failure : null}
+      badge={chip || null}
       data-part={part.id}
       data-kind={part.kind}
       data-on={on || undefined}
+      data-phase={phase || undefined}
+      style={fill === null ? undefined : { "--opt-part-fill": `${fill}%` }}
       media={<Icon />}
       selected={on}
       disabled={disabled}
@@ -154,9 +205,10 @@ function PartsPreview({ card, title, locale, copy, shot }) {
  *   busy: boolean,
  *   supported: boolean,
  *   onToggle: (card: object, on: boolean, parts?: object[]) => void,
+ *   statusOf?: (part: object) => object|null,
  *   readOnly?: boolean,
  *   onClose: () => void,
- * }} props
+ * }} props `statusOf` — что с частью в очереди (`optimizer-part-status.js`).
  */
 export default function OptimizationPartsDialog({
   card,
@@ -169,6 +221,7 @@ export default function OptimizationPartsDialog({
   busy,
   supported,
   onToggle,
+  statusOf = null,
   readOnly = false,
   focus = null,
   onClose,
@@ -179,7 +232,9 @@ export default function OptimizationPartsDialog({
   const fromMod = (part) =>
     focus?.layers.includes(part.id) ? focus.source || " " : "";
   const count = parts.filter((part) => partOn(part)).length;
-  const locked = !supported || busy;
+  /* Установка части не запирает остальные (10.12.2026): нажатия копятся в очереди карточки. */
+  const locked = !supported;
+  const counted = fillCopy(copy.partsCount, { count, total: parts.length });
   return (
     <Dialog
       className="optimization-parts-dialog"
@@ -198,9 +253,11 @@ export default function OptimizationPartsDialog({
       }
       onClose={onClose}
       status={
-        busy || (!supported && !readOnly)
+        !supported && !readOnly
           ? status
-          : fillCopy(copy.partsCount, { count, total: parts.length })
+          : busy && !readOnly
+            ? `${counted} · ${status}`
+            : counted
       }
       actions={
         readOnly ? (
@@ -250,6 +307,7 @@ export default function OptimizationPartsDialog({
                 onToggle={onToggle}
                 readOnly={readOnly}
                 fromMod={fromMod(part)}
+                status={readOnly ? null : statusOf?.(part) || null}
               />
             ))}
           </PickGrid>

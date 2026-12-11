@@ -139,8 +139,11 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.3);
   }
 
+  /* Поле — во всю высоту строки (54 px), а не в строку текста: ведущая, 10.12.2026 — у поля кода мышке доставалась полоса 701×24.
+     Текст встаёт по середине сам: так поле рисует браузер. */
   .desktop-app .builds-create-title input {
     flex: 1;
+    align-self: stretch;
     min-width: 0;
     border: 0;
     background: transparent;

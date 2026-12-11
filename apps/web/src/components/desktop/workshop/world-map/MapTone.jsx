@@ -3,6 +3,7 @@ import ColorPicker from "../../../ui/ColorPicker.jsx";
 import Select from "../../../ui/Select.jsx";
 import Slider from "../../../ui/Slider.jsx";
 import { blendOptions } from "../WorldMapStylePanels.jsx";
+import { useToneLive } from "./MapTonePreview.jsx";
 import { tr, useTr } from "../../../../locales/ui.js";
 
 export const SCHEMATIC_COLORS = Object.freeze([
@@ -25,7 +26,8 @@ const ROAD_WIDTH = ["roadWidth", "Ширина дорог", 20, 320, 1, "%", "И
 const OUTLINE_WIDTH = ["outlineWidth", "Толщина обводки", 0, 12, 0.1, "", "Изменена обводка"];
 const EDGE_GLOW = ["edgeGlow", "Ореол берега", 0, 100, 1, "%", "Изменён ореол берега"];
 
-function slider(base, onPatch, [field, label, min, max, step, unit, caption]) {
+// `onLive` — у ползунков тона: пока тянут, тон показывает фильтр поверх готовой картинки, в проект — на отпускании.
+function slider(base, onPatch, [field, label, min, max, step, unit, caption], onLive) {
   return h(Slider, {
     key: field,
     label: tr(label),
@@ -35,6 +37,7 @@ function slider(base, onPatch, [field, label, min, max, step, unit, caption]) {
     step,
     unit,
     onChange: (value) => onPatch({ [field]: value }, tr(caption), "base." + field),
+    onLive,
   });
 }
 
@@ -57,7 +60,13 @@ const showsBackdrop = (source) => ["game", "template"].includes(source);
 
 export function MapTone({ base, source = "", onPatch }) {
   useTr();
-  const sliders = [BRIGHTNESS, CONTRAST, SATURATION].map((spec) => slider(base, onPatch, spec));
+  const live = {
+    brightness: useToneLive("brightness"),
+    contrast: useToneLive("contrast"),
+    saturation: useToneLive("saturation"),
+    tintOpacity: useToneLive("tintOpacity"),
+  };
+  const sliders = [BRIGHTNESS, CONTRAST, SATURATION].map((spec) => slider(base, onPatch, spec, live[spec[0]]));
   const tint = colorBlock("tint", "Общий цвет карты", base.tintColor, (tintColor) =>
     onPatch({ tintColor }, tr("Основной цвет карты"), "base.tintColor"),
   );
@@ -69,7 +78,7 @@ export function MapTone({ base, source = "", onPatch }) {
     options: blendOptions(),
     onChange: (tintBlend) => onPatch({ tintBlend }, tr("Наложение цвета"), "base.tintBlend"),
   });
-  const strength = slider(base, onPatch, TINT_STRENGTH);
+  const strength = slider(base, onPatch, TINT_STRENGTH, live.tintOpacity);
   const backdrop = showsBackdrop(source)
     ? [
         colorBlock("backdrop", "Фон за картой в редакторе", base.backdropColor, (backdropColor) =>

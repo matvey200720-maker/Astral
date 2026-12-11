@@ -74,6 +74,8 @@ import {
 import { useClimbStageMarker } from "./useClimbStageMarker.js";
 import { useOwnFontReady } from "../emblem/own-font.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import ClimbLayersV1, { climbV1IsSlot, climbV1Selection } from "./ClimbLayersV1.jsx";
 
 const SET_TILE = 176;
 const VARIANT_TILE = 96;
@@ -384,6 +386,20 @@ export default function ClimbCustomizer({
     onOpen: works?.open,
   });
   const [slotId, setSlotId] = useState(CLIMB_SLOTS[0].id);
+  /*
+   * Новый вид мастерской (V1 «на месте строки», слово владельца 10.12.2026, только альфа): слева слои залазов, открытая строка
+   * метки — метка в кадре; щелчок по плитке набора раскрывает её строку. Сразу открыта метка в кадре.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => CLIMB_SLOTS[0].id);
+  const onV1Open = useCallback((id) => {
+    setV1Open(id);
+    if (climbV1IsSlot(id)) setSlotId(id);
+  }, []);
+  const onV1Slot = useCallback((id) => {
+    setSlotId(id);
+    setV1Open(id);
+  }, []);
   const [view, setView] = useState("set");
   const [scene, setScene] = useState("day");
   const [backdrop, setBackdrop] = useState("dark");
@@ -621,9 +637,11 @@ export default function ClimbCustomizer({
       status={`${design.name} · ${dirty ? tr("Есть изменения") : tr("Сохранено")}`}
       backLabel={tr("Назад в мастерскую")}
       onBack={onCancel}
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      /* V1: метка — одна из десяти плиток набора, её обводит тонкий контур; набор целиком — без подсветки. */
+      selection={v1 ? climbV1Selection(v1Open) : undefined}
       guide={CLIMB_GUIDE}
       guideKey="climbs"
       actions={
@@ -677,7 +695,35 @@ export default function ClimbCustomizer({
       }
       inspectorClassName="climb-inspector"
       inspector={
-        tool === "templates" ? (
+        v1 ? (
+          <>
+            {installError ? (
+              <p className="climb-note is-warning" role="alert">
+                {installError}
+              </p>
+            ) : null}
+            <ClimbLayersV1
+              design={design}
+              open={v1Open}
+              onOpen={onV1Open}
+              slotId={slotId}
+              thumbnails={setThumbnails}
+              variantThumbnails={variantThumbnails}
+              settled={settled}
+              pictures={pictures}
+              asset={assetOf(slotId)}
+              picture={pictureStatus(slotId)}
+              onDesign={commit}
+              onPatchStyle={patchStyle}
+              onPatchTexture={patchTexture}
+              onPatchMarker={patchMarker}
+              onPreset={choosePreset}
+              onReset={reset}
+              onPickImage={pickImage}
+              onNotice={onNotice}
+            />
+          </>
+        ) : tool === "templates" ? (
           <ClimbPresets
             design={settled}
             pictures={pictures}
@@ -704,7 +750,7 @@ export default function ClimbCustomizer({
       <ClimbStage
         design={previewDesign}
         slotId={slotId}
-        onSlot={setSlotId}
+        onSlot={v1 ? onV1Slot : setSlotId}
         view={view}
         onView={setView}
         scene={scene}

@@ -84,8 +84,16 @@ const DOWNLOAD_FIELDS = [
 
 const downloadRequest = (source) => Object.fromEntries(DOWNLOAD_FIELDS.map(([key, read]) => [key, read(source)]));
 
+/* Слой следа Astral (`astral-tracer-v1`): одна картинка `payload/tracer.dds` записана в манифесте под именами игры (`core.ypt`, `weapons.meta`),
+   имя для вида даёт источник — как у окна и у печи обложек. */
+const isTracerLayer = (file) => file?.merge?.strategy === "astral-tracer-v1" && lastSegment(String(file.source || "")).toLowerCase() === "tracer.dds";
+const nameOf = (file) => (isTracerLayer(file) ? "tracer.dds" : lastSegment(entryOf(file)));
+
 // Нужна ли запись виду: одно правило и для «что качаем», и для «что читаем» (в `PartCollector.consider` тот же отбор).
-const isWantedEntry = (file, pattern) => Boolean(hasUsableSource(file) && pattern.test(lastSegment(entryOf(file))));
+const isWantedEntry = (file, pattern) => Boolean(hasUsableSource(file) && pattern.test(nameOf(file)));
+
+// Картинка слоя следа записана несколько раз с одним источником: в объём и в ответ она идёт один раз.
+const isRepeatedLayer = (file, at, files) => isTracerLayer(file) && files.findIndex((other) => isTracerLayer(other) && other.source === file.source) < at;
 
 // Собирает файлы вида из скачанного пакета: по одному, строго внутри корня, с общим потолком размера.
 class PartCollector {
@@ -105,7 +113,7 @@ class PartCollector {
     const { root, pattern } = this;
     if (!isWantedEntry(file, pattern)) return;
     const entry = entryOf(file);
-    const name = lastSegment(entry);
+    const name = nameOf(file);
 
     const source = resolve(root, file.source);
     if (!source.startsWith(root + sep)) return;
@@ -130,14 +138,17 @@ async function readPlainKind({ input, context, deps, manifest, id, pattern }) {
   const wanted = (manifest.files || []).filter((file) => isWantedEntry(file, pattern));
   if (wanted.length === 0) throw refusal("empty");
   // Заявленный размер нужных записей выше общего предела — отказ до скачивания; без числового размера проверит диск.
-  const declared = wanted.reduce((sum, file) => sum + (Number.isFinite(file.size) && file.size > 0 ? file.size : 0), 0);
+  const declared = wanted
+    .filter((file, at) => !isRepeatedLayer(file, at, wanted))
+    .reduce((sum, file) => sum + (Number.isFinite(file.size) && file.size > 0 ? file.size : 0), 0);
   if (declared > MAX_TOTAL_BYTES) throw refusal("tooLarge");
   const request = { ...downloadRequest(source), only: (file) => isWantedEntry(file, pattern) };
   const downloaded = await (deps.download || downloadSignedPackage)(request);
   const collector = new PartCollector(resolve(downloaded.packageRoot), pattern);
-  for (const file of downloaded.manifest?.files || manifest.files || []) {
+  const listed = downloaded.manifest?.files || manifest.files || [];
+  for (const [at, file] of listed.entries()) {
     if (collector.full) break;
-    await collector.consider(file);
+    if (!isRepeatedLayer(file, at, listed)) await collector.consider(file);
   }
   if (collector.files.length === 0) throw refusal("empty");
   return { id, files: collector.files };

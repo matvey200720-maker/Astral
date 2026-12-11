@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { PhotoSkeleton, Skeleton, skeletonDelay } from "../../../components/ui/Skeleton.jsx";
 import { currentUiLanguage } from "../../../locales/ui.js";
 import { coverComponent } from "./cover-loaders.js";
+import DrawnCover from "./DrawnCover.jsx";
 import { editorCoverKind } from "./editor-covers.js";
 import { stockCover } from "./stock-covers.js";
 
@@ -13,11 +14,13 @@ import { stockCover } from "./stock-covers.js";
  * правки человека её не меняют (владелец, 25.10.2026: «чтобы у человека плитка не менялась, а работа ставилась в
  * библиотеку»). Печи обложек (`cover-oven.jsx`) и прогрева после запуска здесь больше нет.
  *
- * Работа человека (`projectId`, `state`) на плитке не показывается. Её обложка — снимок кадра самого редактора
- * при «Сохранить» (`works/work-covers.js`), а этот компонент нужен ей только как запасной вид, пока снимка нет:
+ * Работа человека (`projectId`, `state`) на плитке полки не показывается. Её обложка — снимок кадра самого редактора
+ * при «Сохранить» (`works/work-covers.js`), а этот компонент нужен ей как запасной вид, пока снимка нет:
  *   • лёгкая обложка-холст без 3D (`LIVE_KINDS`: карта, трассер, метки, шрифты…) рисуется сразу, одним холстом —
  *     вся работа человека на ней видна без печи и без IndexedDB;
- *   • у остальных — та же штатная картинка вида.
+ *   • у остальных — рисунок из данных работы (`DrawnCover.jsx`, 10.12.2026): штатная картинка, перекрашенная по
+ *     цветам работы в потоке, или 2D-рисователь вида в печи вне экрана, по одному и в простое окна; 3D-сцены в печь
+ *     не идут. Штатная картинка — если рисовать нечем или работа во всём «как в игре».
  */
 
 /* Рисователь, упавший на чужом снимке правки, не должен уносить с собой полку: плитка остаётся тёмной плашкой. */
@@ -74,6 +77,9 @@ export default function EditorCover({ slotId, projectId = "", state = null }) {
     [slotId, kind],
   );
   if (!kind || !coverComponent(kind)) return null;
+  /* Работа человека без снимка — из её данных (`DrawnCover.jsx`, 10.12.2026): подкраска штатной картинки или 2D-рисунок печи, не штатный кадр. */
+  if (work && !live)
+    return <DrawnCover kind={kind} projectId={projectId} state={state} stockUrl={stock?.url || null} delay={wave} />;
   const shown = live ? null : stock;
   return (
     <span className="workshop-cover" data-cover={kind} aria-hidden="true">

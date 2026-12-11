@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { TShirt } from "../../ui/icons.jsx";
 import { readProjectPicture } from "../../../api.js";
+import PairFitImage from "./PairFitImage.jsx";
 
 const REMOTE = /^https:\/\//i;
 const pictures = new Map();
@@ -299,13 +300,15 @@ export const useProjectPicture = (src) => useProjectPictureState(src).url;
  * `fallback` — картинки нет (не достать); `pendingFallback` — пока она едет (по умолчанию то же самое). Пара «вещь → заменёнка» ставит на `fallback` снимок вещи из игры,
  * а пока картинка едет, держит значок: снимок просится только тогда, когда картинки с CDN действительно нет. Плитка сетки ставит на `pendingFallback` серое место.
  */
-export default function ProjectPicture({ src, fallback = <TShirt />, pendingFallback = undefined, alt = "", onLost = null }) {
+/* `fit` — половина пары строки «Загрузок»: вещь вписана по своей рамке с общим полем (`PairFitImage`). */
+export default function ProjectPicture({ src, fallback = <TShirt />, pendingFallback = undefined, alt = "", onLost = null, fit = false }) {
   const { url, settled } = useProjectPictureState(src);
   /* Картинку не достать (`onLost`): сетке выбора такая плитка не нужна. */
   const lost = settled && !url;
   useEffect(() => {
     onLost?.(lost);
   }, [lost, onLost]);
+  if (url && fit) return <PairFitImage src={url} loading="lazy" />;
   if (url) return <img src={url} alt={alt} loading="lazy" decoding="async" />;
   return settled || pendingFallback === undefined ? fallback : pendingFallback;
 }

@@ -29,11 +29,11 @@ import ChoiceRows from "../choice-rows.jsx";
 import { fillWithTile, grassSheet, grassTile, loadGrassPixels } from "./grass-ground.js";
 import { tr, useTr } from "../../../locales/ui.js";
 
-const SEASONS = Object.freeze(VEGETATION_PRESETS.filter((preset) => preset.season));
+export const SEASONS = Object.freeze(VEGETATION_PRESETS.filter((preset) => preset.season));
 /* Вид травы — только трава мода, без деревьев: у него есть что показать (лист травы цвета вида). */
 const isGrass = (preset) => Boolean(preset.sandy?.enabled && !preset.trees);
-const LEAVES = Object.freeze(VEGETATION_PRESETS.filter((preset) => !preset.season && !isGrass(preset)));
-const GRASS = Object.freeze(VEGETATION_PRESETS.filter((preset) => !preset.season && isGrass(preset)));
+export const LEAVES = Object.freeze(VEGETATION_PRESETS.filter((preset) => !preset.season && !isGrass(preset)));
+export const GRASS = Object.freeze(VEGETATION_PRESETS.filter((preset) => !preset.season && isGrass(preset)));
 
 /** Лист травы зоны плиткой; трава — цвета вида. */
 function GrassThumb({ zone, colour }) {
@@ -52,9 +52,9 @@ function GrassThumb({ zone, colour }) {
 }
 
 /* Вид только для города — газон города, остальные — трава загорода. */
-const grassZone = (preset) => (preset.sandy.zones?.country?.enabled === false ? "city" : "country");
+export const grassZone = (preset) => (preset.sandy.zones?.country?.enabled === false ? "city" : "country");
 
-function GrassArt({ preset }) {
+export function GrassArt({ preset }) {
   const project = useMemo(() => applyVegetationPreset({}, preset.id), [preset.id]);
   const zone = grassZone(preset);
   return <GrassThumb zone={zone} colour={grassPreviewColour(project, zone)} />;
@@ -64,7 +64,7 @@ function GrassArt({ preset }) {
  * Читается ли лист травы зоны: газон города — лист игры, без игры его нет, и плитка выходила чёрной (четвёртый круг критика
  * 31.10.2026, п. 20). Пока не ответили — нет: вид без картинки стоит строкой под полкой и встаёт плиткой, когда лист прочитан.
  */
-function useGrassReady() {
+export function useGrassReady() {
   const [ready, setReady] = useState({ city: false, country: false });
   useEffect(() => {
     let cancelled = false;

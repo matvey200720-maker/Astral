@@ -8,7 +8,7 @@
  * `frame-stream.js`). Набора нет — `list` пуст, и везде остаётся прежнее (кадры FX-сцен v1, прежние сцены).
  */
 import { decodeDepthBin, u16ToMeters } from "@modovik/fx-loops/depth-codec.js";
-import { DEPTH_FILE_NAME, colorFileName, parseLoop, parseManifest, pickLoops } from "@modovik/fx-loops/format.js";
+import { DEPTH_FILE_NAME, POSTER_FILE_NAME, colorFileName, parseLoop, parseManifest, pickLoops } from "@modovik/fx-loops/format.js";
 import { openPlateStream } from "./plate-env.js";
 
 export const FX_LOOPS_API = "/api/fx-loops";
@@ -42,6 +42,9 @@ export function loopFileUrl(entry, name, base = FX_LOOPS_API) {
 export function loopWarmUrl(entry, name, base = FX_LOOPS_API) {
   return `${base}/warm/${entry.mode}/${entry.id}/${encodeURIComponent(name)}?sha=${entry.files[name].sha256}`;
 }
+
+/** Постер петли (`docs/fx-loops.md`, §1.3) или `""`, если в наборе его нет. */
+export const loopPosterUrl = (entry, base = FX_LOOPS_API) => (entry?.files?.[POSTER_FILE_NAME] ? loopFileUrl(entry, POSTER_FILE_NAME, base) : "");
 
 /** Метры кадра `index` из u16 глубины (`{ width, height, data }`, строки сверху вниз). */
 function depthFrameOf({ width, height, far, frames }, index) {

@@ -10,7 +10,7 @@ import { closeEditorOpening, useEditorOpening } from "../../../../features/catal
 import { youtubeVideoId } from "../../../../features/catalog/youtube-video.js";
 import { localPartName } from "../../../../features/catalog/part-name.js";
 import { partNamePrefixes } from "../../../../features/catalog/pack-contents.js";
-import { reduxPartFrames } from "../../../../features/catalog/redux-gallery.js";
+import { isReduxPack, reduxPartFrames } from "../../../../features/catalog/redux-gallery.js";
 import WideCard from "./wide/WideCard.jsx";
 import { pultKindOf } from "./wide/wide-model.js";
 
@@ -20,7 +20,7 @@ import { pultKindOf } from "./wide/wide-model.js";
  */
 
 // Кадры, которые нельзя открыть во весь экран.
-const NOT_VIEWABLE = new Set(["placeholder", "youtube", "clip"]);
+const NOT_VIEWABLE = new Set(["placeholder", "youtube", "clip", "sign"]);
 
 /* ---------- кадры и сцена ---------- */
 
@@ -91,7 +91,8 @@ const sceneOf = (view, facts) => {
     modelOnly ? [] : youtubeEntries(mod, view),
     fromShelf.map((frame) => plainEntry(frame.src, frame, frameModel)),
     parts,
-    tied ? [] : contents.filter((tile) => tile.weapon?.kind === "weapon" && hasOwnCover(tile.mod)).map(weaponEntry),
+    /* У редукса карточек оружия нет: их вида нет в белом списке (`slide-rules.js`). */
+    tied || isReduxPack(mod) ? [] : contents.filter((tile) => tile.weapon?.kind === "weapon" && hasOwnCover(tile.mod)).map(weaponEntry),
   ];
   const scene = dedupeScene(groups);
   if (scene.length) return scene;

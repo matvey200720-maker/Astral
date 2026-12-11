@@ -170,6 +170,7 @@ function releaseShooter() {
   shooter?.dispose();
   shooter = null;
   stopWatchingScroll();
+  dropIntent();
 }
 
 /* Снимок пропущен: плитка ушла с экрана, пока вещь стояла в очереди. Это не неудача — вернётся плитка, вещь снимется. */
@@ -234,6 +235,8 @@ async function pump() {
 function enqueue(key, task, item = null, root = "") {
   clearTimeout(hold);
   hold = null;
+  /* Пришла настоящая работа: съёмщик уже не «по намерению», уход мыши и скрытие окна его не отпускают. */
+  dropIntent();
   watchScroll();
   const done = new Promise((resolve, reject) => queue.set(key, { task, resolve, reject, item, root }));
   void pump();
@@ -343,6 +346,66 @@ function startShooter(key) {
   if (shooter) return;
   trace("shooter-create", key);
   shooter = createItemShooter(ITEM_SHOOTER);
+}
+
+/*
+ * Съёмщик по намерению: поднят наведением на «?», настоящей работы у него ещё нет. Такой съёмщик один на окно (`shooter` — единственный), а
+ * отпускается сам: мышь ушла с «?» и окно не открыли (`cancelItemShooterIntent`), окно скрыли (`visibilitychange`) или прошло `SHOOTER_HOLD_MS`.
+ */
+let intent = false;
+let intentLeave = null;
+let hiddenWatch = null;
+/** Запас после ухода мыши: щелчок по «?» тоже уводит мышь (окно встаёт поверх), а плитки окна появляются не в тот же кадр. */
+export const INTENT_GRACE_MS = 700;
+
+const windowHidden = () => typeof document !== "undefined" && document.hidden;
+const idleIntent = () => intent && !running && !queue.size && !mounted.size;
+
+function dropIntent() {
+  intent = false;
+  clearTimeout(intentLeave);
+  intentLeave = null;
+  if (hiddenWatch) document.removeEventListener("visibilitychange", hiddenWatch);
+  hiddenWatch = null;
+}
+
+/**
+ * Съёмщик заранее, по намерению (10.12.2026, владелец: вещи игры в окне выбора «довольно долго прогружаются»): курсор на «?» строки комплекта —
+ * через миг откроется окно с плитками вещей игры, и поток с контекстом WebGL (≈ 1–2 с ×4) собирается, пока человек нажимает, а не после
+ * открытия окна. Один за раз: съёмщик уже есть — ничего не делает. Окно скрыто — не поднимается. Окно не открыли — отпускается (уход мыши,
+ * скрытие окна, `SHOOTER_HOLD_MS`). Выключатель замера `wsprefetch`.
+ */
+export function prepareItemShooter() {
+  clearTimeout(intentLeave);
+  intentLeave = null;
+  if (shooter || windowHidden() || photoOff("wsprefetch") || !gameItemShotsAvailable()) return;
+  startShooter("intent");
+  intent = true;
+  if (typeof document !== "undefined") {
+    hiddenWatch = () => {
+      if (windowHidden() && idleIntent()) releaseShooter();
+    };
+    document.addEventListener("visibilitychange", hiddenWatch);
+  }
+  if (!running && !queue.size) {
+    clearTimeout(hold);
+    hold = setTimeout(releaseShooter, SHOOTER_HOLD_MS);
+  }
+}
+
+/** Мышь ушла с «?»: съёмщик, поднятый наведением, отпускается, если за `INTENT_GRACE_MS` окно выбора не открылось и снимать нечего. */
+export function cancelItemShooterIntent() {
+  if (!intent) return;
+  clearTimeout(intentLeave);
+  intentLeave = setTimeout(() => {
+    intentLeave = null;
+    if (idleIntent()) releaseShooter();
+  }, INTENT_GRACE_MS);
+}
+
+/** Для тестов: есть ли сейчас съёмщик и поднят ли он намерением. */
+export function itemShooterState() {
+  return { alive: Boolean(shooter), intent };
 }
 
 async function shootItem(item, root) {

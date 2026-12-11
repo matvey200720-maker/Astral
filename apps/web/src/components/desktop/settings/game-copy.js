@@ -83,7 +83,25 @@ const TABLE = {
       "Launcher Rockstar blokuje pliki",
       "Le launcher Rockstar bloque les fichiers",
     ],
+    /* Нет `update\update.rpf` (`missingFiles` у найденной игры): мастерская и каталог в такую копию не ставят, сборка отказывает. */
+    "no-update-rpf": [
+      "Нет update.rpf",
+      "Немає update.rpf",
+      "update.rpf missing",
+      "update.rpf fehlt",
+      "Brak update.rpf",
+      "update.rpf manquant",
+    ],
   },
+  /* Подпись под такой копией в списке: что случилось и что делать (журнал игрока 09.12.2026: вторая папка без этого файла). */
+  noUpdateRpf: [
+    "В этой копии игры нет update\\update.rpf — Astral не сможет её читать и ставить в неё моды. Выберите другую игру или восстановите файл.",
+    "У цій копії гри немає update\\update.rpf — Astral не зможе її читати й ставити в неї моди. Виберіть іншу гру або відновіть файл.",
+    "This copy of the game has no update\\update.rpf — Astral can neither read it nor install mods into it. Pick another game or restore the file.",
+    "In dieser Spielkopie fehlt update\\update.rpf — Astral kann sie weder lesen noch Mods darin installieren. Wähle ein anderes Spiel oder stelle die Datei wieder her.",
+    "W tej kopii gry nie ma update\\update.rpf — Astral nie odczyta jej ani nie zainstaluje w niej modów. Wybierz inną grę albo przywróć plik.",
+    "Cette copie du jeu ne contient pas update\\update.rpf — Astral ne peut ni la lire ni y installer de mods. Choisissez un autre jeu ou restaurez le fichier.",
+  ],
   /* Папка не выбрана («Пульт», 15.11.2026): вердикт сверху раздела (`missing` ниже), кнопка и что нужно для модов. */
   pickFolder: [
     "Выбрать папку",

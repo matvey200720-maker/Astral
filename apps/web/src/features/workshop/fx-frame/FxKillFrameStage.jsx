@@ -128,21 +128,21 @@ function FxKillFrameStage({ project, playhead, bypass = false, markerSequence = 
 
 /**
  * Оболочка: есть живая петля режима `kill` (`docs/fx-loops.md`) — запись из игры, эффект автора включается в миг падения (`FxKillLoopStage`); петли нет (набор не выложен, режим не
- * записан, петля не открылась) — серия кадров сцены, как раньше. Ракурс ведёт тот же `view`.
+ * записан, петля не открылась) — серия кадров сцены, как раньше. Ракурс ведёт тот же `view`, вкладку оружия — `weapon`; какие есть, говорит `onStatus`.
  * @param {object} props — те же, что у серии кадров; плюс `loopSource` (тесты подставляют источник петель) и `loops` (`false` — петли не искать)
  */
 function FxKillFrameStageShell(props) {
-  const { project, bypass = false, markerSequence = null, view, onStatus = null, source = null, loops, loopSource: loopsSource = null } = props;
+  const { project, bypass = false, markerSequence = null, view, weapon, onStatus = null, source = null, loops, loopSource: loopsSource = null } = props;
   /* Тесты серии кадров подставляют свой источник сцен: тогда петли не ищем, если не просили. */
   const wantLoops = loops !== undefined ? Boolean(loops) : !source;
-  const loop = useFxLoop({ mode: "kill", view, enabled: wantLoops, source: loopsSource });
-  const views = loop.choices.views;
+  const loop = useFxLoop({ mode: "kill", weapon, view, enabled: wantLoops, source: loopsSource });
+  const { views, weapons } = loop.choices;
   const report = useCallback(
     (status) => {
       /* Ракурсы — по петле: переключатель редактора («Сбоку / От третьего лица») переключает петлю. */
-      onStatus?.({ shown: Boolean(status.shown), drawn: false, hasRules: Boolean(status.hasRules), view: status.view ?? loop.view, views, loop: true });
+      onStatus?.({ shown: Boolean(status.shown), drawn: false, hasRules: Boolean(status.hasRules), view: status.view ?? loop.view, views, weapon: loop.weapon, weapons, loop: true });
     },
-    [onStatus, loop.view, views],
+    [onStatus, loop.view, views, loop.weapon, weapons],
   );
   /* Пока читается список петель, серия кадров не качается (14 МБ): есть петля — серию не покажут. */
   if (loop.status !== "ready") return <FxKillFrameStage {...props} hold={loop.status === "listing"} />;

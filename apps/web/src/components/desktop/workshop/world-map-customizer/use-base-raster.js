@@ -2,7 +2,7 @@
 // миниатюры видов. Тяжёлую работу делают соседи, здесь только их запуск.
 import { useEffect, useMemo, useState } from "react";
 import { MOD_PACK_TEMPLATE } from "@modovik/vector-map";
-import { baseRasterKey } from "../world-map-base.js";
+import { baseRasterKey, baseToneFreeKey } from "../world-map-base.js";
 import { useModPackThumb } from "../world-map-pack-thumb.js";
 import { useMapBaseRaster } from "../useMapBaseRaster.js";
 import { useVectorDetail } from "../useVectorDetail.js";
@@ -52,7 +52,9 @@ export function useBaseRaster(input) {
     return baseRasterKey(base);
   }
   const rasterKey = useMemo(makeKey, [base]);
-  const rasterState = useMapBaseRaster(processor, base, rasterKey, baseStamp);
+  // Тот же ключ без тона: правку только тона растр не гонит черновиком — её держит фильтр кадра
+  const toneFreeKey = useMemo(() => baseToneFreeKey(base), [base]);
+  const rasterState = useMapBaseRaster(processor, base, rasterKey, baseStamp, toneFreeKey);
   const cut = useVectorDetail(processor, base, rasterKey, baseStamp, source.sceneSize);
 
   const thumbsWanted = useLatch(input.mapPage === "look" || input.tool === "templates");
@@ -84,6 +86,8 @@ export function useBaseRaster(input) {
     rasterKey,
     baseRaster: rasterState.raster,
     rasterPending: rasterState.pending,
+    // Подложка на экране как есть (растра нет): правку только тона сцена держит фильтром кадра
+    baseAsIs: rasterState.asIs,
     detail: cut.detail,
     onFrame: cut.onFrame,
     thumbs,

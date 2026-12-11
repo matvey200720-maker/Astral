@@ -11,11 +11,13 @@ export const LOOP_PREVIEW_MODES = Object.freeze(["tracer", "hit", "kill"]);
 const KNOWN_MODES = Object.freeze([...LOOP_PREVIEW_MODES, "aim"]);
 
 let known = new Set();
+let answered = false;
 let started = null;
 const listeners = new Set();
 
 const publish = (next) => {
   known = next;
+  answered = true;
   for (const listener of [...listeners]) listener();
 };
 
@@ -47,6 +49,9 @@ export function primeLoopAvailability(source = null) {
 /** Есть ли петля режима (синхронно, по последнему прочитанному манифесту). */
 export const loopModeAvailable = (mode) => known.has(mode);
 
+/** Манифест уже ответил. Пока нет — «петли нет» ещё не значит, что её не будет. */
+export const loopAvailabilityKnown = () => answered;
+
 export const subscribeLoopAvailability = (listener) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -56,6 +61,7 @@ export const loopAvailabilitySnapshot = () => known;
 /** Только для тестов. */
 export function resetLoopAvailability() {
   known = new Set();
+  answered = false;
   started = null;
   listeners.clear();
 }

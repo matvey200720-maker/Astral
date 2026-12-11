@@ -23,9 +23,12 @@ function composeClassName(variant, size, states, extra) {
 }
 
 // Заливка «идёт работа»: число зажато в 0–100 и пишется без округления
-// (NaN остаётся NaN, браузер такую ширину просто отбросит).
+// (NaN остаётся NaN, браузер такую ширину просто отбросит). Хода ещё нет
+// (0 %) — по кнопке бежит ровная полоса: «идёт», а не «стоит» (слово
+// владельца 10.12.2026: нажал «Установить» — кнопка сама и есть ход).
 function progressFill(progress) {
   const share = Math.min(100, Math.max(0, progress));
+  if (share === 0) return <i className="ui-button-progress is-sweeping" aria-hidden="true" />;
   return <i className="ui-button-progress" style={{ width: `${share}%` }} aria-hidden="true" />;
 }
 

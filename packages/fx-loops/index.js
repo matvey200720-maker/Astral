@@ -3,5 +3,6 @@
  * `synthetic.js` подключайте отдельно: он только для тестов и песочницы.
  */
 export * from "./format.js";
+export * from "./weapon-groups.js";
 export * from "./timeline.js";
 export * from "./ivf.js";

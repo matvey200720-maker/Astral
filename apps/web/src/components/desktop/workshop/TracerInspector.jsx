@@ -366,7 +366,7 @@ const RAINBOW_BAR = `linear-gradient(90deg, ${Array.from({ length: 7 }, (_, inde
  * кружок — правишь его цвет ниже, «+» — ещё цвет. Под ними — полоса, как
  * лягут цвета на след.
  */
-function ColourSection({ profile, onChange }) {
+export function ColourSection({ profile, onChange }) {
   useTr();
   const copy = useEffectsCopy();
   const [active, setActive] = useState(0);
@@ -497,7 +497,7 @@ function ColourSection({ profile, onChange }) {
   );
 }
 
-function SizeSection({ profile, onChange }) {
+export function SizeSection({ profile, onChange }) {
   useTr();
   const copy = useEffectsCopy();
   const shape = tracerShape(profile);
@@ -536,7 +536,7 @@ function SizeSection({ profile, onChange }) {
   );
 }
 
-function ChanceSection({ profile, onChange }) {
+export function ChanceSection({ profile, onChange }) {
   useTr();
   const copy = useEffectsCopy();
   return (
@@ -612,7 +612,7 @@ function ChanceSection({ profile, onChange }) {
  * страницей со стволами и «отметить все». Поиск ищет по всем сразу — найденное
  * стоит прямо под ним.
  */
-function WeaponSection({ tracer, profile, onChange }) {
+export function WeaponSection({ tracer, profile, onChange }) {
   useTr();
   const copy = useEffectsCopy();
   const [query, setQuery] = useState("");

@@ -23,7 +23,7 @@
  * снимает установку растительности.
  */
 
-import { useCallback, useDeferredValue, useEffect, useMemo } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Leaf, Mountains, Palette, Seal, Shuffle, Sparkle, Swatches, Tree } from "../../../components/ui/icons.jsx";
 import { RECOLOR_PROJECTS } from "@modovik/climb-contract/recolor/projects";
 import { applyVegetationPreset, varietyDroppedColours } from "@modovik/climb-contract/recolor/vegetation";
@@ -36,6 +36,9 @@ import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import { takeEditorFocus } from "../editor-links.js";
 import useTreesEditor from "../trees-editor/useTreesEditor.jsx";
 import VegetationInspector from "./VegetationInspector.jsx";
+import VegetationLayersV1, { speciesOfRow, vegetationRowOfTool, vegetationToolOfRow } from "./VegetationLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import { useInstalledProject } from "../v1-world/row-parts-v1.jsx";
 import VegetationStage from "./VegetationStage.jsx";
 import { treeFxActionProps, treeFxApply } from "./treefx-actions.jsx";
 import { speciesChoices } from "./VegetationWorldFields.jsx";
@@ -174,6 +177,9 @@ const TREE_FX_TOOLS = Object.freeze({ leaffall: "leaves", garlands: "garlands" }
 const TOOL_STAGES = Object.freeze(Object.fromEntries(VEGETATION_TOOLS.filter((item) => item.stage).map((item) => [item.id, item.stage])));
 const STAGE_TABS = Object.freeze([...new Set(Object.values(TOOL_STAGES))]);
 
+/* Работа растительности из записи последнего «Применить» — что стоит в игре (строки-вещи V1, п. 14). */
+const readInstalledVegetation = (state) => RECOLOR_PROJECTS.vegetation.normalize(RECOLOR_PROJECTS.vegetation.parse(state));
+
 function vegetationDoneText(result) {
   if (result?.status === "unchanged") return tr("Растительность в игре уже такая — ставить было нечего");
   return tr("Растительность установлена. Перезапустите игру.");
@@ -271,6 +277,28 @@ export default function VegetationStudio({ onExit, onNotice }) {
   const actionProps = treeFxActionProps({ editor, trees, treeFx });
   const apply = treeFxApply({ editor, trees, treeFx, vegetationState: RECOLOR_PROJECTS.vegetation.serialize(project) });
 
+  /* Новый вид мастерской (V1, только альфа): слева слои, справа кадр; шаблоны — плитками в строках, гирлянды и листопад —
+     строками «Деревьев». Открытая строка выбирает прежний инструмент — кадр ставит своё. Растительность — вид целиком: кадр
+     её не подсвечивает. */
+  const v1 = workshopV1Enabled();
+  const [v1Row, setV1Row] = useState(() => vegetationRowOfTool(tool));
+  const onV1Row = useCallback(
+    (row) => {
+      setV1Row(row);
+      const next = vegetationToolOfRow(row);
+      const kind = speciesOfRow(row);
+      if (kind) setSpecies(kind);
+      if (next && next !== tool) onTool(next);
+    },
+    [onTool, setSpecies, tool],
+  );
+  const installedVegetation = useInstalledProject(editor.installRecord.record, readInstalledVegetation);
+  /* Строка «Модели деревьев» выбрана, а в работе их нет — кадр всё равно показывает дерево мода: нажатие на строку-вещь показывает вещь. */
+  const stageProject = useMemo(
+    () => (v1 && v1Row === "improved" && !deferred.improved.enabled ? { ...deferred, improved: { ...deferred.improved, enabled: true } } : deferred),
+    [v1, v1Row, deferred],
+  );
+
   return (
     <EditorShell
       toolCards={false}
@@ -279,9 +307,10 @@ export default function VegetationStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская растительности")}
       status={statusLine}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      selection={v1 ? "none" : undefined}
       guide={treeFx ? trees.guide : spatial ? editor.guide() : null}
       guideKey="vegetation"
       actions={
@@ -290,6 +319,23 @@ export default function VegetationStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <VegetationLayersV1
+            project={project}
+            presetProject={settled}
+            open={v1Row}
+            onOpen={onV1Row}
+            onPatch={patch}
+            onCommit={commit}
+            onPreset={onPreset}
+            zone={grassZone}
+            onZone={setGrassZone}
+            treesInspector={treeFx ? <div className="fx-inspector recolor-inspector trees-inspector">{trees.inspector}</div> : null}
+            treeRow={treeFx ? tool : ""}
+            installed={installedVegetation}
+            onResetAll={editor.resetToMod}
+          />
+        ) : (
         <>
           {rail.switcher}
           {treeFx ? (
@@ -308,13 +354,14 @@ export default function VegetationStudio({ onExit, onNotice }) {
             />
           )}
         </>
+        )
       }
     >
       {treeFx ? (
         trees.stage
       ) : (
         <VegetationStage
-          project={deferred}
+          project={stageProject}
           looks={looks}
           tab={vegetationTab}
           species={tool === "foliage" ? shownSpecies : null}

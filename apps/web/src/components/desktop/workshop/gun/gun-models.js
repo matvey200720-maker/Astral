@@ -8,6 +8,7 @@ export {
   catalogGunModels,
   gameGunModels,
   gunSlotInfo,
+  standardGunModelId,
   standardGunVariant,
   weaponCatalogModels,
 };
@@ -75,6 +76,21 @@ function standardGunVariant(variants, slotId) {
     return variant.source === "builtin";
   });
   return factory || ownTile || variants[0] || null;
+}
+
+/*
+ * Штатная модель полки без списка студии — для черновика ствола, который правят на доске пака V1, не открывая редактор
+ * (`usePackGunEdit.js`). Тот же выбор, что `standardGunVariant` у студии: заводская полки, иначе модель игры полки.
+ * Черновик с пустым `modelId` «Поставить ганпак» не ставил (альфа 155, заход 11.12).
+ */
+function standardGunModelId(slotId) {
+  /* У записи полка уже приведена (`normalizeSlot`: carbine-rifle → carbinerifle), сравнивать её надо так же: иначе заводская не
+     находилась, и карабину вставала первая родня игры — боевая винтовка (тесты 11.12 07:10). */
+  const slot = studio.normalizeSlot(slotId);
+  const own = builtinGunModels().filter((entry) => entry.slot === slot);
+  return (
+    standardGunVariant([...own, ...gameGunModels(slotId)], slotId)?.id || ""
+  );
 }
 
 // Родня ствола: сначала близкая, потом прочие, внутри каждой группы по названию (русская сортировка).

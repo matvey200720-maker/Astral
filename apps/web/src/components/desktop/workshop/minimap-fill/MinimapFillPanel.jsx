@@ -149,10 +149,13 @@ export default function MinimapFillPanel({
   aspects,
   onFill,
   onVideo,
+  /* Полоса задана снаружи (вид V1: у «Полосы HP» и у «Полосы брони» своя заливка) — выбора «Полоса» нет. */
+  side: fixedSide = null,
 }) {
   useTr();
   const copy = useMinimapCopy();
-  const [side, setSide] = useState("health");
+  const [pickedSide, setSide] = useState("health");
+  const side = fixedSide || pickedSide;
   const [pickedTier, setTier] = useState("full");
   const tiers = tiersOf(effects, side);
   /* Порог, которого больше нет (ступени выключили), — снова полная полоса. */
@@ -207,9 +210,17 @@ export default function MinimapFillPanel({
     }
   };
 
-  /* Что значит «ровный цвет» у этого порога. */
+  /* Что значит «ровный цвет» у этого порога. В виде V1 поля цвета в строке полосы подписаны «Цвет полосы» и «Цвет при малом HP». */
+  const rowSolidHint = !fixedSide
+    ? null
+    : tier === "full"
+      ? tr("Ровный цвет — «Цвет полосы» выше, как у игры.")
+      : side === "health" && tier === "low" && !minimapFillActive(effects.healthFill)
+        ? tr("Ровный цвет — «Цвет при малом HP» выше, с миганием игры.")
+        : null;
   const solidHint =
-    tier === "full"
+    rowSolidHint ||
+    (tier === "full"
       ? side === "health"
         ? tr("Ровный цвет — «Цвет HP» выше, как у игры.")
         : tr("Ровный цвет — «Цвет брони» выше, как у игры.")
@@ -217,16 +228,21 @@ export default function MinimapFillPanel({
         ? minimapFillActive(effects.healthFill)
           ? tr("Ровный цвет — анимация полной полосы краснеет цветом малого HP, как в игре.")
           : tr("Ровный цвет — «Цвет малого HP» выше, с миганием игры.")
-        : tr("Ровный цвет — цвет полосы.");
+        : tr("Ровный цвет — цвет полосы."));
 
   const item = minimapFillPreset(fill.preset);
   const colourful = Boolean(item?.colourful);
+  const heading = !fixedSide
+    ? tr("Заливка полос")
+    : side === "health"
+      ? tr("Заливка полосы HP")
+      : tr("Заливка полосы брони");
   const colourNames = item?.kind === "static" ? [tr("Начало"), tr("Конец")] : [tr("Тёмный тон"), tr("Светлый тон")];
 
   return (
-    <section className="ui-panel mmc-panel-section mmc-fill-panel" aria-label={tr("Заливка полос")}>
+    <section className="ui-panel mmc-panel-section mmc-fill-panel" aria-label={heading}>
       <div className="mmc-fill-head">
-        <h3>{tr("Заливка полос")}</h3>
+        <h3>{heading}</h3>
         <Button
           variant="secondary"
           size="sm"
@@ -244,7 +260,9 @@ export default function MinimapFillPanel({
           {tr("Стандарт")}
         </Button>
       </div>
-      <SegmentedControl label={tr("Полоса")} size="sm" value={side} onChange={setSide} options={sides()} />
+      {fixedSide ? null : (
+        <SegmentedControl label={tr("Полоса")} size="sm" value={side} onChange={setSide} options={sides()} />
+      )}
       {tiers.length > 1 && (
         <SegmentedControl label={tr("Порог")} size="sm" value={tier} onChange={setTier} options={tiers} />
       )}

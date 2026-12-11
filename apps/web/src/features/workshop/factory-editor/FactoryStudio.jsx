@@ -56,6 +56,8 @@ import { usePatternStamp, patternTool } from "../finish/PatternStamp.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { wallFromHit } from "../texture-studio/wall-pick.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import FactoryLayersV1, { factoryV1LookTool, factoryV1Row, factoryV1Target } from "./FactoryLayersV1.jsx";
 
 /* Кадр завода для «Студии»: тот же кадр с работой, где на месте поверхности стоит холст студии. */
 const renderFactoryLive = (project, hint) => <FactoryStage project={project} focus={hint?.focus} wall={hint?.wall} />;
@@ -339,6 +341,90 @@ export default function FactoryStudio({ onExit, onNotice }) {
   /* Кадр догоняет правку в свободное время окна. */
   const deferred = useDeferredValue(project);
 
+  /*
+   * Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои вместо колонки инструментов. Раскрытая строка —
+   * прежний инструмент и часть корпуса, поэтому кадр, эмблемы, узоры и свои модели работают как были. Свёрнутая строка помнится
+   * (`v1Shut`), пока инструмент тот же; щелчок по детали в кадре раскрывает её строку снова.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Shut, setV1Shut] = useState(null);
+  const v1Now = factoryV1Row(tool, part);
+  const v1Open = v1Shut === v1Now ? null : v1Now;
+  const onV1Open = useCallback(
+    (id) => {
+      if (!id) {
+        /* Свернули строку с инструментом «в руке» (эмблема, узор, модели, предметы) — в руке снова корпуса, щелчок по кадру ничего не ставит. */
+        const look = factoryV1LookTool(tool) || tool === "templates";
+        if (!look) onTool("buildings");
+        setV1Shut(look ? factoryV1Row(tool, part) : "buildings");
+        return;
+      }
+      const next = factoryV1Target(id);
+      setV1Shut(null);
+      onTool(next.tool);
+      if (next.part) setPart(next.part);
+      else if (factoryV1LookTool(next.tool)) setShot({ tool: next.tool, at: Date.now() });
+    },
+    [tool, part, onTool],
+  );
+  const onV1Aim = useCallback(
+    (hit, target) => {
+      if (target || hit?.model) setV1Shut(null);
+      onAim(hit, target);
+    },
+    [onAim],
+  );
+  /* «Весь завод одним цветом»: четыре группы одним цветом, части — как весь корпус. */
+  const onOneColour = useCallback(
+    (colour) =>
+      replace(
+        (current) => ({
+          ...current,
+          ...Object.fromEntries(FACTORY_GROUPS.map((group) => [group.id, { ...current[group.id], mode: "colour", colour }])),
+          parts: Object.fromEntries(FACTORY_PARTS.map((item) => [item.id, { ...current.parts[item.id], mode: "buildings" }])),
+        }),
+        tr("Весь завод одним цветом"),
+      ),
+    [replace],
+  );
+
+  /* «Предметы» — одна панель на оба вида: в «Варианте 1» она живёт в своей строке слоя. */
+  const itemsPanel = (
+    <SceneItemsSection
+      adapter={itemsAdapter}
+      objects={itemObjects}
+      asset={sceneAsset}
+      shots={itemShots}
+      selection={sceneItems.selection}
+      onSelect={sceneItems.onSelect}
+      onScope={sceneItems.onScope}
+      onFind={sceneItems.onFind}
+      onHover={sceneItems.onHover}
+      onNotice={onNotice}
+      onTool={v1 ? onV1Open : rail.onTool}
+      home={itemsHome}
+      note={FACTORY_ITEMS_COPY.editorNote}
+      links={[{ tool: "buildings", label: FACTORY_ITEMS_COPY.link }]}
+      removalReason={FACTORY_ITEMS_COPY.removal}
+      removed={project.removed}
+      removable={factoryRemovable}
+      onRemove={onItemRemove}
+      onRestore={onItemRestore}
+      removeLabels={{ removed: FACTORY_ITEMS_COPY.removed }}
+      renderLook={({ item, model, scope, element, part }) => (
+        <PlaceItemLook adapter={lookAdapter} item={item} scope={scope} looks={project.items} removed={project.removed} name={tr(model.name)} onLook={onItemLook} onNotice={onNotice} element={element} part={part} elements={elementsOf(item.key)} />
+      )}
+      partsOf={sceneItems.partsOf}
+      onPiece={sceneItems.onPiece}
+      elementsOf={elementsOf}
+      onElement={sceneItems.onElement}
+      looks={project.items}
+      onUp={sceneItems.onUp}
+      onToggle={sceneItems.onToggle}
+      renderMulti={({ keys }) => <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={project.removed} onLook={onItemLook} onNotice={onNotice} />}
+    />
+  );
+
   return (
     <EditorShell
       toolCards={false}
@@ -347,11 +433,13 @@ export default function FactoryStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская завода")}
       status={editor.status}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
-      toolShortcuts={rail.shellShortcuts}
-      panelHead={part ? null : models.active ? rail.panelHead : groupHead}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      toolShortcuts={v1 ? undefined : rail.shellShortcuts}
+      panelHead={v1 || part ? null : models.active ? rail.panelHead : groupHead}
+      /* Завод целиком — ясно, что правишь; обводка — только у предмета, одного из многих. */
+      selection={v1 ? (tool === "items" ? "outline" : "none") : undefined}
       guide={models.active ? models.guide : editor.guide(emblems.placing, { aim: tool === "items" ? tr(FACTORY_ITEMS_COPY.aim) : tr("править деталь под курсором") })}
       guideKey="factory"
       actions={
@@ -360,44 +448,32 @@ export default function FactoryStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderFactoryLive} wall={wall}>
+            <FactoryLayersV1
+              project={project}
+              openId={v1Open}
+              onOpen={onV1Open}
+              onGroup={patchGroup}
+              onPart={patchPart}
+              onGraffiti={onGraffiti}
+              onPreset={onPreset}
+              onOneColour={onOneColour}
+              onStock={editor.resetToMod}
+              emblems={emblems}
+              patterns={stamp.panel}
+              models={models.panel}
+              items={itemsPanel}
+              onNotice={onNotice}
+            />
+          </StudioLiveProvider>
+        ) : (
         <>
           {rail.switcher}
           {models.active ? (
           models.panel
         ) : tool === "items" ? (
-          <SceneItemsSection
-            adapter={itemsAdapter}
-            objects={itemObjects}
-            asset={sceneAsset}
-            shots={itemShots}
-            selection={sceneItems.selection}
-            onSelect={sceneItems.onSelect}
-            onScope={sceneItems.onScope}
-            onFind={sceneItems.onFind}
-            onHover={sceneItems.onHover}
-            onNotice={onNotice}
-            onTool={rail.onTool}
-            home={itemsHome}
-            note={FACTORY_ITEMS_COPY.editorNote}
-            links={[{ tool: "buildings", label: FACTORY_ITEMS_COPY.link }]}
-            removalReason={FACTORY_ITEMS_COPY.removal}
-            removed={project.removed}
-            removable={factoryRemovable}
-            onRemove={onItemRemove}
-            onRestore={onItemRestore}
-            removeLabels={{ removed: FACTORY_ITEMS_COPY.removed }}
-            renderLook={({ item, model, scope, element, part }) => (
-              <PlaceItemLook adapter={lookAdapter} item={item} scope={scope} looks={project.items} removed={project.removed} name={tr(model.name)} onLook={onItemLook} onNotice={onNotice} element={element} part={part} elements={elementsOf(item.key)} />
-            )}
-            partsOf={sceneItems.partsOf}
-            onPiece={sceneItems.onPiece}
-            elementsOf={elementsOf}
-            onElement={sceneItems.onElement}
-            looks={project.items}
-            onUp={sceneItems.onUp}
-            onToggle={sceneItems.onToggle}
-            renderMulti={({ keys }) => <MultiLook adapter={lookAdapter} keys={keys} looks={project.items} removed={project.removed} onLook={onItemLook} onNotice={onNotice} />}
-          />
+          itemsPanel
         ) : tool === "patterns" ? (
           stamp.panel
         ) : (
@@ -419,6 +495,7 @@ export default function FactoryStudio({ onExit, onNotice }) {
           </StudioLiveProvider>
         )}
         </>
+        )
       }
     >
       <FactoryStage
@@ -435,7 +512,7 @@ export default function FactoryStudio({ onExit, onNotice }) {
         items={{ ...sceneItems, active: tool === "items" && !models.active, objects: itemObjects, shots: itemShots, onMove: onItemMove }}
         onAsset={setSceneAsset}
         /* После свойств «Моделей»: щелчок сам спрашивает их первыми. */
-        onAim={tool === "patterns" ? stamp.onAim : onAim}
+        onAim={tool === "patterns" ? stamp.onAim : v1 ? onV1Aim : onAim}
         wall={wall}
         tool={tool}
         part={part}

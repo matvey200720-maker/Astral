@@ -74,7 +74,7 @@ function EffectLoopCard({ part, mode, deps }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- читается часть, что стояла при показе; новая запись той же части вид не трогает
   }, [part?.id, mode]);
-  const loop = useFxLoop({ mode, bone: mode === "hit" ? "chest" : undefined, enabled: Boolean(data), source: deps?.source || null });
+  const loop = useFxLoop({ mode, bone: mode === "hit" ? "chest" : undefined, weaponGroups: data?.weaponGroups, enabled: Boolean(data), source: deps?.source || null });
   /* Холст проявляется поверх обложки, когда петля нарисовала первый кадр; до того видна обложка. */
   const [shown, setShown] = useState(false);
   const onStatus = useCallback((status) => setShown(Boolean(status.shown)), []);

@@ -18,6 +18,7 @@ import { currentUiLanguage, tr, useTr } from "../../../locales/ui.js";
 import { placeProgressWords, usePlaceProgress } from "./place-progress.js";
 import { partPreviewKey, partRevisionOf } from "./preview-revision.js";
 import { LOOP_PREVIEW_MODES } from "../../live-loop/loop-availability.js";
+import { usePreviewPoster } from "../../live-loop/loop-poster.js";
 import { loadPartPreview } from "./preview-source.js";
 import { formatSize } from "../../../catalog-utils.js";
 import { trFill } from "../../../locales/tr-fill.js";
@@ -31,6 +32,8 @@ import { trFill } from "../../../locales/tr-fill.js";
  * Файлы части читаются по нажатию (грант на скачивание → файлы пакета, `preview-source.js`). Пока идёт чтение и собирается сцена, на месте стоит фото кадра (`poster`) и
  * по центру — загрузчик с подписью; когда сцена нарисовала первый кадр (`onReady` вида), она проявляется поверх фото, и оно уходит (владелец, 16.11.2026: «вместо фото —
  * живой предпросмотр, пока он не готов — фото и загрузчик по центру, потом плавная смена»). Нет фото — вместо него серая плита. Не вышло — слова и «Закрыть».
+ * У видов петли вместо фото стоит первый кадр того же ролика (`loop-poster.js`, 11.12.2026: «не чёрный кадр и не старая картинка»); он не гаснет под
+ * проявляющейся сценой — кадры одинаковые.
  *
  * Вид отвечает окну тремя способами (у каждого вида — ровно один раз): `onReady` — первый кадр есть; `onFail(слова)` — показывать нечем (арена без игры, без Desktop, без
  * сервера): вид снимается, фото остаётся, поверх него — слова вместо загрузчика; `registerEscape(страж)` — вид забирает Esc, пока ему есть что закрыть раньше окна (полёт по
@@ -162,6 +165,8 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
   const fail = useCallback((text) => setNote(String(text || tr("Файлы части не удалось прочитать — предпросмотра нет"))), []);
   const ready = state.status === "ready";
   const limit = ARRIVE_LIMITS[kind] ?? ARRIVE_LIMIT_MS;
+  const still = usePreviewPoster(LOOP_PREVIEW_MODES.includes(kind) ? kind : "", state.data?.weaponGroups);
+  const picture = still.url || (still.status === "pending" ? "" : poster);
 
   // Сцена не отозвалась — проявляем её всё равно (отказ сцены виден на ней самой). Виды без срока (арена) отвечают сами.
   useEffect(() => {
@@ -185,8 +190,8 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
     );
   const View = VIEWS[kind];
   return (
-    <div className="pv-stage" data-shown={shown ? "" : undefined}>
-      {!photoGone && <Waiting poster={poster} shown={shown} kind={kind} note={note} progress={state.progress} />}
+    <div className="pv-stage" data-shown={shown ? "" : undefined} data-loop-poster={still.url ? "" : undefined}>
+      {!photoGone && <Waiting poster={picture} shown={shown} kind={kind} note={note} progress={state.progress} />}
       {ready && !note && (
         <Suspense fallback={null}>
           <div className="pv-live">

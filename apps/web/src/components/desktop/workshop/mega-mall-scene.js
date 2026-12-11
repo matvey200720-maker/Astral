@@ -59,7 +59,11 @@ import {
 } from "../../../api.js";
 import { tr } from "../../../locales/ui.js";
 import { isShadowProxy } from "@modovik/climb-contract/recolor/placement";
-import { applyShaderLook, entityDrawnInView } from "./mega-mall-shaders.js";
+import {
+  applyShaderLook,
+  entityDrawnInView,
+  takeDecalShader,
+} from "./mega-mall-shaders.js";
 import { buildFurLayers, createFurLayerMaterials, furParams, furReady, furTextureList, resolveFurTextures } from "./mega-mall-fur.js";
 import { buildTerrainMesh, createTerrainMaterial, resolveTerrainTextures, terrainReady, terrainTextureList } from "./mega-mall-terrain.js";
 
@@ -409,6 +413,7 @@ function materialFlags(material) {
     material.alphaTest || 0,
     material.depthWrite === false ? 0 : 1,
     material.blending ?? "",
+    material.userData?.gameLook || "",
     material.color?.getHex?.() ?? "",
     material.emissive?.getHex?.() ?? "",
     material.emissiveIntensity ?? "",
@@ -1468,11 +1473,14 @@ export function createMegaMallScene({
         /* Земля с данными конвертера — четыре слоя по весам, как в игре (`mega-mall-terrain.js`). Без них — один лист ниже. */
         if (terrainReady(material) && placeTerrain(bundle, runtime, mesh, material, shadows)) continue;
         /*
-         * Шейдер игры, который конвертер знает только хешем (`mega-mall-shaders.js`): листве и сетке — вырез по альфе, теневым
-         * копиям — только карта теней. Теневая копия в цвет кадра не идёт: лежит в плоскости настоящей детали (плакат щита, ствол
-         * пальмы) и дерётся с ней за глубину. Где бандл тени не отбрасывает, её нет вовсе.
+         * Шейдер игры, который конвертер знает только хешем или рисует не так (`mega-mall-shaders.js`): листве и сетке — вырез по
+         * альфе, декалям — смешение по альфе листа и вершин, теневым копиям — только карта теней. Теневая копия в цвет кадра не
+         * идёт: лежит в плоскости настоящей детали (плакат щита, ствол пальмы) и дерётся с ней за глубину. Где бандл тени не
+         * отбрасывает, её нет вовсе. Декаль без цвета (только нормаль, блик, тень) в кадр не идёт.
          */
-        const shadowOnly = applyShaderLook(material, THREE.DoubleSide) === "shadow" || shadowPiece;
+        const look = applyShaderLook(material, THREE.DoubleSide);
+        if (look === "unseen") continue;
+        const shadowOnly = look === "shadow" || shadowPiece;
         if (shadowOnly && !shadows.castShadow) continue;
         const textured = !shadowOnly && arraysOn && arrayReady(material);
         const base = shadowOnly
@@ -1497,6 +1505,7 @@ export function createMegaMallScene({
             material,
             textured,
             shadowOnly,
+            decal: look === "decal" || look === "glow",
             slots: new Map(),
             items: [],
             vertices: 0,
@@ -1723,6 +1732,8 @@ export function createMegaMallScene({
         material.customProgramCacheKey = () => "mega-mall-strip";
       }
     }
+    /* Декаль: альфа вершин — поверх шейдера массивов или полосы, после них. */
+    takeDecalShader(material);
     material.needsUpdate = true;
     if (material.emissiveMap) section.emissive.push(material);
     bundle.materials.add(material);
@@ -1869,18 +1880,21 @@ export function createMegaMallScene({
       return false;
     }
     batch.name = `mega-mall-batch-${bundle.id}-${bundle.draws.length}`;
-    batch.castShadow = shadows.castShadow;
+    /* Декаль — слой поверх поверхности: тени не отбрасывает. */
+    batch.castShadow = shadows.castShadow && !group.decal;
     batch.receiveShadow = shadows.receiveShadow;
     /*
      * Отсечение по экземплярам — только партиям, где экземпляров много
      * (столбики, урны): у партии из одной детали сфера всей партии отсекает
      * ровно так же, а поэкземплярное отсечение переписывает таблицу вызовов
      * партии на каждый кадр — семьсот таких перезаписей стоили десять
-     * миллисекунд кадра. Сортировка по глубине нужна только прозрачным.
+     * миллисекунд кадра. Сортировка по глубине нужна только прозрачным,
+     * и не декалям: игра кладёт их в порядке модели (заплата поверх
+     * разметки), а глубина у них одна — поверхность под ними.
      */
     batch.perObjectFrustumCulled =
       group.instances >= PER_OBJECT_CULLING_MIN_INSTANCES;
-    batch.sortObjects = Boolean(material.transparent);
+    batch.sortObjects = Boolean(material.transparent) && !group.decal;
     batch.computeBoundingSphere?.();
     bundle.group.add(batch);
     bundle.draws.push(batch);
@@ -1919,7 +1933,7 @@ export function createMegaMallScene({
         );
       }
       instanced.instanceMatrix.needsUpdate = true;
-      instanced.castShadow = shadows.castShadow;
+      instanced.castShadow = shadows.castShadow && !group.decal;
       instanced.receiveShadow = shadows.receiveShadow;
       /* Сфера отсечения у InstancedMesh считается по всем экземплярам —
          без неё три отсекает по геометрии одного и режет крайние. */

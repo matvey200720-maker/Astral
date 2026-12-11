@@ -34,12 +34,15 @@ import BoothsInspector from "./BoothsInspector.jsx";
 import BoothsStage from "./BoothsStage.jsx";
 import BusStopsInspector from "./BusStopsInspector.jsx";
 import BusStopsStage from "./BusStopsStage.jsx";
+import BusStopsLayersV1, { busStopsV1Focus, busStopsV1RowOfAim, busStopsV1Selection } from "./BusStopsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { wallFromHit } from "../texture-studio/wall-pick.js";
 import { BOOTH_PART_TOOL, boothPartSpec } from "./booths-aim.js";
 import { BOOTH_TARGET_IDS, boothTargetLabel, boothTargetOptions } from "./booths-text.js";
 import { BUSSTOP_PART_TOOL, busStopPartSpec } from "./busstops-aim.js";
 import { busStopsImages } from "./busstops-images.js";
+import { settleBoothType, settleBusStopType } from "./busstops-own-picture.js";
 import { TARGET_OPTIONS, targetLabel } from "./busstops-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
 
@@ -182,6 +185,15 @@ export default function BusStopsStudio({ onExit, onNotice }) {
     [editLook],
   );
   const onOpacity = useCallback((where, opacity, label) => editLook(where, (look) => ({ ...look, opacity }), label), [editLook]);
+  /* Корзинка своей картинки у вида (V1): одной правкой, и вид без своих правок снова «как у всех» (`busstops-own-picture.js`). */
+  const onDropImage = useCallback(
+    (where, part, patch, label) =>
+      commit((current) => {
+        const look = ownLook(current, where);
+        return settleBusStopType({ ...current, types: { ...current.types, [where]: { ...look, parts: { ...look.parts, [part]: { ...look.parts[part], ...patch } } } } }, where);
+      }, label),
+    [commit],
+  );
   const onOwn = useCallback(
     (where, on) =>
       commit(
@@ -220,6 +232,16 @@ export default function BusStopsStudio({ onExit, onNotice }) {
     (where, part, patch, label) => editBoothLook(where, (look) => ({ ...look, parts: { ...look.parts, [part]: { ...look.parts[part], ...patch } } }), label),
     [editBoothLook],
   );
+  /* То же у будки. */
+  const onBoothDropImage = useCallback(
+    (where, part, patch, label) =>
+      commit((current) => {
+        const all = normalizeBooths(current.booths);
+        const look = ownBoothLook(all, where);
+        return settleBoothType({ ...current, booths: { ...all, types: { ...all.types, [where]: { ...look, parts: { ...look.parts, [part]: { ...look.parts[part], ...patch } } } } } }, where);
+      }, label),
+    [commit],
+  );
   const onBoothOwn = useCallback(
     (where, on) =>
       commit((current) => {
@@ -240,6 +262,38 @@ export default function BusStopsStudio({ onExit, onNotice }) {
   const onBoothPreset = useCallback((preset) => replace((current) => applyBusStopsBoothsPreset(current, preset.id), `${tr("Готовый вид")}: ${tr(preset.label)}`), [replace]);
   const onBoothStandard = useCallback(() => replace((current) => applyBusStopsBoothsStandard(current), tr("Стандарт")), [replace]);
 
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): один список слоёв вместо вкладок над кадром.
+     Раскрытая строка решает, что в кадре (остановки или будки, какой вид) и какая часть подсвечена; щелчок по части в кадре
+     раскрывает её строку. */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState("all");
+  const onV1Open = useCallback(
+    (row) => {
+      setV1Open(row);
+      const focus = busStopsV1Focus(row);
+      if (!focus) return;
+      setObject(focus.object);
+      if (focus.object === "booths") setBoothTarget(focus.target);
+      else setTarget(focus.target);
+      setTool("paint");
+      setPicked(focus.part ? { part: focus.part, at: Date.now() } : null);
+    },
+    [setObject, setBoothTarget, setTarget, setTool],
+  );
+  const onAimV1 = useCallback(
+    (aim, hit) => {
+      onAim(aim, hit);
+      setV1Open(busStopsV1RowOfAim(aim, false));
+    },
+    [onAim],
+  );
+  const onBoothAimV1 = useCallback(
+    (aim) => {
+      onBoothAim(aim);
+      setV1Open(busStopsV1RowOfAim(aim, true));
+    },
+    [onBoothAim],
+  );
   /* Вкладки сверху: что правим — остановки или будки, и какие именно. */
   const tabs = useMemo(
     () => (
@@ -269,10 +323,11 @@ export default function BusStopsStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская остановок")}
       status={editor.status}
-      tabs={tabs}
-      tools={booths ? BOOTH_TOOLS : TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tabs={v1 ? null : tabs}
+      tools={v1 ? null : booths ? BOOTH_TOOLS : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? busStopsV1Selection(v1Open) : undefined}
       guide={editor.guide(false, { aim: booths ? tr("править часть будки под курсором") : tr("править часть остановки под курсором") })}
       guideKey="busstops"
       guideFlash={editor.cameraMode}
@@ -282,7 +337,28 @@ export default function BusStopsStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
-        booths ? (
+        v1 ? (
+          <StudioLiveProvider project={project} render={renderLive} wall={wall}>
+            <BusStopsLayersV1
+              project={project}
+              open={v1Open}
+              onOpen={onV1Open}
+              onSurface={onSurface}
+              onDropImage={onDropImage}
+              onOpacity={onOpacity}
+              onOwn={onOwn}
+              onTargetStandard={onTargetStandard}
+              onPreset={onPreset}
+              onBoothSurface={onBoothSurface}
+              onBoothDropImage={onBoothDropImage}
+              onBoothOwn={onBoothOwn}
+              onBoothTargetStandard={onBoothTargetStandard}
+              onBoothPreset={onBoothPreset}
+              onReset={editor.resetToMod}
+              onNotice={onNotice}
+            />
+          </StudioLiveProvider>
+        ) : booths ? (
           <BoothsInspector
             tool={tool}
             project={project}
@@ -315,9 +391,9 @@ export default function BusStopsStudio({ onExit, onNotice }) {
       }
     >
       {booths ? (
-        <BoothsStage project={deferred} target={boothTarget} onCamera={editor.onCamera} onAim={onBoothAim} highlight={selected} />
+        <BoothsStage project={deferred} target={boothTarget} onCamera={editor.onCamera} onAim={v1 ? onBoothAimV1 : onBoothAim} highlight={selected} />
       ) : (
-        <BusStopsStage project={deferred} target={target} onCamera={editor.onCamera} onAim={onAim} highlight={selected} wall={wall} />
+        <BusStopsStage project={deferred} target={target} onCamera={editor.onCamera} onAim={v1 ? onAimV1 : onAim} highlight={selected} wall={wall} />
       )}
       {editor.works.dialogs}
     </EditorShell>

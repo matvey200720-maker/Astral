@@ -1,11 +1,17 @@
 import MenuButton from "../../../ui/MenuButton.jsx";
 import SegmentedControl from "../../../ui/SegmentedControl.jsx";
+import { StageNote } from "../../../ui/StageOverlay.jsx";
+import { minimapGameResolution } from "@modovik/minimap-contract/game-pixels";
 import {
   minimapWithMonitor,
   minimapWithoutMonitor,
 } from "../../../../features/workshop/game-screen/minimap-viewport.js";
-import { tr, useTr } from "../../../../locales/ui.js";
-import { REAL_VIEW_RESOLUTIONS, realViewSizeText } from "./real-size.js";
+import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
+import {
+  REAL_VIEW_RESOLUTIONS,
+  largeViewZoomText,
+  realViewSizeText,
+} from "./real-size.js";
 
 /*
  * Органы кадра для вида «1:1 в игре» (09.12.2026): переключатель «Крупно / 1:1 в игре» и выбор разрешения экрана игры.
@@ -40,6 +46,34 @@ export function RealSizeSwitch({ real, onChange }) {
         },
       ]}
     />
+  );
+}
+
+/**
+ * Подпись кадра «Крупно» (замечание владельца к альфе 154, 10.12.2026): «×3,8 к игре при 1920×1080» — это та же картинка, что
+ * в игре, увеличенная, а не другая раскладка. `zoom` — `useLargeZoom`; разрешение — прочитанное из игры или указанное человеком,
+ * иначе 1920 × 1080 с пометкой «разрешение не прочитано».
+ */
+export function LargeZoomNote({ zoom, screenInfo }) {
+  useTr();
+  const language = useUiLanguage();
+  const known = Number(screenInfo?.width) > 0 && Number(screenInfo?.height) > 0;
+  const size = realViewSizeText(
+    minimapGameResolution({
+      width: screenInfo?.width,
+      height: screenInfo?.height,
+    }),
+  );
+  return (
+    <StageNote>
+      {tr(
+        known
+          ? "×{0} к игре при {1}"
+          : "×{0} к игре при {1} — разрешение не прочитано",
+      )
+        .replace("{0}", largeViewZoomText(zoom, language))
+        .replace("{1}", size)}
+    </StageNote>
   );
 }
 

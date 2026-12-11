@@ -52,6 +52,8 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import ScheduleInspector from "./ScheduleInspector.jsx";
+import ScheduleLayersV1 from "./ScheduleLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import ScheduleStage from "./ScheduleStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { scheduleImages } from "./schedule-sheet.js";
@@ -93,6 +95,22 @@ export default function ScheduleStudio({ onExit, onNotice }) {
   /* Правка прямо на табло (`{ kind: "row", index }` / `{ kind: "title" }`) и просьба панели о фокусе. */
   const [editing, setEditing] = useState(null);
   const [focus, setFocus] = useState(null);
+  /* Вид «Вариант 1 — на месте строки» (только альфа, слово владельца 10.12.2026): открытая строка слоёв — `all`, `title`,
+     `colours`, `layout` или `row:<номер>`; строка табло в кадре — та же, что открыта в слоях. */
+  const v1 = workshopV1Enabled();
+  const [openRow, setOpenRow] = useState(null);
+  const showRow = (index) => {
+    setRow(index);
+    if (v1) setOpenRow(`row:${index}`);
+  };
+  const takeRow = (index) => {
+    showRow(index);
+    setTool("rows");
+  };
+  const takeTitle = () => {
+    setTool("title");
+    if (v1) setOpenRow("title");
+  };
   const editor = useRecolorEditor({
     set: "schedule",
     contract: RECOLOR_PROJECTS.schedule,
@@ -130,14 +148,13 @@ export default function ScheduleStudio({ onExit, onNotice }) {
     const index = at === undefined ? count : at;
     /* Слова новой строки — на языке окна. */
     commit((current) => addScheduleRow(current, { ...SCHEDULE_NEW_ROW, text: tr(SCHEDULE_NEW_ROW.text) }, at), "Новая строка");
-    setRow(index);
-    setTool("rows");
+    takeRow(index);
     if (view === "board") setEditing({ kind: "row", index });
     else ask("name", index);
   };
   const onDuplicate = (index) => {
     commit((current) => duplicateScheduleRow(current, index), `Копия строки ${index + 1}`);
-    setRow(index + 1);
+    showRow(index + 1);
     ask("name", index + 1);
   };
   const onRemove = (index) => {
@@ -145,13 +162,14 @@ export default function ScheduleStudio({ onExit, onNotice }) {
     commit((current) => removeScheduleRow(current, index), `Удалена строка: ${title}`);
     setEditing(null);
     setRow(Math.max(0, Math.min(index, count - 2)));
+    if (v1) setOpenRow(null);
   };
   /* Порядок строк — чтением щита: колонка сверху вниз, потом следующая. */
   const onMove = (index, step) => {
     const target = index + step;
     if (target < 0 || target >= count) return;
     commit((current) => moveScheduleRow(current, index, step), null);
-    setRow(target);
+    showRow(target);
     if (editing?.kind === "row") setEditing({ kind: "row", index: target });
   };
   /* Перенос строки на табло: строка встаёт на место другой, остальные
@@ -165,17 +183,13 @@ export default function ScheduleStudio({ onExit, onNotice }) {
       return next;
     }, tr("Строка переставлена"));
     setEditing(null);
-    setRow(to);
-    setTool("rows");
+    takeRow(to);
   };
   /* Нажали строку на табло — она взята (в панели — она же); заголовок — `-1`. */
   const onPick = (index) => {
     setEditing(null);
-    if (index < 0) setTool("title");
-    else {
-      setRow(index);
-      setTool("rows");
-    }
+    if (index < 0) takeTitle();
+    else takeRow(index);
   };
   const onRowsReset = () => {
     const stock = createScheduleProject();
@@ -190,14 +204,11 @@ export default function ScheduleStudio({ onExit, onNotice }) {
   /* Правка на табло: строка берётся и в панели, заголовок — в «Заголовке и шрифте». */
   const onEdit = (next) => {
     setEditing(next);
-    if (next?.kind === "row") {
-      setRow(next.index);
-      setTool("rows");
-    } else if (next?.kind === "title") setTool("title");
+    if (next?.kind === "row") takeRow(next.index);
+    else if (next?.kind === "title") takeTitle();
   };
   const onIcon = (index) => {
-    setRow(index);
-    setTool("rows");
+    takeRow(index);
     ask("icon", index);
   };
   const onPlaceChoice = (id) => {
@@ -207,11 +218,10 @@ export default function ScheduleStudio({ onExit, onNotice }) {
   /* Щелчок по плашке в кадре «На месте»: то же, что нажать строку, значок или заголовок на плоском табло. */
   const onPlaceAim = (target) => {
     if (target.tool === "rows") {
-      setRow(target.index);
-      setTool("rows");
+      takeRow(target.index);
       ask(target.focus, target.index);
     } else {
-      setTool("title");
+      takeTitle();
       ask("title");
     }
   };
@@ -229,6 +239,16 @@ export default function ScheduleStudio({ onExit, onNotice }) {
   const selected = count ? Math.min(count - 1, Math.max(0, row)) : -1;
   /* Кадр расписания для «Студии»: табло на месте с работой, где у строки стоит значок из студии. */
   const renderLive = useCallback((live) => <ScheduleStage project={live} live={live} view="place" placeId={placeId} />, [placeId]);
+  /* В V1 кадр берёт строку и заголовок из открытой строки слоёв, а не из инструмента. */
+  const v1Tool = openRow?.startsWith("row:") ? "rows" : openRow === "title" ? "title" : "";
+  const stageTool = v1 ? v1Tool : tool;
+  const onOpenRow = (id) => {
+    setOpenRow(id);
+    if (!id?.startsWith("row:")) return;
+    const index = Number(id.slice(4));
+    setRow(index);
+    if (editing?.kind === "row") setEditing({ kind: "row", index });
+  };
 
   return (
     <EditorShell
@@ -238,9 +258,10 @@ export default function ScheduleStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская расписания")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "outline" : undefined}
       guide={view === "place" ? editor.guide(false, { aim: tr("править строку или заголовок табло под курсором") }) : editor.guide()}
       guideKey="schedule"
       actions={
@@ -250,6 +271,30 @@ export default function ScheduleStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={normal} render={renderLive}>
+          {v1 ? (
+            <ScheduleLayersV1
+              project={normal}
+              presetProject={normalizeScheduleProject(settled)}
+              open={openRow}
+              onOpen={onOpenRow}
+              onRow={onRow}
+              onAdd={onAdd}
+              onRemove={onRemove}
+              onDuplicate={onDuplicate}
+              onMove={onMove}
+              onRowReset={onRowReset}
+              onRowsReset={onRowsReset}
+              onColumns={onColumns}
+              onPatch={onPatch}
+              onColour={onColour}
+              onOpacity={onOpacity}
+              onPreset={onPreset}
+              onReset={editor.resetToMod}
+              placeId={findPlace(placeId).id}
+              onPlace={onPlaceChoice}
+              onNotice={onNotice}
+            />
+          ) : (
           <ScheduleInspector
             tool={tool}
             project={normal}
@@ -278,6 +323,7 @@ export default function ScheduleStudio({ onExit, onNotice }) {
             onPlace={onPlaceChoice}
             onNotice={onNotice}
           />
+          )}
         </StudioLiveProvider>
       }
     >
@@ -291,8 +337,8 @@ export default function ScheduleStudio({ onExit, onNotice }) {
         compare={compare && !stock}
         onCompare={setCompare}
         onCamera={editor.onCamera}
-        selected={tool === "rows" ? selected : -1}
-        tool={tool}
+        selected={stageTool === "rows" ? selected : -1}
+        tool={stageTool}
         onAim={onPlaceAim}
         editing={editing}
         onEdit={onEdit}

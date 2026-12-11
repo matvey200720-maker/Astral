@@ -1,0 +1,134 @@
+/*
+ * Мастерская большой карты в виде V1 («на месте строки», 10.12.2026, только альфа).
+ *
+ * Ленивый лист: его берёт `LargeMapInspectorV1.jsx` вместе с редактором большой карты (по `import()`), и только при включённом
+ * выключателе вида. В release лист не грузится, прежняя мастерская остаётся как была. Блоки списка (`V1Row`, `V1Gallery`, `V1Fine`)
+ * и каркас — в `components/ui/v1/v1.css`; здесь только то, чего там нет: «Да / Нет» в строке, ряд кнопок, «Добавить…» пунктиром,
+ * плитки отдаления, дерево слоёв в «Тонкой настройке» и перенос прежних органов (список значков игры, готовые зоны) из кадра в панель.
+ * Размеры, цвета и отклик — из словаря Astral.
+ */
+@layer overrides {
+  .lmv1 {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* «Да / Нет» вместо выключателя: подпись слева, два сегмента справа. */
+  .lmv1-yesno {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .lmv1-yesno > span {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-small);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Ряд кнопок внутри строки: переносится, а не вылезает за панель. */
+  .lmv1-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  /* «Добавить: …» в конце группы: несколько строк друг под другом. */
+  .lmv1-adds {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* Плитка отдаления: «×1,0», «×2,0» вместо картинки. */
+  .lmv1-zoom-x {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-strong);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Дерево слоёв прежнего вида в «Тонкой настройке»: своя высота и прокрутка внутри, панель не растягивается. */
+  .lmv1-tree {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-height: 360px;
+    overflow: auto;
+  }
+
+  /* Прежние органы внутри строки занимают всю её ширину и не прибавляют своих рамок. */
+  .lmv1 .ui-v1-row-body > .wmc-map-panel,
+  .lmv1 .ui-v1-row-body > .wmc-game-page,
+  .lmv1 .ui-v1-fine-body > .wmc-map-panel {
+    min-width: 0;
+    padding: 0;
+  }
+
+  /* Список значков игры вместо кадра: в панели он идёт в потоке, кадр карты остаётся на виду. */
+  .lmv1 .wmc-icons-stage {
+    position: static;
+    inset: auto;
+    min-height: 0;
+    max-height: 420px;
+    overflow: auto;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-sm);
+  }
+
+  /* Готовые зоны сервера: плитки прежней панели в строке в одну колонку шириной панели. */
+  .lmv1 .ui-v1-row-body .wmc-templates {
+    min-width: 0;
+  }
+
+  /* Шапка наборов внутри строки: «назад», название и счёт, «⋯» набора или выключатель слоя. */
+  .lmv1-sets {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .lmv1-sets-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .lmv1-sets-title {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .lmv1-sets-title > strong,
+  .lmv1-sets-title > small {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lmv1-sets-title > small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .lmv1-sets-actions {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+  }
+}

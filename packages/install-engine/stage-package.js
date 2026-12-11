@@ -60,7 +60,8 @@ import { rebaseArchiveIfNeeded } from "./archive-rebase.js"; /*
  * вещь сервера, 14.10.2026), — под своим `local-…` id, а не под id мода:
  * `catalogModId` — какой мод каталога за ним стоит, `item` — на какую вещь
  * он лёг. По ним «Библиотека» рисует карточку мода на каждой вещи; `cover` —
- * sha256 его обложки (без каталога), `server` — проект, `itemPicture` — https-картинка вещи: пара «вещь → заменёнка» в «Библиотеке».
+ * sha256 его обложки (без каталога), `server` — проект, `itemPicture` — https-картинка вещи: пара «вещь → заменёнка» в «Библиотеке»;
+ * `itemColour` — номер расцветки вещи, которую выбрали при установке (0…25): «Загрузки» снимают вещь игры в ней (10.12.2026).
  */
 const BUNDLE_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/i;
 const CATALOG_MOD_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -93,6 +94,7 @@ function installOrigin(origin) {
     ...(item ? { item } : {}),
     ...(Object.keys(itemNames).length ? { itemNames } : {}),
     ...(PICTURE_URL.test(String(origin?.itemPicture || "")) ? { itemPicture: origin.itemPicture } : {}),
+    ...(Number.isInteger(origin?.itemColour) && origin.itemColour >= 0 && origin.itemColour < 26 ? { itemColour: origin.itemColour } : {}),
     ...(/^[a-f0-9]{64}$/.test(cover) ? { cover } : {}),
     ...(/^[a-z0-9_-]{1,32}$/.test(String(origin?.server || "")) ? { server: origin.server } : {}),
     ...(BUNDLE_ID.test(buildId) ? { buildId } : {}),
@@ -163,9 +165,43 @@ export function checkPackage(
 }
 
 /*
+ * Хосты оружия и одежды готовы для этих пакетов (`direct-weapon-dlc-v1`, `direct-clothing-dlc-v1`). Пачка сверяет их один раз, по состоянию до укладки
+ * первого пакета (`installPackageBatch`), как снятие пачкой (`remove-batch.js`): укладка перебазирует основу update.rpf в памяти (`rebaseDirectUpdateIfNeeded`,
+ * ниже) — основой становится живой архив без записей Astral, слоёв нет, — и второй пакет сверял тот же живой архив уже с очищенной основой: «не наш».
+ * Ганпак каталога из нескольких пакетов после нативной работы мастерской отказывал «Astral Weapons DLC не подготовлен или изменён», хотя подготовка
+ * оружия тут же отвечала «готово» (журнал игрока 11.12.2026: «Ghostline», пять пакетов, снятый в «Библиотеке» прицел).
+ */
+export async function assertHostsReady(items, target) {
+  const wants = (capability) =>
+    items.some(({ parsed }) => parsed.capabilities.includes(capability));
+  if (
+    wants("direct-weapon-dlc-v1") &&
+    !(await checkFastWeaponHostReady(target, {
+      resolveInside,
+      sha256File,
+      allowPrepared: true,
+    }))
+  )
+    throw new Error(
+      "Astral Weapons DLC не подготовлен или изменён. Перезапустите подготовку GTA V в Astral.",
+    );
+  if (
+    wants("direct-clothing-dlc-v1") &&
+    !(await checkClothingHostReady(target, {
+      resolveInside,
+      sha256File,
+      allowPrepared: true,
+    }))
+  )
+    throw new Error(
+      "Astral Clothing DLC не подготовлен или изменён. Перезапустите подготовку GTA V в Astral.",
+    );
+}
+
+/*
  * Один пакет — в состояние цели: слои записей, запись установки, регистрации своих DLC. Архивы игры
  * здесь не собираются: их собирает установка один раз на все пакеты (`installPackageBatch`).
- * `affectedPaths` — общий список архивов, которые сменит транзакция.
+ * `affectedPaths` — общий список архивов, которые сменит транзакция. `hostsChecked` — хосты уже сверены на всю пачку (`assertHostsReady`).
  */
 export async function stagePackage(
   { parsed, trusted, sourceRoot, replaceModIds, coveredModIds = [], origin, _internalTrust },
@@ -187,32 +223,10 @@ export async function stagePackage(
     hosts,
     settleStale,
     removeModIds = [],
+    hostsChecked = false,
   },
 ) {
-  if (
-    parsed.capabilities.includes("direct-weapon-dlc-v1") &&
-    !(await checkFastWeaponHostReady(target, {
-      resolveInside,
-      sha256File,
-      allowPrepared: true,
-    }))
-  ) {
-    throw new Error(
-      "Astral Weapons DLC не подготовлен или изменён. Перезапустите подготовку GTA V в Astral.",
-    );
-  }
-  if (
-    parsed.capabilities.includes("direct-clothing-dlc-v1") &&
-    !(await checkClothingHostReady(target, {
-      resolveInside,
-      sha256File,
-      allowPrepared: true,
-    }))
-  ) {
-    throw new Error(
-      "Astral Clothing DLC не подготовлен или изменён. Перезапустите подготовку GTA V в Astral.",
-    );
-  }
+  if (!hostsChecked) await assertHostsReady([{ parsed }], target);
   /*
    * Хосты оружия и одежды (22.11.2026, находка слабого ПК): их регистрация в `dlclist.xml` пересобирает update.rpf из основы. Подготовка хоста выходит «готово» раньше перебазирования, когда живой архив
    * достижим по цепочке нативных правок (`ownUpdateArchive`), — и прямые правки мастерской (фонари, небо), сделанные после, стирались. Основа вбирает их здесь, как у пакетов `direct-update-entries-v1`.

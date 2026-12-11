@@ -61,10 +61,21 @@ export function paintPairOf(item, mods = []) {
 export const paintModIds = (storage = globalThis.localStorage) =>
   new Set(installedClothingItems(storage).flatMap(({ modIds }) => modIds));
 
+/*
+ * Вещь игры под заменёнкой снимается в той расцветке, которую человек выбрал при установке (`origin.itemColour`, владелец 10.12.2026: «чтобы показывалась не стандартная
+ * расцветка, а именно та, которую я выбрал»). Номер в запись кладёт установка с этого дня; у записей до неё номера нет — честно штатная (`_a`).
+ */
+const colourOfRecord = (origin) => {
+  const colour = origin?.itemColour;
+  return Number.isInteger(colour) && colour > 0 && colour < 26 ? colour : 0;
+};
+
 function placementOf(record, modId) {
   const { origin, slots, installedAt } = record;
   const slot = String((slots || []).find((s) => String(s).startsWith("clothing-")) ?? "");
-  const game = shotItemOfSlot(slot);
+  const place = shotItemOfSlot(slot);
+  const colour = colourOfRecord(origin);
+  const game = place && colour ? { ...place, shotColour: colour } : place;
   const server = text(origin?.server) || (slot.endsWith("-majestic") ? "majestic" : "");
   const fromOrigin = byKeys(words("catalogModId title item itemPicture cover"), (key) => text(origin?.[key]));
   const itemNames = cleanGameNames(origin?.itemNames);

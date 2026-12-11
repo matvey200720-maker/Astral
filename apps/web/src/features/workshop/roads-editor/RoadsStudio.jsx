@@ -33,6 +33,8 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import RoadsInspector from "./RoadsInspector.jsx";
+import RoadsLayersV1, { roadsRowOfAim, roadsSceneOfRow } from "./RoadsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import RoadsStage from "./RoadsStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { roadSurfaceSpec } from "./roads-aim.js";
@@ -180,6 +182,34 @@ export default function RoadsStudio({ onExit, onNotice }) {
   /* Кадр дорог для «Студии»: тот же кадр (тот же вид) с работой, где на месте поверхности стоит холст студии. */
   const renderLive = useCallback((live) => <RoadsStage project={live} scene={scene} view={view} />, [scene, view]);
 
+  /* Новый вид мастерской (V1, только альфа): слева слои, справа кадр; шаблоны — плитками в строках. Открытая строка — участок
+     кадра («Грунтовки» — грунтовка, остальное — город), щелчок по краске в кадре раскрывает её строку. Дорога — вид целиком:
+     кадр её не подсвечивает. */
+  const v1 = workshopV1Enabled();
+  const [v1Row, setV1Row] = useState(() => (scene === "dirt" ? "dirt" : "asphalt"));
+  const onV1Row = useCallback(
+    (row) => {
+      setV1Row(row);
+      const next = roadsSceneOfRow(row);
+      if (next && next !== scene) setScene(next);
+    },
+    [scene, setScene],
+  );
+  const onV1Scene = useCallback(
+    (next) => {
+      setScene(next);
+      setV1Row(next === "dirt" ? "dirt" : "asphalt");
+    },
+    [setScene],
+  );
+  const onV1Aim = useCallback(
+    (aim) => {
+      const row = roadsRowOfAim(aim);
+      if (row) setV1Row(row);
+    },
+    [],
+  );
+
   return (
     <EditorShell
       toolCards={false}
@@ -188,10 +218,11 @@ export default function RoadsStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Дороги")}
       status={status}
-      scene={{ label: tr("Участок"), options: ROAD_SCENE_OPTIONS.map((option) => ({ ...option, label: tr(option.label) })), value: scene, onChange: onScene }}
-      tools={sceneTools}
-      tool={tool}
-      onTool={setTool}
+      scene={{ label: tr("Участок"), options: ROAD_SCENE_OPTIONS.map((option) => ({ ...option, label: tr(option.label) })), value: scene, onChange: v1 ? onV1Scene : onScene }}
+      tools={v1 ? null : sceneTools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       guide={editor.guide(false, { aim: tr("править покрытие или разметку под курсором") })}
       guideKey="roads"
       guideFlash={editor.cameraMode}
@@ -202,6 +233,21 @@ export default function RoadsStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={project} render={renderLive}>
+          {v1 ? (
+            <RoadsLayersV1
+              project={project}
+              open={v1Row}
+              onOpen={onV1Row}
+              onSurface={onSurface}
+              onMarkings={onMarkings}
+              onGroup={onGroup}
+              onPartStandard={onPartStandard}
+              onStandard={onStandard}
+              onPartPreset={onPartPreset}
+              onMarkingPreset={onMarkingPreset}
+              onNotice={onNotice}
+            />
+          ) : (
           <RoadsInspector
             tool={tool}
             project={project}
@@ -215,10 +261,11 @@ export default function RoadsStudio({ onExit, onNotice }) {
             onNotice={onNotice}
             focus={picked}
           />
+          )}
         </StudioLiveProvider>
       }
     >
-      <RoadsStage project={editor.shown(settled)} scene={scene} view={view} onView={setView} onCamera={editor.onCamera} onAim={onAim} highlight={selected} />
+      <RoadsStage project={editor.shown(settled)} scene={scene} view={view} onView={setView} onCamera={editor.onCamera} onAim={v1 ? onV1Aim : onAim} highlight={v1 ? null : selected} />
       {editor.works.dialogs}
     </EditorShell>
   );

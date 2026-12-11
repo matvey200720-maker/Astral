@@ -342,10 +342,20 @@ function useArmedRow(busy) {
 
 /* ---------- части разметки ---------- */
 
+/* Без `update\update.rpf` Astral ничего не соберёт и не прочтёт: игра помечена в списке, а не падает на первом «Применить». */
+const lacksUpdateRpf = (record) =>
+  Array.isArray(record?.missingFiles) &&
+  record.missingFiles.includes("update/update.rpf");
+
 function CopyRow({ isMain, onMakeMain, record, words }) {
   const logo = storeLogo(record.store);
   const wanted = record.installReadiness;
-  const state = words.status[wanted] ? wanted : "needs-loader";
+  const incomplete = lacksUpdateRpf(record);
+  const state = incomplete
+    ? "no-update-rpf"
+    : words.status[wanted]
+      ? wanted
+      : "needs-loader";
   const fullPath = record.path || "";
   const badgeArt = logo ? <img alt="" src={logo} /> : <HardDrives />;
   const mainMark = isMain ? (
@@ -368,6 +378,9 @@ function CopyRow({ isMain, onMakeMain, record, words }) {
           {middlePath(fullPath, PATH_WIDTH)}
         </b>
         <small>{copyCaption(record, words)}</small>
+        {incomplete ? (
+          <small data-tone="attention">{words.noUpdateRpf}</small>
+        ) : null}
       </RowCopy>
       <RowControl>
         <StatusChip className={STATUS_CLASS}>{words.status[state]}</StatusChip>

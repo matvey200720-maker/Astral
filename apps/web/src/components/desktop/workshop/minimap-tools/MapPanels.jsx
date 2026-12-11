@@ -898,6 +898,8 @@ export function PositionPanel({
   mode = "map",
   /* Экран игры, как его прочитала игра (без разрешения, указанного человеком): для строки «В настройках игры сейчас…». */
   gameInfo = null,
+  /* Вид V1, строка «Где стоят» (владелец 11.12.2026): выключатель «Двигать по экрану» — тянется каждый элемент и сама карта. */
+  v1 = false,
 }) {
   useTr();
   const placement = normalizeMinimapPlacement(config.layout.map);
@@ -971,14 +973,22 @@ export function PositionPanel({
              */
             <div className="mmc-loss-numbers" data-vitals-limit>
               <Toggle
-                label={tr("HP отдельно от карты")}
+                label={
+                  v1 ? tr("Двигать по экрану") : tr("HP отдельно от карты")
+                }
                 checked={config.layout.vitalsDetached === true}
                 onChange={onDetachVitals}
               />
               <p className="mmc-section-hint">
-                {config.layout.vitalsDetached
-                  ? tr("Тяните HP по всему экрану — карта останется на месте.")
-                  : tr("Выключено — HP и броня под картой, как в игре.")}
+                {!config.layout.vitalsDetached
+                  ? tr("Выключено — HP и броня под картой, как в игре.")
+                  : v1
+                    ? tr(
+                        "Тяните мышью полосы, значки, цифры и саму карту. Ctrl + щелчок добавляет элемент к выбору — выбранные двигаются вместе.",
+                      )
+                    : tr(
+                        "Тяните HP по всему экрану — карта останется на месте.",
+                      )}
               </p>
             </div>
           )}
@@ -994,6 +1004,7 @@ export function PositionPanel({
             выключателя «HP отдельно от карты» нет, и раздел с этим именем уже стоит выше. */}
         {!mapHidden && onDetachVitals && onPatchWidget && (
           <IndicatorSection
+            v1={v1}
             config={config}
             screen={screen}
             commit={commit}

@@ -53,9 +53,12 @@ import { TARGET_HP_INSTALL_KEY, installTargetHp } from "../install-queue/tasks/t
 import { WorksStoreError, linkedEditorWork, saveEditorWorkToWorks, unlinkEditorWork } from "../works/workshop-works.js";
 import { targetHpCode } from "../works/work-transfer.js";
 import { useWorkActions } from "../works/useWorkActions.jsx";
+import { useWorkshopV1 } from "../../../components/ui/v1/index.js";
 import TargetHpInspector from "./TargetHpInspector.jsx";
+import TargetHpInspectorV1 from "./TargetHpInspectorV1.jsx";
 import TargetHpStage from "./TargetHpStage.jsx";
 import { restoreTargetHpProject, saveTargetHpProject } from "./target-hp-project.js";
+import { targetHpV1Section } from "./target-hp-layers.js";
 
 const EDITOR = "target-hp";
 /* Кадр плоский — управлять в нём нечем, кроме истории правок. */
@@ -113,6 +116,34 @@ const TOOLS = Object.freeze([
   },
 ]);
 
+/* Вид V1 (мастерская «на месте строки», только альфа): три вкладки вместо пяти инструментов — HP и броня, размер и цифры склеены. */
+const TOOLS_V1 = Object.freeze([
+  {
+    id: "view",
+    label: "Вид",
+    icon: <SquaresFour />,
+    shortcut: "1",
+    note: "Какой вид у метки HP над игроком",
+    hint: "По умолчанию — как в игре: белая полоска при наведении. Выберите вид — кадр покажет его над игроками",
+  },
+  {
+    id: "colours",
+    label: "HP и броня",
+    icon: <Heartbeat />,
+    shortcut: "2",
+    note: "Цвета полосы здоровья и брони, броню можно скрыть",
+    hint: "Белая — как в игре; без брони полоска и цифры — одно HP, «HP и броня» в углу кадра показывает броню",
+  },
+  {
+    id: "size",
+    label: "Размер и цифры",
+    icon: <ArrowsOut />,
+    shortcut: "3",
+    note: "Размер, толщина, место над головой, фон и цифры",
+    hint: "«Крупно» в углу кадра — метка того, на кого навелись: так видна толщина и цифры",
+  },
+]);
+
 /* Сводка словами — по частям (`описание · описание`), каждая переводится
    отдельно: целиком её не поймать ключом словаря. */
 const translateSummary = (summary) =>
@@ -131,6 +162,7 @@ function doneText(result) {
 export default function TargetHpStudio({ onExit, onNotice }) {
   useTr();
   const [tool, setTool] = useRememberedState("target-hp:tool", "view");
+  const v1 = useWorkshopV1();
   const [view, setView] = useRememberedState("target-hp:view", "zoom");
   const [backdrop, setBackdrop] = useRememberedState("target-hp:backdrop", "dark");
   const history = useSkyHistory(() => restoreTargetHpProject());
@@ -306,8 +338,8 @@ export default function TargetHpStudio({ onExit, onNotice }) {
       backLabel="Назад в мастерскую"
       title="Полоска HP"
       status={status}
-      tools={TOOLS}
-      tool={tool}
+      tools={v1 ? TOOLS_V1 : TOOLS}
+      tool={v1 ? targetHpV1Section(tool) : tool}
       onTool={setTool}
       guide={GUIDE}
       guideKey="target-hp"
@@ -349,7 +381,8 @@ export default function TargetHpStudio({ onExit, onNotice }) {
           )}
         </EditorActions>
       }
-      inspector={<TargetHpInspector tool={tool} config={config} onChange={onChange} onStock={onStock} />}
+      selection="none"
+      inspector={v1 ? <TargetHpInspectorV1 section={targetHpV1Section(tool)} config={config} onChange={onChange} onStock={onStock} /> : <TargetHpInspector tool={tool} config={config} onChange={onChange} onStock={onStock} />}
     >
       <TargetHpStage
         config={config}

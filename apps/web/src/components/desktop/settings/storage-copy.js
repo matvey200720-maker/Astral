@@ -394,6 +394,55 @@ const PHRASES = {
     "Pamięć podręczną można wyczyścić tylko w aplikacji Astral: jej pliki leżą na dysku, a przeglądarka ich nie widzi.",
     "Le cache ne peut être vidé que depuis l'application Astral\u00a0: ses fichiers sont sur le disque, hors de portée du navigateur.",
   ],
+  /* Отказы переноса кэша (`storage-manager.js: MSG`, `restore-points-move.js`): главный процесс говорит по-русски, окно — на языке окна (`StoragePanel.jsx`, MOVE_REFUSALS). */
+  refuseInstalling: [
+    "Astral сейчас записывает файлы — ставит или снимает моды либо прибирает кэш. Дождитесь окончания и повторите перенос.",
+    "Astral зараз записує файли — встановлює чи знімає моди або прибирає кеш. Дочекайтеся завершення й повторіть перенесення.",
+    "Astral is writing files right now — installing or removing mods, or tidying the cache. Wait until it finishes, then try the move again.",
+    "Astral schreibt gerade Dateien – installiert oder entfernt Mods oder räumt den Cache auf. Warte, bis es fertig ist, und verschiebe dann erneut.",
+    "Astral właśnie zapisuje pliki — instaluje lub usuwa mody albo porządkuje pamięć podręczną. Poczekaj, aż skończy, i ponów przenoszenie.",
+    "Astral écrit des fichiers en ce moment — installation ou retrait de mods, ou nettoyage du cache. Attendez la fin, puis relancez le déplacement.",
+  ],
+  refuseJournal: [
+    "Astral не смог довести прерванную установку: её файлы заняты другой программой (например, антивирусом). Перезапустите компьютер и повторите перенос.",
+    "Astral не зміг завершити перерване встановлення: його файли зайняті іншою програмою (наприклад, антивірусом). Перезапустіть комп’ютер і повторіть перенесення.",
+    "Astral could not finish an interrupted installation: its files are held by another program (an antivirus, for example). Restart the computer and try the move again.",
+    "Astral konnte eine abgebrochene Installation nicht abschließen: Ihre Dateien sind von einem anderen Programm belegt (etwa einem Virenscanner). Starte den Computer neu und verschiebe dann erneut.",
+    "Astral nie zdołał dokończyć przerwanej instalacji: jej pliki są zajęte przez inny program (na przykład antywirus). Uruchom komputer ponownie i ponów przenoszenie.",
+    "Astral n'a pas pu terminer une installation interrompue\u00a0: ses fichiers sont occupés par un autre programme (un antivirus, par exemple). Redémarrez l'ordinateur et relancez le déplacement.",
+  ],
+  refusePointsMoving: [
+    "Astral переносит точки отката в папку кэша. Дождитесь окончания и повторите.",
+    "Astral переносить точки відкату в папку кешу. Дочекайтеся завершення й повторіть.",
+    "Astral is moving restore points into the cache folder. Wait until it finishes and try again.",
+    "Astral verschiebt gerade Wiederherstellungspunkte in den Cache-Ordner. Warte, bis es fertig ist, und versuche es erneut.",
+    "Astral przenosi punkty cofnięcia do folderu pamięci podręcznej. Poczekaj, aż skończy, i spróbuj ponownie.",
+    "Astral déplace les points de restauration vers le dossier du cache. Attendez la fin, puis réessayez.",
+  ],
+  refuseMoveRunning: [
+    "Перенос данных уже идёт — дождитесь его окончания.",
+    "Перенесення даних уже триває — дочекайтеся його завершення.",
+    "A data move is already running — wait for it to finish.",
+    "Die Daten werden bereits verschoben – warte, bis das fertig ist.",
+    "Przenoszenie danych już trwa — poczekaj, aż się zakończy.",
+    "Un déplacement des données est déjà en cours — attendez qu'il se termine.",
+  ],
+  refuseNested: [
+    "Новая папка кэша не может лежать внутри текущей (и наоборот). Выберите другую папку.",
+    "Нова папка кешу не може лежати всередині поточної (і навпаки). Виберіть іншу папку.",
+    "The new cache folder cannot be inside the current one (or the other way round). Choose another folder.",
+    "Der neue Cache-Ordner darf nicht im aktuellen liegen (und umgekehrt). Wähle einen anderen Ordner.",
+    "Nowy folder pamięci podręcznej nie może leżeć w obecnym (ani odwrotnie). Wybierz inny folder.",
+    "Le nouveau dossier du cache ne peut pas se trouver dans l'actuel (ni l'inverse). Choisissez un autre dossier.",
+  ],
+  refuseForeign: [
+    "В выбранном месте папка «Astral Cache» уже занята другими файлами. Выберите другое место.",
+    "У вибраному місці папка «Astral Cache» уже містить інші файли. Виберіть інше місце.",
+    "The “Astral Cache” folder in the chosen place already holds other files. Choose another place.",
+    "Der Ordner „Astral Cache“ am gewählten Ort enthält schon andere Dateien. Wähle einen anderen Ort.",
+    "Folder „Astral Cache” w wybranym miejscu zawiera już inne pliki. Wybierz inne miejsce.",
+    "Le dossier «\u00a0Astral Cache\u00a0» à l'emplacement choisi contient déjà d'autres fichiers. Choisissez un autre emplacement.",
+  ],
 };
 
 /* Шаблоны для функций: {0} и {1} — аргументы в порядке вызова. */

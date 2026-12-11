@@ -37,7 +37,7 @@ const READY_ICON = 32;
 const PREVIEW_ICON = 56;
 
 /* Почему значок не меняется — словами окна. */
-const reasonText = (reason, followName) => {
+export const reasonText = (reason, followName) => {
   switch (reason) {
     case "gps-owned":
       return tr("Значок метки GPS правится в «Мини-карте»: раздел «Метки и GPS».");
@@ -59,10 +59,10 @@ const reasonText = (reason, followName) => {
 };
 
 /* Вид списка: «Иконки сервера» (разделы и подписи Majestic) или «Все значки игры» (подборка и остальное). */
-const viewOf = (model) => (model.view === "server" ? "server" : "game");
+export const viewOf = (model) => (model.view === "server" ? "server" : "game");
 
 /** Что будет в игре у номера: штатный, другой значок игры, своя картинка или пусто. Общая клетка меняется у обоих номеров. */
-function futureOf(index, work, sprite) {
+export function futureOf(index, work, sprite) {
   const edit = index ? effectiveEdit(index, work, sprite) : blipIconEdit(work, sprite);
   if (!edit) return { kind: "stock" };
   if (edit.mode === "hidden") return { kind: "hidden" };
@@ -71,7 +71,7 @@ function futureOf(index, work, sprite) {
 }
 
 /* Картинка значка: клетка атласа (настоящий значок игры) или своя картинка проекта. */
-function BlipPicture({ model, sprite, size, future = { kind: "stock" }, assetUrls }) {
+export function BlipPicture({ model, sprite, size, future = { kind: "stock" }, assetUrls }) {
   const shown = future.kind === "set" ? future.from : sprite;
   if (future.kind === "picture" && assetUrls?.[future.assetId])
     return <span className="wmc-icons-pic" style={{ width: size, height: size }}><img src={assetUrls[future.assetId]} alt="" draggable="false" /></span>;

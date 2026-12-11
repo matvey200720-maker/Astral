@@ -144,6 +144,16 @@ const prefetches = new Map();
 const prefetchKey = (manifest) => `${manifest?.id || ""}@${manifest?.version || ""}`;
 
 /*
+ * Шаг «проверка игры» установки (журнал игрока 10.12.2026: редукс каталога без update.rpf дошёл до записи и упал сырым «RPF entry
+ * not found: common/data/dlclist.xml»): игра в папке есть, а update\update.rpf нет — отказ словами до загрузчиков, плана и копий
+ * (`game-update-missing.js`, грузится по требованию: потолок старта).
+ */
+async function assertGameUpdatePresent(folder) {
+  const update = await import("./game-update-missing.js");
+  await update.assertGameUpdatePresent(folder);
+}
+
+/*
  * Ввод установки из окна. Права движка решает главный процесс, а не окно:
  * запись мимо `mods/` — только у пакета, чей подписанный манифест сам
  * говорит `scope: "game-root"`; служебные поля движка (`engineInstall`,
@@ -654,6 +664,8 @@ export function registerInstallerIpc({
       desktopStorage().offerFastInstall?.();
       /* Папка игры — найденная установка, а не путь из окна. */
       let game = await findGame(value.targetId);
+      /* Как «проверка игры» установки из каталога: без update\update.rpf — отказ словами до загрузчиков, плана и копий. */
+      await assertGameUpdatePresent(game.path);
       /* Как в пакетной ветке: пара ложится в папку игры, значит игра не должна быть запущена (`assertSafe`). */
       const assertRuntimeSafety = async () => {
         game = await findGame(value.targetId);
@@ -679,7 +691,10 @@ export function registerInstallerIpc({
           appLog.record({ level: "warn", source: "install", message });
         },
       });
-      return installPackage({
+      /* Место в update.rpf (`update-room.js`): движок отказал «архив за пределом» до записи в игру — дороги и растительность уходят в полосы, установка идёт ещё раз. */
+      const updateRoom = await import("./update-room.js");
+      /* Запрос собирается на каждую попытку заново: после освобождения места установка идёт ещё раз. */
+      const request = async () => ({
         ...value,
         ...(weaponUpdateRoute ? { weaponUpdateRoute } : {}),
         gameRoot: game.path,
@@ -699,6 +714,17 @@ export function registerInstallerIpc({
         /* Контейнеры слоя Astral (арена автора, залазы, интерьеры) перечитываются до подмены update.rpf (`dlc-archive-check.js`). */
         layerVerifier: layerContainersVerifier(),
       });
+      return updateRoom.withUpdateRoom(
+        async () => installPackage(await request()),
+        {
+          stateDir: storageOptions.stateDir,
+          targetId: game.id,
+          gameRoot: game.path,
+          assertRuntimeSafety,
+          wantedBytes: updateRoom.updateWantedBytes(value.manifest),
+          releasedModIds: value.replaceModIds || [],
+        },
+      );
     }),
   );
 
@@ -805,7 +831,7 @@ export function registerInstallerIpc({
           game = await findGame(common.targetId);
           await assertSafe(game);
         };
-        await tracedStep("проверка игры", () => assertRuntimeSafety());
+        await tracedStep("проверка игры", () => assertRuntimeSafety().then(() => assertGameUpdatePresent(game.path)));
         /* OpenIV могли поставить, пока Astral открыт: подготовка этого уже не видела. */
         await clearModsShadow(game.path);
         const storage = desktopStorage();
@@ -1011,17 +1037,21 @@ export function registerInstallerIpc({
         }
         /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): движок отказал «архив за пределом» до записи в игру — дороги и
            растительность уезжают в полосы, установка идёт ещё раз. Строка «Загрузок» на это время — «почти готово», без отмены (слой не рвётся). */
+        const updateRoom = await import("./update-room.js");
         const catalogRoom = {
           stateDir: storageOptions.stateDir,
           targetId: game.id,
           gameRoot: game.path,
           signal: controller.signal,
           assertRuntimeSafety,
+          /* Размер записей в update.rpf и заменяемые работы — словам отказа «Архив игры заполнен»: что не влезло и сколько свободно (`update-room.js: explainArchiveFull`). */
+          wantedBytes: items.reduce((sum, item) => sum + updateRoom.updateWantedBytes(item.manifest), 0),
+          releasedModIds: [...new Set(items.flatMap((item) => item.replaceModIds || []))],
           onStage: (stage) => {
             if (stage.state === "start") sendProgress({ operationId, phase: "finalizing", percent: 99, cancellable: false });
           },
         };
-        result = await tracedStep("установка пакета", async () => (await import("./update-room.js")).withUpdateRoom(async () => {
+        result = await tracedStep("установка пакета", async () => updateRoom.withUpdateRoom(async () => {
           /* Размер у этого пакета не поменять — ниже ставится подписанный пакет в 100 %, а окно получает причину (`scaleSkipped`). */
           let scaleSkipped = null;
           if (wantsModelScale(items[0]?.manifest, modelScale)) {
@@ -1216,7 +1246,9 @@ export function registerInstallerIpc({
           });
         }
       };
-      let game = await findGame(value.targetId);
+      /* Игру находит первая проверка внутри `try`: отказ поиска до него оставлял операцию в `activeOperations` до перезапуска,
+         и «Хранилище» отказывало в переносе «Дождитесь окончания установки» (тикет 11.12.2026). */
+      let game = null;
       const assertRuntimeSafety = async () => {
         game = await findGame(value.targetId);
         await assertSafe(game);

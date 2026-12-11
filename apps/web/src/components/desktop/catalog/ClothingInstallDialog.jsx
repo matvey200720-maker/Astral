@@ -507,9 +507,12 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
     const tileOf = new Map(chosenTiles.flatMap((tile) => (tile.together?.length ? tile.together : [tile]).map((place) => [place.key, tile])));
     const targets = landing.map((item) => {
       const marked = tileOf.has(item.key) ? armorColoursOf(tileOf.get(item.key)) : null;
+      /* Номер расцветки вещи, которую человек выбрал (владелец 10.12.2026), — в запись установки: «Загрузки» снимают вещь игры слева в ней, а не в штатной. */
+      const shownColour = marked ? marked[0] : shown;
       return {
         ...installTarget(item),
-        picture: itemColourPictureUrl(item, marked ? marked[0] : shown, bothImages),
+        picture: itemColourPictureUrl(item, shownColour, bothImages),
+        shownColour,
         ...(marked ? { mapping: pairsFor(item, modColour, marked).mapping } : {}),
       };
     });
@@ -551,7 +554,7 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
     ];
     if (partner) {
       const pair = pairsFor(partner, modLetterFor(partner), index);
-      const partnerTarget = { ...installTarget(partner), picture: itemColourPictureUrl(partner, shown, bothImages) };
+      const partnerTarget = { ...installTarget(partner), picture: itemColourPictureUrl(partner, shown, bothImages), shownColour: shown };
       steps.push({
         modId: modOf(partner).id,
         server: project,

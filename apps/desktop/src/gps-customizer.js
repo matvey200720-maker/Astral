@@ -42,6 +42,7 @@ import {
   compileHudColours,
   describeGpsWork,
   gpsHudColours,
+  gpsWorkIsStock,
   normalizeGpsWork,
   readHudColours,
 } from "@modovik/minimap-contract/gps";
@@ -180,6 +181,16 @@ const sameCell = (a, b) =>
     cellBlocks(a, index).every(({ offset, bytes }) => level.subarray(offset, offset + bytes).equals(b.levels[index].subarray(offset, offset + bytes))),
   );
 
+/* Клетка метки живого листа — та, что клал один из прежних пакетов Astral. */
+async function astralCell(live, sheets) {
+  for (const file of sheets) {
+    const sheet = await readSheet(file).catch(() => null);
+    if (sheet && sheet.format === live.format && sheet.width === live.width && sheet.levels.length === live.levels.length && sameCell(live, sheet))
+      return true;
+  }
+  return false;
+}
+
 /* Белый силуэт с тёмным контуром 64×64 — как значки игры: цвет даёт игра. */
 async function presetCell(iconId) {
   const icon = GPS_MARKER_ICONS.find((item) => item.id === iconId);
@@ -228,7 +239,7 @@ async function pictureCell(input) {
  * Новый minimap.ytd с одной заменённой клеткой — или `null`, если словарь
  * трогать незачем. Причина, по которой его не тронули, — словами.
  */
-async function buildIcon({ bases, work, picture, directory, tools }) {
+async function buildIcon({ bases, work, picture, directory, tools, astral = null }) {
   const { patchYtd } = { ...defaultTools(), ...tools };
   const liveFile = bases.live.get(GPS_ICON_ENTRY);
   const live = await readSheet(liveFile);
@@ -244,6 +255,8 @@ async function buildIcon({ bases, work, picture, directory, tools }) {
     if (stock.format !== live.format || stock.width !== live.width || stock.levels.length !== live.levels.length)
       return { ytd: null, note: "лист значков другого устройства — значок метки не тронут" };
     if (sameCell(live, stock)) return { ytd: null, note: "" };
+    /* «Как в игре» мини-карты: клетку меняем, только если в ней значок, положенный Astral, а не пак значков. */
+    if (astral && !(await astralCell(live, astral.sheets))) return { ytd: null, note: "" };
     levels = live.levels.map((level, index) => {
       const copy = Buffer.from(level);
       for (const { offset, bytes } of cellBlocks(live, index)) stock.levels[index].copy(copy, offset, offset, offset + bytes);
@@ -280,11 +293,13 @@ async function buildIcon({ bases, work, picture, directory, tools }) {
  * только те, что отличаются от нынешних. «Как в игре» — основа там, где
  * нынешние уже правлены.
  */
-async function buildPaths({ bases, work }) {
+async function buildPaths({ bases, work, astral = null }) {
   const files = [];
   let nodes = 0;
   let links = 0;
   for (const entry of bases.nodes) {
+    /* «Как в игре» мини-карты: к основе — только узлы, которые клал Astral. */
+    if (astral && !astral.nodes.has(path.posix.basename(entry).toLowerCase())) continue;
     const liveFile = bases.live.get(entry);
     const sourceFile = baseFile(bases, entry);
     if (!liveFile || !sourceFile) continue;
@@ -373,6 +388,87 @@ export async function readGpsRoadGraph(input, context, stateDir, tools = {}) {
   }
 }
 
+/* ------------------------------------------- строки Astral в hudcolor.dat */
+
+/* Строки палитр по именам: `[Map(имя → строка)]` на каждую палитру файла (до первой `[…]` и после каждой). */
+function hudLinesByName(text) {
+  const sections = [new Map()];
+  for (const line of String(text).split(/\r?\n/)) {
+    if (/^\s*\[[^\]]+\]/.test(line)) {
+      sections.push(new Map());
+      continue;
+    }
+    const match = /^\s*(HUD_COLOUR_[A-Z0-9_]+)\s/.exec(line);
+    if (match && !sections.at(-1).has(match[1])) sections.at(-1).set(match[1], line);
+  }
+  return sections;
+}
+
+/**
+ * hudcolor.dat игрока, у которого к основе вернулись только строки, положенные Astral
+ * (11.12.2026, «как в игре» у мини-карты): строка отличается от основы и ровно такая же
+ * лежит в hudcolor.dat одного из прежних пакетов Astral (`astralTexts`). Чужая правка
+ * (цветной редукс) остаётся, всё остальное — байт в байт. `{ text, changed }`.
+ */
+export function restoreAstralHudLines(liveText, baseText, astralTexts = [], names = GPS_HUD_NAMES) {
+  const wanted = new Set(names);
+  const base = hudLinesByName(baseText);
+  const astral = astralTexts.map(hudLinesByName);
+  const parts = String(liveText).split(/(\r?\n)/);
+  const changed = [];
+  let section = 0;
+  const seen = new Set();
+  for (let at = 0; at < parts.length; at += 2) {
+    const line = parts[at];
+    if (/^\s*\[[^\]]+\]/.test(line)) {
+      section += 1;
+      seen.clear();
+      continue;
+    }
+    const match = /^\s*(HUD_COLOUR_[A-Z0-9_]+)\s/.exec(line);
+    if (!match || !wanted.has(match[1]) || seen.has(match[1])) continue;
+    seen.add(match[1]);
+    const stock = base[section]?.get(match[1]);
+    if (stock === undefined || stock === line) continue;
+    if (!astral.some((sections) => sections[section]?.get(match[1]) === line)) continue;
+    parts[at] = stock;
+    changed.push(match[1]);
+  }
+  return { text: parts.join(""), changed };
+}
+
+/* Семейства пакетов Astral с файлами GPS: мини-карта и прежний редактор «Меток и GPS». */
+const GPS_PATCH_FAMILIES = Object.freeze(["minimap-patches", "astral-minimap-patches", PATCH_FAMILY]);
+const MAX_ASTRAL_PATCHES = 400;
+
+/*
+ * Что клали прежние пакеты Astral (`<кэш>/<семейство>/<id>/payload/…`):
+ * тексты hudcolor.dat, пути листов minimap.ytd и имена узлов дорог.
+ * «Как в игре» мини-карты возвращает к основе только это — правка редукса
+ * или пака значков остаётся.
+ */
+async function astralGpsPayloads(stateDir) {
+  const found = { hudTexts: [], sheets: [], nodes: new Set() };
+  if (!stateDir) return found;
+  let patches = 0;
+  for (const family of GPS_PATCH_FAMILIES) {
+    const root = path.join(path.resolve(stateDir), family);
+    for (const id of await fs.readdir(root).catch(() => [])) {
+      if ((patches += 1) > MAX_ASTRAL_PATCHES) return found;
+      const payload = path.join(root, id, "payload");
+      for (const name of await fs.readdir(payload).catch(() => [])) {
+        const lower = String(name).toLowerCase();
+        if (lower === "hudcolor.dat") {
+          const text = await fs.readFile(path.join(payload, name), "utf8").catch(() => null);
+          if (text) found.hudTexts.push(text);
+        } else if (lower === "minimap.ytd") found.sheets.push(path.join(payload, name));
+        else if (/^nodes\d+\.ynd$/.test(lower)) found.nodes.add(lower);
+      }
+    }
+  }
+  return found;
+}
+
 /* ---------------------------------------------------------------- сборка */
 
 const fileEntry = ({ file, target, bytes }) => ({ file, target, bytes, size: bytes.length, sha256: sha256(bytes) });
@@ -393,16 +489,21 @@ export async function materializeGps(input, context, stateDir, tools = {}) {
 export async function gpsPatchFiles(input, context, stateDir, tools = {}) {
   const work = boundedWork(input.work);
   const picture = work.marker.icon === "custom" ? input.picture : null;
-  const bases = await readBases(input, stateDir, tools);
+  /* «Как в игре» у мини-карты (`astralOnly`): к основе — только то, что клали прежние пакеты Astral; правка редукса остаётся. */
+  const astral = input.astralOnly && gpsWorkIsStock(work) ? await astralGpsPayloads(stateDir) : null;
+  const bases = await readBases(input, stateDir, tools, { withPaths: !astral || astral.nodes.size > 0 });
   try {
     const hudFile = bases.live.get(GPS_HUD_ENTRY);
     if (!hudFile) throw new Error(`В update.rpf нет ${GPS_HUD_ENTRY} — цветам метки и маршрута некуда встать.`);
     const hudText = await fs.readFile(hudFile, "utf8");
     /* Цвета ложатся на основу: прежняя работа GPS не остаётся под новой. */
     const hudBase = baseFile(bases, GPS_HUD_ENTRY);
-    const hud = compileHudColours(hudBase === hudFile ? hudText : await fs.readFile(hudBase, "utf8"), gpsHudColours(work));
-    const icon = await buildIcon({ bases, work, picture, directory: bases.directory, tools });
-    const paths = await buildPaths({ bases, work });
+    const hudBaseText = hudBase === hudFile ? hudText : await fs.readFile(hudBase, "utf8");
+    const hud = astral
+      ? restoreAstralHudLines(hudText, hudBaseText, astral.hudTexts)
+      : compileHudColours(hudBaseText, gpsHudColours(work));
+    const icon = await buildIcon({ bases, work, picture, directory: bases.directory, tools, astral });
+    const paths = await buildPaths({ bases, work, astral });
     const files = [
       ...(hud.text !== hudText ? [fileEntry({ file: "hudcolor.dat", target: GPS_HUD_TARGET, bytes: Buffer.from(hud.text, "utf8") })] : []),
       ...(icon.ytd ? [fileEntry({ file: "minimap.ytd", target: GPS_ICON_TARGET, bytes: icon.ytd })] : []),

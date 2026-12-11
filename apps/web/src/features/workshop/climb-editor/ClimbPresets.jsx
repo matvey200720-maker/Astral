@@ -21,7 +21,7 @@ const TILE = 64;
 const ROWS = climbSlotRows();
 
 /* Десять меток двумя строками на одном холсте: широкие — шире клетки. */
-function presetStrip(design, pictures) {
+export function presetStrip(design, pictures) {
   if (typeof document === "undefined") return "";
   const units = (row) => row.reduce((sum, slot) => sum + slot.aspect, 0);
   const canvas = document.createElement("canvas");

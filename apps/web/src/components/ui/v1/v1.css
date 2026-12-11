@@ -1,0 +1,1467 @@
+/*
+ * Новый вид мастерской «Вариант 1 — на месте строки» (слово владельца 10.12.2026, только альфа: `workshopV1Enabled()`).
+ *
+ * Ленивый лист: его берут блоки V1 (`V1Layers`, `V1Row`, `V1Gallery`, `V1Fine`) и каркас `EditorShell` — только когда выключатель
+ * включён. В release лист не грузится вовсе, и прежняя мастерская остаётся как была.
+ *
+ * Два раздела:
+ * 1. Каркас (`.ui-editor-shell[data-v1]`): инструменты и панель слева, справа только кадр; всё в одну строку на всех размерах окна —
+ *    длинное многоточием (полный текст — в подсказке `title`).
+ * 2. Блоки списка: строка слоя раскрывается вниз на месте, «⋯», галерея с «+ Своя», «Тонкая настройка», «Всё сразу».
+ */
+@layer overrides {
+  /* 1. Каркас ---------------------------------------------------------------*/
+
+  /* Колонки V1 — у окна приложения (не уже 1180 px). Уже 1100 — только в браузере песочницы: там остаётся прежняя стопка
+     каркаса (панель под кадром). */
+  @media (min-width: 1101px) {
+    /* Панель слоёв — слева от кадра, сразу за инструментами; справа только кадр. Ширина как на V1: 340…440 px. */
+    .ui-editor-shell[data-v1][data-layout="studio"] {
+      --editor-panel-w: clamp(340px, 27vw, 440px);
+    }
+
+    .ui-editor-shell[data-v1][data-layout="studio"] > .ui-editor-body {
+      grid-template-columns: var(--editor-tools-w) var(--editor-panel-w) minmax(
+          0,
+          1fr
+        );
+    }
+
+    .ui-editor-shell[data-v1] > .ui-editor-body > .ui-editor-tools,
+    .ui-editor-shell[data-v1] > .ui-editor-body > .ui-editor-rail {
+      order: 1;
+    }
+
+    .ui-editor-shell[data-v1] > .ui-editor-body > .ui-editor-inspector {
+      order: 2;
+    }
+
+    .ui-editor-shell[data-v1] > .ui-editor-body > .ui-editor-canvas {
+      order: 3;
+    }
+
+    .ui-editor-shell[data-v1][data-layout="studio"]
+      > .ui-editor-body
+      > .ui-editor-inspector {
+      border-left: 0;
+      border-right: 1px solid var(--astral-line);
+    }
+
+    .ui-editor-shell[data-v1]:not([data-layout])
+      > .ui-editor-body:has(> .ui-editor-inspector) {
+      grid-template-columns: clamp(320px, 26vw, 420px) minmax(0, 1fr);
+    }
+
+    .ui-editor-shell[data-v1]:not([data-layout])
+      > .ui-editor-body[data-rail]:has(> .ui-editor-inspector) {
+      grid-template-columns: 236px clamp(320px, 26vw, 420px) minmax(0, 1fr);
+    }
+
+    /* Занавес входа в редактор (`EditorVeil`) стоит теми же колонками: панель не прыгает справа налево, когда комната встала. */
+    .ui-editor-shell[data-v1][data-layout="studio"] .ui-veil-body {
+      grid-template-columns:
+        var(--editor-tools-w, 55px) var(--editor-panel-w, 320px)
+        minmax(0, 1fr);
+    }
+
+    .ui-editor-shell[data-v1][data-layout="studio"] .ui-veil-tools {
+      order: 1;
+    }
+
+    .ui-editor-shell[data-v1][data-layout="studio"] .ui-veil-panel {
+      order: 2;
+      border-left: 0;
+      border-right: 1px solid var(--astral-line);
+    }
+
+    .ui-editor-shell[data-v1][data-layout="studio"] .ui-veil-canvas {
+      order: 3;
+    }
+
+    /* Список слоёв с низом («Вернуть всё»): строки прокручиваются своим окном над низом, а не уходят под него. Находка
+       design-world 10.12: липкий низ накрывал «⋯» нижних строк длинного списка (`__astralAudit` — covered). Прокрутка панели
+       (`.ui-editor-panel` у studio, сам инспектор у page) становится колонкой: список занимает остаток высоты, низ стоит под
+       строками. Не хватило места даже на 160 px строк — снова едет вся панель, низ прилипает к её краю, как раньше.
+       Список может лежать в одной обёртке редактора (`.lmv1` большой карты): она тоже становится колонкой — иначе правило
+       не доходило, и «Вернуть всё» ложилось на «⋯» нижней строки (находка design-hud 10.12, «Вид», 1600×900). */
+    .ui-editor-shell[data-v1]
+      .ui-editor-panel:has(
+        > .ui-editor-panel-content > .ui-v1-layers > .ui-v1-layers-foot,
+        > .ui-editor-panel-content > * > .ui-v1-layers > .ui-v1-layers-foot
+      ),
+    .ui-editor-shell[data-v1]
+      .ui-editor-inspector:has(
+        > .ui-v1-layers > .ui-v1-layers-foot,
+        > * > .ui-v1-layers > .ui-v1-layers-foot
+      ) {
+      display: flex;
+      flex-direction: column;
+      scrollbar-gutter: auto;
+    }
+
+    .ui-editor-shell[data-v1]
+      .ui-editor-panel
+      > .ui-editor-panel-content:has(
+        > .ui-v1-layers > .ui-v1-layers-foot,
+        > * > .ui-v1-layers > .ui-v1-layers-foot
+      ) {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    .ui-editor-shell[data-v1]
+      :is(.ui-editor-panel-content, .ui-editor-inspector)
+      > :has(> .ui-v1-layers > .ui-v1-layers-foot) {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .ui-editor-shell[data-v1]
+      :is(.ui-editor-panel-content, .ui-editor-inspector)
+      > .ui-v1-layers:has(> .ui-v1-layers-foot),
+    .ui-editor-shell[data-v1]
+      :is(.ui-editor-panel-content, .ui-editor-inspector)
+      > *
+      > .ui-v1-layers:has(> .ui-v1-layers-foot) {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    .ui-editor-shell[data-v1]
+      :is(.ui-editor-panel-content, .ui-editor-inspector)
+      > .ui-v1-layers:has(> .ui-v1-layers-foot)
+      > .ui-v1-layers-rows,
+    .ui-editor-shell[data-v1]
+      :is(.ui-editor-panel-content, .ui-editor-inspector)
+      > *
+      > .ui-v1-layers:has(> .ui-v1-layers-foot)
+      > .ui-v1-layers-rows {
+      flex: 1 1 auto;
+      min-height: 160px;
+      overflow-x: hidden;
+      overflow-y: auto;
+      /* Колесо у края строк уходит дальше — в панель или страницу (без overscroll-behavior: contain): иначе у конца списка
+         оно глотается, пока панель ещё листается (`__astralAudit` scroll, глазной прогон альфы 10.12, растительность). */
+      scrollbar-gutter: stable;
+      /* Прокрутка на композиторе, как у самой панели (`editor-shell.css`, perf-nav 09.12). */
+      will-change: scroll-position;
+    }
+
+    /* Кадр не сжимается в полоску: как бы ни было узко окно, предпросмотр остаётся на виду. */
+    .ui-editor-shell[data-v1] > .ui-editor-body > .ui-editor-canvas {
+      min-width: 360px;
+    }
+
+    /* Предпросмотр без пустоты (слово владельца 10.12.2026, альфа 154, п. 7 и п. 16; кадры «Мастерская завода» и одежды:
+       сцена 260 px – 60vh сверху, персонаж мелко, под ним пусто до низа окна). Мерка — как было до V1 (alpha 153, раскладка
+       «студия»): кадр — коробка на всю высоту окна, сцена занимает её целиком, вещь крупно. В V1 каркас всегда «в окне»
+       (`EditorShell`: fit = window): страница не едет, панель и кадр — на всю высоту. Эталон раскладки — «Мастерская анимаций»
+       (п. 17): слева вкладки (`rail`), в середине список (`inspector`), справа предпросмотр на всю высоту.
+
+       Кадр колонки — опорная коробка, как кадр студии: сцены, что стоят в нём `position: absolute; inset: 0` (звуки), ложатся
+       в кадр, а не на всё окно. Остальные сцены — столбцом: сцена забирает всё, что осталось над полосой под ней; её
+       высота-«ступенька» (`clamp(…vh…)` в листах редакторов) — только отправная точка, а не потолок. */
+    /* `top: auto` — липкий кадр страницы стоит на `top: 16px` (`editor-shell.css`), а у относительного этот отступ сдвигал
+       кадр на 16 px вниз: сцена уходила за нижний край окна (перепись p16 v1-core 11.12.2026), как у «студии» до её `top: auto`. */
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas {
+      position: relative;
+      top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+    }
+
+    /* Сцена — первый ВИДИМЫЙ ребёнок кадра. У одежды и ствола перед сценой стоят скрытые поля выбора файла
+       (`<input hidden>`): правило «первый ребёнок» доставалось им, а сцена оставалась в 260 px. */
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas
+      > :nth-child(
+        1 of :not([hidden], input, template, script, style, dialog)
+      ) {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas
+      > .fx-stage {
+      height: auto;
+    }
+
+    /* Сцена ствола и одежды (`.gun-stage`) рассчитана на кадр студии: там окно сцены лежит на всей сцене. Здесь — так же,
+       иначе окно сцены стоит на своём `min-height: 260px`, а под ним пусто. */
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas
+      > .gun-stage {
+      position: relative;
+      container-name: gun-stage;
+      container-type: inline-size;
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      .gun-stage
+      > .gun-viewport {
+      position: absolute;
+      inset: 0;
+      min-height: 0;
+    }
+
+    /* Кадр до края окна у всех V1 (решение ведущей 11.12.2026 по макету круга 2: «одинаково во всех вкладках всех групп»,
+       правило владельца «пустого места не оставлять»). Было: у «студии» — сплошной экран, а у «страницы» (24 мастерские: мир,
+       эффекты, метки групп) — поле страницы 18 px слева, справа и снизу, панель и сцена двумя карточками со скруглением и
+       16 px воздуха между ними. Теперь и «страница» V1 в окне — сплошным экраном, как «студия»: поля страницы снимает метка
+       `editor-flush` (`EditorShell`), шапка держит свои поля (те же, что у «студии»), колонки лежат вплотную и делятся
+       волоском, сцена доходит до правого и нижнего края окна — без своей рамки и скругления. */
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-topbar {
+      box-sizing: border-box;
+      min-height: 72px;
+      margin-bottom: 0;
+      padding: 22px 18px 10px;
+      border-bottom: 0;
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body {
+      gap: 0;
+      border-top: 1px solid var(--astral-line);
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > :is(.ui-editor-inspector, .ui-editor-rail) {
+      border: 0;
+      border-right: 1px solid var(--astral-line);
+      border-radius: 0;
+      background: transparent;
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-inspector {
+      padding-inline: 16px;
+    }
+
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas.ui-editor-canvas {
+      overflow: hidden;
+      background: var(--dragon-matte-stage, var(--astral-surface-sunken));
+    }
+
+    /* Рамка сцены — у самой сцены (первый видимый ребёнок кадра) или у её окна на ступень ниже: снимаются обе. */
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas
+      > :nth-child(1 of :not([hidden], input, template, script, style, dialog)),
+    .ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+      > .ui-editor-body
+      > .ui-editor-canvas
+      > :nth-child(1 of :not([hidden], input, template, script, style, dialog))
+      > :is(
+        .model-stage-frame,
+        .fx-environment-frame,
+        .fx-frame-canvas,
+        .hud-preview-frame,
+        .preview-window-frame,
+        .lamp-frame,
+        .kill-scene,
+        .animals-stage,
+        .trees-stage,
+        .wheel-smoke-stage
+      ) {
+      border: 0;
+      border-radius: 0;
+    }
+  }
+
+  /* Одна строка: шапка редактора, шапка панели, вкладки, кнопки — без переноса, длинное многоточием. */
+  .ui-editor-shell[data-v1] > .ui-editor-topbar {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] > .ui-editor-topbar > .ui-editor-actions {
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .ui-editor-title > h1,
+  .ui-editor-shell[data-v1] .ui-editor-title > small,
+  .ui-editor-shell[data-v1] .ui-editor-panel-copy > h2,
+  .ui-editor-shell[data-v1] .ui-editor-panel-copy > small {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .ui-editor-panel-copy {
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .ui-editor-tool-name,
+  .ui-editor-shell[data-v1] .ui-editor-actions .ui-button > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 2. Список слоёв ---------------------------------------------------------*/
+
+  .ui-v1-layers {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ui-v1-layers-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 2px 2px;
+  }
+
+  .ui-v1-layers-head > h2 {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--astral-text-strong);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-layers-head > small {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-layers-tools {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .ui-v1-layers-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .ui-v1-layers-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: 6px;
+    border-top: 1px solid var(--astral-line);
+    background: var(--astral-bg);
+  }
+
+  .ui-v1-divider,
+  .ui-v1-group-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+  }
+
+  .ui-v1-divider {
+    padding: 10px 4px 2px;
+  }
+
+  .ui-v1-divider::after {
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--astral-line);
+    content: "";
+  }
+
+  .ui-v1-divider > span:first-child,
+  .ui-v1-group-title > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-divider-action {
+    order: 2;
+    flex: none;
+  }
+
+  .ui-v1-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .ui-v1-group-title {
+    padding: 8px 6px 2px;
+  }
+
+  .ui-v1-group-title > em {
+    flex: none;
+    margin-left: auto;
+    font-style: normal;
+    font-weight: 500;
+  }
+
+  /* Строка ------------------------------------------------------------------*/
+
+  .ui-v1-row {
+    position: relative;
+    flex: none;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: var(--astral-radius);
+    transition:
+      background-color var(--astral-duration-fast) var(--astral-ease),
+      border-color var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-v1-row-head {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 4px 0 0;
+    border-radius: var(--astral-radius);
+  }
+
+  .ui-v1-row-head:hover,
+  .ui-v1-row.is-open > .ui-v1-row-head {
+    background: var(--astral-surface-hover);
+  }
+
+  .ui-v1-row-toggle {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 4px 4px 6px;
+    border: 0;
+    border-radius: var(--astral-radius);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .ui-v1-row-toggle:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: -2px;
+  }
+
+  .ui-v1-row-thumb {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    overflow: hidden;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-sm);
+    color: var(--astral-ink-muted);
+    background: var(--astral-surface-sunken);
+  }
+
+  .ui-v1-row-thumb > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .ui-v1-row-copy {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.25;
+  }
+
+  .ui-v1-row-copy > b,
+  .ui-v1-row-copy > small {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-row-copy > b {
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+  }
+
+  .ui-v1-row-copy > small {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+  }
+
+  .ui-v1-row.is-changed .ui-v1-row-copy > b::after {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: 7px;
+    border-radius: 50%;
+    background: var(--astral-warning);
+    vertical-align: 2px;
+    content: "";
+  }
+
+  /* Скрытая строка приглушена целиком, кроме глаза и «⋯»: ими её возвращают. */
+  .ui-v1-row.is-hidden .ui-v1-row-copy,
+  .ui-v1-row.is-hidden .ui-v1-row-thumb,
+  .ui-v1-row.is-hidden .ui-v1-row-count,
+  .ui-v1-row.is-hidden .ui-v1-row-swatch,
+  .ui-v1-row.is-removed .ui-v1-row-copy,
+  .ui-v1-row.is-removed .ui-v1-row-thumb {
+    opacity: 0.45;
+  }
+
+  .ui-v1-row.is-removed .ui-v1-row-copy > b {
+    text-decoration: line-through;
+  }
+
+  .ui-v1-row-count {
+    flex: none;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+  }
+
+  /* Метка — блок строки, а не flex: во flex-блоке многоточие не ставится (находка design-gear 10.12, «примен» без «…»).
+     Метка не сжимается раньше названия: в узкой колонке режется название строки, а длинная метка — сама, многоточием. */
+  .ui-v1-row-tag {
+    display: inline-block;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 50%;
+    height: 20px;
+    padding: 0 7px;
+    line-height: 20px;
+    overflow: hidden;
+    border-radius: var(--astral-radius-xs);
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--astral-surface-raised);
+  }
+
+  /* Кромка — как у образцов палитр (раздел 3): чёрный и тёмно-серый не сливаются с панелью. */
+  .ui-v1-row-swatch {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border: 1px solid color-mix(in srgb, var(--astral-ink) 28%, transparent);
+    border-radius: 50%;
+  }
+
+  .ui-v1-row-caret {
+    flex: none;
+    color: var(--astral-ink-faint);
+    transition: transform var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-v1-row.is-open .ui-v1-row-caret {
+    transform: rotate(180deg);
+  }
+
+  .ui-v1-row-tools {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+  }
+
+  /* Строка-вещь (п. 14): «Установить» / «Снять» / «Отменить» между tools и глазом; вещь в плане — плашка заметнее. */
+  .ui-v1-row-action {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .ui-v1-row.is-planned .ui-v1-row-tag {
+    color: var(--astral-ink);
+    background: var(--astral-surface-wash);
+    box-shadow: inset 0 0 0 1px var(--astral-line-focus);
+  }
+
+  .ui-v1-row[data-row-state="installed"] .ui-v1-row-tag {
+    color: var(--astral-positive);
+    background: var(--astral-positive-soft);
+  }
+
+  /* Глаз — между шевроном и «⋯», того же размера, что «⋯». Видимая строка — глаз тихий (ярче при наведении на строку);
+     скрытая — перечёркнутый глаз ярче строки: это путь показать её обратно (слово владельца 10.12, альфа 154). */
+  .ui-v1-row-eye {
+    flex: none;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--astral-ink-faint);
+  }
+
+  .ui-v1-row-head:hover .ui-v1-row-eye,
+  .ui-v1-row-eye:focus-visible,
+  .ui-v1-row-eye.is-off {
+    color: var(--astral-ink);
+  }
+
+  .ui-v1-row-menu {
+    flex: none;
+  }
+
+  /* «?» (п. 9, альфа 154): не отдельной строкой — у заголовка строки (того же размера, что глаз и «⋯», тихий) или рядом с
+     действием. Слова строки раскрываются под её заголовком в потоке; «?» у действия — пузырём у самого знака. */
+  .ui-v1-help {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+  }
+
+  .ui-v1-help-button {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--astral-ink-faint);
+  }
+
+  .ui-v1-row-head:hover .ui-v1-help-button,
+  .ui-v1-help-button:focus-visible,
+  .ui-v1-help.is-open .ui-v1-help-button {
+    color: var(--astral-ink);
+  }
+
+  .ui-v1-help-note {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    line-height: 1.4;
+  }
+
+  .ui-v1-help-note > p {
+    margin: 0;
+  }
+
+  .ui-v1-row-help-note {
+    padding: 6px 12px 8px 12px;
+  }
+
+  .ui-v1-help-note.is-bubble {
+    position: absolute;
+    top: calc(100% + 4px);
+    inset-inline-end: 0;
+    z-index: 5;
+    width: max-content;
+    max-width: min(280px, 70vw);
+    padding: 8px 10px;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface-raised);
+    white-space: normal;
+  }
+
+  .ui-v1-row-more {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .ui-v1-row-menu.is-open .ui-v1-row-more {
+    color: var(--astral-accent-ink);
+    background: var(--astral-accent);
+  }
+
+  .ui-v1-row.is-open {
+    border-color: var(--astral-line-strong);
+    background: var(--astral-surface-raised);
+  }
+
+  .ui-v1-row-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 6px 10px 12px;
+    animation: ui-v1-unfold var(--astral-duration) var(--astral-ease) both;
+  }
+
+  .ui-v1-row-body > * {
+    min-width: 0;
+  }
+
+  @keyframes ui-v1-unfold {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
+  /* «Всё сразу» — карточка над списком, всегда с рамкой. */
+  .ui-v1-row.is-all {
+    border-color: var(--astral-line-strong);
+    background: var(--astral-surface-wash);
+  }
+
+  .ui-v1-row.is-all .ui-v1-row-thumb {
+    color: var(--astral-ink);
+  }
+
+  .ui-v1-row.is-all .ui-v1-row-tag {
+    color: var(--astral-positive);
+    background: var(--astral-positive-soft);
+  }
+
+  /* Меню «⋯» — общий `.ui-menu`; здесь только ширина пунктов и цвет «Удалить». */
+  .ui-v1-menu {
+    min-width: 200px;
+  }
+
+  /* Галерея -----------------------------------------------------------------*/
+
+  .ui-v1-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ui-v1-field-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+  }
+
+  .ui-v1-field-head > span {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-field-head > em,
+  .ui-v1-field-head > b {
+    flex: 0 1000 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    font-style: normal;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-field-head > em {
+    color: var(--astral-ink-faint);
+    font-weight: 450;
+  }
+
+  .ui-v1-field-head > b {
+    color: var(--astral-ink);
+    font-variant-numeric: tabular-nums;
+    font-weight: 550;
+  }
+
+  .ui-v1-field-note {
+    margin: 0;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    line-height: 1.4;
+  }
+
+  .ui-v1-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+    gap: 6px;
+  }
+
+  .ui-v1-gallery.is-lg {
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  }
+
+  /* `align-content: start` — подписи в ряду начинаются на одной высоте: плитка с подписью в две строки тянет ряд, а у соседей
+     лишнее место не раздаётся между картинкой и подписью. */
+  .ui-v1-tile {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    color: var(--astral-ink-muted);
+    font: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .ui-v1-tile:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  /* Один ряд и одна колонка — по 100 % плитки: у трека auto проценты детей не определены, и портретная картинка
+     (полотно баннера) брала высоту по ширине и уходила вниз (+117 px, находка design-world к п. 15). */
+  .ui-v1-tile-image {
+    position: relative;
+    display: grid;
+    grid-template: 100% / 100%;
+    place-items: center;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-sm);
+    color: var(--astral-ink-faint);
+    background: var(--astral-surface-sunken);
+    transition: box-shadow var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  /* Вещь в плитке целиком (п. 15 альфы 154: револьверы обрезаны, карабины за краем): снимок вписан по габаритам с полями.
+     Заливают плитку только узоры и текстуры (`fit="cover"`). Узел вместо адреса (холст, своя картинка) — не шире плитки. */
+  .ui-v1-tile-image > img {
+    position: absolute;
+    inset: 0;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 8%;
+    object-fit: contain;
+  }
+
+  .ui-v1-tile-image[data-fit="cover"] > img {
+    padding: 0;
+    object-fit: cover;
+  }
+
+  .ui-v1-tile-image > :is(canvas, svg, video) {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .ui-v1-tile:hover .ui-v1-tile-image {
+    border-color: var(--astral-line-focus);
+  }
+
+  .ui-v1-tile:focus-visible {
+    outline: none;
+  }
+
+  .ui-v1-tile:focus-visible .ui-v1-tile-image {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 2px;
+  }
+
+  .ui-v1-tile.is-on .ui-v1-tile-image {
+    border-color: transparent;
+    box-shadow:
+      0 0 0 2px var(--astral-bg),
+      0 0 0 4px var(--astral-ink);
+  }
+
+  .ui-v1-tile.is-own .ui-v1-tile-image {
+    border: 1.5px dashed var(--astral-line-strong);
+    color: var(--astral-ink);
+    background: var(--astral-surface-wash);
+  }
+
+  /* «Загрузить своё»: «+» и надпись в пунктирной рамке, что грузится — подписью плитки, тише (п. 5 альфы 154, ведущая 11.12). */
+  .ui-v1-tile.is-load .ui-v1-tile-image {
+    grid-template: none;
+    align-content: center;
+    justify-items: center;
+    gap: 3px;
+    padding: 3px 2px;
+  }
+
+  .ui-v1-tile.is-load .ui-v1-tile-image > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* Слово шире рамки не раздвигает её ячейку и не режется краем с обеих сторон (uk «Завантажити» в плитке 66–72 px, кадр
+     ведущей 11.12): ячейка не держит ширину слова (`min-width: 0`), а слово ломается только по слогу с дефисом (V1Syllables). */
+  .ui-v1-tile-load {
+    min-width: 0;
+    max-width: 100%;
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    line-height: 1.15;
+    text-align: center;
+  }
+
+  .ui-v1-tile.is-own.is-load .ui-v1-tile-name {
+    color: var(--astral-ink-faint);
+    font-weight: 500;
+  }
+
+  /* Подпись — до двух строк, многоточие только после второй (находка design-hud 11.12: «Современн…»; de и pl длиннее), полное
+     имя — в подсказке плитки. Слово длиннее плитки ломается только по слогу с дефисом (V1Syllables), посреди слова без дефиса —
+     никогда (владелец 11.12, «Импульсны/й» в «Мастерской звуков»): `overflow-wrap: anywhere` здесь больше не стоит. */
+  .ui-v1-tile-name {
+    display: -webkit-box;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--astral-text-micro);
+    line-height: var(--astral-line-tight);
+    text-align: center;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  /* Место переноса между слогами: мягкий дефис рисует лист, в тексте узла его нет. */
+  .ui-v1-shy::before {
+    content: "\00ad";
+  }
+
+  .ui-v1-tile.is-on .ui-v1-tile-name,
+  .ui-v1-tile.is-own .ui-v1-tile-name {
+    color: var(--astral-ink);
+    font-weight: 650;
+  }
+
+  .ui-v1-tile-check {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    color: var(--astral-bg);
+    background: var(--astral-ink);
+    box-shadow: 0 0 0 1.5px var(--astral-bg);
+  }
+
+  .ui-v1-tile-check > svg {
+    width: 10px;
+    height: 10px;
+  }
+
+  .ui-v1-tile-badge {
+    position: absolute;
+    bottom: 4px;
+    left: 4px;
+    max-width: calc(100% - 8px);
+    padding: 1px 5px;
+    overflow: hidden;
+    border-radius: var(--astral-radius-xs);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-micro);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--astral-scrim);
+  }
+
+  /* «Загрузить своё» и свои картинки (слово владельца 10.12, альфа 154, п. 5): плитка загрузки первая, свои — в конце, у своей
+     в левом углу корзинка — видна при наведении и с клавиатуры, мишень 28 px, кружок 20 px. */
+  .ui-v1-tile-slot {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+
+  .ui-v1-tile-trash {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    color: var(--astral-ink);
+    background: transparent;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-v1-tile-trash > span {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--astral-scrim);
+  }
+
+  .ui-v1-tile-trash svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .ui-v1-tile-slot:hover .ui-v1-tile-trash,
+  .ui-v1-tile-slot:focus-within .ui-v1-tile-trash {
+    opacity: 1;
+  }
+
+  .ui-v1-tile-trash:hover > span,
+  .ui-v1-tile-trash:focus-visible > span {
+    color: var(--astral-bg);
+    background: var(--astral-danger);
+  }
+
+  .ui-v1-tile-trash:focus-visible {
+    outline: none;
+  }
+
+  .ui-v1-tile-trash:focus-visible > span {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 1px;
+  }
+
+  /* Часть раскрытой строки с глазом у заголовка (п. 3): «Рамка полосок» 👁 — настройки под ней; скрыта — заголовок тише. */
+  .ui-v1-part {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-v1-part-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 28px;
+  }
+
+  .ui-v1-part-head > b {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--astral-ink);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-part-head > em {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    font-style: normal;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-part.is-hidden .ui-v1-part-head > b,
+  .ui-v1-part.is-hidden .ui-v1-part-head > em {
+    opacity: 0.45;
+  }
+
+  .ui-v1-part-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    min-width: 0;
+  }
+
+  /* Тонкая настройка --------------------------------------------------------*/
+
+  .ui-v1-fine {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-v1-fine-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 30px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: var(--astral-radius-sm);
+    color: var(--astral-ink);
+    font: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .ui-v1-fine-row:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 0;
+  }
+
+  .ui-v1-fine-row > b {
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--astral-text-body);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-fine-caret {
+    flex: none;
+    color: var(--astral-ink-faint);
+    transform: rotate(-90deg);
+    transition: transform var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-v1-fine.is-open .ui-v1-fine-caret {
+    transform: none;
+  }
+
+  .ui-v1-fine-count {
+    flex: none;
+    padding: 0 7px;
+    border-radius: 999px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    line-height: 18px;
+    background: var(--astral-surface-strong);
+  }
+
+  .ui-v1-fine-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 12px 12px;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-sunken);
+    animation: ui-v1-unfold var(--astral-duration) var(--astral-ease) both;
+  }
+
+  .ui-v1-fine-body.is-two {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+
+  .ui-v1-fine-body.is-two > .ui-v1-field.is-wide,
+  .ui-v1-fine-body.is-two > :not(.ui-v1-field) {
+    grid-column: 1 / -1;
+  }
+
+  /* Низ списка и «+ Добавить» -----------------------------------------------*/
+
+  .ui-v1-reset {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 4px 4px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .ui-v1-reset > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* «Вернуть всё» — общая кнопка (`Button`), здесь только место в строке. */
+  .ui-v1-reset > .ui-v1-reset-all {
+    flex: none;
+  }
+
+  .ui-v1-add-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    margin-top: 6px;
+    padding: 0 10px;
+    border: 1px dashed var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    color: var(--astral-ink-muted);
+    font: inherit;
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .ui-v1-add-row > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-v1-add-row:hover {
+    color: var(--astral-ink);
+    background: var(--astral-surface-hover);
+  }
+
+  .ui-v1-add-row:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: -2px;
+  }
+
+  /* Обводка на кадре (`V1StageOutline`) — волосок без подъёма и свечения. */
+  .ui-v1-stage-outline {
+    position: absolute;
+    z-index: 4;
+    box-sizing: border-box;
+    border: 1px solid var(--astral-ink);
+    border-radius: var(--astral-radius-xs);
+    pointer-events: none;
+  }
+
+  .ui-v1-stage-outline-label {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: -1px;
+    max-width: 240px;
+    padding: 2px 7px;
+    overflow: hidden;
+    border-radius: var(--astral-radius-xs);
+    color: var(--astral-bg);
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--astral-ink);
+  }
+
+  /* Обязательный выбор (п. 13 альфы 154, «не настроил — покажи где»): пустое обязательное после «Применить» — красная
+     обводка и подпись у места; первое ещё и вспыхивает один раз (~600 мс). Устройство — `required.js`. */
+  .ui-v1-row.is-required-missing {
+    border-radius: var(--astral-radius-sm);
+    box-shadow: inset 0 0 0 1px var(--astral-danger);
+  }
+
+  .ui-v1-required {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    border-radius: var(--astral-radius-sm);
+  }
+
+  .ui-v1-required.is-flagged,
+  .ui-v1-part.is-required-missing {
+    outline: 1px solid var(--astral-danger);
+    outline-offset: 4px;
+    border-radius: var(--astral-radius-sm);
+  }
+
+  .ui-v1-required-note {
+    margin: 0;
+    color: var(--astral-danger);
+    font-size: var(--astral-text-small);
+    line-height: 1.4;
+  }
+
+  .ui-v1-row-required-note {
+    padding: 0 12px 8px 12px;
+  }
+
+  .ui-v1-required-pulse {
+    animation: ui-v1-required-pulse 600ms var(--astral-ease) 1;
+  }
+
+  @keyframes ui-v1-required-pulse {
+    0% {
+      background-color: var(--astral-danger-soft);
+      box-shadow: 0 0 0 0
+        color-mix(in srgb, var(--astral-danger) 60%, transparent);
+    }
+
+    100% {
+      background-color: transparent;
+      box-shadow: 0 0 0 10px transparent;
+    }
+  }
+
+  /* 3. Палитры ------------------------------------------------------------*/
+
+  /* Слово владельца 11.12.2026: «этот баг у палитр нужно зафиксить… он у многих палитр встречается». Три правки на все
+     палитры каркаса — быстрый ряд (`ColorSwatches`), окно и панель палитры (`ColorPicker`), образец в строке слоя:
+     1. Тёмный образец виден на тёмной панели: светлая волосяная кромка внутри (чёрный и #222326 не сливаются с фоном).
+     2. Одна отметка выбора, как у плитки галереи: светлое кольцо вокруг образца и белый кружок с галочкой в углу.
+        У строки «Палитра / Свой цвет» кольцо — у кружка цвета, кружок с галочкой — в конце строки; рамки вокруг строки нет.
+     3. Строка «Палитра» встаёт в свободные клетки последнего ряда образцов (`data-tail`, от трёх клеток) — пустых клеток
+        в ряду не остаётся; в узкой строке слово «Свой цвет» прячется, код цвета остаётся.
+     Окно палитры открывается поверх страницы, вне каркаса: метку `is-v1` ему ставит якорь из редактора V1 (`useColorPopover`). */
+  .ui-editor-shell[data-v1] .ui-color-swatch:not(.is-wide),
+  .ui-editor-shell[data-v1] .ui-color-swatch-dot,
+  :is(.ui-editor-shell[data-v1], .ui-color-picker.is-v1)
+    .ui-color-picker-swatch {
+    box-shadow: inset 0 0 0 1px
+      color-mix(in srgb, var(--astral-ink) 28%, transparent);
+  }
+
+  .ui-editor-shell[data-v1] .ui-color-swatches.is-quick > .ui-color-swatch,
+  :is(.ui-editor-shell[data-v1], .ui-color-picker.is-v1)
+    .ui-color-picker-swatch {
+    position: relative;
+  }
+
+  .ui-editor-shell[data-v1] .ui-color-swatch.is-active:not(.is-wide),
+  :is(.ui-editor-shell[data-v1], .ui-color-picker.is-v1)
+    .ui-color-picker-swatch.is-active,
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide.is-active
+    > .ui-color-swatch-dot {
+    outline: 2px solid var(--astral-ink);
+    outline-offset: 1px;
+  }
+
+  /* Кружок с галочкой — тот же, что у плитки (`.ui-v1-tile-check`): белый круг, галочка 10 px цветом фона. */
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .ui-color-swatch.is-active:not(.is-wide)
+    > svg,
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide
+    > svg:last-child {
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    padding: 2px;
+    border-radius: 50%;
+    color: var(--astral-bg);
+    background: var(--astral-ink);
+    box-shadow: 0 0 0 1.5px var(--astral-bg);
+    filter: none;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .ui-color-swatch.is-active:not(.is-wide)
+    > svg {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+  }
+
+  /* В окне палитры у образца нет значка в разметке — кружок и галочка нарисованы листом. */
+  :is(.ui-editor-shell[data-v1], .ui-color-picker.is-v1)
+    .ui-color-picker-swatch.is-active::before {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--astral-ink);
+    box-shadow: 0 0 0 1.5px var(--astral-bg);
+    content: "";
+  }
+
+  :is(.ui-editor-shell[data-v1], .ui-color-picker.is-v1)
+    .ui-color-picker-swatch.is-active::after {
+    position: absolute;
+    top: 5px;
+    right: 7px;
+    width: 3px;
+    height: 6px;
+    border: solid var(--astral-bg);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+    content: "";
+  }
+
+  .ui-editor-shell[data-v1] .ui-color-swatches.is-quick > .is-custom.is-wide {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide[data-tail] {
+    grid-column: span var(--ui-own-tail) / -1;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide
+    > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide
+    > svg:last-child {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide.is-active {
+    outline: none;
+  }
+
+  .ui-editor-shell[data-v1]
+    .ui-color-swatches.is-quick
+    > .is-custom.is-wide:has(> .ui-color-native:focus-visible) {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 2px;
+  }
+
+  @container (max-width: 180px) {
+    .ui-editor-shell[data-v1] .ui-color-swatch.is-wide .ui-color-swatch-word {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-v1-row-body,
+    .ui-v1-fine-body,
+    .ui-v1-required-pulse {
+      animation: none;
+    }
+  }
+}

@@ -27,6 +27,7 @@ import { base64ToBuffer, encodeWavPcm16 } from "./sound-model.js";
 import { createLruCache } from "../lru-cache.js";
 import { renderShotParts } from "./shot-render-client.js";
 import { tr } from "../../../../locales/ui.js";
+import { weaponTitle } from "./sound-copy.js";
 import { sanitizeDesktopErrorMessage } from "../../../../api.js";
 import {
   describeInstallFailure,
@@ -202,7 +203,7 @@ export async function designSource(design, { host, gameRoot, weapon }) {
     throw new Error(
       tr("У «{title}» нет своего голоса в игре.").replace(
         "{title}",
-        weapon.title,
+        weaponTitle(weapon),
       ),
     );
   const [left, right, tail] = await Promise.all([
@@ -235,14 +236,18 @@ export async function renderWeaponPreview(weapon, design, context) {
     return { first: silence, shot: silence, shots: [], tail: null };
   }
   if (!design && context?.host?.readWeaponShot) {
-    const parts = await renderGameShot(weapon, context);
-    return {
-      first: parts.first,
-      shot: parts.shots[0] || parts.first,
-      shots: parts.shots,
-      tail: parts.tail,
-      cadence: parts.cadence,
-    };
+    /* Выстрел «как в игре» есть не у каждого ствола: таблицу программ выстрела (`weapon-shot-sources.js`) снимает
+       отдельная выгрузка метаданных, и у стволов, добавленных 10.12 (альфа 155, все 76 огнестрельных), её пока нет —
+       главный процесс отвечает «нет выстрела игры». Тогда звучит голос ствола из его же дорожек игры, как в правке. */
+    const parts = await renderGameShot(weapon, context).catch(() => null);
+    if (parts)
+      return {
+        first: parts.first,
+        shot: parts.shots[0] || parts.first,
+        shots: parts.shots,
+        tail: parts.tail,
+        cadence: parts.cadence,
+      };
   }
   const source = await designSource(design, { ...context, weapon });
   const fx = design?.fx || identity;

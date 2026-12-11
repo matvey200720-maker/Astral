@@ -20,6 +20,8 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import FloatLogoInspector from "./FloatLogoInspector.jsx";
+import FloatLogoLayersV1 from "./FloatLogoLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import FloatLogoStage from "./FloatLogoStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { FLOAT_LOGO_TOOLS, floatLogoToolFor } from "./float-logo-aim.js";
@@ -78,10 +80,14 @@ export default function FloatLogoStudio({ onExit, onNotice }) {
   const { project, commit, replace } = editor;
   /* Щелчок по лого в кадре (18.10.2026): рамка вокруг него и инструмент, которым оно правится. */
   const [picked, setPicked] = useState(false);
+  /* Новый вид мастерской (V1, только альфа): раскрытая строка слоёв; щелчок по лого в кадре раскрывает строку лого. */
+  const v1 = workshopV1Enabled();
+  const [openRow, setOpenRow] = useState("logo");
   const onAim = useCallback(() => {
     setTool(floatLogoToolFor);
     setPicked(true);
-  }, [setTool]);
+    if (v1) setOpenRow("logo");
+  }, [setTool, v1]);
   const onPatch = useCallback((values, label) => commit((current) => ({ ...current, ...values }), label), [commit]);
   const onPreset = useCallback((preset) => replace((current) => applyFloatLogoPreset(current, preset.id), `Готовое лого: ${preset.label}`), [replace]);
   const onStandard = useCallback(() => replace((current) => applyFloatLogoStandard(current), "Стандарт: без лого"), [replace]);
@@ -102,9 +108,10 @@ export default function FloatLogoStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская летающего лого")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       guide={editor.guide(false, { aim: tr("править лого под курсором") })}
       guideKey="floatlogo"
       actions={
@@ -114,11 +121,15 @@ export default function FloatLogoStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={project} render={renderFloatLogoLive}>
-          <FloatLogoInspector tool={tool} project={normal} presetProject={settled} onPatch={onPatch} onPreset={onPreset} onStandard={onStandard} onNotice={onNotice} />
+          {v1 ? (
+            <FloatLogoLayersV1 project={normal} presetProject={settled} open={openRow} onOpen={setOpenRow} onPatch={onPatch} onPreset={onPreset} onStandard={onStandard} onReset={editor.resetToMod} onNotice={onNotice} />
+          ) : (
+            <FloatLogoInspector tool={tool} project={normal} presetProject={settled} onPatch={onPatch} onPreset={onPreset} onStandard={onStandard} onNotice={onNotice} />
+          )}
         </StudioLiveProvider>
       }
     >
-      <FloatLogoStage project={deferred} pixels={pixels} onCamera={editor.onCamera} onAim={onAim} selected={picked && FLOAT_LOGO_TOOLS.includes(tool)} />
+      <FloatLogoStage project={deferred} pixels={pixels} onCamera={editor.onCamera} onAim={onAim} selected={!v1 && picked && FLOAT_LOGO_TOOLS.includes(tool)} />
       {editor.works.dialogs}
     </EditorShell>
   );

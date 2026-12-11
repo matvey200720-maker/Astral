@@ -9,6 +9,7 @@ import {
 } from "../../../../ui/icons.jsx";
 import { PhotoSkeleton, skeletonDelay } from "../../../../ui/Skeleton.jsx";
 import SoundStrip from "../../../../ui/voice-strip/SoundStrip.jsx";
+import { PartSign } from "../part-face.jsx";
 import { tr } from "../../../../../locales/ui.js";
 import { coverThumbUrl } from "../../../../../utils/cover-thumb.js";
 import { youtubePosterUrl } from "../../../../../features/catalog/youtube-video.js";
@@ -16,6 +17,8 @@ import {
   nativeThumbTier,
   useStageThumbWidth,
 } from "../../../../../utils/stage-photo.js";
+import { knownWeaponGroups, loopCardModeOfPart, useKnownWeaponGroups } from "../../../../../features/live-loop/loop-preview-source.js";
+import { loopQueryOfMode, prepareCardLoop, useLoopPoster } from "../../../../../features/live-loop/loop-poster.js";
 
 /*
  * Галерея страницы мода (21.11.2026, макет «карточки»): большой кадр и виден край следующего. Кадры стоят в один ряд по 76 % ширины, ряд сдвигается плавно (длительность и кривая —
@@ -32,6 +35,9 @@ import {
  *
  * Постер YouTube — картинка ролика с сервера YouTube (`youtubePosterUrl`: окно пускает её по `img-src`, больше туда не ходит ничего); нет «максимальной» — берётся средняя, нет и её — значок.
  * Стрелки — тонкие «‹ ›» без кругов (владелец, 22.11.2026).
+ *
+ * Кадр части с живой петлёй (11.12.2026): на нём стоит первый кадр того же ролика (`loop-poster.js`), а не обложка, — ролик проявляется без смены картинки.
+ * Соседние кадры с роликом готовятся заранее. Постера в наборе нет — обложка, как раньше.
  */
 
 /* Живая петля эффекта на кадре части (трассер, попадания, килл-эффект): грузится, когда такой кадр стал текущим. */
@@ -94,14 +100,18 @@ function Slide({
   cover,
   width,
   live = null,
+  loopPart = null,
   onPick,
+  onDead,
   frameRef,
 }) {
   const { item } = entry;
   const tube = item.type === "youtube";
   const [tubeSize, setTubeSize] = useState("maxresdefault");
   const tubeSrc = tube && tubeSize ? youtubePosterUrl(item.id, tubeSize) : "";
-  const src = tube ? tubeSrc : posterOf(item, cover);
+  /* Часть без своей картинки (оптимизация): в кадре плитка программы, картинки по адресу у неё нет. */
+  const sign = item.type === "sign";
+  const src = tube ? tubeSrc : sign ? "" : posterOf(item, cover);
   const sized = tube
     ? tubeSrc
     : src && width !== null
@@ -110,6 +120,12 @@ function Slide({
   // У ролика без «максимальной» картинки YouTube отдаёт серую заглушку 120 × 90: берём среднюю, потом значок.
   const nextTube = () =>
     setTubeSize((size) => (size === "maxresdefault" ? "hqdefault" : ""));
+  const loopMode = loopPart ? loopCardModeOfPart(loopPart) : "";
+  const still = useLoopPoster({ ...loopQueryOfMode(loopMode), weaponGroups: useKnownWeaponGroups(loopPart, loopMode) });
+  const [brokenStill, setBrokenStill] = useState("");
+  const clip = still.url !== brokenStill ? still.url : "";
+  /* Манифест ещё не ответил: серое место, но не обложка, которая тут же сменится роликом. */
+  const awaiting = still.status === "pending";
   const label = badge?.label || view.captionOf?.(item) || "";
   const near = Math.abs(index - at) <= 1;
   return (
@@ -130,11 +146,30 @@ function Slide({
       onClick={() => onPick(index)}
       data-audit-ignore="box-overflow"
     >
-      {src ? (
+      {sign ? (
+        <span className="xw-slide-sign" aria-hidden="true">
+          <PartSign part={item.part} />
+        </span>
+      ) : src || clip || awaiting ? (
         <>
           {/* Серое место, пока кадр едет: плиты идут волной слева направо (скелет, `docs/3D.md`, правило 22). */}
           <PhotoSkeleton delay={skeletonDelay(index)} />
-          {sized && (
+          {clip && (
+            <img
+              key="clip"
+              className="xw-slide-image"
+              src={clip}
+              alt={index === at ? view.mod.name : ""}
+              data-photo=""
+              data-loop-poster=""
+              draggable="false"
+              loading={near ? "eager" : "lazy"}
+              decoding="async"
+              fetchPriority={index === at ? "high" : "low"}
+              onError={() => setBrokenStill(clip)}
+            />
+          )}
+          {sized && !clip && !awaiting && (
             <img
               className="xw-slide-image"
               src={sized}
@@ -147,11 +182,19 @@ function Slide({
               onLoad={
                 tube
                   ? (event) => {
-                      if (event.currentTarget.naturalWidth <= 120) nextTube();
+                      if (event.currentTarget.naturalWidth > 120) return;
+                      /* Заглушка и вместо средней картинки — ролика на YouTube нет: слайд мёртвый. */
+                      if (tubeSize === "hqdefault") onDead?.(entry.key);
+                      nextTube();
                     }
                   : undefined
               }
-              onError={() => (tube ? nextTube() : view.dropMedia?.(item.src))}
+              onError={(event) => {
+                /* Постер YouTube не доехал по сети (`error`) — ролик, может быть, жив: берётся другой размер, слайд остаётся. */
+                if (tube) return nextTube();
+                view.dropMedia?.(item.src);
+                if (item.type === "image" && event.currentTarget.dataset.photoDead) onDead?.(entry.key);
+              }}
             />
           )}
         </>
@@ -198,6 +241,7 @@ export default function CardGallery({
   cover = "",
   stage = null,
   onStop = null,
+  onDead = null,
 }) {
   const count = items.length;
   const at = Math.min(Math.max(active, 0), Math.max(count - 1, 0));
@@ -209,6 +253,17 @@ export default function CardGallery({
   useEffect(() => {
     if (playing) root.current?.scrollIntoView?.({ block: "nearest" });
   }, [playing]);
+  /* Соседние кадры с роликом — заранее: переход на них не ждёт сети. */
+  const nearbyLoops = JSON.stringify(
+    (liveOf && count > 1 ? [(at + 1) % count, (at + count - 1) % count] : []).flatMap((index) => {
+      const part = liveOf(items[index]);
+      const mode = part ? loopCardModeOfPart(part) : "";
+      return mode ? [[mode, knownWeaponGroups(part, mode)]] : [];
+    }),
+  );
+  useEffect(() => {
+    for (const [mode, weaponGroups] of JSON.parse(nearbyLoops)) void prepareCardLoop(mode, { weaponGroups });
+  }, [nearbyLoops, at]);
   if (count === 0) return null;
 
   const step = (shift) => onActive((at + shift + count) % count);
@@ -247,6 +302,7 @@ export default function CardGallery({
         >
           {items.map((entry, index) => {
             const sound = soundOf ? soundOf(entry) : null;
+            const part = liveOf && !sound ? liveOf(entry) : null;
             return sound ? (
               <SoundSlide key={entry.key} sound={sound} index={index} at={at} frameRef={index === 0 ? first : undefined} onPick={pick} />
             ) : (
@@ -258,10 +314,12 @@ export default function CardGallery({
                 view={view}
                 badge={badgeOf(entry)}
                 /* Запущенный вид закрывает кадр целиком: петля под ним не крутится зря. */
-                live={liveOf && !(playing && index === at) ? liveOf(entry) : null}
+                live={playing && index === at ? null : part}
+                loopPart={part}
                 cover={cover}
                 width={width}
                 onPick={pick}
+                onDead={onDead}
                 frameRef={index === 0 ? first : undefined}
               />
             );

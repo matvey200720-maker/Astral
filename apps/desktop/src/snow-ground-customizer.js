@@ -1,7 +1,7 @@
 /*
- * Снег на земле: установка силы белого покрова в игру и снятие (3.12.2026).
+ * Снег на земле: установка силы белого покрова и его цвета в игру и снятие (3.12.2026, цвет — 10.12.2026).
  *
- * Что правится и почему так — `@modovik/timecycle/snow-ground.js`: два числа в `PS_snow` девяти файлов эффектов внутри
+ * Что правится и почему так — `@modovik/timecycle/snow-ground.js`: числа снега в `PS_snow` девяти файлов эффектов внутри
  * `update/update2.rpf`. Сами файлы берутся из игры человека: подлинные копии лежат в состоянии приложения
  * (`snow-ground/<игра>/originals/<sha256>.fxc`), правленые собираются на его ПК.
  *
@@ -13,6 +13,9 @@
  *   словами, ни одной записи. Снятие чужой файл не трогает (его положил графический пак уже после нас) и возвращает только
  *   наши: иначе после такого пака ползунок было бы не снять совсем.
  * — Пишутся только те файлы, что и правда меняются.
+ * — GTA V Enhanced (`GTA5_Enhanced.exe` в папке): у неё свои шейдеры DirectX 12 и нет этих файлов — отказ словами до чтения.
+ * — DirectX 10, 10.1 и 11 у Legacy берут одни и те же наборы (своего набора у DX11 нет): правим все три набора, модель
+ *   шейдера та же, поэтому правленый создаётся на тех же уровнях, что штатный.
  * — `mods/update/update2.rpf` в папке игры перекрывает файл, который мы пишем: правка не была бы видна, отказ установки
  *   (снятие не запрещается).
  * — Игру обновили или вернули проверкой файлов — в игре снова штатные файлы, и основой становятся они.
@@ -34,6 +37,7 @@ import {
   SnowShaderError,
   buildSnowShaderFile,
   isStockSnowShader,
+  snowGroundColour,
   verifySnowShaderFile,
 } from "@modovik/timecycle/snow-ground.js";
 import { skyPatchManifest } from "@modovik/timecycle/compile-look.js";
@@ -64,6 +68,8 @@ export const SNOW_GROUND_MISSING_MESSAGE =
   "В update2.rpf нет файлов снега: эту версию игры Astral не знает.";
 export const SNOW_GROUND_MISMATCH_MESSAGE =
   "Файлы снега в update2.rpf после записи не те, что собраны. Проверьте файлы игры.";
+export const SNOW_GROUND_ENHANCED_MESSAGE =
+  "В GTA V Enhanced снег рисуют другие шейдеры (DirectX 12): снег на земле Astral меняет только в GTA V Legacy.";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const refusal = (code, message) => Object.assign(new Error(message), { code });
@@ -87,6 +93,20 @@ export function snowGroundTarget(share) {
   const value = Math.round(Math.min(1, Math.max(0, Number(share))) * 100);
   return Number.isFinite(value) && value < 100 ? value : null;
 }
+
+/** Что просят целиком: `{ percent, colour }` или `null` — как в игре (100 % и белый). */
+export function snowGroundWanted(input) {
+  const percent = snowGroundTarget(input?.share);
+  const colour = snowGroundColour(input?.colour);
+  if (percent === null && colour === null) return null;
+  return { percent: percent ?? 100, colour };
+}
+
+const isEnhancedGame = (gameRoot) =>
+  fs.stat(path.join(gameRoot, "GTA5_Enhanced.exe")).then(
+    (stat) => stat.isFile(),
+    () => false,
+  );
 
 const originalFile = (directory, hash) =>
   path.join(directory, "originals", `${hash}.fxc`);
@@ -197,8 +217,8 @@ async function writePatch(stateDir, files) {
   return patch;
 }
 
-/* Перед записью: то, что лежит в пакете на диске, ещё раз сверяется с подлинным — модель, сумма, только два числа. */
-async function verifyPatch(patch, originals, percent) {
+/* Перед записью: то, что лежит в пакете на диске, ещё раз сверяется с подлинным — модель, сумма, только числа снега. */
+async function verifyPatch(patch, originals, percent, colour) {
   const manifest = JSON.parse(
     await fs.readFile(path.join(patch, "manifest.json"), "utf8"),
   );
@@ -214,7 +234,7 @@ async function verifyPatch(patch, originals, percent) {
         "SNOW_SHADER_CHECK",
         entry,
       );
-    verifySnowShaderFile(original, built, percent);
+    verifySnowShaderFile(original, built, percent, colour);
   }
 }
 
@@ -258,8 +278,9 @@ async function rewind({ state, native, context }) {
 }
 
 /**
- * Поставить снег на земле силой `input.share` (0..1; `null` или 1 — как в игре).
- * Ответ: `{ status: "installed" | "removed" | "unchanged" | "absent", percent }`.
+ * Поставить снег на земле силой `input.share` (0..1; `null` или 1 — как в игре) и цветом `input.colour` (`#rrggbb`; `null` или
+ * белый — как в игре). Сила 100 % и белый — снять своё.
+ * Ответ: `{ status: "installed" | "removed" | "unchanged" | "absent", percent, colour }`.
  */
 export async function setSkyGroundSnow(
   input,
@@ -272,11 +293,16 @@ export async function setSkyGroundSnow(
     ...tools,
   };
   const gameRoot = requireGameRoot(input);
-  const percent = snowGroundTarget(input?.share);
+  const wanted = snowGroundWanted(input);
+  const percent = wanted ? wanted.percent : null;
+  const colour = wanted?.colour ?? null;
   const directory = snowGroundDirectory(stateDir, gameRoot);
   const state = await readSnowGroundState(directory);
   /* Убирать нечего — не открываем архив ради «ничего». */
-  if (percent === null && !state) return { status: "absent", percent: null };
+  if (percent === null && !state)
+    return { status: "absent", percent: null, colour: null };
+  if (percent !== null && (await isEnhancedGame(gameRoot)))
+    throw refusal("SNOW_GROUND_ENHANCED", SNOW_GROUND_ENHANCED_MESSAGE);
   await assertRuntimeSafety?.(gameRoot);
   /* Копия в `mods` перекрывает наш файл: ставить бесполезно. Снять своё из игры она не мешает. */
   const shadow = await fs
@@ -314,17 +340,19 @@ export async function setSkyGroundSnow(
       new Map(
         [...originals].map(([entry, original]) => [
           entry,
-          percent === null ? original : buildSnowShaderFile(original, percent),
+          percent === null
+            ? original
+            : buildSnowShaderFile(original, percent, colour),
         ]),
       );
     if (sameFiles(live, target())) {
       if (percent === null) {
         await writeSnowGroundState(directory, null);
         await keepPoint("");
-        return { status: "absent", percent: null };
+        return { status: "absent", percent: null, colour: null };
       }
       await keepPoint(state?.restorePointId || "");
-      return { status: "unchanged", percent };
+      return { status: "unchanged", percent, colour };
     }
     /* Архив после нас никто не менял — сначала вернуть его из точки: остаётся не больше одной нашей точки, а снятие даёт файл бит в бит. */
     if (ours === live.size && (await rewind({ state, native, context }))) {
@@ -332,7 +360,7 @@ export async function setSkyGroundSnow(
       live = await read();
       if (percent === null && sameFiles(live, originals)) {
         await keepPoint("");
-        return { status: "removed", percent: null };
+        return { status: "removed", percent: null, colour: null };
       }
       ({ originals } = await originalsOf(live, null, directory, {
         keepForeign,
@@ -353,7 +381,8 @@ export async function setSkyGroundSnow(
     const patch = await writePatch(stateDir, files);
     let installed;
     try {
-      if (percent !== null) await verifyPatch(patch, originals, percent);
+      if (percent !== null)
+        await verifyPatch(patch, originals, percent, colour);
       installed = await write({
         patch,
         gameRoot,
@@ -373,10 +402,11 @@ export async function setSkyGroundSnow(
       /* Точка самого снятия вернула бы только снег: запись сверена выше, держать нечего. */
       await writeSnowGroundState(directory, null);
       await keepPoint("");
-      return { status: "removed", percent: null };
+      return { status: "removed", percent: null, colour: null };
     }
     await writeSnowGroundState(directory, {
       percent,
+      colour,
       restorePointId,
       files: Object.fromEntries(
         [...wanted].map(([entry, bytes]) => [
@@ -390,7 +420,7 @@ export async function setSkyGroundSnow(
     });
     /* Без id свою точку не узнать — тогда ничего не убираем, чтобы не снести только что созданную. */
     if (restorePointId) await keepPoint(restorePointId);
-    return { status: "installed", percent, restorePointId };
+    return { status: "installed", percent, colour, restorePointId };
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }
@@ -402,5 +432,9 @@ export async function inspectSkyGroundSnow(input, stateDir) {
   const state = await readSnowGroundState(
     snowGroundDirectory(stateDir, gameRoot),
   );
-  return { installed: Boolean(state), percent: state?.percent ?? null };
+  return {
+    installed: Boolean(state),
+    percent: state?.percent ?? null,
+    colour: state?.colour ?? null,
+  };
 }

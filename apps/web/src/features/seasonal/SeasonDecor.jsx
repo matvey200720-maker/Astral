@@ -118,6 +118,11 @@ function DriftHost({ element, seed, height }) {
   return createPortal(<SnowDrift seed={seed} height={height} clip />, element);
 }
 
+// Где лежит иней: у карточки-витрины, где подпись стоит под кадром (`frostIn` записи цели, «Сборки»), — в самом кадре; иначе светлая
+// кромка инея шла по всей карточке и слева от подписи спускалась линией ниже кадра (владелец, 10.12.2026). Кадра нет — на карточке.
+const frostHostOf = (element, spec) =>
+  (spec.frostIn && element.querySelector(spec.frostIn)) || element;
+
 // Вид инея по записи цели: true — карточка (узор у каждой третьей), "strong" — крупный кадр, "quiet" — окно, "rim" — только кромка.
 const frostVariant = (frost) =>
   frost === true
@@ -197,6 +202,17 @@ const RAIL_PANELS = ".cart-drawer-backdrop, .settings-window-backdrop";
    невидимом окне мерилась и перерисовывала свой svg 7–11 раз в секунду (замер стенда: «ResizeObserver measure 6,7/с» на
    Главной). Открытие снимает `is-kept` и `aria-hidden` в одной правке — слой видит её сразу и ставит украшения тем же ходом. */
 const KEPT_WINDOW = ".ui-dialog-backdrop.is-kept";
+
+/* Правки внутри svg и холстов редакторов слой не замечает (10.12.2026, большая карта: зум лагает). Сцена карты
+   перестраивает свой svg на ключевых кадрах колеса, и каждый такой пакет правок будил поиск целей по всему документу
+   (17 мс за 3 с колеса при ×4). Целей украшений там нет: все они — блоки страницы (`winter-targets.js`). `[data-season-skip]` —
+   пометка холста редактора. Появился или ушёл сам холст — это правка его родителя, её слой видит, как прежде. */
+const INERT = "svg, [data-season-skip]";
+const inert = (record) => {
+  const node = record.target;
+  const element = node?.nodeType === 1 ? node : node?.parentElement;
+  return Boolean(element?.closest(INERT));
+};
 
 function useWindowMarks() {
   const held = useRef(new Map());
@@ -321,6 +337,7 @@ export default function SeasonDecor() {
       );
     scan();
     const mutations = new MutationObserver((records) => {
+      if (records.every(inert)) return;
       if (!opened(records)) return queue();
       window.clearTimeout(timer);
       scan();
@@ -413,7 +430,7 @@ export default function SeasonDecor() {
                 )}
                 {spec.frost && (
                   <Frost
-                    host={element}
+                    host={frostHostOf(element, spec)}
                     seed={seedOfCard(element)}
                     strong={spec.frost === "strong"}
                     variant={frostVariant(spec.frost)}

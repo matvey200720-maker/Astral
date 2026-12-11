@@ -20,6 +20,9 @@
  *     показывает штатные байты, если в игре уже лежит правка Astral;
  *   • помощник RPF — от его сборки зависит, есть ли выгрузка правил и опись
  *     клонов;
+ *   • движок Astral, если базу читает он (`ASTRAL_RUST_READERS`): у его
+ *     сборки свои таблицы семейств и сцен (альфа 156: «Дым от гранат» пустой —
+ *     движок семейства не знал, а прежняя база осталась бы и после нового);
  *   • исходники чтения — каталог попаданий, семейства огня, размеры листов.
  *     Поменялся код — база читается заново, а не отдаётся прежней формы.
  *
@@ -195,6 +198,8 @@ export async function sourceStampOf(modules, packages) {
  */
 export function createPtfxBaseCache({
   helperExecutable = async () => null,
+  /* Движок, который читает базу; `null` — читает JS. */
+  engineExecutable = async () => null,
   sourceStamp = readerSourceStamp,
   stamp = fileStamp,
   memoryLimit = 2,
@@ -210,11 +215,13 @@ export function createPtfxBaseCache({
 
   async function fingerprintOf(gameRoot, stateDir) {
     const helper = await Promise.resolve(helperExecutable()).catch(() => null);
+    const engine = await Promise.resolve(engineExecutable()).catch(() => null);
     const parts = await Promise.all([
       stamp(path.join(gameRoot, "update", "update.rpf")),
       stamp(path.join(originalsDirectory(stateDir, gameRoot), "index.json")),
       helper ? stamp(helper) : "none",
       sourcesOnce(),
+      engine ? stamp(engine) : "none",
     ]);
     if (!parts[3]) return null;
     return sha256(
@@ -222,6 +229,7 @@ export function createPtfxBaseCache({
         PTFX_BASE_CACHE_FORMAT,
         path.resolve(gameRoot).toLowerCase(),
         helper || "",
+        engine || "",
         ...parts,
       ].join("|"),
     ).slice(0, 32);

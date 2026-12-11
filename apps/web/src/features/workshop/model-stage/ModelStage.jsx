@@ -34,6 +34,7 @@ import { mountKeepFrames } from "./keep-frames.js";
 import { growWindowBuffer } from "./window-buffer.js";
 import { stageMark, stageMarksOn } from "./stage-marks.js";
 import { FrameHoldContext, useStageBusy } from "../../../components/ui/stage-busy.js";
+import { useStageSelection } from "../../../components/ui/v1/stage-selection.js";
 import StageLoader, { StageStrip } from "../stage-loader/StageLoader.jsx";
 import { LIMIT_MS, READER_STALL_MS, useSheetsProgress } from "../stage-loader/use-sheets-progress.js";
 import { LONG_SHOW_AFTER_MS, MAX_SHOWN_MS, SHOW_AFTER_MS, useStageLoad } from "../stage-loader/use-stage-load.js";
@@ -471,6 +472,8 @@ function ModelStage(
         onPresented: () => roomHold?.(roomHoldId, false),
         onContextLost: () => setFailure("видеокарта отобрала контекст — откройте редактор заново"),
         onPick: (hit) => pickRef.current?.(hit),
+        /* `onPick` у редакторов почти не бывает (расписание): без него щелчок не пускает лишний луч. */
+        pickEnabled: () => Boolean(pickRef.current),
         /* Колесо (средняя кнопка) — выбрать на правку то, во что целятся. */
         onAim: (hit) => {
           aimRef.current?.(hit);
@@ -768,6 +771,12 @@ function ModelStage(
     resetSeen.current = resetKey;
     stageRef.current?.clearSelection?.();
   }, [resetKey]);
+
+  /* Правило выделения нового вида мастерской (V1): вне V1 — `legacy`, как было. Ставится до описания подсветки. */
+  const selectionMode = useStageSelection().mode;
+  useEffect(() => {
+    stageRef.current?.setSelectionLook?.(selectionMode);
+  }, [asset, selectionMode]);
 
   /* Подсветка выбранного: описание от редактора; без него — по последнему щелчку. */
   useEffect(() => {

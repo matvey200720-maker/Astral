@@ -63,6 +63,14 @@ export const EXPECTED_REFUSAL_CODES = Object.freeze(
     "ASTRAL_GAME_UPDATE_RUNNING",
     "ASTRAL_INSUFFICIENT_SPACE",
     "ASTRAL_GAME_TRIMMED",
+    /* В выбранной копии игры нет update\update.rpf (`game-update-missing.js`, журнал игрока 09.12.2026): человек читает, что выбрать вместо неё. */
+    "ASTRAL_GAME_UPDATE_MISSING",
+    /* update.rpf нет, а рядом лаунчер RP — держит его у себя (`game-update-missing.js`, журнал игрока 11.12.2026): закрыть лаунчер и повторить. */
+    "ASTRAL_GAME_UPDATE_HELD",
+    /* Нет штатного файла базовой игры — копия неполная (`game-update-missing.js`, журнал игрока 10.12.2026). */
+    "ASTRAL_GAME_INCOMPLETE",
+    /* update.rpf на месте, но без реестра игры — повреждён или не от этой игры (журнал игрока 10.12.2026, редукс каталога). */
+    "ASTRAL_GAME_UPDATE_BROKEN",
     /* Windows не дала записать файл настроек (Защитник, «Только чтение» не снялось): человек читает, что сделать, в окне. */
     "ASTRAL_SETTINGS_ACCESS_DENIED",
     WORKSHOP_BUSY_BACKGROUND_CODE,
@@ -565,6 +573,17 @@ function noteWorkers(trail) {
   trail.log.record({ level: "info", source: "workers", message: `после ${trail.name}: потоки ${workerCensusLine()}` });
 }
 
+/* Отказы про файлы самой игры: экран мастерской читает игру несколькими каналами сразу (эффекты, дым колёс, сцена интерьеров —
+   журнал игрока 10.12.2026), и без update.rpf каждый отказывал своей строкой на каждый заход. Повтор такого отказа считается
+   без имени канала: одна строка на заход, остальные — числом в следующей. */
+const GAME_WIDE_REFUSAL_CODES = new Set([
+  "ASTRAL_GAME_UPDATE_MISSING",
+  "ASTRAL_GAME_UPDATE_HELD",
+  "ASTRAL_GAME_INCOMPLETE",
+  "ASTRAL_GAME_UPDATE_BROKEN",
+  "ASTRAL_GAME_TRIMMED",
+]);
+
 function noteSuccess(trail) {
   /* Подготовка прошла — занятость мастерской кончилась: следующий такой отказ снова заслуживает строки. */
   const seen = repeatedRefusals.get(trail.log);
@@ -597,7 +616,7 @@ function noteFailure(trail, err) {
   if (expected) {
     const seen = repeatedRefusals.get(trail.log) || new Map();
     repeatedRefusals.set(trail.log, seen);
-    const key = `${trail.name}\n${code}\n${text}`;
+    const key = `${GAME_WIDE_REFUSAL_CODES.has(code) ? "*" : trail.name}\n${code}\n${text}`;
     const before = seen.get(key);
     const at = trail.clock();
     if (before && (quiet || at - before.at < REPEATED_REFUSAL_MS)) {

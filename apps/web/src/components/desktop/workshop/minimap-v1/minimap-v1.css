@@ -1,0 +1,68 @@
+/*
+ * Вид V1 мастерской мини-карты (слово владельца 10.12.2026, только альфа): мелочи строк — плитка с настоящей мини-картой, четыре стороны
+ * рамки, скрытое поле выбора файла и прежние панели внутри «Тонкой настройки». Ленивый лист: его берёт `MinimapV1Panel.jsx` вместе с
+ * блоками V1, в release он не грузится. Селекторы — под `.ui-editor-shell[data-v1]`, чтобы прежняя мастерская осталась как была.
+ */
+@layer overrides {
+  .ui-editor-shell[data-v1] .mmc-v1-file {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .ui-editor-shell[data-v1] .mmc-v1-tile-map {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 3px;
+    pointer-events: none;
+  }
+
+  .ui-editor-shell[data-v1] .mmc-v1-sides {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .ui-editor-shell[data-v1] .mmc-v1-sides > .ui-button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Прежние панели внутри «Тонкой настройки» — без своей рамки и заголовка-карточки: рамку даёт сама «Тонкая настройка». */
+  .ui-editor-shell[data-v1] .ui-v1-fine-body .mmc-panel-section.ui-panel {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .ui-editor-shell[data-v1] .ui-v1-fine-body .mmc-fine {
+    border: 0;
+    background: none;
+  }
+
+  .ui-editor-shell[data-v1] .ui-v1-fine-body .mmc-big-map-link {
+    display: grid;
+    gap: 6px;
+  }
+
+  /* Подсказка в строке и «Тонкой настройке» — одна строка с многоточием не нужна: это связный текст, он переносится. */
+  .ui-editor-shell[data-v1] .ui-v1-field-note {
+    overflow-wrap: anywhere;
+  }
+
+  /* Два действия в ряд внутри «Всё сразу» («Показать все значки», «Скрыть все полоски»). */
+  .ui-editor-shell[data-v1] .mmc-v1-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

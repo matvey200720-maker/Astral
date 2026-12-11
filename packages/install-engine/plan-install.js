@@ -48,7 +48,11 @@ import { beginExpressFallback, shouldFallBack } from "./express-fallback.js";
 import { expressPackNameOf } from "./express-packs.js";
 import { defaultOpsEngineFor, deferredBuildFor, materializeDeferredBuild, opsAllowedFor } from "./ops-build.js";
 import { assertReplayInside } from "./engine-swap.js";
-import { checkPackage, stagePackage } from "./stage-package.js";
+import {
+  assertHostsReady,
+  checkPackage,
+  stagePackage,
+} from "./stage-package.js";
 import { inContainerItems, previousSkinsOf, translateCheckedWeapons } from "./weapon-update-install.js";
 import { refuseHeroWithoutContainer, translateCheckedClothing } from "./clothing-update-install.js";
 import { translateCheckedOverlays } from "./overlays-update-install.js";
@@ -680,6 +684,8 @@ export async function installPackageBatch({
     setRecordValue(next.targets, targetKey, target);
     /* Слой слотов звука производный: проверки владения его не видят, после укладки пакетов он пересчитывается заново. */
     stripAudioSlotsLayer(target);
+    /* Хосты оружия и одежды — один раз на пачку, до укладки первого пакета: укладка перебазирует основу update.rpf в памяти, и второй пакет видел бы живой архив «чужим» (`assertHostsReady`). */
+    await assertHostsReady(checked, target);
     const paths = statePaths(stateDir);
     /* Своей подмены вызывающий не дал — берётся подмена по умолчанию (`ops-build.js`): установка из операций без своей точки. */
     const engine = engineInstall ?? defaultOpsEngineFor({ gameRoot: root, workId: checked[0]?.parsed?.id });
@@ -713,6 +719,7 @@ export async function installPackageBatch({
       const staged = await stagePackage(item, {
         /* Снимаемые уходят вместе с первым пакетом: слои чистятся один раз, остальные пакеты ложатся на уже чистое состояние. */
         removeModIds: position === 0 ? removeModIds : [],
+        hostsChecked: true,
         root,
         target,
         targetKey,

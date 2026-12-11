@@ -34,10 +34,12 @@ import {
 } from "@modovik/vector-map";
 import { atlasRectWorld, paintVectorCanvas } from "./world-map-vector-render.js";
 import { vectorRunner } from "./world-map-vector-runner.js";
+import { bakeInWorker, bakeWorkerReady } from "./world-map-bake-runner.js";
 import { radarFromPack, radarFromPicture, radarFromStyle } from "./world-map-radar.js";
 import { renderBaseDetailGpu } from "./world-map/gpu/detail-gpu.js";
 import { mapRendererMode } from "./world-map/gpu/map-renderer-flag.js";
 import { sharedMapCanvas } from "./world-map/gpu/map-canvas.js";
+import { TONE_FIELDS } from "./world-map/tone-preview.js";
 
 /*
  * Что в стиле подложки меняет её пиксели. Остальное (фон редактора, ширина
@@ -108,6 +110,13 @@ const RASTER_KEYS = Object.freeze([
 export const baseRasterKey = (base) =>
   JSON.stringify(RASTER_KEYS.map((key) => base?.[key]));
 
+/* Поля тона: их правку окно показывает фильтром поверх готовой картинки (`world-map/tone-preview.js`). */
+const TONE_FREE_KEYS = RASTER_KEYS.filter((key) => !TONE_FIELDS.includes(key));
+
+/** Тот же ключ без полей тона: тот же — значит, правка поменяла только тон. */
+export const baseToneFreeKey = (base) =>
+  JSON.stringify(TONE_FREE_KEYS.map((key) => base?.[key]));
+
 /** Сторона плитки в черновом проходе — пока ползунок в движении. */
 const DRAFT_SIDE = 512;
 /** Ширина векторной подложки во весь атлас: полный кадр и черновик. */
@@ -149,6 +158,94 @@ function context2d(canvas) {
   } catch {
     return null;
   }
+}
+
+/*
+ * Пиксельный проход окна — кусками с уступкой окну (10.12.2026, альфа 154: «ползунки яркости фризят даже на
+ * 9800X3D»). Плитки «Как в игре» и своя картинка обрабатываются на этом потоке: шесть плиток игры — десятки
+ * миллионов точек, и одной задачей это сотни миллисекунд замёрзшего окна на каждой запечке. Работа идёт долями по
+ * 256 КБ точек и уступает окну, как только набрала `SLICE_MS`: между уступками окно успевает кадр. Результат тот же
+ * байт в байт: таблица цвета действует на каждую точку отдельно. Текстура ложится одним проходом (ей нужна вся
+ * плитка), она редкость.
+ */
+const SLICE_BYTES = 1 << 18;
+const SLICE_MS = 8;
+
+const clock = () => globalThis.performance?.now?.() ?? Date.now();
+
+/* Уступка окну — обычной задачей (`MessageChannel`): между такими задачами браузер рисует кадр. `scheduler.yield()`
+   продолжает раньше кадра: замер в Electron показал три его продолжения подряд в одном кадре на 160 мс. */
+function yieldToWindow() {
+  if (typeof MessageChannel === "function")
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(0);
+    });
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Пиксели картинки через проход окна (таблица цвета, текстура); `null` — работа устарела по дороге. */
+async function runSliced(pixels, region, pass, stale) {
+  const source = pixels.data;
+  const data = new Uint8ClampedArray(source.length);
+  let since = clock();
+  for (let at = 0; at < source.length; at += SLICE_BYTES) {
+    const end = Math.min(source.length, at + SLICE_BYTES);
+    data.set(source.subarray(at, end), at);
+    if (pass.colorMap) applyColorMap(data.subarray(at, end), pass.colorMap);
+    if (end < source.length && clock() - since >= SLICE_MS) {
+      await yieldToWindow();
+      if (stale()) return null;
+      since = clock();
+    }
+  }
+  if (pass.texture)
+    applyTextureLayer(
+      data,
+      pixels.width,
+      pixels.height,
+      region,
+      pass.texture,
+      pass.layer,
+    );
+  return new ImageData(data, pixels.width, pixels.height);
+}
+
+/** Копия пикселей кусками с уступкой окну — для передачи в поток (`bakeOffThread`); `null` — работа устарела. */
+async function copySliced(source, stale) {
+  const data = new Uint8ClampedArray(source.length);
+  let since = clock();
+  for (let at = 0; at < source.length; at += SLICE_BYTES) {
+    const end = Math.min(source.length, at + SLICE_BYTES);
+    data.set(source.subarray(at, end), at);
+    if (end < source.length && clock() - since >= SLICE_MS) {
+      await yieldToWindow();
+      if (stale()) return null;
+      since = clock();
+    }
+  }
+  return data;
+}
+
+/** Картинка на канву полосами: большая плитка одним `putImageData` — тоже долгая задача. */
+async function putSliced(context, image, x, y, stale) {
+  const rows = Math.max(1, Math.floor(SLICE_BYTES / (image.width * 4)));
+  let since = clock();
+  for (let top = 0; top < image.height; top += rows) {
+    if (top > 0 && clock() - since >= SLICE_MS) {
+      await yieldToWindow();
+      if (stale()) return false;
+      since = clock();
+    }
+    const band = Math.min(rows, image.height - top);
+    if (top === 0 && band === image.height) context.putImageData(image, x, y);
+    else context.putImageData(image, x, y, 0, top, image.width, band);
+  }
+  return true;
 }
 
 async function canvasBlob(canvas) {
@@ -322,11 +419,30 @@ export function createMapBaseProcessor(seed = null) {
   };
 
   /* Таблица цвета векторной подложки — только тон и подкраска: цвета ролей
-     уже лежат в геометрии. */
+     уже лежат в геометрии. Таблица 64³ считается в окне (3–7 мс, ×4 — до 30),
+     а просят её растр, резкий кусок и остров на одну и ту же правку: одна на
+     тон (10.12.2026). Ключ — сырые поля тона: таблица читает их как есть. */
+  const toneMaps = [];
   const toneMapFor = (base) => {
+    const key = JSON.stringify(TONE_FIELDS.map((field) => base?.[field]));
+    const kept = toneMaps.find((entry) => entry.key === key);
+    if (kept) return kept.map;
     const toned = { ...base, recolor: false };
-    return baseColorMapActive(toned, []) ? buildBaseColorMap(toned, null) : null;
+    const map = baseColorMapActive(toned, []) ? buildBaseColorMap(toned, null) : null;
+    toneMaps.unshift({ key, map });
+    toneMaps.length = Math.min(toneMaps.length, 3);
+    return map;
   };
+
+  /** Наложение текстуры (`applyTextureLayer`): общее окну и потоку запечки. */
+  const passLayer = (base) => ({
+    blend: base.textureBlend,
+    opacity: base.textureOpacity,
+    scale: base.textureScale,
+    color: base.textureColor,
+    columns: grid.columns,
+    rows: grid.rows,
+  });
 
   /** Состояние одного прохода: таблица цвета и текстура, общие всем плиткам. */
   const passFor = (base) => {
@@ -338,17 +454,70 @@ export function createMapBaseProcessor(seed = null) {
           ? buildBaseColorMap(base, base.recolor ? recolorFor(sources) : null)
           : null,
       texture: textureFor(base),
-      layer: {
-        blend: base.textureBlend,
-        opacity: base.textureOpacity,
-        scale: base.textureScale,
-        color: base.textureColor,
-        columns: grid.columns,
-        rows: grid.rows,
-      },
+      layer: passLayer(base),
     };
   };
 
+  /*
+   * Запечка предпросмотра в фоновом потоке (`world-map-bake-runner.js`, 10.12.2026): замер при ×4 — таблица
+   * цвета до 27 мс одной задачей, и картинка ложилась через 1,7–2,3 с после отпускания ползунка, всё это время
+   * проходы кусками отнимали кадры у зума и ползунков.
+   * Потоку уезжает не таблица, а из чего её построить (поле перекраски считается раз на карту), текстура —
+   * описанием, своя — пикселями, и куски карты копией: пиксели игрока нужны окну для следующей запечки.
+   * Предикаты те же, что у `passFor` и `textureFor`, — поток кладёт ровно тот же проход.
+   */
+  const bakeOffThread = async (base, level, set, usePicture, stale) => {
+    const sources = sourcesFor(base);
+    const tone = baseColorMapActive(base, sources)
+      ? { base, recolor: base.recolor ? recolorFor(sources) : null }
+      : null;
+    const textured = base.textureId !== "none" && Boolean(base.textureOpacity);
+    const texture = !textured
+      ? null
+      : base.textureId === "image"
+        ? ownTexture
+        : { id: base.textureId };
+    const layer = passLayer(base);
+    const pieces = [];
+    let width;
+    let height;
+    if (usePicture) {
+      const pixels = picture[level];
+      const data = await copySliced(pixels.data, stale);
+      if (!data) return null;
+      pieces.push({
+        pixels: { width: pixels.width, height: pixels.height, data },
+        region: WHOLE_ATLAS,
+        x: 0,
+        y: 0,
+      });
+      ({ width, height } = pixels);
+    } else {
+      const side = Math.max(
+        ...set.map((item) => Math.max(item[level].width, item[level].height)),
+      );
+      width = grid.columns * side;
+      height = grid.rows * side;
+      for (const item of set) {
+        const pixels = item[level];
+        const data = await copySliced(pixels.data, stale);
+        if (!data) return null;
+        pieces.push({
+          pixels: { width: pixels.width, height: pixels.height, data },
+          region: item.tile.rect,
+          x: Math.round(item.tile.rect.u * width),
+          y: Math.round(item.tile.rect.v * height),
+          side,
+        });
+      }
+    }
+    return bakeInWorker(
+      { width, height, pieces, tone, texture, layer },
+      pieces.map((piece) => piece.pixels.data.buffer),
+    );
+  };
+
+  /* Весь проход одним куском — для выгрузки картинкой (`exportTiles`); окно идёт кусками (`runSliced`). */
   const run = (pixels, region, pass) => {
     const data = new Uint8ClampedArray(pixels.data);
     if (pass.colorMap) applyColorMap(data, pass.colorMap);
@@ -613,7 +782,6 @@ export function createMapBaseProcessor(seed = null) {
          отдают одну и ту же картинку родного размера. */
       if (stitch && stitched?.tiles === tiles)
         return { href: URL.createObjectURL(stitched.blob), quality: "full" };
-      const pass = passFor(base);
       const usePicture = pictureBase(base);
       const level = quality === "draft" && !stitch ? "draft" : "full";
       if (vectorOn(base)) {
@@ -626,14 +794,34 @@ export function createMapBaseProcessor(seed = null) {
         if (!blob || mine !== generation) return null;
         return { href: URL.createObjectURL(blob), quality: level };
       }
+      const set = tiles;
+      const ownPicture = picture;
+      const stale = () =>
+        mine !== generation || tiles !== set || picture !== ownPicture;
+      /* Фоновый поток (`bakeOffThread`); нет его или он не справился — тот же проход в окне. */
+      if (bakeWorkerReady()) {
+        const blob = await bakeOffThread(base, level, set, usePicture, stale);
+        perfCount(blob ? "map.raster.worker" : "map.raster.workerMiss");
+        if (stale()) return null;
+        if (blob) {
+          if (stitch) stitched = { tiles: set, blob };
+          return { href: URL.createObjectURL(blob), quality: level };
+        }
+      }
+      /* Кусками и с уступкой окну (`runSliced`): устаревшая по дороге работа (новые плитки, картинка) бросается. */
+      const pass = passFor(base);
       let canvas;
       if (usePicture) {
         const pixels = picture[level];
+        const image = await runSliced(pixels, WHOLE_ATLAS, pass, stale);
+        if (!image) return null;
         canvas = createCanvas(pixels.width, pixels.height);
-        context2d(canvas)?.putImageData(run(pixels, WHOLE_ATLAS, pass), 0, 0);
+        const context = context2d(canvas);
+        if (context && !(await putSliced(context, image, 0, 0, stale)))
+          return null;
       } else {
         const side = Math.max(
-          ...tiles.map((item) =>
+          ...set.map((item) =>
             Math.max(item[level].width, item[level].height),
           ),
         );
@@ -642,13 +830,14 @@ export function createMapBaseProcessor(seed = null) {
         if (!context) return null;
         const scratch = createCanvas(side, side);
         const scratchContext = context2d(scratch);
-        for (const item of tiles) {
+        for (const item of set) {
           const pixels = item[level];
-          const image = run(pixels, item.tile.rect, pass);
+          const image = await runSliced(pixels, item.tile.rect, pass, stale);
+          if (!image) return null;
           const x = Math.round(item.tile.rect.u * canvas.width);
           const y = Math.round(item.tile.rect.v * canvas.height);
           if (pixels.width === side && pixels.height === side) {
-            context.putImageData(image, x, y);
+            if (!(await putSliced(context, image, x, y, stale))) return null;
             continue;
           }
           /* Плитка мельче соседей (у чужих карт бывает) — дотягивается. */
@@ -669,8 +858,8 @@ export function createMapBaseProcessor(seed = null) {
       }
       if (!canvas) return null;
       const blob = await canvasBlob(canvas);
-      if (mine !== generation) return null;
-      if (stitch) stitched = { tiles, blob };
+      if (stale()) return null;
+      if (stitch) stitched = { tiles: set, blob };
       return { href: URL.createObjectURL(blob), quality: level };
     },
 

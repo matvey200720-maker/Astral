@@ -56,6 +56,9 @@ export default function GunTextPanel({
   places = null,
   onPlace,
   onNotice = null,
+  /* Вариант 1 мастерской (только альфа): `part="new"` — только «Новая надпись» (строка «+ Добавить»), `part="selected"` — только
+     выбранная надпись (тело её строки). По умолчанию — вся панель, как было. */
+  part = "all",
 }) {
   useTr();
   const [draft, setDraft] = useState({ text: "", font: "sans", tint: "#ffffff" });
@@ -77,6 +80,7 @@ export default function GunTextPanel({
 
   return (
     <>
+      {part !== "selected" && (
       <section className="ui-panel gun-panel" aria-label={tr("Новая надпись")}>
         <h2>{tr("Новая надпись")}</h2>
         {armed?.text ? (
@@ -168,7 +172,9 @@ export default function GunTextPanel({
           </div>
         )}
       </section>
+      )}
 
+      {part === "all" && (
       <section className="ui-panel gun-panel" aria-label={tr("Надписи")}>
         <h2>
           {fill(tr("Надписи на {loc}"), noun)} <small>{stickers.length}</small>
@@ -211,8 +217,9 @@ export default function GunTextPanel({
           />
         )}
       </section>
+      )}
 
-      {selected && (
+      {part !== "new" && selected && (
         <section className="ui-panel gun-panel" aria-label={fill(tr("Надпись {name}"), { name: selected.name })}>
           <h2 data-audit-ignore="caps">
             <TextT /> {selected.name}

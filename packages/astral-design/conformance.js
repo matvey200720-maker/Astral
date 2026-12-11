@@ -157,7 +157,8 @@ function typographyRules() {
   const size = (p) => parseFloat(p.style.fontSize);
   const lastStep = () => TYPE_SCALE[TYPE_SCALE.length - 1];
   const lowercase = (ch) => ch.toLowerCase() === ch && ch.toUpperCase() !== ch;
-  const codeLike = (p) => /[0-9]/.test(p.text) && !/\s/.test(p.text);
+  /* Код цвета без цифр («#FFFFFF» в поле цвета, p24 11.12) — тоже код, а не крик. */
+  const codeLike = (p) => (/[0-9]/.test(p.text) && !/\s/.test(p.text)) || /^#[0-9a-f]{3,8}$/iu.test(p.text.trim());
   const hasLowercase = (p) => p.letters.some(lowercase);
   const noLongWord = (p) => !p.text.split(/\P{L}+/u).some((word) => word.length >= 5);
   const typedByHand = [codeLike, hasLowercase, noLongWord];
@@ -272,6 +273,8 @@ function geometryRules() {
     return Array.from(kinOf(p.el))
       .filter((other) => typeof other.className === "string" && leadClass(other.className) === family)
       .map(p.of)
+      /* Помеченный `data-audit-ignore="row-height"` не равняет соседей по себе (кнопка справки во время пульса: её размер на экране — масштаб, а не высота ряда). */
+      .filter((other) => !other.ignored.has("row-height"))
       .filter((other) => !(other.box.width < 4 || other.box.height < 4 || Math.abs(other.box.top - p.box.top) > 4));
   };
 
@@ -380,6 +383,9 @@ function geometryRules() {
         (p) => p.el.tagName === "INPUT",
         (p) => (p.el.textContent || "").trim() !== "",
         (p) => iconsOf(p.el).length !== 1,
+        /* Отметка в углу (`position: absolute`) — значок-метка, а не значок кнопки: так стоит галочка выбранного образца
+           палитры V1 (как у плитки галереи), её место — угол, а не середина (перепись p16 v1-core 11.12.2026). */
+        (p) => p.of(iconsOf(p.el)[0]).style.position === "absolute",
       ],
       (p) => {
         const [ix, iy] = centerOf(p.of(iconsOf(p.el)[0]).box);

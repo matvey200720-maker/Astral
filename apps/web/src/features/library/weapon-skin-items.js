@@ -3,6 +3,7 @@ import { PACK_SKIN_INSTALLS_KEY } from "../workshop/install-queue/tasks/pack-ski
 import { tr } from "../../locales/ui.js";
 import { modPicture } from "./mod-picture.js";
 import { packIdOf, packWeaponPicture, readPackCatalog } from "./pack-weapon-picture.js";
+import { identifyWeaponModel, studioSlotOf, weaponById } from "@modovik/rpf-inspector/weapon-identity";
 
 /*
  * Своё оружие в «Библиотеке» (ТЗ 24.10.2026, п. 5).
@@ -53,9 +54,23 @@ const modIdsOf = (record) =>
 const weaponOf = (kind, key, record) =>
   kind === "skin" ? text(record?.slot) || key : text(record?.slot);
 
+/** Модель ствола из пака: поле записи или хвост ключа `pack:<пак>:<вариант>:<модель>`. */
+const packModelOf = (key, record) => text(record?.model) || (text(key).startsWith("pack:") ? text(key).split(":").at(-1) : "");
+
+/**
+ * Полка ствола по модели пака (10.12.2026): файл модели (`w_ar_carbinerifle`, и авторский вариант `w_ar_carbinerifle_m31`) или имя из
+ * weapons.meta (`WEAPON_CARBINERIFLE`) → слот полки (`carbine-rifle`), как его даёт мастерская (`studioSlotOf`). Не узнали — пусто.
+ */
+export function packWeaponShelf(model) {
+  const name = text(model);
+  if (!name) return "";
+  const weapon = weaponById(name) || identifyWeaponModel(name).weapon || null;
+  return weapon ? studioSlotOf(weapon) : "";
+}
+
 /**
  * Скины стволов и стволы паков, что стоят в игре:
- * `[{ id, key, kind, slot, name, modIds, installedAt }]`, от старых к новым.
+ * `[{ id, key, kind, slot, model, name, modIds, installedAt }]`, от старых к новым.
  */
 export function installedWeaponItems(storage = globalThis.localStorage) {
   const out = [];
@@ -69,6 +84,7 @@ export function installedWeaponItems(storage = globalThis.localStorage) {
         kind,
         slot: weaponOf(kind, key, record),
         packId: kind === "pack" ? packIdOf({ packId: record?.packId, key }) : "",
+        model: kind === "pack" ? packModelOf(key, record) : "",
         name: text(record?.name),
         modIds,
         installedAt: text(record?.installedAt),
@@ -135,6 +151,8 @@ export function weaponSkinCards(items = [], weaponSlots = [], { mods = [], packC
        известна — плитка спросит её сама (`packId`); пока — кадр этого ствола с полки по имени, а не серая заглушка. */
     const packPicture = item.packId ? packWeaponPicture(item.packId, mods, packCatalog) : "";
     const shelfWeapon = !weapon && item.kind === "pack" && item.name ? weaponSlots.find((slot) => slot.labels?.ru === item.name && slot.image) || null : null;
+    /* Ни связи, ни совпадения имени (пак назвал ствол по-своему): штатный кадр ствола по модели из записи, а не пустая рамка (10.12.2026). */
+    const stockWeapon = !weapon && item.kind === "pack" ? bySlot.get(packWeaponShelf(item.model)) || null : null;
     const catalogMod =
       !weapon?.image && item.slot
         ? mods.find(
@@ -162,8 +180,8 @@ export function weaponSkinCards(items = [], weaponSlots = [], { mods = [], packC
           [name && weapon ? weapon.labels?.[locale] || weapon.labels?.ru : "", kindNote].filter(Boolean).join(" · "),
         ]),
       ),
-      image: packPicture || weapon?.image || modPicture(catalogMod) || shelfWeapon?.image || "",
-      fallbackImage: weapon?.fallbackImage,
+      image: packPicture || weapon?.image || modPicture(catalogMod) || shelfWeapon?.image || stockWeapon?.image || "",
+      fallbackImage: weapon?.fallbackImage ?? stockWeapon?.fallbackImage,
       ...(item.packId ? { packId: item.packId, packPicture } : {}),
     };
   });

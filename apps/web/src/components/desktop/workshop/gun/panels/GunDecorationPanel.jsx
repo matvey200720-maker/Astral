@@ -325,6 +325,7 @@ export default function GunDecorationPanel({
   /* Сколько украшений встанет: отделённые кистью куски ствола едут в игру
      ещё одним украшением (`gun-detach.js`). */
   limit = MAX_DECORATIONS,
+  initialPage = "",
 }) {
   useTr();
   const selected = useMemo(
@@ -353,7 +354,8 @@ export default function GunDecorationPanel({
    * своей страницей, шапка колонки ведёт назад.
    */
   /* Выбранное украшение — то, что правят: панель открывается его страницей. */
-  const [page, setPage] = useState(selectedId ? "selected" : "");
+  /* `initialPage` — с какой страницы открыться (вариант 1: «+ Своё» ведёт сразу на «Своё»). */
+  const [page, setPage] = useState(selectedId ? "selected" : initialPage || "");
   /* Украшение выбрали в кадре или в списке — открыта его страница. */
   const seen = useRef(selectedId);
   useEffect(() => {

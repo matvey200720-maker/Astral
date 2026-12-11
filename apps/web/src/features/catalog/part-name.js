@@ -117,6 +117,16 @@ const KINDS = [
   ["Маппинг", "Мапінг", "Mapping", "Mapping", "Mapping", "Mapping"],
   ["Мини-карта", "Мінікарта", "Minimap", "Minimap", "Minimapa", "Minicarte"],
   ["Обвесы", "Обвіси", "Attachments", "Aufsätze", "Dodatki", "Accessoires"],
+  /* Общие карточки по содержимому («Облака №1», «Цвета интерфейса №2», 11.12.2026). */
+  ["Облака", "Хмари", "Clouds", "Wolken", "Chmury", "Nuages"],
+  [
+    "Цвета интерфейса",
+    "Кольори інтерфейсу",
+    "Interface colours",
+    "Interface-Farben",
+    "Kolory interfejsu",
+    "Couleurs de l’interface",
+  ],
   ["Одежда", "Одяг", "Clothing", "Kleidung", "Odzież", "Vêtements"],
   [
     "Оптимизация объектов",

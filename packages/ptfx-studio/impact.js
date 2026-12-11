@@ -363,6 +363,8 @@ const SHEET_GLYPH_LABELS = Object.freeze({
   smile: "Смайлики",
   dollar: "Доллары",
   hitmarker: "Хитмаркеры",
+  /* Снежинка — значок вылета из ствола (`muzzle-burst.js`), листом капель её тоже можно взять. */
+  snowflake: "Снежинки",
 });
 
 export const BLOOD_SHEETS = Object.freeze([
@@ -1327,6 +1329,14 @@ const LAYER_ONLY_FIELDS = Object.freeze([
  */
 const RETIRED_LAYER_FIELDS = Object.freeze(["sheets"]);
 
+/*
+ * Поля, которые пишутся только непустыми и в умолчаниях слоя их нет: вид
+ * прежних работ не меняется. `hidden` — слой скрыт глазом в списке (альфа
+ * 156, слово владельца 11.12): в предпросмотре и в игре его нет
+ * (`effectiveImpact`), настройки лежат и вернутся вторым нажатием.
+ */
+const OPTIONAL_LAYER_FIELDS = Object.freeze(["hidden"]);
+
 /* Имена частиц и текстур игры — как в самих ресурсах. */
 const RESOURCE_NAME = /^[A-Za-z0-9_]{1,64}$/;
 /** Сколько частей у слоя можно назвать: у правила игры их не больше. */
@@ -1447,7 +1457,10 @@ export function parseImpactLayer(zoneId, input, index = 0) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new Error(`${label}: слой — это набор настроек.`);
   const unknown = Object.keys(input).find(
-    (key) => !LAYER_FIELDS.includes(key) && !RETIRED_LAYER_FIELDS.includes(key),
+    (key) =>
+      !LAYER_FIELDS.includes(key) &&
+      !RETIRED_LAYER_FIELDS.includes(key) &&
+      !OPTIONAL_LAYER_FIELDS.includes(key),
   );
   if (unknown) throw new Error(`${label}: лишнее поле «${unknown}».`);
   const kind = oneOf(
@@ -1536,6 +1549,7 @@ export function parseImpactLayer(zoneId, input, index = 0) {
     parts: parseParts(input.parts, label),
     motion: parseMotion(input.motion, label),
     direction: parseDirection(input.direction, label),
+    ...(input.hidden === true ? { hidden: true } : {}),
   };
 }
 

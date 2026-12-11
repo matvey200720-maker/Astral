@@ -110,6 +110,10 @@ internal static class Program
                 "patch-animal-model" => await PatchAnimalModelCommands.PatchAsync(
                     Required(options, "input"),
                     Required(options, "output")),
+                // Несколько своих вещей на одной вещи игры: одна модель части педа из нескольких деталей.
+                "combine-ped-drawable" => await CombinePedDrawableCommands.CombineAsync(
+                    Required(options, "input"),
+                    Required(options, "output")),
                 // Манифест контейнера: карты и их типы одним файлом (два мода в одном наборе).
                 "compile-manifest" => await ManifestCommands.CompileAsync(
                     Required(options, "input"),

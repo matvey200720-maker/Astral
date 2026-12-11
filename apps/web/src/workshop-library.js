@@ -173,6 +173,27 @@ const STUDIO_MODULE_SLOTS = Object.freeze({
 });
 
 /*
+ * Мини-карта и большая карта «по следам в игре» (11.12.2026). Их установка
+ * пишется в проект студии, а не под ключом слота. Проект потерян (хранилище
+ * окна чистили, другой профиль) или о прежней работе забыли — точка отката
+ * или мод в игре остаются, а снять их было нечем: ни строки в «Библиотеке»,
+ * ни «Снять из игры» в «⋯» редактора. След кладёт `restore-records.js`,
+ * полка показывает его на плитках модуля, корзина и «⋯» снимают тем же
+ * откатом, а новая мини-карта убирает его как прежнюю версию
+ * (`native-record.js`: мини-карта в игре одна).
+ */
+export const STUDIO_TRACE_RECORDS = Object.freeze({
+  minimap: Object.freeze({
+    key: "astral.minimap.traces.install.v1",
+    kind: "native-minimap",
+  }),
+  "world-map": Object.freeze({
+    key: "astral.world-map.traces.install.v1",
+    kind: "world-map",
+  }),
+});
+
+/*
  * Вид установки студии → модули, которые она везёт в игру.
  *
  * Проект студии бывает общим — мини-карта, прицел и большая карта в одном
@@ -379,6 +400,20 @@ function collectInstallUnits(storage) {
       });
   }
 
+  /* Мини-карта и большая карта по следам в игре — на всех плитках модуля. */
+  for (const [moduleId, trace] of Object.entries(STUDIO_TRACE_RECORDS)) {
+    const record = readShared(storage, trace.key);
+    const removal = record && removalOf(record);
+    if (!removal) continue;
+    push({
+      ...removal,
+      name: recordName(record),
+      slots: [...STUDIO_MODULE_SLOTS[moduleId]],
+      installedAt: text(record.installedAt),
+      origin: { type: "key", key: trace.key },
+    });
+  }
+
   /* Патч эффектов один на все модули студии; какие из них в нём есть, знает
      снимок установленного набора в записи установки. Запись прежних версий
      его не несёт — тогда черновик редактора (`installedEffectsParts`). */
@@ -529,6 +564,7 @@ function rewriteRecords(storage, visit) {
   for (const key of [
     ...Object.values(RECORD_KEYS),
     ...LEGACY_SLOT_RECORDS.map(([, key]) => key),
+    ...Object.values(STUDIO_TRACE_RECORDS).map((trace) => trace.key),
     EFFECTS_RECORD_KEY,
     ...SHELFLESS_RECORD_KEYS,
   ]) {

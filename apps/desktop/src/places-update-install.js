@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { annotateRpFallback, rpFallbackInfo } from "./rp-fallback.js";
+import { ownReclaimBytes } from "./carrier-reclaim.js";
 import path from "node:path";
 import {
   PLACES_RP_MANIFEST,
@@ -16,6 +17,7 @@ import { RECOLOR_SETS } from "@modovik/install-engine/recolor-manifest-trust.js"
 import { PLACES_DLC_SETS } from "@modovik/install-engine/places-dlc.js";
 import { MAP_CARRIER_PACK, placesMapCarrierEnabled, placesMapCarrierSet } from "@modovik/install-engine/places-map-carrier.js";
 import {
+  PLACES_UPDATE_TARGET,
   PLACES_VIA_UPDATE_ENV,
   placesBudgetBytes,
   placesEligibility,
@@ -50,6 +52,41 @@ export class PlacesContainerRefusal extends Error {
   }
 }
 
+/** Сколько update.rpf освободится до записи набора: его же стоящий контейнер (замена) и дороги с растительностью, что уйдут в полосы. Не прочиталось — ноль (бюджет строже, не мягче). */
+async function placesReclaimBytes({
+  env,
+  setId,
+  state,
+  installed,
+  targetId,
+  stateDir,
+  readState,
+}) {
+  try {
+    const container = RECOLOR_SETS[setId]?.container;
+    const own = container
+      ? await ownReclaimBytes({
+          installed,
+          target: state?.targets?.[targetId] || null,
+          ownId: new RegExp(`^local-legacy-${setId}-[a-f0-9]{12}$`),
+          carrierTarget: PLACES_UPDATE_TARGET,
+          entryPattern: {
+            test: (entry) =>
+              String(entry)
+                .toLowerCase()
+                .startsWith(`x64/astral/${String(container).toLowerCase()}/`),
+          },
+        })
+      : 0;
+    const { movableUpdateBytes } = await import("./update-room.js");
+    return (
+      own + (await movableUpdateBytes({ stateDir, targetId, env, readState }))
+    );
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Запрос режима для сборки набора мест: `{ setId, updateLength, auto }` или `null` (выключатель пуст или это не набор мест). Отказывает до сборки: набор с перекрытием карт и типов игры,
  * набор в архивах сетевой карты, набор уже стоит в пакете `astral_places`. Длину `update.rpf` не прочитать — ошибка: режим не гадает про бюджет.
@@ -70,9 +107,21 @@ export async function placesContainerRequest({ env = process.env, setId, statUpd
   } catch (error) {
     throw new Error(`Не прочитана длина update.rpf: ${error?.message || error}. Места через update.rpf без неё не планируются.`);
   }
+  /* Место, что освободится перед записью (`update-room.js`): стоящий этот же набор в update.rpf уходит заменой, дороги и растительность — в полосы. Без этого набор,
+     влезавший вчера, сегодня «не влезает» сам в себя и едет пакетом `astral_places` (или отказывает) при пустых полосах. */
+  const reclaimBytes = await placesReclaimBytes({
+    env,
+    setId,
+    state,
+    installed,
+    targetId,
+    stateDir,
+    readState,
+  });
   return {
     setId,
     updateLength,
+    ...(reclaimBytes > 0 ? { reclaimBytes } : {}),
     auto: placesRouteAuto(env),
     ...(partial ? { partial: true, code: answer.code, hall: placesRpHallEnabled(setId, env), types: placesRpTypesEnabled(setId, env), ...(mapCarrier ? { mapCarrier: true } : {}) } : {}),
   };
@@ -138,8 +187,16 @@ export async function finishPlacesContainer({ built, request, statSize = async (
     throw new Error("Места через update.rpf: сборка не дала ни одного файла.");
   }
   /* Ни один щит работы на RP не виден (все листы в пакетах игры или щитам нужны копии и типы районов): класть нечего — отказ, как при «снято всё». */
-  if (shields && shields.total > 0 && shields.seen === 0) throw new PlacesContainerRefusal("no-visible", { setId, count: split.dropped.length, total: shields.total });
-  const budget = placesBudgetBytes({ updateLength: request.updateLength });
+  if (shields && shields.total > 0 && shields.seen === 0)
+    throw new PlacesContainerRefusal("no-visible", {
+      setId,
+      count: split.dropped.length,
+      total: shields.total,
+    });
+  const budget = placesBudgetBytes({
+    updateLength: request.updateLength,
+    reclaimBytes: request.reclaimBytes,
+  });
   let keptNow = split ? split.kept : null;
   let shown = shields;
   /* Билборды не влезли в предел (контейнер 1 ГиБ или бюджет `update.rpf`): едут целые щиты, пока влезают, остальные остаются как в игре; в словах «видно N из M» и «не влезло K» (`billboardsRpFit`). Ни один не влез — отказ с кодом размера. */

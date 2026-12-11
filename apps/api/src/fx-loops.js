@@ -5,7 +5,7 @@
  * sha256 её `manifest.json` и константа в коде (`fx-loops-set.js`). Окно просит у локального API:
  *
  *   GET /api/fx-loops/manifest                         — манифест набора: байты с CDN сверены с `SET`, разобраны `parseManifest`;
- *   GET /api/fx-loops/file/<mode>/<id>/<name>?sha=<hex> — файл петли (`name` — `loop.json`, `color-640.ivf`, `color-1920.ivf`, `depth.bin`): качается с CDN,
+ *   GET /api/fx-loops/file/<mode>/<id>/<name>?sha=<hex> — файл петли (`name` — `loop.json`, `color-640.ivf`, `color-1920.ivf`, `depth.bin`, `poster.webp`): качается с CDN,
  *                                                         размер и sha256 сверяются с манифестом, потом файл ложится в вечный кэш.
  *   GET /api/fx-loops/warm/<mode>/<id>/<name>?sha=<hex> — тот же файл заранее, без тела ответа (204, когда он на диске): окно греет петли редакторов, пока
  *                                                         человек на полке (`loop-warm.js`). Прогрев уступает просьбам окна (`cdn-parts.js`).
@@ -28,7 +28,7 @@ export const FX_LOOP_FILE_MAX_BYTES = 48 * 1024 * 1024;
 /* Манифест — текст на сотни петель по сотне файлов. */
 const MANIFEST_MAX_BYTES = 16 * 1024 * 1024;
 const HEX = /^[0-9a-f]{64}$/;
-const typeOf = (name) => (name.endsWith(".json") ? "application/json" : "application/octet-stream");
+const typeOf = (name) => (name.endsWith(".json") ? "application/json" : name.endsWith(".webp") ? "image/webp" : "application/octet-stream");
 
 /**
  * @param {object} options

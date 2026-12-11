@@ -116,6 +116,13 @@ export function normalizeSnowGround(raw) {
   return share < 1 ? share : null;
 }
 
+/* Цвет снега на земле (10.12): `#rrggbb` в нижнем регистре; белый и всё непонятное — `null`, белый игры. */
+export function normalizeSnowGroundColour(raw) {
+  if (typeof raw !== "string" || !HEX.test(raw)) return null;
+  const colour = raw.toLowerCase();
+  return colour === "#ffffff" ? null : colour;
+}
+
 export function snowfallIsNeutral(raw) {
   const snow = normalizeSnowfall(raw);
   return !snow || JSON.stringify(snow) === JSON.stringify(createSnowfall());

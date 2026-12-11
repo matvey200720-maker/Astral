@@ -10,6 +10,9 @@
 import { createPtfxBaseCache } from "./ptfx-base-cache.js";
 import { createEffectsReader } from "./game-read-host.js";
 import { resolveRpfHelperExecutable } from "./rpf-composer.js";
+import { readerEngine } from "./rust-readers/engine-run.js";
+
+const READER_MODULE = new URL("./ptfx-customizer.js", import.meta.url).href;
 
 /* Пересборки килл-эффекта и следа на экране (`patch-recompose.js`) раньше появлялись с первым чтением базы — с загрузкой
    `ptfx-ipc.js`. Теперь редактор вида догружает сама пересборка (`PATCH_RECOMPOSER_OWNERS`), от этого канала она не зависит. */
@@ -24,10 +27,12 @@ export function registerPtfxReadIpc({
   /* Кэш базы — параметром, чтобы тест регистрации не поднимал помощника. */
   ptfxBaseCache = createPtfxBaseCache({
     helperExecutable: () => resolveRpfHelperExecutable(),
+    /* Базу читает движок (`ASTRAL_RUST_READERS`) — отпечаток зависит и от его сборки. */
+    engineExecutable: () => readerEngine(READER_MODULE, "readPtfxBase", nativeContext),
   }),
 }) {
   /* База из игры — в своём потоке с пределом памяти: редукс роняет поток, а не Astral (18.10). */
-  const readBaseOffThread = createEffectsReader(new URL("./ptfx-customizer.js", import.meta.url).href, "readPtfxBase", nativeContext);
+  const readBaseOffThread = createEffectsReader(READER_MODULE, "readPtfxBase", nativeContext);
   /* База эффектов читается из игры один раз на её состояние
      (`ptfx-base-cache.js`): повторный вход в редактор — без ожидания. */
   handleIpc(IPC.WORKSHOP_READ_PTFX, (event, input) =>

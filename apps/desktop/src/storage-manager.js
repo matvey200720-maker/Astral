@@ -6,6 +6,7 @@ import { setNativeFastInstall, setNativeModeWriteLimit, setNativeReadLimit, setN
 import { setBackgroundGentle, setBackgroundIoGentle } from "./child-priority.js";
 import { setNativeRestorePointsRoot } from "./native-restore-chain.js";
 import { runOffThread } from "./off-thread.js";
+import { plainFs } from "./updates/plain-fs.js";
 import {
   BUDGET_AUTO,
   BUDGET_OPTIONS,
@@ -90,6 +91,9 @@ const LEGACY_NAMES = [
   "loader-packages",
   "game-locations.json",
 ];
+/* Журналы транзакций движка (`packages/install-engine/transaction.js`): папка на подмену файлов игры, по журналу на транзакцию. */
+const JOURNALS_REL = "backups/transactions";
+const JOURNAL_FILE = "journal.json";
 const COPY_CHUNK = 1048576;
 const SIZE_MEMORY_MS = 30000;
 const RELOCATE_WAIT_MS = 10000;
@@ -111,6 +115,9 @@ const MSG = {
   badLimit: "Выбран неподдерживаемый лимит хранилища.",
   nested: "Новая папка кэша не может быть вложена в текущую.",
   installing: "Дождитесь окончания установки — потом перенесите кэш.",
+  /* Окно узнаёт отказы по куску фразы и переводит (`StoragePanel.jsx`, MOVE_REFUSALS): правя текст, правьте и метку там. */
+  journalStuck:
+    "Astral не смог довести прерванную установку: её файлы заняты другой программой (например, антивирусом). Перезапустите компьютер и повторите перенос.",
   foreign: "Выбранная папка Astral Cache уже содержит другие файлы.",
   cancelled: "Перенос данных отменён.",
   links: "Кэш Astral не может содержать символические ссылки.",
@@ -158,7 +165,8 @@ async function entryExists(target) {
 
 async function rmQuiet(target) {
   try {
-    await fs.rm(target, { recursive: true, force: true });
+    /* Мимо подмены asar: в «Прежней версии» (`app.old`) лежит `app.asar`, обычный fs его не стирает (`updates/plain-fs.js`). */
+    await plainFs.rm(target, { recursive: true, force: true });
   } catch {
     // уборка не обязана удаваться
   }
@@ -497,7 +505,8 @@ function cacheSkip(entryRel, atRoot) {
   const name = path.basename(entryRel);
   const service = name.toLowerCase() === MARKER_NAME || WORK_FOLDER.test(name);
   if (atRoot && service) return true;
-  return PINNED_PATHS.includes(entryRel.split(path.sep).join("/").toLowerCase());
+  const rel = entryRel.split(path.sep).join("/").toLowerCase();
+  return PINNED_PATHS.includes(rel) || rel === JOURNALS_REL;
 }
 
 const EMPTY_GAUGE = Object.freeze({ bytes: 0, shared: 0, files: 0 });
@@ -906,6 +915,77 @@ async function readJsonList(file) {
     .catch(() => []);
 }
 
+// ---------- журналы транзакций движка перед переносом ----------
+
+/*
+ * Тикет 11.12.2026 (1.0.31): перенос кэша на D: стоял навсегда — «Дождитесь окончания установки», хотя ничего не ставилось.
+ * Отказ давала любая запись в `backups/transactions`. Журнал там живёт, пока транзакция подменяет файлы игры: удачная и
+ * неудачная его стирают сами, оборванная (сбой, закрытие посреди установки) доводится при следующем запуске
+ * (`recoverInterruptedTransactions` в `install-state-ipc.js`; окно до конца восстановления ничего не спрашивает, `holdIpc`).
+ * Уборка журнала молчит о сбое (`fs.rm(...).catch`): файл держит антивирус или другая программа — папка остаётся, и
+ * перенос, смотревший на одну папку, отказывал до конца жизни кэша.
+ *
+ * Теперь решает движок, а не папка:
+ *   - транзакция идёт в этом процессе (`transactionActive`, память движка) — отказ, как раньше;
+ *   - журнал есть, а транзакции нет — прерванная установка: её доводит тот же код, что при запуске, и до замка точек
+ *     (`relocate`): откат записи идёт точкой (`restore-rpf-point`), а под замком переезда её не пустят, восстановление
+ *     сочло бы откат неудавшимся и стёрло журнал вместе с данными отката;
+ *   - журнал и после доводки на месте — отказ своими словами: перенос его не бросает (в нём абсолютные пути старого места);
+ *   - без журнала — остаток, который уборка не смогла стереть: для движка это мусор (`recoverTransactions` стирает его,
+ *     не читая). В перенос он не идёт (`cacheSkip`), со старым местом уходит, если отпустят.
+ */
+const ENGINE_JOURNALS = Object.freeze({
+  /* Модули движка — по вызову: на старте хранилища они не нужны (`tests/main-startup-imports.test.js`). */
+  live: async (name) => (await import("@modovik/install-engine/transaction.js")).transactionActive(name),
+  settle: async (stateDir) =>
+    (await import("@modovik/install-engine/transactions.js")).recoverInterruptedTransactions({ stateDir }),
+  /* Идёт запись (установка, мастерская, уборка): перенос всё равно откажет под замком, доводить журналы рядом с ней незачем. */
+  busy: () => false,
+});
+
+async function surveyJournals(cacheRoot, journals) {
+  const folder = path.join(cacheRoot, ...JOURNALS_REL.split("/"));
+  const survey = { live: [], open: [], leftovers: [] };
+  for (const name of await fs.readdir(folder).catch(() => [])) {
+    if (await journals.live(name)) survey.live.push(name);
+    else if (await entryExists(path.join(folder, name, JOURNAL_FILE))) survey.open.push(name);
+    else survey.leftovers.push(name);
+  }
+  return survey;
+}
+
+const namesForLog = (names) => names.slice(0, 4).join(", ") + (names.length > 4 ? ` и ещё ${names.length - 4}` : "");
+
+/* До замка точек: прерванные транзакции доводятся кодом запуска. Сбой доводки переносу не мешает — решит `journalVerdict`. */
+async function settleOpenJournals(env, cacheRoot) {
+  const { journals, log } = env;
+  const before = await surveyJournals(cacheRoot, journals);
+  if (before.live.length > 0 || before.open.length === 0 || journals.busy()) return;
+  /* Пустой ответ — ни один журнал не доведён (не читается, файлы заняты): «доведены» тогда не пишем (окно Electron 11.12). */
+  const names = namesForLog(before.open);
+  const message = await journals.settle(path.join(cacheRoot, "backups")).then(
+    (recovered) =>
+      Array.isArray(recovered) && recovered.length
+        ? `перед переносом кэша доведены прерванные транзакции (${names}) — ${recovered.map(({ id, action }) => `${id}: ${action}`).join(", ")}`
+        : `перед переносом кэша не доведена ни одна прерванная транзакция (${names})`,
+    (error) => `перед переносом кэша доводка прерванных транзакций (${names}) не удалась: ${error?.message || error}`,
+  );
+  log?.({ level: "warn", source: "storage", message });
+}
+
+/* Под замком: что осталось в папке журналов после доводки. */
+async function journalVerdict(env, cacheRoot) {
+  const { live, open, leftovers } = await surveyJournals(cacheRoot, env.journals);
+  if (live.length > 0) throw new Error(MSG.installing);
+  if (open.length > 0) {
+    env.log?.({ level: "warn", source: "storage", message: `перенос кэша: журнал прерванной транзакции не доведён (${namesForLog(open)})` });
+    throw new Error(MSG.journalStuck);
+  }
+  if (leftovers.length > 0) {
+    env.log?.({ level: "info", source: "storage", message: `перенос кэша: остатки транзакций без журнала не переносятся (${namesForLog(leftovers)})` });
+  }
+}
+
 // ---------- перенос кэша: стадии по порядку ----------
 
 const MOVE_STAGES = [
@@ -964,8 +1044,7 @@ class CacheMove {
     const source = settings.customCacheRoot || env.defaultRoot;
     if (sameFolder(source, destination)) return true;
     if (isInside(source, destination) || isInside(destination, source)) throw new Error(MSG.nested);
-    const running = await fs.readdir(path.join(source, "backups", "transactions")).catch(() => []);
-    if (running.length > 0) throw new Error(MSG.installing);
+    await journalVerdict(env, source);
     const toDefault = sameFolder(destination, env.defaultRoot);
     const pointsRoot = settings.restorePointsCacheRoot || env.defaultRoot;
     const pointsMove = !sameFolder(pointsRoot, destination);
@@ -994,6 +1073,8 @@ class CacheMove {
     if (await this.inspect()) return env.status();
     this.arm();
     try {
+      /* Строку переноса окно рисует по этому событию: до него перенос мог ещё отказать (`inspect`). */
+      this.tell({});
       for (const stage of MOVE_STAGES) await this[stage]();
       await this.tidyUp();
     } catch (error) {
@@ -1402,6 +1483,8 @@ export function createStorageManager({
   /* Журнал приложения (`{ level, source, message }`) и подмена переноса чужой записи — для проверок. */
   log = () => {},
   moveStray = undefined,
+  /* Журналы транзакций движка перед переносом: `{ live(name), settle(stateDir), busy() }`, недостающее — от движка (`ENGINE_JOURNALS`). */
+  journals = {},
   census =(input) => runOffThread(new URL("./storage-census.js", import.meta.url), "censusAstral", [input]),
 }) {
   const settingsDir = path.resolve(configRoot);
@@ -1447,6 +1530,7 @@ export function createStorageManager({
     status: () => status(),
     log,
     moveStray,
+    journals: { ...ENGINE_JOURNALS, ...journals },
     relocatePaths: (root, settings, waitMs) => relocatePaths(root, settings, waitMs),
     preparer: null,
   };
@@ -1984,6 +2068,7 @@ export function createStorageManager({
   async function relocate(target, onProgress) {
     if (session.moving) throw new Error(MSG.moveRunning);
     const move = new CacheMove(env, target, onProgress);
+    await settleOpenJournals(env, activeRoot(await readSettings()));
     return pointsGuard(() => move.execute());
   }
 

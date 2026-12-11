@@ -374,16 +374,40 @@ const ambientLight = (state) =>
 
 const directLight = (state, facing) => emitted(state.lightDirColour, state.lightDirIntensity, facing);
 
+/*
+ * Яркость неба: середина зенита и перехода у горизонта. Это само небо, а не то, что видит камера, — по нему радуга
+ * ставит ступени яркости по часам (`rainbow-light.js`, и в окне, и в главном процессе). Глаз кадра берёт небо
+ * через `seenZenith` (`eyeSkyLuminance`).
+ */
 export function skyLuminance(state) {
   const zenith = luma(state.zenithColour) * 0.5;
   const horizon = luma(state.azimuthTransitionColour) * 0.5;
   return (zenith + horizon) * Math.max(state.hdrIntensity, 0.001);
 }
 
+/*
+ * Зенит в глазе кадра — одно правило на все модели кадра (`gameFrameLuminance`, `autoExposureStops`): не ярче
+ * перехода у горизонта, сверх него — та доля, какую видит камера (`viewZenithShare`, 0…1). Камеры нет — 0.
+ */
+const seenZenith = (zenith, horizon, zenithShare) =>
+  Math.min(zenith, horizon) + clamp(Number(zenithShare) || 0) * Math.max(zenith - horizon, 0);
+
+/* Небо глаза окна предпросмотра: как `skyLuminance`, но зенит — по `seenZenith`. */
+export function eyeSkyLuminance(state, { zenithShare = 0 } = {}) {
+  const zenith = luma(state.zenithColour);
+  const horizon = luma(state.azimuthTransitionColour);
+  return ((seenZenith(zenith, horizon, zenithShare) + horizon) / 2) * Math.max(state.hdrIntensity, 0.001);
+}
+
 const { ambient: AMBIENT_GAIN, direct: DIRECT_GAIN, albedo: ALBEDO, groundShare } = SCENE_LIGHT;
 
-export function autoExposureStops(state) {
-  const sky = skyLuminance(state);
+/*
+ * Глаз окна предпросмотра (`preview-lighting.js`) и образцов погоды (`weatherSwatch`, `swatchAtHour` без явной
+ * экспозиции). Шкала своя — под плёночную кривую three и свет сцены окна (`SCENE_LIGHT`), но небо в нём то же, что
+ * у глаза кадра игры: зенит не ярче горизонта, сверх — доля, какую видит камера (`view.zenithShare`).
+ */
+export function autoExposureStops(state, view = {}) {
+  const sky = eyeSkyLuminance(state, view);
   const ambient = ambientLight(state);
   const direct = directLight(state, Math.max(state.sunDirection?.z || 0, 0));
   const ground = (ambient * 0.5 * AMBIENT_GAIN + direct * DIRECT_GAIN) * ALBEDO;
@@ -391,11 +415,22 @@ export function autoExposureStops(state) {
   return clamp(Math.log2(0.28 / Math.max(key, 1e-4)) * 0.85, -5, 3.6);
 }
 
-export function gameFrameLuminance(state) {
+/*
+ * Модель кадра игры: половина — небо, половина — земля. Небо — середина между зенитом и переходом у горизонта,
+ * но зенит в ней не ярче перехода: камера игры у земли смотрит к горизонту и зенита не видит. У облачных
+ * погод зенит в полдень белый — OVERCAST и XMAS на ключе 12:00 `sky_zenith_col` 1,0 при `sky_hdr` 32, —
+ * и небо прежней модели выходило в 3,5 раза ярче ясного полудня, хотя солнце и земля у игры те же: глаз
+ * занижал экспозицию на 0,6–1 стопа (замер 11.12.2026, GTA DX11 против квартала мастерской). Ясные погоды, у которых
+ * зенит темнее горизонта, не меняются — на них модель и подобрана.
+ * `zenithShare` — сколько зенита видит камера, 0…1 (`viewZenithShare`): вид неба поднимается к зениту, и тогда
+ * зенит входит в небо кадра своей долей; при 1 — прежняя середина.
+ */
+export function gameFrameLuminance(state, { zenithShare = 0 } = {}) {
   if (!state?.dome) return 1;
   const { dome } = state;
-  const sky =
-    luma(dome.zenith.map((z, i) => (z + dome.transition[i]) / 2)) * Math.max(state.hdrIntensity, 0);
+  const zenith = luma(dome.zenith);
+  const transition = luma(dome.transition);
+  const sky = ((seenZenith(zenith, transition, zenithShare) + transition) / 2) * Math.max(state.hdrIntensity, 0);
   const ambient = ambientLight(state) / 2;
   const sunZ = state.sunDirection.z;
   const facing = sunZ > 0 ? sunZ : Math.max(state.moonDirection.z, 0);
@@ -408,8 +443,32 @@ const limitOr = (raw, fallback) => {
   return Number.isFinite(number) ? number : fallback;
 };
 
-export function gameExposureEv(state) {
-  const frame = Math.max(gameFrameLuminance(state), 1e-6);
+/*
+ * Сколько зенита видит камера: средняя по высоте кадра доля цвета зенита в куполе — та же, что у шейдера
+ * купола (`domeColour` в sky-renderer.js: от `sky_zenith_transition_position` вверх, делитель
+ * `1 − sky_zenith_blend_start`). Камера у горизонта — 0, взгляд в зенит — 1. Строки ниже горизонта зенита не
+ * дают. `pitch` и `fov` (по вертикали) — как у камеры рисовальщика неба.
+ */
+const ZENITH_SHARE_ROWS = 32;
+
+export function viewZenithShare(state, { pitch = 0.08, fov = 1.15 } = {}) {
+  const constants = state?.dome?.zenithConstants;
+  if (!constants) return 0;
+  const lowEdge = Math.max(Number(constants[0]) || 0, 1e-4);
+  const divisor = Math.max(Number(constants[3]) || 0, 1e-4);
+  const half = Math.tan(Math.max(Number(fov) || 0, 0) / 2);
+  const tilt = Number(pitch) || 0;
+  let sum = 0;
+  for (let row = 0; row < ZENITH_SHARE_ROWS; row += 1) {
+    const y = ((row + 0.5) / ZENITH_SHARE_ROWS) * 2 - 1;
+    const up = Math.max(Math.sin(tilt + Math.atan(y * half)), 0);
+    sum += clamp(clamp((up - lowEdge) / Math.max(1 - lowEdge, 1e-4)) / divisor);
+  }
+  return sum / ZENITH_SHARE_ROWS;
+}
+
+export function gameExposureEv(state, view = {}) {
+  const frame = Math.max(gameFrameLuminance(state, view), 1e-6);
   const { scale, power, offset } = GAME_EXPOSURE_CURVE;
   const target = scale * frame ** power + offset + (Number(state?.exposure) || 0);
   const low = limitOr(state?.exposureMin, GAME_EXPOSURE_MIN);
@@ -419,8 +478,8 @@ export function gameExposureEv(state) {
 
 export const GAME_EXPOSURE_OFFSET = 0.25;
 
-export function gameExposureStops(state) {
-  return gameExposureEv(state) + GAME_EXPOSURE_OFFSET;
+export function gameExposureStops(state, view = {}) {
+  return gameExposureEv(state, view) + GAME_EXPOSURE_OFFSET;
 }
 
 // ---- тональные кривые ----

@@ -486,4 +486,7 @@ const ZonesInspector = (props) => {
   return h("div", { className: "fx-inspector recolor-inspector" }, body);
 };
 
+/* Те же разделы — телами строк нового вида мастерской (V1, только альфа: `ZonesLayersV1`); эта панель не меняется. */
+export { Panes as ZonesPanes };
+
 export default ZonesInspector;

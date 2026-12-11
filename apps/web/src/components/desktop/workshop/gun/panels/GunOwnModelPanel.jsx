@@ -19,6 +19,7 @@ import { ArrowCounterClockwise, ArrowsClockwise } from "../../../../ui/icons.jsx
 import { OWN_MODEL_LIMITS } from "@modovik/gun-studio/own-model";
 import Button from "../../../../ui/Button.jsx";
 import SegmentedControl from "../../../../ui/SegmentedControl.jsx";
+import { V1Part } from "../../../../ui/v1/index.js";
 import Slider from "../../../../ui/Slider.jsx";
 import { tr, useTr } from "../../../../../locales/ui.js";
 import { fill, trKey, uiLanguage } from "../gun-copy.js";
@@ -143,7 +144,8 @@ function Verdict({ verdict }) {
  * onMagazine }`: `fit` — подгонка (`own-fit.js`), `verdict` — что будет в
  * игре (`ownModelVerdict`).
  */
-export default function GunOwnModelPanel({ own }) {
+/* `magazineEye` — вариант 1 (только альфа): «Штатный магазин» глазом у части вместо «Спрятать / Оставить» (альфа 155, п. 3). */
+export default function GunOwnModelPanel({ own, magazineEye = false }) {
   useTr();
   const fit = own.fit;
   const rotate = (axis, value) => own.onFit({ rotation: { ...fit.rotation, [axis]: value } });
@@ -185,21 +187,30 @@ export default function GunOwnModelPanel({ own }) {
           <Slider label={tr("Сдвиг вбок")} value={Math.round(fit.offset.z * 1000) / 10} min={-30} max={30} step={0.1} unit={tr(" см")} onChange={(value) => shift("z", value)} />
         </>
       )}
-      <SegmentedControl
-        label={tr("Штатный магазин")}
-        size="sm"
-        options={MAGAZINE.map((item) => ({ ...item, label: tr(item.label) }))}
-        value={own.magazine}
-        onChange={own.onMagazine}
-      />
+      {magazineEye ? (
+        <V1Part
+          title={tr("Штатный магазин")}
+          help={own.magazine === "keep" ? tr("Штатный магазин остаётся: он висит на своей кости и при перезарядке уходит, как у штатного ствола, — подгони модель так, чтобы он встал на место.") : tr("Штатный магазин спрятан — у своей модели он свой и при перезарядке стоит на месте: своих костей у неё нет.")}
+          visible={own.magazine === "keep"}
+          onVisibleChange={(next) => own.onMagazine?.(next ? "keep" : "hide")}
+        />
+      ) : (
+        <SegmentedControl
+          label={tr("Штатный магазин")}
+          size="sm"
+          options={MAGAZINE.map((item) => ({ ...item, label: tr(item.label) }))}
+          value={own.magazine}
+          onChange={own.onMagazine}
+        />
+      )}
       <p className="gun-hint">
         {tr("Полупрозрачный в кадре — штатный ствол: совмести с ним рукоять и дуло. «В руках» покажет, как персонаж держит твою модель. Украшения ставь после подгонки — они держатся за место в осях ствола.")}
       </p>
-      <p className="gun-hint">
+      {magazineEye ? null : <p className="gun-hint">
         {own.magazine === "keep"
           ? tr("Штатный магазин остаётся: он висит на своей кости и при перезарядке уходит, как у штатного ствола, — подгони модель так, чтобы он встал на место.")
           : tr("Штатный магазин спрятан — у своей модели он свой и при перезарядке стоит на месте: своих костей у неё нет.")}
-      </p>
+      </p>}
       <p className="gun-hint">
         {tr("В игру едут форма, цвет и прозрачность материалов .glb (шейдер игры default): карты нормалей и блеска, свечение и покраска студии на своей модели пока не едут. Обвесы из «Обвесов» едут вместе с их покраской.")}
       </p>

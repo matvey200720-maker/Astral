@@ -59,6 +59,8 @@ export default function IndicatorSection({
   selected,
   onSelect,
   onPatchWidget,
+  /* Вид V1: раздел лежит в строке «Где стоят» — свой заголовок «Рядом с прицелом», выключатель зовётся «Двигать по экрану». */
+  v1 = false,
 }) {
   useTr();
   const copy = useMinimapCopy();
@@ -117,7 +119,9 @@ export default function IndicatorSection({
     },
   ];
   return (
-    <Section title={tr("Где стоят HP и броня")}>
+    <Section
+      title={v1 ? tr("Рядом с прицелом") : tr("Где стоят HP и броня")}
+    >
       <div className="mmc-indicator-presets">
         {layouts.map(({ kind, label, title, done }) => (
           <Button
@@ -135,7 +139,9 @@ export default function IndicatorSection({
       </div>
       {!detached && ids.length > 0 && (
         <p className="mmc-section-hint" data-indicator-detach>
-          {tr("Включите «HP отдельно от карты»")}
+          {v1
+            ? tr("Включите «Двигать по экрану»")
+            : tr("Включите «HP отдельно от карты»")}
         </p>
       )}
       {ids.length > 0 && (

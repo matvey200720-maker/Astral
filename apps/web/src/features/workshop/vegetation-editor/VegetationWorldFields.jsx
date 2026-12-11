@@ -80,12 +80,12 @@ function toggled(list, value, on, all) {
  * карточки вдали — «кедры»: одна строка красит оба вида, иначе вблизи и
  * вдали цвет бы разошёлся. Название — русский ключ словаря: переводится там, где выводится.
  */
-const SPECIES_GROUPS = Object.freeze(
+export const SPECIES_GROUPS = Object.freeze(
   (VEGETATION_WORLD.species || []).map((item) =>
     item.id === "pine" ? { id: "pine", label: "Сосны, ели и кедры", ids: ["pine", "cedar"] } : { id: item.id, label: item.label, ids: [item.id] },
   ),
 );
-const SPECIES_SWATCHES = Object.freeze(["#d9741e", "#f2c94c", "#b5471b", "#f2a7c3", "#8e44ad", "#2f80ed", "#7fc449", "#e4ebf1"]);
+export const SPECIES_SWATCHES = Object.freeze(["#d9741e", "#f2c94c", "#b5471b", "#f2a7c3", "#8e44ad", "#2f80ed", "#7fc449", "#e4ebf1"]);
 
 /**
  * Какие виды стоят в списке: те, у кого есть дерево для кадра и плитки (`hasSpeciesTree`), и те, кому в работе уже дан

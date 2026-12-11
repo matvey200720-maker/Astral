@@ -163,6 +163,10 @@ const GAME_FILE_KINDS = new Set([
   "game-entry-present",
   "game-entry-conflict",
   "game-file-missing",
+  "game-incomplete",
+  "game-update-missing",
+  "game-update-held",
+  "game-update-broken",
 ]);
 
 function blamesGameFiles(entry, language) {

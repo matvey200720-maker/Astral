@@ -883,13 +883,18 @@ func (j *job) swapBranch() error {
 	if err == nil {
 		return nil
 	}
-	code := placeCode(errors.Is(err, pack.ErrBusy))
+	code := placeCode(errors.Is(err, pack.ErrBusy), pack.IsSharingViolation(err))
 	return j.abort(code, true, "could not place the branch: %v", err)
 }
 
-// placeCode: код отказа замены — «доступ закрыт», если папка занята, иначе «установка не удалась».
-func placeCode(busy bool) string {
-	if busy {
+// placeCode: код отказа замены — «файл занят», если файл держит другая программа (открыт без
+// права на удаление, 10.12.2026), «доступ закрыт», если папка занята иначе, и «установка не
+// удалась» в остальных случаях.
+func placeCode(busy, sharing bool) string {
+	switch {
+	case busy && sharing:
+		return codeFileInUse
+	case busy:
 		return codeDenied
 	}
 	return codeInstall
@@ -1000,6 +1005,7 @@ const (
 	codeInstall    = "INSTALL_FAILED"
 	codeFolderBusy = "FOLDER_BUSY"
 	codeDenied     = "ACCESS_DENIED"
+	codeFileInUse  = "FILE_IN_USE"
 	codeSignature  = "SIGNATURE_INVALID"
 	codeHash       = "HASH_MISMATCH"
 	codeDiskFull   = "DISK_FULL"

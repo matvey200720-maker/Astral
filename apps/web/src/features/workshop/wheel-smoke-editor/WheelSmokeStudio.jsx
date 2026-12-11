@@ -18,7 +18,7 @@
  * настройки взятого, кадр — на всё место с общей камерой мастерской.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwise, Broadcast, Fire, Gauge, MapPin, Palette, SlidersHorizontal, Sparkle, Swatches, Trash, Wind } from "../../../components/ui/icons.jsx";
 import {
   WHEEL_SMOKE_EXHAUST_GROUPS,
@@ -61,9 +61,13 @@ import WheelSmokeStage from "./WheelSmokeStage.jsx";
 import { findLegacyRoot, loadWheelSmokeBase, loadWheelSmokeCar } from "./wheel-smoke-base.js";
 import { restoreWheelSmokeProject, saveWheelSmokeProject } from "./wheel-smoke-project.js";
 import VehicleSirensStage from "./sirens/VehicleSirensStage.jsx";
+import { wheelRowOfTool, wheelToolOfRow } from "./v1-rows.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import { useVehicleSirensCar, vehicleSirensStageLines } from "./sirens/use-vehicle-sirens.js";
 
 const EDITOR = "wheel-smoke";
+/* Новый вид мастерской (V1, только альфа): строки слева, кадр справа. Панель грузится, только когда вид включён. */
+const WheelSmokeInspectorV1 = lazy(() => import("./WheelSmokeInspectorV1.jsx"));
 /* База не прочиталась, потому что главный процесс старше окна: лечится перезапуском. */
 const BASE_NEEDS_RESTART = "needs-restart";
 
@@ -156,6 +160,18 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
   const [fire, setFire] = useRememberedState("wheel-smoke:fire", "backfire");
   const [paint, setPaint] = useRememberedState("wheel-smoke:paint", "white");
   const [cameraMode, setCameraMode] = useState("orbit");
+  /* V1: открытая строка выбирает прежний инструмент — кадр сам встаёт под дым, огонь, воздух или маячки. Строку закрыли —
+     кадр остаётся на последней. */
+  const v1 = useMemo(() => workshopV1Enabled(), []);
+  const [v1Row, setV1Row] = useState(() => wheelRowOfTool(tool));
+  const onV1Row = useCallback(
+    (row) => {
+      setV1Row(row);
+      const next = wheelToolOfRow(row, tool);
+      if (next !== tool) setTool(next);
+    },
+    [setTool, tool],
+  );
   const history = useSkyHistory(() => restoreWheelSmokeProject());
   const project = history.state;
   const installRecord = useInstallRecord(WHEEL_SMOKE_INSTALL_KEY);
@@ -495,9 +511,9 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
       backLabel="Назад в мастерскую"
       title={tr("Настройка автомобиля")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
       guide={cameraGuide(cameraMode)}
       guideKey="wheel-smoke"
       actions={
@@ -539,6 +555,27 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <Suspense fallback={null}>
+            <WheelSmokeInspectorV1
+              open={v1Row}
+              onOpenChange={onV1Row}
+              onResetAll={resetEverything}
+              project={project}
+              onChange={onChange}
+              onStock={onStock}
+              onPreset={onPreset}
+              onExhaustStock={onExhaustStock}
+              onExhaustPreset={onExhaustPreset}
+              onTailStock={onTailStock}
+              onSlipstreamStock={onSlipstreamStock}
+              onSlipstreamPreset={onSlipstreamPreset}
+              onSirens={onSirens}
+              onSirensStock={onSirensStock}
+              onSirensPreset={onSirensPreset}
+            />
+          </Suspense>
+        ) : (
         <WheelSmokeInspector
           tool={tool}
           onTool={setTool}
@@ -555,6 +592,7 @@ export default function WheelSmokeStudio({ onExit, onNotice }) {
           onSirensStock={onSirensStock}
           onSirensPreset={onSirensPreset}
         />
+        )
       }
     >
       {sirenView ? (

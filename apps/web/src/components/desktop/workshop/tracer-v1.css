@@ -1,0 +1,37 @@
+/*
+ * Трассеры, вариант 1 «на месте строки» (`TracerInspectorV1.jsx`, только альфа). Лист едет вместе с ленивым куском V1: в release
+ * не грузится. Правила — под `.ui-editor-shell[data-v1]`, как у общего листа V1 (`components/ui/v1/v1.css`).
+ */
+@layer overrides {
+  /* Сцена студии (`.fx-studio-stage`, `position: absolute; inset: 0`) меряется от колонки кадра: без инструментов у каркаса V1
+     колонка не держит её, и кадр вставал по центру всего окна — под панелью слоёв (кадры 1180×720 и 1366×768, 10.12). */
+  .ui-editor-shell[data-v1].effects-studio
+    > .ui-editor-body
+    > .ui-editor-canvas {
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Картинка вида в плитке галереи — текстура следа целиком, по центру плитки. Холст 48×96 при `width: 100%` брал высоту по
+     своим пропорциям (вдвое выше плитки, п. 15 альфы 154: «вылезают ×14, на +65 px»), а `height: 100%` в квадрате с
+     `aspect-ratio` не держит: холст ровно заполняет плитку, след вписан целиком с полями. Селектор сильнее правила холста
+     плиток эффектов (`fx-v1.css`, `.ui-v1-tile-image canvas` — во всю плитку): иначе ширина 100 % при отступе 8 % — вылезание
+     ×14 на 5 px (сценарии альфы 155, 11.12). */
+  .ui-editor-shell[data-v1] .ui-v1-tile-image > canvas.fx-v1-style {
+    position: absolute;
+    inset: 8%;
+    display: block;
+    box-sizing: border-box;
+    width: 84%;
+    height: 84%;
+    object-fit: contain;
+  }
+
+  /* Секции прежней панели внутри раскрытой строки — без своей карточки: строка и есть карточка. */
+  .ui-editor-shell[data-v1] .ui-v1-row-body .fx-section {
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+}

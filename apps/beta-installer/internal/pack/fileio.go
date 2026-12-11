@@ -96,8 +96,21 @@ func (w *writeSession) flush() error { return w.out.Sync() }
 // seal закрывает временный файл.
 func (w *writeSession) seal() error { return w.out.Close() }
 
-// publish ставит временный файл на место цели.
-func (w *writeSession) publish() error { return renameRetrying(w.tmp, w.target) }
+// publish ставит временный файл на место цели; занятую цель доводит по Patience. Цель
+// с атрибутом «только чтение» (Explorer ставит его всем файлам папки) Windows заменить не
+// даёт («Access is denied»), поэтому атрибут сначала снимается.
+func (w *writeSession) publish() error {
+	makeWritable(w.target)
+	return renameEnduring(w.target, w.tmp, w.target)
+}
+
+// makeWritable снимает «только чтение» с существующего файла; ошибку покажет rename.
+func makeWritable(path string) {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
+		_ = os.Chmod(path, info.Mode().Perm()|0o200)
+	}
+}
 
 // WriteFileAtomic пишет файл «целиком или никак»; ошибки возвращаются как есть.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {

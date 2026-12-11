@@ -11,6 +11,15 @@ export const FRAME_VIEW_OPTIONS = Object.freeze([
   { value: "victim", label: "От лица жертвы" },
 ]);
 
+/** Вкладки оружия живой петли (`packages/fx-loops/weapon-groups.js`): чьим стволом стреляют в записи. Есть только те, для чьих стволов мода снята своя запись. */
+export const FRAME_WEAPON_OPTIONS = Object.freeze([
+  { value: "pistol", label: "Пистолет" },
+  { value: "smg", label: "ПП" },
+  { value: "rifle", label: "Винтовка" },
+  { value: "shotgun", label: "Дробовик" },
+  { value: "sniper", label: "Снайперка" },
+]);
+
 /** Расстояние до цели у попадания: вблизи (≈3–4 м) и вдали (≈25–40 м). */
 export const FRAME_DISTANCE_OPTIONS = Object.freeze([
   { value: "close", label: "Вблизи" },

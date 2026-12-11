@@ -19,11 +19,18 @@
  *     update.rpf, выключение слоя — тот же набор без него, а не снятие
  *     корзиной (перемотка архива и повтор работ мастерской сверху).
  *
- * Работа берёт цель, сохранённую при нажатии (`saved`): профиль целиком и
- * какие слои должны стоять. Цель считается от того, к чему придёт очередь
- * (последняя живая работа раздела), а не от того, что стоит сейчас: нажатие
- * во время чужой установки не теряет её правок. В момент записи цель
- * сверяется с тем, что стоит: повтор не пишет в игру то, что там уже есть.
+ * Работа берёт цель, сохранённую при нажатии (`saved`): какие переключатели
+ * (`tweaks`) и слои (`layers`) карточки должны стоять — только то, что
+ * меняется, часть → стоять ли ей. Профиль в момент записи собирается из
+ * стоящего и этих правок: работы разных карточек не держат чужих чисел и не
+ * спорят, чья цель новее. Повтор не пишет в игру то, что там уже есть.
+ *
+ * Нажатие меняет желаемое (10.12.2026, владелец: «включил мусор на асфальте,
+ * а другие не могу трогать, пока скачается»). Пока идёт работа карточки,
+ * следующие нажатия копятся в одной ждущей: она догонит желаемое за идущей.
+ * Включил и выключил часть, пока ждала, — ждущая теряет её, а пустая уходит
+ * из очереди: лишней установки нет. Пишет в игру по-прежнему одна работа за
+ * раз.
  *
  * Отказ (игра запущена, файл занят) приходит словами очереди
  * (`utils/installFailure.js`). Неудачное переключение не снимает того, что
@@ -33,6 +40,7 @@
 
 import { optimizationLayerTitle } from "@modovik/optimizer/layer-ids.js";
 import { createOptimizerProfile } from "@modovik/optimizer";
+import { optimizationCardParts } from "@modovik/optimizer/cards.js";
 import {
   applyOptimizerProfile,
   planLibraryRemoval,
@@ -41,10 +49,15 @@ import {
 } from "../../../../api.js";
 import { applyLibraryRemovalResult } from "../../../../workshop-library.js";
 import {
+  dismissWorkshopInstall,
   enqueueWorkshopInstall,
   workSignature,
 } from "../../../../features/workshop/install-queue/index.js";
+/* Очередь как она есть в момент нажатия, а не на прошлой отрисовке: два
+   щелчка в одном кадре иначе считали бы цель от одной и той же картины. */
+import { workshopInstallsStructure } from "../../../../features/workshop/install-queue/queue.js";
 import { locateLegacyTarget } from "../../../../features/workshop/install-queue/game-root.js";
+import { clearPartFailures, notePartFailures } from "./optimizer-part-status.js";
 import {
   installOptimizationSet,
   installedOptimizationLayers,
@@ -73,12 +86,22 @@ const sectionJobs = (snapshot) =>
     (job) => isLive(job) && String(job.key).startsWith(CARD_JOB_PREFIX),
   );
 
-/** Профиль, к которому придёт очередь: цель последней работы или то, что стоит. */
+/** Профиль, к которому придёт очередь: стоящий плюс правки живых работ раздела по порядку. */
 export function profileTarget(snapshot, applied) {
-  const job = sectionJobs(snapshot)
-    .filter((item) => item.saved?.profile)
-    .at(-1);
-  return job?.saved.profile || applied?.profile || EMPTY;
+  return sectionJobs(snapshot).reduce(
+    (profile, job) => withTweaks(profile, job.saved?.tweaks || {}),
+    createOptimizerProfile(applied?.profile || EMPTY),
+  );
+}
+
+/* Профиль с правками переключателей: `tweaks` — id → стоять ли. */
+function withTweaks(profile, tweaks) {
+  const enabled = new Set((profile || EMPTY).enabled);
+  for (const [id, on] of Object.entries(tweaks)) {
+    if (on) enabled.add(id);
+    else enabled.delete(id);
+  }
+  return createOptimizerProfile({ enabled: [...enabled] });
 }
 
 /** Стоит ли слой — или будет стоять, когда очередь дойдёт до его работы. */
@@ -246,7 +269,7 @@ function cardSteps(saved, locale) {
           },
         ]
       : []),
-    ...(saved.profile
+    ...(Object.keys(saved.tweaks).length
       ? [
           {
             id: "profile",
@@ -269,86 +292,149 @@ async function runCardJob(saved, { report, locale }) {
     report({ step: "layers" });
     await syncOptimizationLayers(saved.layers);
   }
-  if (saved.profile) {
+  if (Object.keys(saved.tweaks).length) {
     report({ step: "profile" });
-    await syncOptimizerProfile(saved.profile, {
-      locale,
-      forceScatter: saved.forceScatter === true,
-    });
+    await syncOptimizerProfile(
+      withTweaks(readAppliedOptimizer()?.profile, saved.tweaks),
+      { locale, forceScatter: saved.forceScatter === true },
+    );
   }
   return {};
 }
 
+/** Работы карточки в очереди: идущая (её цель уже в деле) и ждущая (в неё копятся нажатия). */
+export function cardJobs(snapshot, cardId) {
+  const key = optimizationCardJobKey(cardId);
+  const own = (snapshot?.jobs || []).filter((job) => job.key === key);
+  return {
+    running: own.find((job) => job.status === "running") || null,
+    queued: own.find((job) => job.status === "queued") || null,
+  };
+}
+
+/** Стоит ли часть — или будет стоять, когда очередь дойдёт до её работы. */
+export function partTarget(snapshot, applied, part) {
+  return part.kind === "tweak"
+    ? profileTarget(snapshot, applied).enabled.includes(part.id)
+    : layerTarget(snapshot, part.id);
+}
+
+/* Части, которые меняет нажатие: у части — она сама; у всей карточки —
+   основной состав (включение) или всё вместе с отдельными (выключение). */
+const pressedParts = (card, on, parts) =>
+  parts || optimizationCardParts(card).filter((part) => !on || !part.optional);
+
+/* Стоит ли часть в игре сейчас, без очереди: так работа и узнаёт, что
+   из её цели не встало. */
+function partInGame(part) {
+  return part.kind === "tweak"
+    ? (readAppliedOptimizer()?.profile?.enabled || []).includes(part.id)
+    : installedOptimizationLayers().has(part.id);
+}
+
+const partsOfSaved = (saved) => [
+  ...Object.entries(saved.tweaks).map(([id, on]) => ({ kind: "tweak", id, on })),
+  ...Object.entries(saved.layers).map(([id, on]) => ({ kind: "layer", id, on })),
+];
+
 /**
- * Переключить карточку или часть её состава: одна работа в очередь с целью
- * каждой части, которая меняется. Обещание — итог работы; `null`, если
- * менять нечего.
+ * Переключить карточку или часть её состава. Нажатие меняет желаемое: части,
+ * которые меняются, ложатся в ждущую работу карточки (одна на карточку,
+ * за идущей). Часть, которая вернулась к тому, к чему и так придёт очередь,
+ * из ждущей уходит; пустая ждущая снимается.
+ *
+ * `changed` — части, чьё желаемое поменялось (шаг истории); `done` — итог
+ * работы, `null`, если ставить нечего.
  *
  * @param {{
  *   card: { id: string, tweaks: string[], layers: string[], optional: string[] },
  *   on: boolean,
  *   parts?: Array<{ kind: "tweak"|"layer", id: string }>,
- *   snapshot: object,
+ *   snapshot?: object,
  *   applied: object|null,
  *   title: string,
  *   editor: string,
  *   locale?: string,
  * }} input `parts` — только эти части (переключатель части в составе
  *   карточки); без него — основной состав, а при выключении и отдельные.
- * @returns {Promise<{ ok: boolean, message?: string, cancelled?: boolean }>|null}
+ * @returns {{ changed: object[], done: Promise<{ ok: boolean, message?: string, cancelled?: boolean }>|null }}
  */
 export function toggleOptimizationParts({
   card,
   on,
   parts = null,
-  snapshot,
+  snapshot = workshopInstallsStructure(),
   applied,
   title,
   editor,
   locale = "ru",
 }) {
-  const tweaks = parts
-    ? parts.filter((part) => part.kind === "tweak").map((part) => part.id)
-    : card.tweaks;
-  const layers = parts
-    ? parts.filter((part) => part.kind === "layer").map((part) => part.id)
-    : on
-      ? card.layers
-      : [...card.layers, ...card.optional];
-
-  let profile = null;
-  if (tweaks.length) {
-    const base = createOptimizerProfile(profileTarget(snapshot, applied));
-    const enabled = new Set(base.enabled);
-    for (const id of tweaks) {
-      if (on) enabled.add(id);
-      else enabled.delete(id);
-    }
-    const target = createOptimizerProfile({ enabled: [...enabled] });
-    if (!sameSelection(target, base)) profile = target;
-  }
-  const changing = Object.fromEntries(
-    layers
-      .filter((layerId) => layerTarget(snapshot, layerId) !== on)
-      .map((layerId) => [layerId, on]),
+  const pressed = pressedParts(card, on, parts);
+  const changed = pressed.filter(
+    (part) => partTarget(snapshot, applied, part) !== on,
   );
-  if (!profile && !Object.keys(changing).length) return null;
+  /* Новое нажатие — новая просьба: прежний отказ этих частей уже не про них. */
+  clearPartFailures(pressed);
+  const { queued } = cardJobs(snapshot, card.id);
+  /* К чему придёт очередь без ждущей работы карточки — от этого и считается, что ей ещё ставить. */
+  const before = {
+    jobs: (snapshot?.jobs || []).filter((job) => job !== queued),
+  };
+  const wanted = {
+    tweaks: { ...queued?.saved?.tweaks },
+    layers: { ...queued?.saved?.layers },
+  };
+  for (const part of changed)
+    wanted[part.kind === "tweak" ? "tweaks" : "layers"][part.id] = on;
+  const tweaks = Object.fromEntries(
+    Object.entries(wanted.tweaks).filter(
+      ([id, value]) =>
+        partTarget(before, applied, { kind: "tweak", id }) !== value,
+    ),
+  );
+  const layers = Object.fromEntries(
+    Object.entries(wanted.layers).filter(
+      ([id, value]) => layerTarget(before, id) !== value,
+    ),
+  );
+  const saved = {
+    on: [...Object.values(tweaks), ...Object.values(layers)].some(Boolean),
+    tweaks,
+    layers,
+  };
+  const affected = partsOfSaved(saved);
+  if (!affected.length) {
+    /* Включил и выключил, пока ждала: ставить нечего — ждущая уходит. */
+    if (queued) dismissWorkshopInstall(queued.id, "queued");
+    return { changed, done: null };
+  }
+  if (!changed.length) return { changed, done: null };
 
-  const saved = { on, profile, layers: changing };
-  return new Promise((resolve) => {
+  const done = new Promise((resolve) => {
     enqueueWorkshopInstall({
       key: optimizationCardJobKey(card.id),
       signature: workSignature(saved),
       title,
       editor,
       steps: cardSteps(saved, locale),
-      operation: on ? "install" : "remove",
+      operation: saved.on ? "install" : "remove",
       saved,
       run: ({ report, saved: job }) => runCardJob(job, { report, locale }),
-      onDone: () => resolve({ ok: true }),
-      onFailed: (message) => resolve({ ok: false, message }),
+      onDone: () => {
+        clearPartFailures(affected);
+        resolve({ ok: true });
+      },
+      onFailed: (message) => {
+        /* Отказ — у тех частей, что так и не встали как просили. */
+        notePartFailures(
+          affected.filter((part) => partInGame(part) !== part.on),
+          message,
+        );
+        resolve({ ok: false, message });
+      },
       /* Ждущую работу убрали из очереди — итога не будет. */
       onCancelled: () => resolve({ ok: false, cancelled: true }),
     });
   });
+  return { changed, done };
 }

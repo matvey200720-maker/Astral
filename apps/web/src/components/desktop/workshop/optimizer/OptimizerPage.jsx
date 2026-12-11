@@ -34,11 +34,13 @@ import { fillCopy, optimizerCopyFor } from "./optimizer-copy.js";
 import { readAppliedOptimizer } from "./optimizer-storage.js";
 import { takeOptimizerFocus } from "../../../../features/workshop/optimizer-focus.js";
 import {
+  cardJobs,
   layerTarget,
   optimizationCardJobKey,
   profileTarget,
   toggleOptimizationParts,
 } from "./optimizer-sync.js";
+import { partStatus, usePartFailures } from "./optimizer-part-status.js";
 
 /*
  * Студия оптимизации: инструменты слева, кадр в сцене, настройки справа (ТЗ владельца 22.10.2026, п. F) — как у
@@ -57,8 +59,11 @@ import {
  * Состояние карточки — не память окна, а то, что стоит в игре: снимок профиля переключателей и записи установки слоёв.
  * Пока работа карточки в очереди, карточка показывает то, к чему очередь придёт. Отказ последней работы (игра запущена,
  * файл занят) остаётся на строке, пока его строка висит в очереди: повторили и прошло — отказ пропадает сам.
+ *
+ * Идущая установка ничего не запирает (10.12.2026, владелец): нажатие меняет желаемое, и следующие нажатия той же
+ * карточки копятся в её ждущей работе (`optimizer-sync.js`). Плитка части говорит, что с ней: ставится, ждёт или
+ * не встала (`optimizer-part-status.js`).
  */
-
 
 /* Работа карточки в очереди: ставится, снимается или ждёт. */
 function cardPending(card, jobs) {
@@ -101,19 +106,6 @@ function cardRestore(card, jobs) {
     : null;
 }
 
-/*
- * Какие части меняет переключение: у всей карточки — основной состав, что
- * ещё не стоит (включение), или всё, что стоит, вместе с отдельными частями
- * (выключение); у части — она сама. Шаг истории помнит именно их: отмена
- * возвращает ровно то, что было, а не «всю карточку».
- */
-function changedParts(card, on, parts, partOn) {
-  if (parts) return parts.filter((part) => partOn(part) !== on);
-  return optimizationCardParts(card).filter((part) =>
-    on ? !part.optional && !partOn(part) : partOn(part),
-  );
-}
-
 const HISTORY_LIMIT = 50;
 
 const TOOL_IDS = ["cut", "textures", "distance", "gray", "style"];
@@ -146,7 +138,9 @@ export default function OptimizerPage({
   const queue = useWorkshopInstalls();
   /* Записи слоёв — подписка: снятие из «Библиотеки» видно сразу. */
   const records = useInstallRecords(OPTIMIZATION_RECORD_KEYS);
-  /* Шаги истории — переключения, что дошли до игры: `{ id, on, parts }`. */
+  /* Отказы частей: следующее нажатие карточки заменяет неудавшуюся строку очереди, а отказ остаётся у своей части. */
+  const failures = usePartFailures();
+  /* Шаги истории — нажатия переключателей: `{ id, on, parts }`. */
   const [history, setHistory] = useState({ past: [], future: [] });
   const cards = useMemo(() => {
     /* Снимок профиля переписывает работа очереди — перечитывается с ней. */
@@ -169,25 +163,44 @@ export default function OptimizerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, records, copy]);
 
-  /* `from` — откуда переключение: правка, отмена или возврат. Шаг истории
-     пишется, когда работа дошла до игры: отказ ничего не поменял. */
+  /* `from` — откуда переключение: правка, отмена или возврат. Шаг истории —
+     само нажатие: желаемое поменялось сразу, очередь его догонит. Отмена
+     нажатия, которое ещё ждёт, просто убирает его из очереди. Шаг помнит
+     ровно те части, что поменялись, а не «всю карточку». */
   const toggle = useCallback(
     (card, on, parts = null, from = "edit") => {
       if (!supported) return;
       const title = localizedText(card.title, locale);
-      const entry = cards.find((item) => item.card.id === card.id);
-      const changed = entry ? changedParts(card, on, parts, entry.partOn) : [];
-      const outcome = toggleOptimizationParts({
+      const { changed, done } = toggleOptimizationParts({
         card,
         on,
         parts,
-        snapshot: queue,
         applied: readAppliedOptimizer(),
         title,
         editor: copy.editor,
         locale,
       });
-      void outcome?.then((result) => {
+      setHistory((current) => {
+        if (from === "undo")
+          return {
+            past: current.past.slice(0, -1),
+            future: [...current.future, { id: card.id, on: !on, parts }],
+          };
+        if (from === "redo")
+          return {
+            past: [...current.past, { id: card.id, on, parts }],
+            future: current.future.slice(0, -1),
+          };
+        if (!changed.length) return current;
+        return {
+          past: [
+            ...current.past.slice(1 - HISTORY_LIMIT),
+            { id: card.id, on, parts: changed },
+          ],
+          future: [],
+        };
+      });
+      void done?.then((result) => {
         if (result.cancelled) return;
         if (!result.ok) {
           onNotice?.(
@@ -203,43 +216,20 @@ export default function OptimizerPage({
           fillCopy(on ? copy.doneOn : copy.doneOff, { title }),
           "success",
         );
-        setHistory((current) => {
-          if (from === "undo")
-            return {
-              past: current.past.slice(0, -1),
-              future: [...current.future, { id: card.id, on: !on, parts }],
-            };
-          if (from === "redo")
-            return {
-              past: [...current.past, { id: card.id, on, parts }],
-              future: current.future.slice(0, -1),
-            };
-          if (!changed.length) return current;
-          return {
-            past: [
-              ...current.past.slice(1 - HISTORY_LIMIT),
-              { id: card.id, on, parts: changed },
-            ],
-            future: [],
-          };
-        });
       });
     },
-    [cards, copy, locale, onNotice, queue, supported],
+    [copy, locale, onNotice, supported],
   );
 
-  /* Пока карточка в очереди, истории ждать: два переключения одной карточки
-     подряд спорили бы за её работу. */
-  const busy = cards.some((item) => item.pending);
   const lastPast = history.past.at(-1);
   const lastFuture = history.future.at(-1);
   const cardById = (id) => OPTIMIZATION_CARDS.find((item) => item.id === id);
   const undo = () => {
-    if (!supported || busy || !lastPast) return;
+    if (!supported || !lastPast) return;
     toggle(cardById(lastPast.id), !lastPast.on, lastPast.parts, "undo");
   };
   const redo = () => {
-    if (!supported || busy || !lastFuture) return;
+    if (!supported || !lastFuture) return;
     toggle(cardById(lastFuture.id), lastFuture.on, lastFuture.parts, "redo");
   };
   useHistoryKeys({ undo, redo }, { enabled: supported && tool === "cut" });
@@ -305,6 +295,14 @@ export default function OptimizerPage({
     failure: pickedEntry.failure,
     supported,
   });
+  /* Что с каждой частью выбранной карточки: ставится, ждёт или не встала — одна картина для панели и окна. */
+  const pickedJobs = cardJobs(queue, pickedEntry.card.id);
+  const statusOf = (part) => {
+    const status = partStatus(pickedJobs, part, failures);
+    return status.failure
+      ? { ...status, failure: failureText(status.failure, copy) }
+      : status;
+  };
   /* Пока гнёзда не встали, вкладке класть некуда: без них она нарисовала бы прежнюю секцию прямо в сцене. */
   const body =
     tool === "cut" ? (
@@ -328,6 +326,7 @@ export default function OptimizerPage({
             copy={copy}
             supported={supported}
             onToggle={toggle}
+            statusOf={statusOf}
             focus={focusFor(pickedEntry.card)}
           />
           <OptimizationHow copy={copy} />
@@ -344,6 +343,7 @@ export default function OptimizerPage({
             busy={pickedView.busy}
             supported={supported}
             onToggle={toggle}
+            statusOf={statusOf}
             readOnly={false}
             focus={focusFor(pickedEntry.card)}
             onClose={() => setPartsOpen(false)}
@@ -375,8 +375,8 @@ export default function OptimizerPage({
       history={
         tool === "cut"
           ? {
-              canUndo: supported && !busy && Boolean(lastPast),
-              canRedo: supported && !busy && Boolean(lastFuture),
+              canUndo: supported && Boolean(lastPast),
+              canRedo: supported && Boolean(lastFuture),
               onUndo: undo,
               onRedo: redo,
             }
@@ -384,7 +384,7 @@ export default function OptimizerPage({
       }
       onOffAll={tool === "cut" ? offAll : null}
       offAllLabel={copy.offAll}
-      offAllDisabled={!supported || busy || !active.length}
+      offAllDisabled={!supported || !active.length}
       stageRef={setStageHost}
       panelRef={setPanelHost}
       stripRef={setStripHost}

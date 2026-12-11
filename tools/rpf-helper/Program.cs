@@ -97,7 +97,10 @@ internal sealed record WeaponMuzzleLook(
     // Вид от первого лица: те же клоны вспышки и дыма, гильзы в паре «_fp».
     string? FlashFxFP = null,
     string? SmokeFxFP = null,
-    string? ShellFxFP = null
+    string? ShellFxFP = null,
+    // Вторая вспышка (<c>FlashFxAlt</c>): игра ставит её вместо FlashFx с
+    // шансом FlashFxAltChance; «без вспышки» гасит и её.
+    string? FlashFxAlt = null
 );
 
 /// <summary>Один файл пачки weapons-meta-tracer-patch: откуда, куда и какие стволы.</summary>
@@ -309,6 +312,12 @@ internal static class Program
         // Вид выстрела в weapons-meta-tracer-patch (`look`): FlashFxScale,
         // свет вспышки FlashFxLight*, MuzzleSmokeFx с накоплением и ShellFx.
         "weapons-meta-muzzle-look",
+        // Вторая вспышка FlashFxAlt в `look` (`flashFxAlt`): «без вспышки и
+        // дыма» гасит и её — у автоматов она выходит на части выстрелов.
+        "weapons-meta-flash-alt",
+        // FlashFx обвеса-глушителя (weaponcomponents.meta, без блока Fx) в
+        // weapons-meta-tracer-patch: «без вспышки» гасит и вспышку глушителя.
+        "weapons-meta-component-flash",
         // Имена в архиве — строчными, папка под другим написанием
         // переименовывается, результат сверяется поиском игры (FindEntry);
         // удаление с `allowMissing` и снятие опустевших контейнеров x64/astral.
@@ -2672,6 +2681,7 @@ internal static class Program
             if (look.FlashFxFP is { } flashFp) SetEffect(fx, "FlashFxFP", flashFp, weapon);
             if (look.SmokeFxFP is { } smokeFp) SetEffect(fx, "MuzzleSmokeFxFP", smokeFp, weapon);
             if (look.ShellFxFP is { } shellFp) SetEffect(fx, "ShellFxFP", shellFp, weapon);
+            if (look.FlashFxAlt is { } flashAlt) SetEffect(fx, "FlashFxAlt", flashAlt, weapon);
         }
 
         var patched = new List<object>();
@@ -2698,7 +2708,13 @@ internal static class Program
                     StringComparison.OrdinalIgnoreCase));
             if (item is null)
                 throw new InvalidDataException($"Weapon was not found in metadata: {weapon}");
+            // Обвес-глушитель (weaponcomponents.meta) держит свою вспышку
+            // прямо в блоке, без <Fx>: игра берёт её вместо вспышки ствола.
+            // Ему можно поменять только FlashFx — «без вспышки» гасит и её.
+            var componentFlash = tracer is null && binding.Look is null && flash is not null &&
+                item.GetAttribute("type").StartsWith("CWeaponComponent", StringComparison.Ordinal);
             var fx = DirectChild(item, "Fx")
+                ?? (componentFlash ? item : null)
                 ?? throw new InvalidDataException($"Weapon Fx block is missing: {weapon}");
             if (tracer is not null)
             {

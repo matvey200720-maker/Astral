@@ -78,12 +78,14 @@ const (
 	unpackEvery      = 200 * time.Millisecond // не чаще сообщение о распаковке
 	killWait         = 5 * time.Second        // сколько ждать убитый процесс
 	rollbackPause    = 300 * time.Millisecond // пауза между попытками отката
+	settledHoldWait  = 3 * time.Second        // после подтверждённого запуска чужого держателя ждём недолго
 )
 
 // Config — параметры раннера; нулевые времена заменяются умолчаниями.
 type Config struct {
 	DoneLinger     time.Duration    // сколько держать окно с «готово»; 0 → 1,5 с
 	RollbackWindow time.Duration    // сколько повторять откат при занятых файлах; 0 → 15 с
+	HoldWait       time.Duration    // сколько ждать чужой процесс, который держит файл; 0 → 20 с
 	AutoStart      time.Duration    // когда начать само без init; 0 → 2 с
 	BootPoll       time.Duration    // период опроса; 0 → 500 мс
 	BootTimeout    time.Duration    // ожидание boot-ok; 0 → 120 с
@@ -203,6 +205,7 @@ func New(cfg Config, sys sysapi.System, rt *bridge.Router, log applog.Logger) *R
 		spare time.Duration
 	}{
 		{&cfg.RollbackWindow, 15 * time.Second},
+		{&cfg.HoldWait, 20 * time.Second},
 		{&cfg.DoneLinger, 1500 * time.Millisecond},
 		{&cfg.AutoStart, 2 * time.Second},
 		{&cfg.BootPoll, 500 * time.Millisecond},
@@ -446,6 +449,13 @@ func refuse(code, detail string) Outcome {
 	return out
 }
 
+// refuseHeld — отказ с именем держателя файла (для FILE_IN_USE).
+func refuseHeld(code, holder, detail string) Outcome {
+	out := refuse(code, detail)
+	out.Err.Holder = holder
+	return out
+}
+
 // isBranchFolder: у папки имя ветки Astral и она существует.
 func isBranchFolder(root string) bool {
 	if _, named := layout.ChannelOfRoot(root); named {
@@ -489,6 +499,7 @@ func persist(deadline time.Time, stop func() bool, op func() error) error {
 func (r *Runner) Apply(ctx context.Context) Outcome {
 	j := &job{r: r, ctx: ctx, staging: r.cfg.Staging}
 	j.lay = layout.New(r.cfg.Root)
+	defer pack.UsePatience(r.patience(j.protected))()
 	outcome := j.guardRoot()
 	r.log.Printf("%s", outcome.journal())
 	return outcome
@@ -507,6 +518,8 @@ type job struct {
 	mfBytes  []byte
 	mf       *manifest.Manifest
 	before   string // прежняя установленная версия
+	aside    string // запасное место прежней app, если app.old занят остатком (см. held.go)
+	settled  bool   // новая версия подтвердила запуск: её процессы не трогать
 
 	staging string
 	lay     layout.Layout
@@ -517,9 +530,23 @@ type job struct {
 // fail — общий путь отказа до замены: убрать app.new, запустить прежнюю
 // версию, вернуть итог с кодом 11.
 func (j *job) fail(code, format string, args ...any) Outcome {
-	_ = pack.RemoveAllRetry(j.lay.AppNew())
+	return j.failHeld(code, "", format, args...)
+}
+
+// failHeld — как fail, с именем держателя файла для окна.
+func (j *job) failHeld(code, holder, format string, args ...any) Outcome {
+	logIfError(j.r.log, pack.RemoveAllRetry(j.lay.AppNew()), "could not remove app.new: %v")
 	j.r.startPrevious(j.lay)
-	return refuse(code, fmt.Sprintf(format, args...))
+	return refuseHeld(code, holder, fmt.Sprintf(format, args...))
+}
+
+// protected — папки, процессы из которых Patience не снимает: после подтверждённого
+// запуска это новая версия в app.
+func (j *job) protected() []string {
+	if j.settled {
+		return []string{j.lay.App()}
+	}
+	return nil
 }
 
 func (j *job) guardRoot() Outcome {
@@ -782,25 +809,39 @@ func (j *job) writerFor(name string) func(dst string) error {
 	return writing(j.sigBytes)
 }
 
-// replacementCode — код отказа при невозможности заменить app.
-func (j *job) replacementCode(err error) string {
-	if !errors.Is(err, pack.ErrBusy) {
-		return codeDenied
+// replacementCode — код отказа и имя держателя при невозможности заменить app.
+func (j *job) replacementCode(err error) (code, holder string) {
+	return j.r.busyRefusal(err)
+}
+
+// swapApp ставит app.new на место app; прежняя app уезжает в app.old или запасное место.
+func (j *job) swapApp() error {
+	slot, err := j.backupSlot()
+	if err != nil {
+		return fmt.Errorf("remove stale %q: %w", j.lay.AppOld(), err)
 	}
-	if running, _ := j.r.sys.RunningFrom(j.r.cfg.Root); running {
-		return codeAppRunning
+	swap, err := pack.SwapDirs(j.lay.AppNew(), j.lay.App(), slot)
+	if err != nil {
+		j.forgetAside()
+		return err
 	}
-	return codeDenied
+	j.undoApp = func() error {
+		err := swap.Rollback()
+		if err == nil {
+			j.forgetAside()
+		}
+		return err
+	}
+	return nil
 }
 
 func (j *job) swapIn() Outcome {
 	j.r.progress("swap", 0)
 	if j.haveBase {
-		swap, err := pack.SwapDirs(j.lay.AppNew(), j.lay.App(), j.lay.AppOld())
-		if err != nil {
-			return j.fail(j.replacementCode(err), "could not replace app: %v", err)
+		if err := j.swapApp(); err != nil {
+			code, holder := j.replacementCode(err)
+			return j.failHeld(code, holder, "could not replace app: %v", err)
 		}
-		j.undoApp = swap.Rollback
 	}
 	for _, name := range j.betaToReplace() {
 		cur := j.lay.BetaFile(name)
@@ -845,9 +886,15 @@ func (j *job) settle() Outcome {
 	if reason := j.awaitBoot(); reason != "" {
 		return j.rollBack(reason)
 	}
+	j.settled = true
+	defer pack.UsePatience(j.r.settledPatience(j.protected))()
 	finish := j.cleanup
 	if pack.Exists(layout.StableMarkerIn(j.lay.App())) {
 		finish = j.keepPrevious
+	}
+	if j.aside != "" {
+		j.settleAside(finish)
+		return applied
 	}
 	finish()
 	return applied
@@ -938,11 +985,23 @@ func (j *job) finishCleanup() {
 // cleanup — очистка успеха: прежняя версия, .old файлы, запись о
 // стабильности и staging.
 func (j *job) cleanup() {
-	logIfError(j.r.log, pack.RemoveAllRetry(j.lay.AppOld()), "could not remove app.old: %v")
-	for _, name := range betaFiles {
-		_ = os.Remove(j.lay.BetaFile(name + ".old"))
+	if j.aside != "" {
+		logIfError(j.r.log, pack.RemoveAllRetry(j.aside), "could not remove the spare place: %v")
+		j.forgetAside()
 	}
+	logIfError(j.r.log, pack.RemoveAllRetry(j.lay.AppOld()), "could not remove app.old: %v")
+	j.dropBetaOld()
 	j.finishCleanup()
+}
+
+// dropBetaOld стирает прежние файлы beta\*.old; занятый файл только пишется в журнал.
+func (j *job) dropBetaOld() {
+	for _, name := range betaFiles {
+		old := j.lay.BetaFile(name + ".old")
+		if err := os.Remove(old); err != nil && !pack.IsNotExist(err) {
+			logIfError(j.r.log, pack.RemoveAllRetry(old), `could not remove beta\`+name+".old: %v")
+		}
+	}
 }
 
 // dropStaging стирает staging, только если он лежит строго внутри корня.
@@ -955,13 +1014,14 @@ func (j *job) dropStaging() {
 	}
 }
 
-// insideRoot: path лежит строго внутри root (без учёта регистра).
+// insideRoot: path лежит строго внутри root (без учёта регистра и формы имён: путь образа процесса
+// и корень могут прийти один длинными именами, другой короткими 8.3).
 func insideRoot(root, path string) bool {
 	if root == "" || path == "" {
 		return false
 	}
-	prefix := strings.ToLower(filepath.Clean(root)) + string(filepath.Separator)
-	rest, under := strings.CutPrefix(strings.ToLower(filepath.Clean(path)), prefix)
+	prefix := strings.ToLower(filepath.Clean(layout.LongPath(root))) + string(filepath.Separator)
+	rest, under := strings.CutPrefix(strings.ToLower(filepath.Clean(layout.LongPath(path))), prefix)
 	return under && rest != ""
 }
 
@@ -1071,7 +1131,8 @@ func defaultLog(log applog.Logger) applog.Logger {
 // ошибке и отдаёт её как есть.
 func RecoverLayout(lay layout.Layout, log applog.Logger) error {
 	log = defaultLog(log)
-	repairs := make([]repair, 0, 2+len(betaFiles))
+	repairs := make([]repair, 0, 4+len(betaFiles))
+	repairs = append(repairs, asideRepairs(lay)...)
 	repairs = append(repairs, repair{
 		needed: func() bool { return !pack.Exists(lay.App()) && pack.Exists(lay.AppOld()) },
 		note:   "recovery: app is missing, restoring app.old",

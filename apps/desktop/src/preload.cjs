@@ -62,6 +62,8 @@ const localFirstRunQaMode = process.argv.includes(
 const adsEnabled = process.argv.includes("--astral-ads=1");
 /* «Интерьеры серверов» открывает главный процесс на alpha, release и dev (`server-interiors-flag.js`). */
 const serverInteriorsOn = process.argv.includes("--astral-server-interiors=1");
+/* Новый вид мастерской «Вариант 1» открывает главный процесс на alpha, beta и release (`workshop-v1-flag.js`). */
+const workshopV1On = process.argv.includes("--astral-workshop-v1=1");
 let queuedDeepLink = "";
 const deepLinkListeners = new Set();
 
@@ -194,6 +196,7 @@ contextBridge.exposeInMainWorld("modovik", {
   localFirstRunQaMode,
   adsEnabled,
   serverInteriors: { enabled: serverInteriorsOn },
+  workshopV1: { enabled: workshopV1On },
   demoContext: demoMode
     ? {
         account: {
@@ -348,6 +351,10 @@ contextBridge.exposeInMainWorld("modovik", {
     invoke(IPC.WORKSHOP_REMOVE_CLOTHING_SKIN, input),
   applyClothingReplacement: (input) =>
     invoke(IPC.CLOTHING_REPLACE_APPLY, input),
+  /* Несколько своих вещей на одной вещи игры — только мастерская V1 (с 1.0.32 она во всех каналах). */
+  ...(workshopV1On
+    ? { applyClothingCombo: (input) => invoke(IPC.CLOTHING_COMBO_APPLY, input) }
+    : {}),
   readGameWeaponModel: (input) => invoke(IPC.WORKSHOP_GAME_WEAPON_MODEL, input),
   readWeaponInHands: (input) =>
     invoke(IPC.WORKSHOP_GAME_WEAPON_IN_HANDS, input),
@@ -441,6 +448,8 @@ contextBridge.exposeInMainWorld("modovik", {
   setSkyRainbow: (input) => invoke(IPC.WORKSHOP_SKY_RAINBOW, input),
   inspectSkyRainbow: (input) => invoke(IPC.WORKSHOP_SKY_RAINBOW_STATUS, input),
   setSkyGroundSnow: (input) => invoke(IPC.WORKSHOP_SKY_GROUND_SNOW, input),
+  /* Снег на земле умеет цвет (10.12.2026): окно, обновлённое без перезапуска, сверяет эту отметку. */
+  skyGroundSnowColour: true,
   listSkySources: (input) => invoke(IPC.WORKSHOP_SKY_SOURCES, input),
   takeSkySource: (input) => invoke(IPC.WORKSHOP_SKY_SOURCE, input),
   serverInteriorsPack: (input) => invoke(IPC.WORKSHOP_SERVER_INTERIORS_PACK, input),

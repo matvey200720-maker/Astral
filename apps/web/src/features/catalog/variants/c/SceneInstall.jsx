@@ -1,11 +1,9 @@
 import { useModVariant } from "../../../../components/desktop/catalog/useModVariant.js";
 import { useModInstall } from "../../../../components/desktop/catalog/useModInstall.jsx";
-import { animateInstallToDownloads } from "../../../../components/desktop/catalog/install-flight.js";
 import { modActionCopy } from "../../../../components/desktop/catalog/modActionCopy.js";
 import { modDetailCopy } from "../../../../components/desktop/catalog/modDetailCopy.js";
 import Button from "../../../../components/ui/Button.jsx";
 import { Check, DownloadSimple } from "../../../../components/ui/icons.jsx";
-import { coverFor, hasOwnCover } from "../../../../utils/catalogMedia.js";
 import { isCatalogBundle } from "../../../../catalog-utils.js";
 import { clothingInstallKind } from "@modovik/clothing/install-kind";
 import BundleInstallActions from "../../bundles/BundleInstallActions.jsx";
@@ -53,7 +51,7 @@ function PlainInstall({ mod, mods, language, onSelect }) {
     language,
   });
   const busy = install.state === "running" || install.state === "queued";
-  const press = (event) => {
+  const press = () => {
     if (busy) {
       requestDownloadsPanel();
       return;
@@ -67,11 +65,8 @@ function PlainInstall({ mod, mods, language, onSelect }) {
       onSelect?.(mod);
       return;
     }
-    void animateInstallToDownloads({
-      source: event.currentTarget,
-      cover: hasOwnCover(mod) ? coverFor(mod) : "",
-      label: target.name,
-    }).then(() => actions.installBundle(target));
+    /* Сразу в установку, без полёта обложки к «Загрузкам» (владелец 10.12): ход — на самой кнопке. */
+    void Promise.resolve().then(() => actions.installBundle(target));
   };
   /* Поставленный мод — отметка «Установлено», а не красное «Удалить» на сцене просмотра. */
   const installed = install.state === "ready";

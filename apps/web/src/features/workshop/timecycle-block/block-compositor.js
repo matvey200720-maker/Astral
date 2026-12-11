@@ -243,6 +243,7 @@ export function createBlockCompositor(canvas, sky, { quality = "medium", onModel
       const snow = Math.min(Math.max((weather?.snow || 0) / 100, 0), 1);
       const wet = Math.min(Math.max((weather?.wetness || 0) / 100, 0), 1);
       compose.set("uSnowCover", snow);
+      compose.set("uGroundSnowTint", weather?.groundTint || [1, 1, 1]);
       compose.set("uWetness", wet);
       if (snow > 0 || wet > 0) {
         /* Яркость белой горизонтали: солнце по высоте света плюс небо сверху — те же числа, что у ламп квартала. */

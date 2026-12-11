@@ -50,10 +50,10 @@ export default function ColourPanel({
           size="sm"
           icon={<ArrowCounterClockwise aria-hidden="true" />}
           disabled={Boolean(original.disabled)}
-          title={original.title || tr("Исходный цвет")}
+          title={original.title || original.label || tr("Исходный цвет")}
           onClick={original.onClick}
         >
-          {tr("Исходный цвет")}
+          {original.label || tr("Исходный цвет")}
         </Button>
       )}
     </div>

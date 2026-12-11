@@ -60,6 +60,17 @@ export const MEGA_MALL_SECTIONS = Object.freeze({
     ymapPrefix: "sc1_",
     anchor: Object.freeze({ x: 70.89937, y: -1773.2747, z: 35.434685 }),
     radius: 140,
+    /*
+     * Где летает камера «Таймциклов» (`QUARTER_FLIGHT`, `timecycle-block/block-quarter.js`): 140 м в стороны от точки в 45 м
+     * южнее якоря, оси игры от якоря — на юг до 185 м. HD-деталь берётся, если её сфера охвата задевает этот прямоугольник, а не
+     * по точке установки в радиусе: при радиусе 140 м дома квартала `sc1_27` к югу (точка дальше 140 м) отсекались, а трубы и
+     * тарелки их крыш (ближе 140 м) оставались и висели над пустым участком (разведка 11.12.2026, камера A). Полёт 220 м
+     * давал втрое больше деталей и +83 % к холодной сборке квартала — полёт сужен до 140 м (замер 11.12.2026).
+     */
+    reach: Object.freeze({
+      centre: Object.freeze({ x: 0, y: -45 }),
+      half: Object.freeze({ x: 140, y: 140 }),
+    }),
     /* Типовые пропы ищутся по всем ванильным архивам игры. */
     props: true,
   }),
@@ -122,8 +133,10 @@ export const MEGA_MALL_SECTION_BUNDLES = Object.freeze([
    конвертера обесценивает старые файлы сама, без ручной чистки.
    5 — листы нормалей BC5 декодируются верно (12.10.2026).
    6 — флаги архетипа в манифесте: теневой прокси (`0x800`) кадр кладёт только
-   в карту теней, а не в цвет (20.11.2026, щиты Self Storage). */
-const PIPELINE_VERSION = 6;
+   в карту теней, а не в цвет (20.11.2026, щиты Self Storage).
+   7 — HD-детали молла по сфере охвата в прямоугольнике полёта камеры
+   «Таймциклов», а не по точке в радиусе 140 м (11.12.2026). */
+const PIPELINE_VERSION = 7;
 
 const MAX_BUNDLE_BYTES = 160 * 1024 * 1024;
 const MAX_ENTRIES_PER_LISTING = 20000;
@@ -213,6 +226,35 @@ const directoryOf = (entryPath) => {
 };
 
 /* Хэш из ответа нативного хоста: "0x…", десятичная строка или число. */
+/**
+ * HD-деталь секции в сцене. У секции с `reach` — сфера охвата архетипа задевает прямоугольник полёта камеры (оси игры от якоря).
+ * Сфера берётся с запасом: центр — точка установки, радиус — `bsRadius` плюс сдвиг `bsCenter` в плане, оба с масштабом сущности
+ * (поворот сущности не нужен). Архетип, которого в метаданных района нет (типовой проп: его ytyp читается позже), — по точке
+ * установки. Без `reach` — точка в радиусе якоря.
+ */
+export function sectionReaches(section, entity, archetype = null) {
+  const dx = finite(entity?.position?.x) - section.anchor.x;
+  const dy = finite(entity?.position?.y) - section.anchor.y;
+  if (!section.reach) return Math.hypot(dx, dy) <= section.radius;
+  const scale = Math.max(
+    Math.abs(finite(entity?.scale?.xy, 1)),
+    Math.abs(finite(entity?.scale?.z, 1)),
+  );
+  const centre = archetype?.bsCenter || {};
+  const radius = archetype
+    ? (Math.max(finite(archetype.bsRadius), 0) +
+        Math.hypot(finite(centre.x), finite(centre.y))) *
+      scale
+    : 0;
+  const { centre: middle, half } = section.reach;
+  const outside = (value, mid, size) =>
+    Math.max(Math.abs(value - mid) - size, 0);
+  return (
+    Math.hypot(outside(dx, middle.x, half.x), outside(dy, middle.y, half.y)) <=
+    radius
+  );
+}
+
 export function parseHash(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value >>> 0;
   const text = String(value ?? "").trim();
@@ -553,10 +595,11 @@ export function createMegaMallSectionProvider({
       if (hash !== null) ymapByHash.set(hash, ymap);
     }
     const entityId = (ymap, index) => `${stemOf(ymap.input)}:${index}`;
-    const distanceTo = (position) =>
-      Math.hypot(
-        finite(position?.x) - section.anchor.x,
-        finite(position?.y) - section.anchor.y,
+    const reaches = (entity) =>
+      sectionReaches(
+        section,
+        entity,
+        archetypes.get(parseHash(entity.archetypeHash)),
       );
 
     /*
@@ -590,7 +633,7 @@ export function createMegaMallSectionProvider({
     };
 
     /*
-     * Отбор сущностей. Вблизи — всё, что стоит в радиусе якоря. Подмены
+     * Отбор сущностей. Вблизи — всё, что задевает место съёмки (`reaches`). Подмены
      * издалека (LOD, SLOD1) берутся не по радиусу, а по родству: у каждой
      * взятой детали вблизи есть родитель-LOD, у того — SLOD1, и именно они
      * заменяют её, когда камера отъезжает. Так в манифест не попадают чужие
@@ -606,7 +649,7 @@ export function createMegaMallSectionProvider({
     for (const ymap of ymaps) {
       for (const entity of ymap.entities || []) {
         if (LOD_BUNDLE[entity.lodLevel] !== "hd") continue;
-        if (distanceTo(entity.position) > section.radius) continue;
+        if (!reaches(entity)) continue;
         let record = take(ymap, entity);
         let cursor = { ymap, entity };
         for (let depth = 0; depth < 4; depth += 1) {

@@ -58,6 +58,7 @@ import {
 } from "./sound-kit-model.js";
 import { splitWavParts } from "./sound-model.js";
 import { tr } from "../../../../locales/ui.js";
+import { soundTitle } from "./sound-copy.js";
 
 /* Ключи работ в очереди: у каждого ствола свой, у попаданий один. */
 export const soundKitWeaponKey = (weaponId) =>
@@ -572,10 +573,11 @@ export async function removeSoundMix({ host, report, game = null }) {
   return result;
 }
 
+/* Имя ствола для подписей очереди и уведомлений — на языке окна (записи установок хранят его по-русски). */
 const weaponTitle = (id) =>
-  WEAPON_SOUND_MAP[id]?.title ||
-  readSoundKitInstalls().weapons[id]?.title ||
-  tr("Ствол");
+  soundTitle(
+    WEAPON_SOUND_MAP[id]?.title || readSoundKitInstalls().weapons[id]?.title || "",
+  ) || tr("Ствол");
 
 /**
  * Поставить в очередь всё, что ждёт: по работе на ствол и одну на

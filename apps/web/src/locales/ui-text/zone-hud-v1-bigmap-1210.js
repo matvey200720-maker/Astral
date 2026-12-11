@@ -1,0 +1,416 @@
+/*
+ * Вид V1 мастерской, большая карта (7 вкладок); только альфа, `claude/design-v1-hud`, 10.12.2026. Русская строка → [uk, en, de, pl]; французский — `fr/zone-hud-v1-bigmap-1210.js`.
+ */
+export const zoneHudV1Bigmap1210 = {
+  "Цвета, слои поверх карты, текстура и чёткость": [
+    "Кольори, шари поверх карти, текстура та чіткість",
+    "Colors, layers over the map, texture and sharpness",
+    "Farben, Ebenen über der Karte, Textur und Schärfe",
+    "Kolory, warstwy nad mapą, tekstura i ostrość",
+  ],
+  "Щёлкните по строке — настройки раскроются под ней. Кадр показывает карту так, как она встанет в игру":
+    [
+      "Клацніть по рядку — налаштування розгорнуться під ним. Кадр показує карту так, як вона стане в грі",
+      "Click a row and its settings open right below it. The frame shows the map as it will look in the game",
+      "Klicken Sie auf eine Zeile – die Einstellungen klappen darunter auf. Das Bild zeigt die Karte so, wie sie im Spiel aussehen wird",
+      "Kliknij wiersz – ustawienia rozwiną się pod nim. Kadr pokazuje mapę tak, jak będzie wyglądać w grze",
+    ],
+  "Подписи и значки": [
+    "Підписи та значки",
+    "Labels and icons",
+    "Beschriftungen und Symbole",
+    "Podpisy i ikony",
+  ],
+  "Наборы подписей, значки, шрифт и цвет": [
+    "Набори підписів, значки, шрифт і колір",
+    "Label sets, icons, font and color",
+    "Beschriftungssets, Symbole, Schrift und Farbe",
+    "Zestawy podpisów, ikony, czcionka i kolor",
+  ],
+  "Щёлкните по подписи или значку на карте — откроются его настройки. Наборы — в строке «Названия мест»":
+    [
+      "Клацніть по підпису чи значку на карті — відкриються його налаштування. Набори — у рядку «Назви місць»",
+      "Click a label or an icon on the map to open its settings. Sets are in the “Place names” row",
+      "Klicken Sie auf eine Beschriftung oder ein Symbol auf der Karte, um die Einstellungen zu öffnen. Sets finden Sie in der Zeile „Ortsnamen“",
+      "Kliknij podpis lub ikonę na mapie – otworzą się jej ustawienia. Zestawy są w wierszu „Nazwy miejsc”",
+    ],
+  "Кисть, линия, стрелка, фигуры, надписи, картинки": [
+    "Пензель, лінія, стрілка, фігури, написи, картинки",
+    "Brush, line, arrow, shapes, text, pictures",
+    "Pinsel, Linie, Pfeil, Formen, Texte, Bilder",
+    "Pędzel, linia, strzałka, kształty, napisy, obrazy",
+  ],
+  "Выберите, чем рисовать, и ведите мышью по карте; щёлкните по нарисованному — настройки":
+    [
+      "Оберіть, чим малювати, і ведіть мишею по карті; клацніть по намальованому — налаштування",
+      "Pick a tool and drag the mouse over the map; click what you drew to change its settings",
+      "Wählen Sie ein Werkzeug und ziehen Sie mit der Maus über die Karte; ein Klick auf Gezeichnetes öffnet dessen Einstellungen",
+      "Wybierz narzędzie i przeciągnij myszą po mapie; kliknij narysowany element – otworzą się jego ustawienia",
+    ],
+  "Территории, готовые зоны сервера, метки и табло": [
+    "Території, готові зони сервера, мітки та табло",
+    "Territories, ready-made server zones, marks and the board",
+    "Gebiete, fertige Serverzonen, Markierungen und Anzeige",
+    "Tereny, gotowe strefy serwera, znaczniki i tablica",
+  ],
+  "Щёлкните по зоне на карте — откроются её заливка, подпись и цвет. Готовые зоны сервера — в первой строке":
+    [
+      "Клацніть по зоні на карті — відкриються її заливка, підпис і колір. Готові зони сервера — у першому рядку",
+      "Click a zone on the map to open its fill, label and color. Ready-made server zones are in the first row",
+      "Klicken Sie auf eine Zone auf der Karte, um Füllung, Beschriftung und Farbe zu öffnen. Fertige Serverzonen stehen in der ersten Zeile",
+      "Kliknij strefę na mapie – otworzą się jej wypełnienie, podpis i kolor. Gotowe strefy serwera są w pierwszym wierszu",
+    ],
+  "Что показано на карте, порядок и замки": [
+    "Що показано на карті, порядок і замки",
+    "What is shown on the map, order and locks",
+    "Was auf der Karte angezeigt wird, Reihenfolge und Sperren",
+    "Co jest pokazane na mapie, kolejność i blokady",
+  ],
+  "Строка слоя — показать или скрыть, «Тонкая настройка» — всё дерево до объектов, порядок — перетаскиванием":
+    [
+      "Рядок шару — показати чи приховати, «Тонке налаштування» — усе дерево до об’єктів, порядок — перетягуванням",
+      "A layer row shows or hides it, “Fine tuning” holds the whole tree down to objects, drag to reorder",
+      "Zeile einer Ebene: ein- oder ausblenden; „Feineinstellung“ zeigt den ganzen Baum bis zu den Objekten, die Reihenfolge ändern Sie per Ziehen",
+      "Wiersz warstwy – pokaż lub ukryj, „Dostrajanie” – całe drzewo aż do obiektów, kolejność zmienia się przeciąganiem",
+    ],
+  "Выключатель прячет все зоны, значки и подписи остаются.": [
+    "Вимикач ховає всі зони, значки й підписи залишаються.",
+    "The switch hides all zones; icons and labels stay.",
+    "Der Schalter blendet alle Zonen aus, Symbole und Beschriftungen bleiben.",
+    "Przełącznik ukrywa wszystkie strefy, ikony i podpisy zostają.",
+  ],
+  "Готовые зоны сервера": [
+    "Готові зони сервера",
+    "Ready-made server zones",
+    "Fertige Serverzonen",
+    "Gotowe strefy serwera",
+  ],
+  "Наборов зон: {0}": [
+    "Наборів зон: {0}",
+    "Zone sets: {0}",
+    "Zonen-Sets: {0}",
+    "Zestawów stref: {0}",
+  ],
+  "Табло стоит на карте": [
+    "Табло стоїть на карті",
+    "The board is on the map",
+    "Die Anzeige steht auf der Karte",
+    "Tablica jest na mapie",
+  ],
+  Общее: ["Загальне", "General", "Allgemein", "Ogólne"],
+  "Как выглядят зоны": [
+    "Як виглядають зони",
+    "How zones look",
+    "So sehen Zonen aus",
+    "Wygląd stref",
+  ],
+  "Заливка, граница, свечение, раскраска": [
+    "Заливка, межа, сяйво, розфарбування",
+    "Fill, border, glow, coloring",
+    "Füllung, Rand, Leuchten, Einfärben",
+    "Wypełnienie, granica, poświata, kolorowanie",
+  ],
+  "Рисунок виден на карте": [
+    "Малюнок видно на карті",
+    "The drawing is visible on the map",
+    "Die Zeichnung ist auf der Karte sichtbar",
+    "Rysunek jest widoczny na mapie",
+  ],
+  Нарисовано: ["Намальовано", "Drawn", "Gezeichnet", "Narysowano"],
+  "Что нарисовано": [
+    "Що намальовано",
+    "What is drawn",
+    "Was gezeichnet ist",
+    "Co narysowano",
+  ],
+  "Мазков: {0} · надписей: {1} · картинок: {2}": [
+    "Мазків: {0} · написів: {1} · картинок: {2}",
+    "Strokes: {0} · texts: {1} · pictures: {2}",
+    "Striche: {0} · Texte: {1} · Bilder: {2}",
+    "Pociągnięcia: {0} · napisy: {1} · obrazy: {2}",
+  ],
+  "Рисунок на карте": [
+    "Малюнок на карті",
+    "Drawing on the map",
+    "Zeichnung auf der Karte",
+    "Rysunek na mapie",
+  ],
+  "Каждый мазок, фигуру, надпись и картинку можно выбрать на карте или в «Слоях»: порядок, замки и группы — там.":
+    [
+      "Кожен мазок, фігуру, напис і картинку можна вибрати на карті або в «Шарах»: порядок, замки й групи — там.",
+      "Each stroke, shape, text and picture can be picked on the map or in “Layers”: order, locks and groups are there.",
+      "Jeden Strich, jede Form, jeden Text und jedes Bild können Sie auf der Karte oder unter „Ebenen“ auswählen: Reihenfolge, Sperren und Gruppen finden Sie dort.",
+      "Każde pociągnięcie, kształt, napis i obraz można wybrać na mapie lub w „Warstwach”: kolejność, blokady i grupy są tam.",
+    ],
+  "Отдаление, чёткость и размытие возвращены": [
+    "Віддалення, чіткість і розмиття повернуто",
+    "Zoom-out, sharpness and blur restored",
+    "Abstand, Schärfe und Unschärfe zurückgesetzt",
+    "Oddalenie, ostrość i rozmycie przywrócone",
+  ],
+  "Один режим на всё": [
+    "Один режим на все",
+    "One mode for everything",
+    "Ein Modus für alles",
+    "Jeden tryb na wszystko",
+  ],
+  "Отдаление, чёткость и размытие за картой — штатные, как в игре.": [
+    "Віддалення, чіткість і розмиття за картою — штатні, як у грі.",
+    "Zoom-out, sharpness and the blur behind the map are stock, as in the game.",
+    "Abstand, Schärfe und die Unschärfe hinter der Karte sind Standard wie im Spiel.",
+    "Oddalenie, ostrość i rozmycie za mapą są standardowe, jak w grze.",
+  ],
+  "Как открывается": [
+    "Як відкривається",
+    "How it opens",
+    "Wie sie sich öffnet",
+    "Jak się otwiera",
+  ],
+  "Отдаление при открытии": [
+    "Віддалення під час відкриття",
+    "Zoom-out on opening",
+    "Abstand beim Öffnen",
+    "Oddalenie przy otwarciu",
+  ],
+  "Три плитки и ползунок — одно и то же значение, в одном месте.": [
+    "Три плитки й повзунок — те саме значення, в одному місці.",
+    "Three tiles and the slider are one and the same value, in one place.",
+    "Drei Kacheln und der Regler sind ein und derselbe Wert an einer Stelle.",
+    "Trzy kafelki i suwak to ta sama wartość w jednym miejscu.",
+  ],
+  "Размытие видно только в игре; в редакторе показан образец.": [
+    "Розмиття видно лише в грі; в редакторі показано зразок.",
+    "The blur is only visible in the game; the editor shows a sample.",
+    "Die Unschärfe ist nur im Spiel zu sehen; im Editor wird ein Muster gezeigt.",
+    "Rozmycie widać tylko w grze; w edytorze pokazano próbkę.",
+  ],
+  "Шрифт, регистр и обводка всех подписей — в строке «Шрифт и вид подписей».": [
+    "Шрифт, регістр і обведення всіх підписів — у рядку «Шрифт і вигляд підписів».",
+    "Font, case and outline for all labels are in the “Label font and style” row.",
+    "Schrift, Groß-/Kleinschreibung und Kontur aller Beschriftungen finden Sie in der Zeile „Beschriftungsschrift und -stil“.",
+    "Czcionka, wielkość liter i obrys wszystkich podpisów są w wierszu „Czcionka i wygląd podpisów”.",
+  ],
+  "Заливка и граница зон — во вкладке «Зоны», строка «Как выглядят зоны».": [
+    "Заливка та межа зон — на вкладці «Зони», рядок «Як виглядають зони».",
+    "Zone fill and border are in the “Zones” tab, the “How zones look” row.",
+    "Füllung und Rand der Zonen finden Sie im Tab „Zonen“, Zeile „So sehen Zonen aus“.",
+    "Wypełnienie i granica stref są na karcie „Strefy”, w wierszu „Wygląd stref”.",
+  ],
+  "Те же значки видны и на мини-карте: у игры это один файл.": [
+    "Ті самі значки видно й на мінікарті: у гри це один файл.",
+    "The same icons show on the minimap too: in the game it is a single file.",
+    "Dieselben Symbole erscheinen auch auf der Minikarte: Im Spiel ist das eine einzige Datei.",
+    "Te same ikony widać też na minimapie: w grze to jeden plik.",
+  ],
+  "Подписи и значки показаны": [
+    "Підписи та значки показано",
+    "Labels and icons are shown",
+    "Beschriftungen und Symbole werden angezeigt",
+    "Podpisy i ikony są pokazane",
+  ],
+  "Подписи и значки на карте": [
+    "Підписи та значки на карті",
+    "Labels and icons on the map",
+    "Beschriftungen und Symbole auf der Karte",
+    "Podpisy i ikony na mapie",
+  ],
+  "Показывать подписи и значки": [
+    "Показувати підписи та значки",
+    "Show labels and icons",
+    "Beschriftungen und Symbole anzeigen",
+    "Pokazuj podpisy i ikony",
+  ],
+  "Подписи и значки лежат в одном слое карты: выключатель прячет оба.": [
+    "Підписи та значки лежать в одному шарі карти: вимикач ховає обидва.",
+    "Labels and icons live in one map layer: the switch hides both.",
+    "Beschriftungen und Symbole liegen in einer Kartenebene: Der Schalter blendet beide aus.",
+    "Podpisy i ikony są w jednej warstwie mapy: przełącznik ukrywa oba.",
+  ],
+  "Названия мест": ["Назви місць", "Place names", "Ortsnamen", "Nazwy miejsc"],
+  "Наборов на карте: {0}": [
+    "Наборів на карті: {0}",
+    "Sets on the map: {0}",
+    "Sets auf der Karte: {0}",
+    "Zestawy na mapie: {0}",
+  ],
+  "Мои надписи": ["Мої написи", "My texts", "Meine Texte", "Moje napisy"],
+  "Тексты, которые вы поставили инструментом «Текст»": [
+    "Тексти, які ви поставили інструментом «Текст»",
+    "Texts you placed with the “Text” tool",
+    "Texte, die Sie mit dem Werkzeug „Text“ platziert haben",
+    "Teksty umieszczone narzędziem „Tekst”",
+  ],
+  "Надписи ставит и правит инструмент «Текст» во вкладке «Рисунок»; все они — в «Слоях».":
+    [
+      "Написи ставить і править інструмент «Текст» на вкладці «Малюнок»; усі вони — в «Шарах».",
+      "Texts are placed and edited with the “Text” tool in the “Drawing” tab; all of them are in “Layers”.",
+      "Texte setzen und bearbeiten Sie mit dem Werkzeug „Text“ im Tab „Zeichnung“; alle stehen unter „Ebenen“.",
+      "Napisy dodaje i edytuje narzędzie „Tekst” na karcie „Rysunek”; wszystkie są w „Warstwach”.",
+    ],
+  "Значки игры": ["Значки гри", "Game icons", "Spielsymbole", "Ikony gry"],
+  "Заменить, скрыть или поставить свою картинку": [
+    "Замінити, сховати або поставити свою картинку",
+    "Replace, hide or use your own picture",
+    "Ersetzen, ausblenden oder ein eigenes Bild verwenden",
+    "Zastąp, ukryj lub ustaw własny obraz",
+  ],
+  "АЗС, больницы, свои точки — щёлкайте по карте": [
+    "АЗС, лікарні, свої точки — клацайте по карті",
+    "Gas stations, hospitals, your own points: click the map",
+    "Tankstellen, Krankenhäuser, eigene Punkte: Klicken Sie auf die Karte",
+    "Stacje paliw, szpitale, własne punkty – klikaj po mapie",
+  ],
+  "Значки наборов": [
+    "Значки наборів",
+    "Set icons",
+    "Set-Symbole",
+    "Ikony zestawów",
+  ],
+  "Точки и круги внутри наборов подписей": [
+    "Точки та кола всередині наборів підписів",
+    "Dots and circles inside label sets",
+    "Punkte und Kreise in Beschriftungssets",
+    "Punkty i okręgi w zestawach podpisów",
+  ],
+  "Размер и цвет точек набора — на экране самого набора: откройте строку «Наборы подписей» и выберите набор.":
+    [
+      "Розмір і колір точок набору — на екрані самого набору: відкрийте рядок «Набори підписів» і виберіть набір.",
+      "A set’s dot size and color are on the set’s own screen: open the “Label sets” row and choose a set.",
+      "Größe und Farbe der Punkte eines Sets stehen auf dem Bildschirm des Sets: Öffnen Sie die Zeile „Beschriftungssets“ und wählen Sie ein Set.",
+      "Rozmiar i kolor punktów zestawu są na ekranie samego zestawu: otwórz wiersz „Zestawy podpisów” i wybierz zestaw.",
+    ],
+  "Зоны и общее": [
+    "Зони та загальне",
+    "Zones and general",
+    "Zonen und Allgemeines",
+    "Strefy i ogólne",
+  ],
+  Показаны: ["Показано", "Shown", "Angezeigt", "Pokazane"],
+  Скрыты: ["Приховано", "Hidden", "Ausgeblendet", "Ukryte"],
+  "Шрифт, размер, цвет, регистр": [
+    "Шрифт, розмір, колір, регістр",
+    "Font, size, color, case",
+    "Schrift, Größe, Farbe, Groß-/Kleinschreibung",
+    "Czcionka, rozmiar, kolor, wielkość liter",
+  ],
+  "Все слои показаны": [
+    "Усі шари показано",
+    "All layers shown",
+    "Alle Ebenen angezeigt",
+    "Wszystkie warstwy pokazane",
+  ],
+  "Все слои скрыты": [
+    "Усі шари приховано",
+    "All layers hidden",
+    "Alle Ebenen ausgeblendet",
+    "Wszystkie warstwy ukryte",
+  ],
+  "Показать или скрыть все слои": [
+    "Показати чи сховати всі шари",
+    "Show or hide all layers",
+    "Alle Ebenen ein- oder ausblenden",
+    "Pokaż lub ukryj wszystkie warstwy",
+  ],
+  "Показать все слои": [
+    "Показати всі шари",
+    "Show all layers",
+    "Alle Ebenen anzeigen",
+    "Pokaż wszystkie warstwy",
+  ],
+  "Скрыть все слои": [
+    "Сховати всі шари",
+    "Hide all layers",
+    "Alle Ebenen ausblenden",
+    "Ukryj wszystkie warstwy",
+  ],
+  "Сила теней": [
+    "Сила тіней",
+    "Shadow strength",
+    "Schattenstärke",
+    "Siła cieni",
+  ],
+  "Общий тон карты": [
+    "Загальний тон карти",
+    "Overall map tone",
+    "Gesamtton der Karte",
+    "Ogólny ton mapy",
+  ],
+  "Тон карты как в игре": [
+    "Тон карти як у грі",
+    "Map tone as in the game",
+    "Kartenton wie im Spiel",
+    "Ton mapy jak w grze",
+  ],
+  готовые: ["готові", "ready-made", "fertig", "gotowe"],
+  "«Очень чёткая» тяжелее для видеопамяти; вес, подсказки и «Поставить «Чёткую»» — во вкладке «Карта в игре».":
+    [
+      "«Дуже чітка» важча для відеопам’яті; вага, підказки та «Поставити «Чітку»» — на вкладці «Карта в грі».",
+      "“Very sharp” is heavier on video memory; the weight, hints and “Set to Sharp” are in the “Map in the game” tab.",
+      "„Sehr scharf“ belastet den Grafikspeicher stärker; Gewicht, Hinweise und „Auf Scharf stellen“ finden Sie im Tab „Karte im Spiel“.",
+      "„Bardzo ostra” obciąża pamięć wideo bardziej; waga, wskazówki i „Ustaw Ostrą” są na karcie „Mapa w grze”.",
+    ],
+  "Вес и подсказки": [
+    "Вага та підказки",
+    "Weight and hints",
+    "Gewicht und Hinweise",
+    "Waga i wskazówki",
+  ],
+  "Вид карты как в игре": [
+    "Вигляд карти як у грі",
+    "Map style as in the game",
+    "Kartenansicht wie im Spiel",
+    "Wygląd mapy jak w grze",
+  ],
+  "Выбрано на карте": [
+    "Вибрано на карті",
+    "Selected on the map",
+    "Auf der Karte ausgewählt",
+    "Wybrano na mapie",
+  ],
+  "Щёлкните по зоне, значку или подписи — и тяните. Вид карты, цвета и рельеф — слева, во вкладке «Вид карты».":
+    [
+      "Клацніть по зоні, значку чи підпису — і тягніть. Вигляд карти, кольори та рельєф — ліворуч, на вкладці «Вигляд карти».",
+      "Click a zone, icon or label and drag it. Map style, colors and relief are on the left, in the “Map style” tab.",
+      "Klicken Sie auf eine Zone, ein Symbol oder eine Beschriftung und ziehen Sie sie. Kartenansicht, Farben und Relief finden Sie links im Tab „Kartenansicht“.",
+      "Kliknij strefę, ikonę lub podpis i przeciągnij. Wygląd mapy, kolory i rzeźba terenu są po lewej, na karcie „Wygląd mapy”.",
+    ],
+  "Наборы подписей, значки и их вид. Щёлкните по подписи на карте — откроются её настройки.":
+    [
+      "Набори підписів, значки та їхній вигляд. Клацніть по підпису на карті — відкриються його налаштування.",
+      "Label sets, icons and how they look. Click a label on the map to open its settings.",
+      "Beschriftungssets, Symbole und ihr Aussehen. Klicken Sie auf eine Beschriftung auf der Karte, um die Einstellungen zu öffnen.",
+      "Zestawy podpisów, ikony i ich wygląd. Kliknij podpis na mapie – otworzą się jego ustawienia.",
+    ],
+  "Готовые зоны сервера, наборы зон, метки Majestic и табло расписания.": [
+    "Готові зони сервера, набори зон, мітки Majestic і табло розкладу.",
+    "Ready-made server zones, zone sets, Majestic marks and the timetable board.",
+    "Fertige Serverzonen, Zonen-Sets, Majestic-Markierungen und die Fahrplananzeige.",
+    "Gotowe strefy serwera, zestawy stref, znaczniki Majestic i tablica rozkładu.",
+  ],
+  "По фону": ["За фоном", "By background", "Nach Hintergrund", "Według tła"],
+  "Цветом зоны": [
+    "Кольором зони",
+    "Zone colour",
+    "Zonenfarbe",
+    "Kolorem strefy",
+  ],
+  "Глаз прячет все зоны, значки и подписи остаются.": [
+    "Око ховає всі зони, значки й підписи лишаються.",
+    "The eye hides all zones; icons and labels stay.",
+    "Das Auge blendet alle Zonen aus, Symbole und Beschriftungen bleiben.",
+    "Oko ukrywa wszystkie strefy, ikony i podpisy zostają.",
+  ],
+  "Выберите значок в списке выше: его можно заменить значком игры, поставить свою картинку или скрыть.":
+    [
+      "Виберіть значок у списку вище: його можна замінити значком гри, поставити своє зображення або сховати.",
+      "Pick an icon in the list above: you can replace it with a game icon, set your own image or hide it.",
+      "Wählen Sie oben ein Symbol: Es lässt sich durch ein Spielsymbol ersetzen, mit einem eigenen Bild belegen oder ausblenden.",
+      "Wybierz ikonę z listy powyżej: można ją zamienić na ikonę gry, wstawić własny obraz albo ukryć.",
+    ],
+  "Подписи и значки лежат в одном слое карты: глаз прячет оба.": [
+    "Підписи й значки лежать в одному шарі карти: око ховає обидва.",
+    "Labels and icons share one map layer: the eye hides both.",
+    "Beschriftungen und Symbole liegen in einer Kartenebene: Das Auge blendet beide aus.",
+    "Podpisy i ikony leżą w jednej warstwie mapy: oko ukrywa oba.",
+  ],
+};

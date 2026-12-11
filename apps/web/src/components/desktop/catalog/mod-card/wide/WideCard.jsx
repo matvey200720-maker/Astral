@@ -37,7 +37,8 @@ import {
 } from "../../../../../features/catalog/prize-pack.js";
 import { isCatalogWork } from "../../../../../features/workshop/works/catalog-work.js";
 import { useLoopAvailability } from "../../../../../features/live-loop/useLoopAvailability.js";
-import { loopPreviewModeOfPart, modsWantLoops } from "../../../../../features/live-loop/loop-preview-source.js";
+import { LOOP_PREVIEW_MODES, loopCardModeOfPart, modsWantLoops, useKnownWeaponGroups } from "../../../../../features/live-loop/loop-preview-source.js";
+import { usePreviewPoster } from "../../../../../features/live-loop/loop-poster.js";
 import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
 import { packContentsCopy } from "../../../../../features/catalog/pack-contents-copy.js";
 import { soundWeaponRows } from "../../../../../features/catalog/sound-rows.js";
@@ -62,6 +63,7 @@ import ClothingColourPick from "../../../clothing/ClothingColourPick.jsx";
 import { ActionNotes, ActionRow, ActionsProvider } from "./WideActions.jsx";
 import CardFeed from "./CardFeed.jsx";
 import CardGallery from "./CardGallery.jsx";
+import { useLivingSlides } from "./living-slides.js";
 import CardHead from "./CardHead.jsx";
 import { SideDrawer } from "./CardOverlay.jsx";
 import { PlayerBody } from "./CardPlayers.jsx";
@@ -440,20 +442,29 @@ function DrawerBody({
 
 /* ---------- карточка ---------- */
 
+/* Пока код вида в кадре едет (в первый раз), на его месте тот же кадр, что был на слайде: сам слой вида чёрный. У вида петли — первый кадр её ролика. */
+function LiveStill({ kind, part, poster }) {
+  const mode = LOOP_PREVIEW_MODES.includes(kind) ? kind : "";
+  const still = usePreviewPoster(mode, useKnownWeaponGroups(part, mode));
+  const src = still.url || (still.status === "pending" ? "" : poster);
+  return src ? <img className="xw-live-still" src={src} alt="" draggable="false" /> : null;
+}
+
 export default function WideCard({ view, page, kind, opening, pageRef }) {
   useTr();
   /* Какие режимы живой петли записаны (кнопка «Предпросмотр» у трассера, попаданий и килла и живой кадр карточки); пока манифест не прочитан — как раньше. Манифест читается,
      только если у мода или его частей есть вид с петлёй. */
   useLoopAvailability(modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]));
   const copy = cardWideCopy(view.language);
-  const items = useSceneItems({ kind, page });
+  const scene = useSceneItems({ kind, page });
   /* После «назад» из редактора выбранный ствол тот же, а не первый кадр (`editor-return.js`: выбор запоминается вместе с прокруткой). */
   const [active, setActive] = useState(() =>
     Math.max(
       0,
-      items.findIndex((entry) => entry.key === view.returnPick),
+      scene.findIndex((entry) => entry.key === view.returnPick),
     ),
   );
+  const [items, dropSlide] = useLivingSlides(scene, setActive);
   // Поверх страницы — только панель «Состав»; вид, запущенный в кадре галереи (`live`: ключ кадра, род вида и его данные), живёт на месте картинки.
   const [drawer, setDrawer] = useState(false);
   const [live, setLive] = useState(null);
@@ -546,7 +557,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   const liveOf = (entry) => {
     if (kind !== WIDE_REDUX || !entry?.key?.startsWith("part:")) return null;
     const own = page.contents.find((tile) => tile?.mod && `part:${tile.mod.id}` === entry.key);
-    return own && loopPreviewModeOfPart(own.mod) ? own.mod : null;
+    return own && loopCardModeOfPart(own.mod) ? own.mod : null;
   };
   const badgeOf = (entry) => {
     const { item } = entry;
@@ -658,7 +669,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     const kind = mod ? previewKindOfMod(view.mod) : found.kind;
     if (!kind) return null;
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<LiveStill kind={kind} part={mod ? view.mod : found.part} poster={found.poster} />}>
         <InlinePreview
           kind={kind}
           part={mod ? view.mod : found.part}
@@ -834,6 +845,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
             cover={page.headCover}
             stage={stage}
             onStop={stopLive}
+            onDead={dropSlide}
           />
         ) : (
           <div

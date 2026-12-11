@@ -20,9 +20,8 @@ import { getLibraryStatus, reinstallAfterRestore } from "../api.js";
 import { tr } from "../locales/ui.js";
 import { runBesideWorkshopInstalls } from "../features/workshop/install-queue/index.js";
 import {
-  detachedPoints,
-  parkPoints,
   syncParkedMods,
+  syncParkedPoints,
   unparkPoints,
 } from "../features/library/parked-installs.js";
 import { applyLibraryRemovalResult, readParkedWorkshopUnits } from "../workshop-library.js";
@@ -76,14 +75,14 @@ export function useCheckRemoved({ gameId, language, notify, refreshProfile }) {
     const events = profile?.reconcile?.[targetId] || [];
     if (list.length || events.some((event) => event?.kind === "restored-by-launcher")) {
       const status = await getLibraryStatus({ targetId }).catch(() => null);
-      changed = parkPoints(detachedPoints(status)) || changed;
+      changed = syncParkedPoints(status) || changed;
     }
     if (changed) setRevision((value) => value + 1);
   }, []);
 
-  /* Пересверить точки работ хоста (библиотека и мастерская открылись). */
+  /* Пересверить точки работ хоста (библиотека и мастерская открылись): ушедшие — в «снятые», вернувшиеся в игру — обратно. */
   const onLibraryStatus = useCallback((status) => {
-    if (parkPoints(detachedPoints(status))) setRevision((value) => value + 1);
+    if (syncParkedPoints(status)) setRevision((value) => value + 1);
   }, []);
 
   const reinstall = useCallback(async () => {

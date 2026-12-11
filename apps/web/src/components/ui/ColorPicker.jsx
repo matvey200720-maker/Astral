@@ -550,6 +550,7 @@ const POPOVER_PROPS = {
   swatchLabel: "",
   alpha: 1,
   onAlphaChange: null,
+  v1: false,
 };
 
 export function ColorPopover(props) {
@@ -745,7 +746,9 @@ export function ColorPopover(props) {
 
   return (
     <div
-      className={cfg.className ? `ui-color-picker ${cfg.className}` : "ui-color-picker"}
+      className={["ui-color-picker", cfg.v1 && "is-v1", cfg.className]
+        .filter(Boolean)
+        .join(" ")}
       role={cfg.role}
       aria-label={label}
       style={cfg.style}
@@ -866,10 +869,15 @@ export function useColorPopover(props) {
   const spot = useAnchoredSpot(open, anchorRef, paletteRef);
   const close = useCallback(() => setOpen(false), []);
   useDismissal(open, anchorRef, paletteRef, close);
+  /* Окно живёт в хосте слоёв, вне оболочки редактора: вид палитр V1 (`v1.css`, «3. Палитры») оно берёт меткой от якоря.
+     Не `:root:has(.ui-editor-shell[data-v1])`: такой `:has()` браузер перепроверяет на каждую правку в окне. */
+  const v1 =
+    open && Boolean(anchorRef?.current?.closest?.(".ui-editor-shell[data-v1]"));
 
   // всё, кроме anchorRef, уходит в окно как есть; цвет — уже нормализованным
   const forwarded = {
     ...cfg,
+    v1,
     anchorRef: undefined,
     value: normalizeHex(cfg.value) || "#000000",
     style: { position: "fixed", left: spot.x, top: spot.y },

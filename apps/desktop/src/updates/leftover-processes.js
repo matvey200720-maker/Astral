@@ -7,14 +7,16 @@
  * работает только на этот запуск лаунчера, его результат всё равно некому принять, поэтому снимаем.
  */
 import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 
 const SCRIPT = `
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$root = $env:ASTRAL_SWEEP_ROOT.TrimEnd('\\') + '\\'
+$roots = @($env:ASTRAL_SWEEP_ROOT -split '[|]' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\\') + '\\' })
 $self = [int]$env:ASTRAL_SWEEP_SELF
 $found = Get-CimInstance Win32_Process | Where-Object {
-  $_.ProcessId -ne $self -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+  $image = $_.ExecutablePath
+  $_.ProcessId -ne $self -and $image -and @($roots | Where-Object { $image.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 }
 foreach ($item in $found) {
   $stopped = $true
@@ -33,16 +35,39 @@ export function parseSweep(output) {
   return rows;
 }
 
-/** Снять всё, что запущено из `appDir`, кроме самого лаунчера. Сбой не мешает выходу: `[]`. */
+/* Прежние и брошенные копии приложения в корне установки: из них ничего законно не работает. Процесс, который
+ * пережил прошлую замену, уезжает вместе с `app` в `app.old` и держит его файлы до следующего обновления
+ * (10.12.2026: «remove stale app.old … app.asar … being used by another process»). */
+const STALE_APP_DIR = /^app\.(?:old(?:-[1-9])?|new|bad)$/i;
+
+/** Папки прежних копий приложения в корне установки, которые есть на диске. */
+export function staleAppDirs(root, { list = (dir) => readdirSync(dir, { withFileTypes: true }) } = {}) {
+  if (!root) return [];
+  try {
+    return list(root)
+      .filter((entry) => entry.isDirectory() && STALE_APP_DIR.test(entry.name))
+      .map((entry) => path.join(root, entry.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Снять всё, что запущено из `appDir` (или из любой папки `dirs`), кроме самого лаунчера. Сбой не мешает выходу: `[]`.
+ * Пути — одной переменной окружения через `|` (в пути Windows его не бывает). Срок — 20 с: на медленном ПК
+ * PowerShell с `Get-CimInstance` поднимается дольше прежних 8 с, и тогда не снималось ничего.
+ */
 export function stopLeftoverProcesses({
   appDir,
+  dirs = appDir ? [appDir] : [],
   selfPid = process.pid,
   platform = process.platform,
   run = execFile,
   env = process.env,
-  timeoutMs = 8_000,
+  timeoutMs = 20_000,
 } = {}) {
-  if (platform !== "win32" || !appDir) return Promise.resolve([]);
+  const wanted = dirs.filter(Boolean).map((dir) => path.resolve(dir));
+  if (platform !== "win32" || wanted.length === 0) return Promise.resolve([]);
   return new Promise((resolve) => {
     run(
       "powershell.exe",
@@ -52,7 +77,7 @@ export function stopLeftoverProcesses({
         timeout: timeoutMs,
         encoding: "utf8",
         /* Путь — переменной окружения: в нём кириллица и пробелы. */
-        env: { ...env, ASTRAL_SWEEP_ROOT: path.resolve(appDir), ASTRAL_SWEEP_SELF: String(selfPid) },
+        env: { ...env, ASTRAL_SWEEP_ROOT: wanted.join("|"), ASTRAL_SWEEP_SELF: String(selfPid) },
       },
       (_error, stdout) => resolve(parseSweep(stdout)),
     );

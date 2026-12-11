@@ -204,6 +204,68 @@
   border-radius: calc(var(--astral-radius-lg) - 4px);
 }
 
+/* Трассеры и попадания V1 (перепись сценариев, альфа 156): кадр игры на всё место каркаса, без карточки 16:9 внутри. Рамка —
+   по пропорции кадра, но больше места (`useFrameBox` `fit: "cover"`), по центру; лишнее по краям срезает место. Приближение
+   попадания (голова, корпус) — внутри рамки: точка попадания остаётся посередине. Килл-эффект и след на экране — весь кадр
+   с полями (края эффекта важны), их поля — фон сцены (`fx-v1.css`, `screen-hits-v1.css`). */
+.fx-frame[data-fx-fill] {
+  overflow: hidden;
+}
+
+.fx-frame[data-fx-fill] > .fx-frame-box {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+}
+
+/* Постер петли (ниже) в кадре на всё место — тоже без скругления, как холст. */
+.fx-frame[data-fx-fill] .fx-frame-canvas,
+.fx-frame[data-fx-fill] .fx-frame-poster {
+  border-radius: 0;
+}
+
+/* Постер петли — первый кадр того же ролика поверх холста, пока запись не нарисовала свой (`features/live-loop/FxLoopStage.jsx`). */
+.fx-frame-box > img.fx-frame-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  border-radius: calc(var(--astral-radius-lg) - 4px);
+}
+
+/* Пока кадра записи на холсте нет, экранные слои хозяина спрятаны: холст килл-эффекта без кадра под собой непрозрачно чёрный и закрыл бы постер. */
+.fx-frame-box[data-fx-undrawn] > :not(.fx-frame-canvas, .fx-frame-poster) {
+  visibility: hidden;
+}
+
+/* Подпись загрузки поверх постера: только если ждать приходится дольше четверти секунды. */
+.fx-poster-wait {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--astral-radius);
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--astral-ink);
+  font-size: var(--astral-text-small);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  animation: fx-poster-wait-in var(--astral-duration-fast) var(--astral-ease) 250ms forwards;
+}
+
+@keyframes fx-poster-wait-in {
+  to {
+    opacity: 1;
+  }
+}
+
 /* Следы урона на экране поверх кадра игры: рамка по центру, след — холст ровно по границам кадра, мышь сквозь него идёт под него. */
 .fx-screen-frame {
   display: grid;

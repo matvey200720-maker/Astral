@@ -133,7 +133,7 @@ const ICONS = Object.freeze({
   boom: Waveform,
 });
 
-function PresetIcon({ id }) {
+export function PresetIcon({ id }) {
   const Icon = ICONS[String(id).split(":").pop()] || Waveform;
   return (
     <span className="snd-preset-icon" aria-hidden="true">

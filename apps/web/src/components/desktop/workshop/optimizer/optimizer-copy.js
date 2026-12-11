@@ -38,6 +38,10 @@ const RU = {
   installing: "Идёт установка…",
   removing: "Снимаем из игры…",
   queued: "В очереди…",
+  /* Плитка части в окне «Что входит»: что с ней в очереди (10.12.2026) — одной строкой, без переноса. */
+  partInstalling: "Идёт установка",
+  partRemoving: "Снимается",
+  partQueued: "В очереди",
   desktopOnly: "Ставится только в Astral Desktop",
   gameRunning:
     "GTA V запущена — закройте игру и переключите снова. В игре ничего не изменилось.",
@@ -98,6 +102,9 @@ const EN = {
   installing: "Installing…",
   removing: "Removing from the game…",
   queued: "Queued…",
+  partInstalling: "Installing",
+  partRemoving: "Removing",
+  partQueued: "Queued",
   desktopOnly: "Installs only in Astral Desktop",
   gameRunning:
     "GTA V is running — close the game and switch again. Nothing changed in the game.",
@@ -155,6 +162,9 @@ const UK = {
   installing: "Триває встановлення…",
   removing: "Знімаємо з гри…",
   queued: "У черзі…",
+  partInstalling: "Встановлюється",
+  partRemoving: "Знімається",
+  partQueued: "У черзі",
   desktopOnly: "Встановлюється лише в Astral Desktop",
   gameRunning:
     "GTA V запущена — закрийте гру й перемкніть знову. У грі нічого не змінилося.",
@@ -212,6 +222,9 @@ const DE = {
   installing: "Wird installiert…",
   removing: "Wird aus dem Spiel entfernt…",
   queued: "In der Warteschlange…",
+  partInstalling: "Wird installiert",
+  partRemoving: "Wird entfernt",
+  partQueued: "Wartet",
   desktopOnly: "Wird nur in Astral Desktop installiert",
   gameRunning:
     "GTA V läuft — schließen Sie das Spiel und schalten Sie erneut um. Im Spiel hat sich nichts geändert.",
@@ -269,6 +282,9 @@ const PL = {
   installing: "Instalowanie…",
   removing: "Usuwanie z gry…",
   queued: "W kolejce…",
+  partInstalling: "Instalowanie",
+  partRemoving: "Usuwanie",
+  partQueued: "W kolejce",
   desktopOnly: "Instaluje się tylko w Astral Desktop",
   gameRunning:
     "GTA V jest uruchomiona — zamknij grę i przełącz ponownie. W grze nic się nie zmieniło.",
@@ -326,6 +342,9 @@ const FR = {
   installing: "Installation en cours…",
   removing: "Retrait du jeu en cours…",
   queued: "En file d'attente…",
+  partInstalling: "Installation",
+  partRemoving: "Retrait",
+  partQueued: "En attente",
   desktopOnly: "S'installe uniquement dans Astral Desktop",
   gameRunning:
     "GTA V est lancé — fermez le jeu et basculez à nouveau. Rien n'a changé dans le jeu.",

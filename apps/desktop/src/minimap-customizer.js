@@ -53,7 +53,7 @@ import {
   releaseMinimapBlurMask,
 } from "./minimap-blur.js";
 import { provisionArchiveSupport } from "./loader-provisioner.js";
-import { minimapDistanceFiles } from "./minimap-distance.js";
+import { minimapDistanceFiles, stockDistanceFiles } from "./minimap-distance.js";
 import { callNativeEngine } from "./native-engine.js";
 import {
   engineVerifyFacts,
@@ -132,6 +132,8 @@ const defaultTools = () => ({
   gpsFiles: gpsPatchFiles,
   /* Слова расстояния (задача 1 ТЗ 17.10.2026): заплатки таблиц текста. */
   distanceFiles: minimapDistanceFiles,
+  /* Слова расстояния «как в игре»: ярлыки единиц — к заплатке до Astral. */
+  stockDistance: stockDistanceFiles,
   /* Накладки радара из живого minimap.gfx. */
   readGameFile: readLiveGameFile,
   /* Текстовый файл игры по записи архива. Подставляется снаружи, как и
@@ -147,6 +149,28 @@ const defaultTools = () => ({
     return fs.readFile(output, "utf8");
   },
 });
+
+/*
+ * Клал ли Astral раньше такие файлы мини-карты (11.12.2026): пакеты прежних
+ * установок лежат в кэше (`<кэш>/minimap-patches/<id>/payload/…`, у прежнего
+ * редактора «Меток и GPS» — `gps-patches`). Нет ни одного — остатков от них в
+ * игре нет, и «как в игре» не читает ради них архивы на каждом «Применить».
+ */
+const ASTRAL_PAYLOAD_FAMILIES = Object.freeze(["minimap-patches", "astral-minimap-patches", "gps-patches"]);
+const GPS_PAYLOAD = (name) => name === "hudcolor.dat" || name === "minimap.ytd" || /^nodes\d+\.ynd$/.test(name);
+const DISTANCE_PAYLOAD = (name) => /_global\.gxt2$/.test(name);
+
+async function astralPayloadHas(stateDir, test) {
+  if (!stateDir) return false;
+  for (const family of ASTRAL_PAYLOAD_FAMILIES) {
+    const root = path.join(path.resolve(stateDir), family);
+    for (const id of await fs.readdir(root).catch(() => [])) {
+      const names = await fs.readdir(path.join(root, id, "payload")).catch(() => []);
+      if (names.some((name) => test(String(name).toLowerCase()))) return true;
+    }
+  }
+  return false;
+}
 
 /*
  * Накладки радара «Групповых меток» (доделка 21, 19.10.2026) стоят в живом minimap.gfx. Базой мини-карты бывает не он, а
@@ -279,7 +303,7 @@ async function materialize(input, context, stateDir, tools) {
      (`minimap-blur.js`). Скрытой карте форма не нужна. */
   const mapShape = hidesMap ? null : minimapMapShape(normalized);
   const shaped = minimapShapeActive(mapShape);
-  const { blurMask, readGameText, readGameFile, gpsFiles, distanceFiles } = {
+  const { blurMask, readGameText, readGameFile, gpsFiles, distanceFiles, stockDistance } = {
     ...defaultTools(),
     ...tools,
   };
@@ -295,12 +319,25 @@ async function materialize(input, context, stateDir, tools) {
    * Метка и маршрут GPS (задача 10): цвет, значок и точность — файлы
    * hudcolor.dat, minimap.ytd и узлы дорог; они уходят тем же патчем, что
    * мини-карта, одной точкой отката. Размер и прозрачность метки — уже в
-   * minimap.gfx (компилятор). Метка и маршрут как в игре — GPS-файлов нет:
-   * прежняя версия мини-карты с ними снимается стопкой точек.
+   * minimap.gfx (компилятор).
+   *
+   * Метка и маршрут как в игре (11.12.2026, ведущая: «Применить» ставит всё
+   * состояние мини-карты) — тоже файлы: то, что оставила прежняя работа,
+   * возвращается к основе игрока до Astral — значок метки клеткой листа,
+   * узлы дорог, а в hudcolor.dat только строки, положенные самим Astral
+   * (`astralOnly`: палитру HUD меняют и цветные редуксы, их правка
+   * остаётся). Всё уже как в игре — файлов нет. Не прочиталось — мини-карта
+   * всё равно ставится, план говорит почему.
    */
   const gpsWork = minimapGpsWork(normalized.gps);
-  const gps = gpsWorkIsStock(gpsWork)
-    ? null
+  const gpsStock = gpsWorkIsStock(gpsWork);
+  const gps = gpsStock
+    ? (await astralPayloadHas(stateDir, GPS_PAYLOAD))
+      ? await gpsFiles({ gameRoot, work: gpsWork, astralOnly: true }, context, stateDir, tools).catch((error) => ({
+          files: [],
+          unavailable: error?.message || String(error),
+        }))
+      : null
     : await gpsFiles(
         {
           gameRoot,
@@ -319,27 +356,32 @@ async function materialize(input, context, stateDir, tools) {
         tools,
       );
   /* Слова расстояния — заплатки global.gxt2 всех языков в том же пакете;
-     не прочлись — мини-карта ставится, план говорит почему. */
-  const distance = await distanceFiles(
-    { gameRoot, stateDir, distance: normalized.distance },
+     не прочлись — мини-карта ставится, план говорит почему. Слова игры —
+     ярлыки единиц, что клала прежняя работа, возвращаются к основе. */
+  const distance = minimapDistanceActive(normalized.distance)
+    ? await distanceFiles({ gameRoot, stateDir, distance: normalized.distance }, tools)
+    : (await astralPayloadHas(stateDir, DISTANCE_PAYLOAD))
+      ? await stockDistance({ gameRoot, stateDir }, tools)
+      : null;
+  /* Маска «как в игре» (11.12.2026): ни скрытия, ни края, ни яркости, ни
+     формы — маски байт в байт из игры до Astral, если живые другие
+     (`minimap-blur.js`): «Скрыть карту» прежней работы не остаётся под новой. */
+  const stockMask = !(removesBlur || hidesMap || mapOpacity !== null || shaped);
+  const mask = await blurMask(
+    stockMask
+      ? { gameRoot, workDirectory, context, stateDir, stock: true }
+      : {
+          gameRoot,
+          workDirectory,
+          context,
+          stateDir,
+          hide: hidesMap,
+          sharpen: removesBlur,
+          opacity: mapOpacity,
+          ...(shaped ? { shape: mapShape } : {}),
+        },
     tools,
   );
-  const mask =
-    removesBlur || hidesMap || mapOpacity !== null || shaped
-      ? await blurMask(
-          {
-            gameRoot,
-            workDirectory,
-            context,
-            stateDir,
-            hide: hidesMap,
-            sharpen: removesBlur,
-            opacity: mapOpacity,
-            ...(shaped ? { shape: mapShape } : {}),
-          },
-          tools,
-        )
-      : null;
   /* Дальность радара — из таблицы ступеней игрока. Не прочиталась — пакет
      всё равно собирается из штатных чисел, и план говорит об этом. */
   const zoomBase = minimapZoomActive(normalized.zoom)
@@ -424,7 +466,9 @@ async function materialize(input, context, stateDir, tools) {
       gps: {
         files: gps ? gps.files.length : 0,
         summary: describeMinimapGps(normalized.gps),
-        ...(gps
+        /* «Как в игре»: сколько файлов прежней работы вернулось к основе и почему, если не вышло. */
+        ...(gpsStock ? { stock: true, reason: gps?.unavailable || "" } : {}),
+        ...(gps && !gps.unavailable
           ? { icon: gps.icon, iconNote: gps.iconNote, paths: gps.paths }
           : {}),
       },
@@ -434,6 +478,9 @@ async function materialize(input, context, stateDir, tools) {
         languages: distance?.languages || 0,
         labels: distance?.labels || 0,
         reason: distance?.unavailable || "",
+        /* Слова игры: сколько языков вернулось к основе до Astral и почему не вышло. */
+        ...(distance?.restored ? { restored: distance.restored } : {}),
+        ...(distance?.stockReason ? { stockReason: distance.stockReason } : {}),
       },
       base: {
         source: base.source,
@@ -443,13 +490,16 @@ async function materialize(input, context, stateDir, tools) {
       },
       blur: {
         mode: hidesMap ? "hidden" : removesBlur ? "none" : "game",
-        removed: Boolean(mask?.file),
+        removed: !stockMask && Boolean(mask?.file),
         /* Своя непрозрачность карты: `null` — как в игре. */
         opacity: mapOpacity,
         /* Форма карты: скругление 1…100 (100 — круг); у прямоугольника ключа нет. */
         ...(shaped ? { rounding: mapShape.rounding } : {}),
         textures: mask?.textures || [],
         reason: mask?.unavailable || "",
+        /* «Как в игре»: маски вернулись из игры до Astral; `hiddenLeft` — вернуть не из чего, а прежняя карта скрыта. */
+        ...(stockMask ? { stock: true, restored: Boolean(mask?.file) } : {}),
+        ...(mask?.hiddenLeft ? { hiddenLeft: true } : {}),
       },
     };
   } finally {

@@ -4,6 +4,7 @@
  * карточку каталога; здесь — их оболочка для React: холст, органы («В тело / В голову», «Вблизи / Вдали», ракурс, «Повторить выстрел») и честный ход загрузки.
  *
  * Петли нет или она не открылась — компонент показывает `fallback` (хозяин: прежнюю сцену), и разницы для человека нет.
+ * Пока ролик грузится (открытие, смена расстояния, ракурса или зоны), поверх холста стоит постер этой записи — первый кадр того же ролика, а не пустой холст.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IMPACT_ZONES, placementLayers } from "@modovik/ptfx-studio";
@@ -17,12 +18,13 @@ import { impactZoneSprites } from "../../components/desktop/workshop/impact-sim.
 import { tracerPreviewCanvas, tracerTextureKey } from "../../components/desktop/workshop/effects-preview.js";
 import { tr, useTr } from "../../locales/ui.js";
 import FxSceneWait from "../workshop/fx-frame/FxSceneWait.jsx";
-import { FRAME_DISTANCE_OPTIONS, FRAME_VIEW_OPTIONS, choiceOptions } from "../workshop/fx-frame/frame-choices.js";
+import { FRAME_DISTANCE_OPTIONS, FRAME_VIEW_OPTIONS, FRAME_WEAPON_OPTIONS, choiceOptions } from "../workshop/fx-frame/frame-choices.js";
 import { useFrameBox } from "../workshop/fx-frame/useFrameBox.js";
 import { burstLoop } from "./loop-burst.js";
 import { createLoopFxStage } from "./loop-fx-layer.js";
 import { createLoopPlayer } from "./loop-player.js";
-import { loopSource } from "./loop-source.js";
+import { preloadModePosters, warmNeighbours } from "./loop-poster.js";
+import { loopPosterUrl, loopSource } from "./loop-source.js";
 
 const ZONE_OPTIONS = Object.freeze([
   { value: "body", label: "В тело" },
@@ -30,10 +32,25 @@ const ZONE_OPTIONS = Object.freeze([
 ]);
 const EFFECT_LAYER = "fx";
 
+/* Рисовальщик плиты, который отмечает первый настоящий кадр записи на холсте (`end` проигрыватель зовёт после всех слоёв): тогда постер снимается. */
+function markingFirstFrame(plate, onFirst) {
+  let done = false;
+  return {
+    ...plate,
+    end(f) {
+      plate?.end?.(f);
+      if (done || !f?.color) return;
+      done = true;
+      onFirst();
+    },
+  };
+}
+
 /**
  * @param {object} props
  * @param {"tracer"|"hit"|"kill"|"screen-hit"} props.mode
- * @param {object} props.loop — `useFxLoop()`: `{ entry, view, distance, choices }`
+ * @param {object} props.loop — `useFxLoop()`: `{ entry, weapon, view, distance, choices }`
+ * @param {(weapon: string) => void} [props.onWeapon] — вкладка оружия (группа); без неё вкладок нет
  * @param {(view: string) => void} [props.onView]
  * @param {(distance: string) => void} [props.onDistance]
  * @param {"body"|"head"} [props.zone]
@@ -56,6 +73,7 @@ const EFFECT_LAYER = "fx";
 function FxLoopStage({
   mode,
   loop,
+  onWeapon = null,
   onView = null,
   onDistance = null,
   zone = "body",
@@ -70,6 +88,7 @@ function FxLoopStage({
   onShot = null,
   onDeath = null,
   onDraw = null,
+  killAfterMs = undefined,
   children = null,
   frameClass = "fx-range fx-frame",
   barExtra = null,
@@ -81,6 +100,7 @@ function FxLoopStage({
   source = null,
   createStage = createLoopFxStage,
   createPlayer = createLoopPlayer,
+  fill = false,
 }) {
   useTr();
   const copy = useEffectsCopy();
@@ -91,21 +111,28 @@ function FxLoopStage({
   const playerRef = useRef(null);
   const picturesRef = useRef(pictures);
   picturesRef.current = pictures;
-  const handlersRef = useRef({ onShot, onDeath, onDraw, onPlayer, autoplay });
-  handlersRef.current = { onShot, onDeath, onDraw, onPlayer, autoplay };
+  const handlersRef = useRef({ onShot, onDeath, onDraw, onPlayer, autoplay, killAfterMs });
+  handlersRef.current = { onShot, onDeath, onDraw, onPlayer, autoplay, killAfterMs };
   const [opened, setOpened] = useState({ id: "", loop: null, error: "" });
   const [state, setState] = useState({ status: "loading", done: 0, total: 0, stalled: false });
   const [hasRules, setHasRules] = useState(false);
   const [failures, setFailures] = useState([]);
+  /* Запись, чей кадр уже нарисован на холсте: пока это не выбранная — поверх стоит её постер. */
+  const [drawn, setDrawn] = useState("");
+  /* Записи остальных вкладок оружия: греются заранее вместе с соседними вариантами. */
+  const tabsRef = useRef([]);
+  tabsRef.current = loop.neighbours || [];
   const aspect = 16 / 9;
   const live = state.status === "ready";
-  const { boxRef, size } = useFrameBox({ ready: Boolean(entry), aspect });
+  const { boxRef, size } = useFrameBox({ ready: Boolean(entry), aspect, fit: fill ? "cover" : "contain" });
 
   /* Петля и проигрыватель живут, пока выбрана запись манифеста; другая запись — всё заново, хозяин при этом держит `fallback` или прежний кадр. */
   useEffect(() => {
     if (!entry || !canvasRef.current) return undefined;
     let alive = true;
     setState({ status: "loading", done: 0, total: 0, stalled: false });
+    setDrawn("");
+    if (plateSize === "full") void preloadModePosters(entry.mode, loops);
     const stage = createStage({
       canvas: canvasRef.current,
       share,
@@ -122,15 +149,23 @@ function FxLoopStage({
       .then((recorded) => {
         if (!alive) return;
         /* Предпросмотр стрельбы идёт без пауз: у трассера и попадания — очередь и шаг ствола вместо секунд покоя записи (`loop-burst.js`). */
-        const opening = burstLoop(recorded, mode);
+        /* У килла окно вокруг падения по длине эффекта автора; длина берётся на открытии, ползунок петлю не переоткрывает. */
+        const opening = burstLoop(recorded, mode, { killAfterMs: handlersRef.current.killAfterMs });
         stage.setLoop(opening);
-        player = createPlayer({ host: boxRef.current, loop: opening, size: plateSize, renderer: stage.plateRenderer, onState: (next) => alive && setState(next) });
+        const renderer = markingFirstFrame(stage.plateRenderer, () => alive && setDrawn(entry.id));
+        player = createPlayer({ host: boxRef.current, loop: opening, size: plateSize, renderer, onState: (next) => alive && setState(next) });
         player.addLayer(stage.layer({ id: EFFECT_LAYER }));
         playerRef.current = player;
         if (import.meta.env?.DEV) window.__astralLoopPlayer = player;
         setOpened({ id: entry.id, loop: opening, error: "" });
         handlersRef.current.onPlayer?.(player, opening);
-        player.ready.then(() => alive && handlersRef.current.autoplay !== false && player.play()).catch((error) => alive && setOpened({ id: entry.id, loop: null, error: String(error?.message || error) }));
+        player.ready
+          .then(() => {
+            if (!alive) return;
+            if (handlersRef.current.autoplay !== false) player.play();
+            if (plateSize === "full") void warmNeighbours(entry, { tabs: tabsRef.current, source: loops });
+          })
+          .catch((error) => alive && setOpened({ id: entry.id, loop: null, error: String(error?.message || error) }));
       })
       .catch((error) => alive && setOpened({ id: entry.id, loop: null, error: String(error?.message || error) }));
     return () => {
@@ -208,22 +243,32 @@ function FxLoopStage({
   if (!entry) return fallback;
   if (failed) return fallback;
   const waiting = !ready || !live;
+  const undrawn = drawn !== entry.id;
+  const poster = undrawn ? loopPosterUrl(entry) : "";
+  const weaponOptions = choiceOptions(FRAME_WEAPON_OPTIONS, loop.choices.weapons || [], tr);
   const viewOptions = choiceOptions(FRAME_VIEW_OPTIONS, loop.choices.views, tr);
   const distanceOptions = choiceOptions(FRAME_DISTANCE_OPTIONS, loop.choices.distances, tr);
   const synthetic = ready && opened.loop?.stand === "synthetic";
   const noExit = mode === "hit" && loop.view === "victim" && Boolean(zones) && playlist.includes(zone) && !placementLayers(zones[zone], "back").length;
   return (
-    <div className={frameClass} ref={boxRef} data-fx-loop="" data-fx-view={loop.view || undefined} data-fx-distance={loop.distance || undefined}>
-      <div className="fx-frame-box" style={{ width: size.width || undefined, height: size.height || undefined }}>
+    <div className={frameClass} ref={boxRef} data-fx-loop="" data-fx-weapon={loop.weapon || undefined} data-fx-view={loop.view || undefined} data-fx-distance={loop.distance || undefined} data-fx-fill={fill ? "" : undefined}>
+      <div className="fx-frame-box" data-fx-undrawn={undrawn ? "" : undefined} style={{ width: size.width || undefined, height: size.height || undefined }}>
         <canvas ref={canvasRef} className="fx-frame-canvas" role="img" aria-label={tr("Выстрел поверх кадра игры: вспышка, след и попадание. Правила — из вашей игры.")} />
+        {poster ? <img className="fx-frame-poster" src={poster} alt="" draggable="false" decoding="sync" data-fx-poster="" /> : null}
         {/* Экранные слои хозяина (килл-эффект, следы урона) — поверх кадра, в той же рамке. */}
         {children}
       </div>
-      {waiting && plateSize !== "card" ? <FxSceneWait title="Загружаем живой кадр игры…" progress={{ known: state.total > 0, done: state.done, total: state.total }} /> : null}
+      {/* С постером кадр уже на месте: непрозрачная заставка закрыла бы его, остаётся только подпись поверх. */}
+      {!waiting || plateSize === "card" ? null : poster ? (
+        <span className="fx-poster-wait" role="status">{tr("Загружаем живой кадр игры…")}</span>
+      ) : (
+        <FxSceneWait title="Загружаем живой кадр игры…" progress={{ known: state.total > 0, done: state.done, total: state.total }} />
+      )}
       {controls ? (
         <>
           <StageBar label={tr("Параметры кадра")}>
             {barExtra}
+            {weaponOptions.length > 0 && onWeapon && <SegmentedControl size="sm" label={tr("Оружие в кадре")} options={weaponOptions} value={loop.weapon} onChange={onWeapon} />}
             {mode === "hit" && onZone && (
               <SegmentedControl size="sm" label={tr("Куда попадает пуля")} options={ZONE_OPTIONS.map((item) => ({ ...item, label: tr(item.label) }))} value={zone} onChange={onZone} />
             )}

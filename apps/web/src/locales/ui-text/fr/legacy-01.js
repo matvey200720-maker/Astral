@@ -379,7 +379,7 @@ export const frLegacy01 = {
   "Свернуть список": "Réduire la liste",
   "Свечение": "Lueur",
   "Свой след для разных стволов": "Une traînée propre à chaque arme",
-  "Свой цвет": "Couleur personnalisée",
+  "Свой цвет": "Votre couleur",
   "Сейчас это штатная кровь игры: смени цвет, силу брызг или вид эффекта — иначе ставить нечего.": "Pour l'instant, c'est le sang standard du jeu\u00a0: changez la couleur, la force des éclaboussures ou le style de l'effet — sinon il n'y a rien à installer.",
   "Семейство": "Famille",
   "Сервер RP — сетевая игра: стрельбище показывает её частоту": "Serveur RP — jeu en ligne\u00a0: le stand de tir en affiche la fréquence",

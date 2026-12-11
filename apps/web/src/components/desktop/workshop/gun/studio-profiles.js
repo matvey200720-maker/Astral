@@ -864,7 +864,8 @@ const clothingProfile = assemble([
   ["defaultSlot", "tshirts"],
   ["noun", nounWords("clothing", trKey("принт только на груди, без рукавов"))],
   ["around", false],
-  ["stickerToPart", false],
+  /* Эмблема — одна картинка на деталь под щелчком (11.12.2026): у вещи с перьями, ремешками и подвесками проектор клал её на каждую рядом. */
+  ["stickerToPart", true],
   ["finish", "cloth"],
   ["templates", studio.CLOTHING_TEMPLATES],
   ["templatesFor", studio.clothingTemplatesFor],

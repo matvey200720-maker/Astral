@@ -162,6 +162,7 @@ fn read_look(node: &Value) -> Result<Look> {
         flash_fx_fp: optional(node, "flashFxFP")?,
         smoke_fx_fp: optional(node, "smokeFxFP")?,
         shell_fx_fp: optional(node, "shellFxFP")?,
+        flash_fx_alt: optional(node, "flashFxAlt")?,
     })
 }
 
@@ -226,6 +227,7 @@ fn look_echo(look: &Look) -> Value {
         ("flashFxFP", look.flash_fx_fp.clone().into()),
         ("smokeFxFP", look.smoke_fx_fp.clone().into()),
         ("shellFxFP", look.shell_fx_fp.clone().into()),
+        ("flashFxAlt", look.flash_fx_alt.clone().into()),
     ])
 }
 

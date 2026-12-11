@@ -15,7 +15,7 @@
  * линия появляется, когда к ней подъезжаешь.
  */
 
-import { useCallback, useDeferredValue } from "react";
+import { useCallback, useDeferredValue, useState } from "react";
 import { Cube, Eye, Palette, Swatches } from "../../../components/ui/icons.jsx";
 import { RECOLOR_PROJECTS } from "@modovik/climb-contract/recolor/projects";
 import { MSL_PALETTE, applyMslZonesPreset, createMslZonesProject, mslChangedColours, normalizeMslZonesProject } from "@modovik/climb-contract/recolor/msl-zones";
@@ -25,12 +25,14 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import MslZonesInspector from "./MslZonesInspector.jsx";
+import MslZonesLayersV1 from "./MslZonesLayersV1.jsx";
 import MslZonesStage from "./MslZonesStage.jsx";
 import { MSL_AIM_TOOL } from "./msl-zones-aim.js";
 import { useMslScene, useMslTilePlan } from "./msl-zones-art.js";
 import { distanceText, metresText } from "./msl-zones-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 
 const STORAGE_KEY = "astral.mslzones.project.v1";
 
@@ -85,8 +87,30 @@ export default function MslZonesStudio({ onExit, onNotice }) {
   const deferred = useDeferredValue(project);
   const settled = useSettledValue(project);
   const normal = normalizeMslZonesProject(project);
+  /*
+   * Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои вместо колонки инструментов. Открытая строка —
+   * своё у вида («all», цвет мода, «ribbon», «wall»); строка цвета — это и цвет мода в «Цвете» (`colourId`), щелчок по линии в кадре
+   * раскрывает строку её цвета. Линии открытого цвета обведены тонким контуром (линий много), остальное — без подсветки.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => colourId);
+  const onV1Open = useCallback(
+    (id) => {
+      setV1Open(id);
+      if (MSL_PALETTE.some((item) => item.id === id)) setColourId(id);
+    },
+    [setColourId],
+  );
+  const onV1Aim = useCallback(
+    (id) => {
+      setColourId(id);
+      setV1Open(id);
+    },
+    [setColourId],
+  );
+  const v1Colour = MSL_PALETTE.some((item) => item.id === v1Open) ? v1Open : null;
   /* В кадре подсвечены линии цвета, что открыт в «Цвете»: при «одном цвете на все линии» цвет мода ни при чём, а невидимые линии подсвечивать нечем. */
-  const selectedColour = tool === "look" && !normal.ownColour && normal.opacity > 0 ? colourId : null;
+  const selectedColour = (v1 ? Boolean(v1Colour) : tool === "look") && !normal.ownColour && normal.opacity > 0 ? (v1 ? v1Colour : colourId) : null;
   /* Сколько кусков и когда линия появится — по лентам сцены, когда рука
      остановилась на дальности. */
   const asset = useMslScene();
@@ -102,9 +126,10 @@ export default function MslZonesStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская МСЛ-зон")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? (selectedColour ? "outline" : "none") : undefined}
       guide={editor.guide(false, { aim: tr("править цвет линий под курсором") })}
       guideKey="mslzones"
       actions={
@@ -113,6 +138,18 @@ export default function MslZonesStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <MslZonesLayersV1
+            project={normal}
+            presetProject={settled}
+            open={v1Open}
+            onOpenChange={onV1Open}
+            tilePlan={tilePlan}
+            onPatch={onPatch}
+            onPreset={onPreset}
+            onStandard={onStandard}
+          />
+        ) : (
         <MslZonesInspector
           tool={tool}
           project={normal}
@@ -124,9 +161,10 @@ export default function MslZonesStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onStandard={onStandard}
         />
+        )
       }
     >
-      <MslZonesStage project={deferred} districtId={districtId} onDistrict={setDistrictId} onCamera={editor.onCamera} onAim={onAim} selected={selectedColour} />
+      <MslZonesStage project={deferred} districtId={districtId} onDistrict={setDistrictId} onCamera={editor.onCamera} onAim={v1 ? onV1Aim : onAim} selected={selectedColour} />
       {editor.works.dialogs}
     </EditorShell>
   );

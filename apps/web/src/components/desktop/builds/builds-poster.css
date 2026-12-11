@@ -127,7 +127,9 @@
     width: 100%;
   }
 
+  /* `position: relative` — зимний иней ложится в кадр, а не на всю плитку с подписью (`winter-targets.js`, `frostIn`). */
   .desktop-app .builds-new > .builds-new-frame {
+    position: relative;
     display: grid;
     place-items: center;
     aspect-ratio: 16 / 10;

@@ -3,10 +3,8 @@ import { GridFour, ListBullets } from "../../../../components/ui/icons.jsx";
 import Button from "../../../../components/ui/Button.jsx";
 import VirtualGrid from "../../../../components/ui/VirtualGrid.jsx";
 import CatalogNavigator from "../../../../components/desktop/catalog/CatalogNavigator.jsx";
-import { animateInstallToDownloads } from "../../../../components/desktop/catalog/install-flight.js";
 import { catalogDownloadCount } from "../../../../catalog-utils.js";
 import { useRememberedState } from "../../../../section-memory.js";
-import { coverFor, hasOwnCover } from "../../../../utils/catalogMedia.js";
 import { tr } from "../../../../locales/ui.js";
 import { catalogLabelKey } from "../../useCatalogResults.js";
 import VariantEmpty from "../VariantEmpty.jsx";
@@ -117,12 +115,12 @@ export default function CatalogVariantB({ model }) {
     },
     [model],
   );
-  /* Та же установка, что на странице мода: полёт обложки к «Загрузкам», затем общая установка оболочки (`onInstall`). */
+  /* Та же установка, что на странице мода: сразу общая установка оболочки (`onInstall`), без полёта к «Загрузкам» (владелец 10.12). */
   const install = useCallback(
-    (mod, source) => {
+    (mod) => {
       if (!onInstall) return;
       setBusyId(mod.id);
-      void animateInstallToDownloads({ source, cover: hasOwnCover(mod) ? coverFor(mod) : "", label: mod.name })
+      void Promise.resolve()
         .then(() => onInstall(mod))
         .catch(() => {})
         .finally(() => setBusyId(""));

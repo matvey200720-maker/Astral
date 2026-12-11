@@ -81,6 +81,8 @@ const ru = {
     "not-empty": "Папка не пуста — выберите пустую.",
     "same-folder": "Вторая папка не может лежать внутри игры.",
     "no-game": "В папке игры нет GTA5.exe.",
+    "no-update-rpf":
+      "В игре нет update\\update.rpf — сначала восстановите её проверкой целостности файлов, потом соберите вторую папку.",
   },
   desktopOnly: "Способ меняется в приложении Astral.",
   modeOnNoCopy:
@@ -179,6 +181,8 @@ const uk = {
     "not-empty": "Тека не порожня — оберіть порожню.",
     "same-folder": "Друга тека не може лежати всередині гри.",
     "no-game": "У теці гри немає GTA5.exe.",
+    "no-update-rpf":
+      "У грі немає update\\update.rpf — спершу відновіть її перевіркою цілісності файлів, потім зберіть другу теку.",
   },
   desktopOnly: "Спосіб змінюється в застосунку Astral.",
   modeOnNoCopy:
@@ -278,6 +282,8 @@ const en = {
     "not-empty": "The folder is not empty — choose an empty one.",
     "same-folder": "The second folder can't be inside the game.",
     "no-game": "There is no GTA5.exe in the game folder.",
+    "no-update-rpf":
+      "The game has no update\\update.rpf — restore it by verifying the game files first, then build the second folder.",
   },
   desktopOnly: "The method is changed in the Astral app.",
   modeOnNoCopy:
@@ -378,6 +384,8 @@ const de = {
     "not-empty": "Der Ordner ist nicht leer — wähle einen leeren.",
     "same-folder": "Der zweite Ordner darf nicht im Spiel liegen.",
     "no-game": "Im Spielordner fehlt GTA5.exe.",
+    "no-update-rpf":
+      "Im Spiel fehlt update\\update.rpf — stelle es zuerst mit einer Dateiprüfung wieder her und baue dann den zweiten Ordner.",
   },
   desktopOnly: "Die Methode wird in der Astral-App geändert.",
   modeOnNoCopy:
@@ -477,6 +485,8 @@ const pl = {
     "not-empty": "Folder nie jest pusty — wybierz pusty.",
     "same-folder": "Drugi folder nie może leżeć wewnątrz gry.",
     "no-game": "W folderze gry nie ma GTA5.exe.",
+    "no-update-rpf":
+      "W grze nie ma update\\update.rpf — najpierw przywróć ją, weryfikując pliki gry, potem zbuduj drugi folder.",
   },
   desktopOnly: "Metodę zmienia się w aplikacji Astral.",
   modeOnNoCopy:
@@ -582,6 +592,8 @@ const fr = {
     "same-folder":
       "Le second dossier ne peut pas se trouver à l'intérieur du jeu.",
     "no-game": "Il n'y a pas de GTA5.exe dans le dossier du jeu.",
+    "no-update-rpf":
+      "Le jeu ne contient pas update\\update.rpf — restaurez-le d'abord en vérifiant l'intégrité des fichiers, puis construisez le second dossier.",
   },
   desktopOnly: "La méthode se change dans l'application Astral.",
   modeOnNoCopy:

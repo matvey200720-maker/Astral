@@ -287,6 +287,9 @@ export default Object.freeze({
   "error.FOLDER_BUSY.action": "Ordner wählen",
   "error.APP_RUNNING.title": "Astral läuft",
   "error.APP_RUNNING.text": "Schließe Astral und versuche es erneut.",
+  "error.FILE_IN_USE.title": "Datei von anderem Programm belegt",
+  "error.FILE_IN_USE.text": "„{holder}“ hält Dateien von Astral offen. Schließe dieses Programm oder starte den PC neu und versuche es erneut.",
+  "error.FILE_IN_USE.textUnknown": "Ein anderes Programm, meist das Antivirenprogramm, hält Dateien von Astral offen. Starte den PC neu und versuche es erneut.",
   "error.HASH_MISMATCH.title": "Datei beim Download beschädigt",
   "error.HASH_MISMATCH.text":
     "Die Prüfsumme stimmt nicht überein. Lade die Datei erneut herunter.",

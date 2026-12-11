@@ -2,7 +2,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { BLOCK_FORMATS, encodeDds } from "@modovik/dds";
+import { BLOCK_FORMATS, encodeDds, writeDdsHeader } from "@modovik/dds";
+import { decodeTextureRef, readTextureDictionary } from "@modovik/rage-drawable";
+import { inflateRawNode } from "@modovik/rpf7/node";
 import {
   MINIMAP_BLUR_TEXTURES,
   minimapMaskLevel,
@@ -50,9 +52,13 @@ import {
  * формат и число mip остаются теми, что были (`ytd-texture-patch` иначе
  * откажет). Всё чужое в словаре переживает установку.
  *
- * «Как в игре» сюда не приходит вовсе: пакет без graphics.ytd не закрывает
- * прежнюю установку с ним, библиотека снимает её перемоткой архива, и маска
- * возвращается сама — хранить штатную текстуру Rockstar для этого не нужно.
+ * «Как в игре» (11.12.2026, ведущая: «Применить» ставит всё состояние
+ * мини-карты): прежняя работа могла оставить в словаре чёрную маску «Скрыть
+ * карту», отвесный край или свою яркость, а снять её перемоткой удаётся не
+ * всегда (замена прежней версии «blocked»). Поэтому обе маски кладутся байт в
+ * байт из словаря игры до Astral (`stockGraphics`), если живые от них
+ * отличаются; совпадают — файла нет вовсе. Хранить текстуру Rockstar для
+ * этого не нужно: она берётся из копии самого игрока.
  */
 export const MINIMAP_GRAPHICS_ENTRY = "x64/textures/graphics.ytd";
 export const MINIMAP_GRAPHICS_TARGET = `update:/${MINIMAP_GRAPHICS_ENTRY}`;
@@ -233,7 +239,7 @@ export function maskLayout(texture) {
  * план установки скажет об этом прямо.
  */
 export async function prepareMinimapBlurMask(
-  { gameRoot, workDirectory, context = null, hide = false, sharpen = true, opacity = null, shape = null, stateDir = null },
+  { gameRoot, workDirectory, context = null, hide = false, sharpen = true, opacity = null, shape = null, stateDir = null, stock = false },
   tools = {},
 ) {
   const resolved = { ...defaultTools(), ...tools };
@@ -241,13 +247,91 @@ export async function prepareMinimapBlurMask(
   await fs.mkdir(directory, { recursive: true });
   let result;
   try {
-    result = await patchedGraphics(gameRoot, directory, resolved, context, { hide, sharpen, opacity, shape, stateDir });
+    result = stock
+      ? await stockGraphics(gameRoot, directory, resolved, stateDir)
+      : await patchedGraphics(gameRoot, directory, resolved, context, { hide, sharpen, opacity, shape, stateDir });
   } catch (error) {
     result = { unavailable: error.message || String(error) };
   }
-  if (result.unavailable)
+  /* Нечего ставить (отказ или маски уже как в игре) — рабочая папка не нужна. */
+  if (!result.file)
     await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
   return result;
+}
+
+/* Форматы, которые DDS-заголовок умеет назвать: остальное («как в игре» у чужого устройства) не трогается. */
+const STOCK_DDS_FORMATS = new Set(["DXT1", "DXT3", "DXT5", "ATI1", "ATI2", "A8R8G8B8"]);
+
+/* Текстуры словаря по имени строчными: `rage-drawable` — описание и место сырых байтов, без пересжатия. */
+function textureRefs(bytes) {
+  return new Map(
+    readTextureDictionary(bytes, { inflateRaw: inflateRawNode }).map((ref) => [ref.name.toLowerCase(), ref]),
+  );
+}
+
+/* Сырые уровни текстуры подряд — ровно то, что лежит в словаре. */
+const payloadOf = (ref) => Buffer.from(ref.resource.data.subarray(ref.dataAt, ref.dataAt + ref.bytes));
+
+/* Маска тёмная: карты в ней нет (прежняя «Скрыть карту»). Не разобралась — не тёмная. */
+function maskIsDark(ref) {
+  try {
+    const { rgba } = decodeTextureRef(ref, { level: 0 });
+    let peak = 0;
+    for (let offset = 0; offset < rgba.length; offset += 4) if (rgba[offset] > peak) peak = rgba[offset];
+    return peak < 16;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Маски «как в игре»: из словаря игры до Astral, байт в байт. `{ file, … ,
+ * stock: true, textures }` — какие маски вернулись; `{ stock: true,
+ * textures: [] }` — уже как в игре; `{ unavailable, hiddenLeft }` — вернуть
+ * не из чего, `hiddenLeft` — и в игре осталась тёмная маска прежней работы.
+ */
+async function stockGraphics(gameRoot, directory, tools, stateDir) {
+  const extracted = await tools.extract({
+    archivePath: path.join(gameRoot, "update", "update.rpf"),
+    archiveTarget: UPDATE_ARCHIVE,
+    entries: [MINIMAP_GRAPHICS_ENTRY],
+    outputDirectory: path.join(directory, "source"),
+    gameRoot,
+    edition: "Legacy",
+  });
+  const source = (extracted?.extracted || []).find(
+    (item) => normalizeEntry(item.entry) === MINIMAP_GRAPHICS_ENTRY,
+  )?.output;
+  if (!source) return { unavailable: `в update.rpf этой игры нет ${MINIMAP_GRAPHICS_ENTRY}` };
+  const live = textureRefs(await fs.readFile(source));
+  const dark = () => maskIsDark(live.get("radarmasksm"));
+  const baseline = await baselineGraphics(gameRoot, directory, tools, stateDir);
+  if (!baseline) return { unavailable: "основы игры до Astral нет — маски карты не тронуты", hiddenLeft: dark() };
+  const before = textureRefs(await fs.readFile(baseline));
+  const patches = [];
+  for (const name of MINIMAP_BLUR_TEXTURES) {
+    const now = live.get(name);
+    const stock = before.get(name);
+    if (!now) return { unavailable: `в graphics.ytd этой игры нет маски ${name}` };
+    const fits =
+      stock?.complete &&
+      now.complete &&
+      STOCK_DDS_FORMATS.has(stock.format) &&
+      stock.format === now.format &&
+      stock.width === now.width &&
+      stock.height === now.height &&
+      stock.levels === now.levels;
+    if (!fits) return { unavailable: `маска ${name} до Astral другого устройства — не тронута`, hiddenLeft: dark() };
+    const bytes = payloadOf(stock);
+    if (payloadOf(now).equals(bytes)) continue;
+    const header = writeDdsHeader({ width: stock.width, height: stock.height, mipLevels: stock.levels, format: stock.format });
+    const dds = Buffer.concat([Buffer.from(header), bytes]);
+    const file = path.join(directory, `${name}.dds`);
+    await fs.writeFile(file, dds);
+    patches.push({ texture: now.name, source: file, sha256: sha256(dds) });
+  }
+  if (!patches.length) return { stock: true, textures: [] };
+  return { ...(await finishGraphics(source, directory, patches, gameRoot, tools)), stock: true };
 }
 
 /*

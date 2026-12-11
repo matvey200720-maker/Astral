@@ -116,6 +116,18 @@ export function transferSkinJob({ female, male, options }) {
   return { rgba: result.rgba, width: result.width, height: result.height, coverage: result.coverage };
 }
 
+/* Общий лист склейки нескольких своих вещей на одной вещи игры (`clothing-combo.js`): разбор листов деталей, клетки и сжатие — в потоке. */
+export async function comboAtlasJob(payload) {
+  const { comboAtlasJob: job } = await import("./clothing-combo-atlas.js");
+  return job(payload);
+}
+
+/* Модель детали склейки: развёртка, листы нормалей и блеска, сетки без весов — разбор в потоке. */
+export async function comboPartJob(payload) {
+  const { comboPartInfoJob: job } = await import("./clothing-combo-atlas.js");
+  return job(payload);
+}
+
 export const HEAVY_JOBS = Object.freeze({
   "transfer-skin": transferSkinJob,
   "bake-texture-pixels": bakeTexturePixels,
@@ -127,4 +139,6 @@ export const HEAVY_JOBS = Object.freeze({
   "glb-read": glbReadJob,
   "remembered-catalog": rememberedCatalogJob,
   "ypt-textures": yptTexturesJob,
+  "combo-atlas": comboAtlasJob,
+  "combo-part": comboPartJob,
 });

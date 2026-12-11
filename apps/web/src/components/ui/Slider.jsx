@@ -13,6 +13,7 @@
  */
 
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -249,27 +250,105 @@ function SliderValue({
  * Слияние включается только перетаскиванием. Клавиатура, щелчок по дорожке и
  * программная смена значения проходят как раньше, сразу: там события считанные,
  * и откладывать их — значит откладывать ответ на одно нажатие.
+ *
+ * `onLive` (10.12.2026, большая карта: «ползунки яркости фризят даже на
+ * 9800X3D»): у органа есть дешёвый показ значения без правки проекта — фильтр
+ * поверх готовой картинки. Тогда, пока тянут, значение раз в кадр уходит в
+ * `onLive`, а в проект — один раз, на отпускании (и одним шагом истории).
+ * Эта правка идёт переходом (`startTransition`): перерисовка всего редактора
+ * под ней дробится и не замораживает окно (замер в Electron, процессор ×4:
+ * на отпускании задача 150–210 мс). Пока переход не лёг, бегунок и `onLive`
+ * держат значение под рукой; `onLive(null)` — когда свойство `value`
+ * сменилось (эффектом после этой отрисовки) или, если редактор правку не
+ * принял, через `LIVE_HOLD_MS`.
  */
-function useDragCoalescedChange(onChange) {
+const LIVE_HOLD_MS = 1500;
+
+function useDragCoalescedChange(onChange, onLive, committed) {
   const pending = useRef(null);
   const frame = useRef(0);
   const dragging = useRef(false);
   const handler = useRef(onChange);
   handler.current = onChange;
+  const liveHandler = useRef(onLive);
+  liveHandler.current = onLive;
+  const accepted = useRef(committed);
+  accepted.current = committed;
+  /* Последнее значение, ушедшее в `onLive` за это перетаскивание. */
+  const dragged = useRef(null);
   /* Значение под рукой, пока бегунок тянут; `null` — показываем свойства. */
   const [live, setLive] = useState(null);
+  /* Правка отпускания ушла переходом и ещё не легла: `{ from, to, timer }`. */
+  const holding = useRef(null);
+
+  /* Переход лёг (или не дождались): живое снимается — если бегунок снова не тянут. */
+  const releaseHold = useCallback(() => {
+    const hold = holding.current;
+    if (!hold) return;
+    holding.current = null;
+    clearTimeout(hold.timer);
+    if (dragging.current) return;
+    liveHandler.current?.(null);
+    setLive(null);
+  }, []);
 
   const flush = useCallback(() => {
     frame.current = 0;
     if (pending.current === null) return;
     const value = pending.current;
     pending.current = null;
+    if (liveHandler.current && dragging.current) {
+      dragged.current = value;
+      liveHandler.current(value);
+      return;
+    }
     handler.current?.(value);
   }, []);
+
+  /* Отпускание при живом показе: одна правка проекта переходом, если значение ушло от принятого;
+     `true` — живое держится до неё. Иначе живое снимается сразу. */
+  const settleLive = useCallback(
+    (wasDragging) => {
+      const value = pending.current ?? dragged.current;
+      pending.current = null;
+      dragged.current = null;
+      /* Прежняя правка ещё в пути — сравнивать с ней: вернули бегунок назад до того, как она легла, — нужна новая. */
+      const before = holding.current ? holding.current.to : accepted.current;
+      /* То же значение, что у правки в пути: она его и принесёт — живое держится до неё. */
+      if (holding.current && (value === null || Number(value) === Number(before)))
+        return true;
+      if (value !== null && Number(value) !== Number(before)) {
+        if (holding.current) clearTimeout(holding.current.timer);
+        /* `from` — что свойство покажет до этой правки: при двух правках в пути первая из них живое не снимает. */
+        holding.current = {
+          from: before,
+          to: value,
+          timer: setTimeout(releaseHold, LIVE_HOLD_MS),
+        };
+        startTransition(() => handler.current?.(value));
+        return true;
+      }
+      if (wasDragging || value !== null) liveHandler.current?.(null);
+      return false;
+    },
+    [releaseHold],
+  );
+
+  /* Свойство сменилось — правка отпускания легла: живое снимается после неё. Не в layout-эффекте: правка
+     состояния там срочная, и React доделывал бы все эффекты перерисовки редактора в той же задаче (замер
+     в Electron, ×4: +18–42 мс к фиксации). Видимой разницы нет: принятое значение равно живому. */
+  useEffect(() => {
+    if (holding.current && committed !== holding.current.from) releaseHold();
+  }, [committed, releaseHold]);
 
   useEffect(
     () => () => {
       if (frame.current) globalThis.cancelAnimationFrame?.(frame.current);
+      /* Ушли посреди перетаскивания или до правки — живое не остаётся висеть на кадре. */
+      if (holding.current) clearTimeout(holding.current.timer);
+      if (holding.current || dragged.current !== null)
+        liveHandler.current?.(null);
+      holding.current = null;
     },
     [],
   );
@@ -280,8 +359,14 @@ function useDragCoalescedChange(onChange) {
       dragging.current = true;
     },
     onPointerUp: () => {
+      const wasDragging = dragging.current;
       dragging.current = false;
-      if (frame.current) {
+      if (liveHandler.current) {
+        if (frame.current) globalThis.cancelAnimationFrame?.(frame.current);
+        frame.current = 0;
+        /* Правка ушла переходом: бегунок стоит на значении под рукой, пока она не ляжет. */
+        if (settleLive(wasDragging)) return;
+      } else if (frame.current) {
         globalThis.cancelAnimationFrame?.(frame.current);
         flush();
       }
@@ -312,6 +397,8 @@ export default function Slider({
   unit = "",
   format,
   onChange,
+  /* Показ значения без правки, пока бегунок тянут (`useDragCoalescedChange`): `onLive(value)`; правка — переходом на отпускании, затем `onLive(null)`. */
+  onLive,
   disabled = false,
   /*
    * Значение можно набрать с клавиатуры.
@@ -331,7 +418,7 @@ export default function Slider({
 }) {
   useTr();
   const name = ariaLabel || (typeof label === "string" ? label : undefined);
-  const drag = useDragCoalescedChange(onChange);
+  const drag = useDragCoalescedChange(onChange, onLive, value);
   /* Пока бегунок тянут, и дорожка, и число показывают то, что под рукой. */
   const shown = drag.live ?? value;
   const clamped = Math.min(

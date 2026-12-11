@@ -3,6 +3,7 @@
 import { createElement as h, Fragment } from "react";
 import { tr } from "../../../../locales/ui.js";
 import { MapIconsStage } from "../world-map/icons/MapIconsTool.jsx";
+import { workshopV1Enabled } from "../../../../features/workshop/workshop-v1/enabled.js";
 import { MAP_PICTURE_ACCEPT } from "../world-map-picture.js";
 import WorldMapSelectionBar from "../WorldMapSelectionBar.jsx";
 
@@ -24,8 +25,9 @@ function failurePlate({ title, loading }) {
 
 // Всё, что кадр рисует поверх сцены, в порядке слоёв
 export function stageOverlay({ tool, icons, work, assetUrls, loader, source, bar, actions }) {
+  // В виде V1 («на месте строки») кадр виден всегда: список значков игры лежит в панели, а не поверх кадра
   const iconsWindow =
-    tool === "icons"
+    tool === "icons" && !workshopV1Enabled()
       ? h(MapIconsStage, {
           model: icons.model,
           work,

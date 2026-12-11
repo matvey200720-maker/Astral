@@ -4,7 +4,7 @@
 // а если потока нет или он упал — в окне.
 import { measureTextAdvance } from "./world-map-text-measure.js";
 import { paintMapScene, labelTonesFromPixels } from "@modovik/vector-map";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, startTransition } from "react";
 import { perfTimedAsync } from "../../../perf-count.js";
 
 // Слои под подписями (порядок задаёт перечень, а не сцена).
@@ -266,7 +266,17 @@ const acceptedState = (before, tones, scene) => ({
   scene,
 });
 
-const useLabelTonesState = (scene, prepare = null) => {
+// Замер ничего не поменял (цвета те же, ждущих подписей нет) — состояние прежнее, и окно не
+// перерисовывается: после каждой правки тона это была перерисовка всего редактора одним куском.
+const settledState = (before, tones, scene) => {
+  const next = acceptedState(before, tones, scene);
+  const idle = next.tones === before.tones && pendingLabelIds(scene, before) === NOBODY_WAITS;
+  return idle ? before : next;
+};
+
+// `refresh` — замер заново и без новой сцены, когда сменился фон под подписями (приехала новая запечка
+// подложки: правка тона сцену не трогает, а цвет подписей по фону от неё меняется).
+const useLabelTonesState = (scene, prepare = null, refresh = null) => {
   const [state, setState] = useState(NOT_MEASURED);
   const track = useRef({ prepare, run: 0, since: null });
 
@@ -286,10 +296,11 @@ const useLabelTonesState = (scene, prepare = null) => {
     const timer = setTimeout(async () => {
       book.since = null;
       const tones = await measureScene(scene, book);
-      if (run === book.run) setState((before) => acceptedState(before, tones, scene));
+      // Новые цвета ложатся переходом: перерисовка редактора идёт кусками, окно не замирает
+      if (run === book.run) startTransition(() => setState((before) => settledState(before, tones, scene)));
     }, delay);
     return () => clearTimeout(timer);
-  }, [scene]);
+  }, [scene, refresh]);
 
   return state;
 };

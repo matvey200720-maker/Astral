@@ -656,11 +656,14 @@ button.mmc-overlay:active {
   display: block;
   padding: 0;
 }
+/* Колесо вниз-вверх у края кадра уходит странице редактора (владелец 16.11: «везде можно листать колесиком»), иначе под кадром 1:1 — а он
+   с 10.12 открывается сам, если разрешение игры известно, — «Линии HP» и остальное не долистать; вбок кадр держит своё. */
 .mmc-real-scroll {
   position: absolute;
   inset: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
 }
 .mmc-real-pad {
   box-sizing: content-box;
@@ -1500,6 +1503,39 @@ button.mmc-overlay:active {
   background: var(--astral-surface-raised);
 }
 .mmc-screen-handle:focus-visible {
+  outline: 2px solid var(--astral-line-focus);
+  outline-offset: 2px;
+}
+/* «Двигать по экрану» в виде V1 (владелец, 11.12.2026: «не нужен огромный куб пунктиром — пунктиром только выбранные»): коробка
+   ровно по месту элемента HP или карты (`ScreenPick.jsx`), без рамки; пунктир — только у выбранных. Мишень шире коробки (`::after`):
+   значок и цифры бывают в несколько точек. */
+.mmc-pick {
+  position: absolute;
+  z-index: 130;
+  padding: 0;
+  border: 0;
+  border-radius: var(--astral-radius-xs);
+  background: transparent;
+  cursor: move;
+  touch-action: none;
+}
+.mmc-pick::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.mmc-pick.is-map {
+  z-index: 110;
+  border-radius: var(--astral-radius-sm);
+}
+.mmc-pick.is-map::after {
+  inset: 0;
+}
+.mmc-pick.is-picked {
+  outline: 1px dashed var(--astral-line-focus);
+  outline-offset: 2px;
+}
+.mmc-pick:focus-visible {
   outline: 2px solid var(--astral-line-focus);
   outline-offset: 2px;
 }

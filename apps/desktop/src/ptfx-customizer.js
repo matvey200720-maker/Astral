@@ -30,11 +30,13 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
   applyBloodRouting,
+  foreignBloodFxNotes,
   healOrphanedBloodRules,
   irregularRecords,
   parseBloodFx,
   revertBloodRouting,
   serializeBloodFx,
+  skippedBloodFxLines,
 } from "@modovik/bloodfx";
 import sharp from "sharp";
 import {
@@ -90,6 +92,7 @@ import {
   isAstralMuzzle,
   isAstralSmoke,
   muzzleRuleFor,
+  muzzleSuppressorsOf,
   smokeRuleFor,
 } from "@modovik/tracer-contract";
 import {
@@ -1347,6 +1350,7 @@ const outdatedHelperMessage = (archive) =>
  * было видно, почему эффект в этой записи или правиле не поменялся.
  */
 function logIrregularBloodRecords(document) {
+  logForeignBloodLines(document);
   const irregular = irregularRecords(document);
   if (!irregular.length) return;
   appLog.record({
@@ -1359,6 +1363,24 @@ function logIrregularBloodRecords(document) {
       .slice(0, 16)
       .map((item) => `${item.name}/${item.id}: ${item.problem}`)
       .join("\n"),
+  });
+}
+
+/*
+ * Чужой bloodfx.dat (09.12.2026): строки вне секций, чужие секции и потерянный `_END` разбор не читает и не правит, но и не роняет — вкладка открывается,
+ * а в «Логах» остаётся, какие строки пропущены. Игрок с таким файлом (мод в update.rpf) раньше видел пустую вкладку и «Данные bloodfx.dat вне секции».
+ */
+function logForeignBloodLines(document) {
+  const notes = foreignBloodFxNotes(document);
+  if (!notes.length) return;
+  const skipped = skippedBloodFxLines(document);
+  appLog.record({
+    level: "warn",
+    source: "ptfx",
+    message:
+      `bloodfx.dat: ${skipped} строк вне секций игры (мод или другая версия) — ` +
+      "Astral их не читает и не правит, в файле они остаются как есть.",
+    detail: notes.slice(0, 16).join("\n"),
   });
 }
 
@@ -2065,9 +2087,16 @@ async function materialize(input, context, stateDir, tools) {
   /* «Без вспышки и дыма» (задача 6 ТЗ 17.10.2026): та же вспышка и тот же
      дым файла оружия, только пустые — клонов нет, журнал тот же. */
   const quiet = new Set(compiled.quiet || []);
+  /* Глушители «тихих» стволов: их `<FlashFx>` в файле обвесов игра берёт
+     вместо вспышки ствола, пока глушитель стоит (11.12.2026). */
+  const quietSuppressors = new Set(muzzleSuppressorsOf([...quiet]));
   const weaponPlans = planTracerWeaponFiles({
     bindings: compiled.weaponBindings,
-    flashes: [...muzzles.map((item) => item.weapon), ...quiet],
+    flashes: [
+      ...muzzles.map((item) => item.weapon),
+      ...quiet,
+      ...quietSuppressors,
+    ],
     smokes: [...smokes.map((item) => item.weapon), ...quiet],
     looks: muzzleLooks.map((item) => item.weapon),
     previous: previousTracers,
@@ -2167,7 +2196,7 @@ async function materialize(input, context, stateDir, tools) {
   for (const item of weaponRead)
     for (const [weapon, donor] of item.donors) {
       /* Без вспышки: пустой `<FlashFx>`, донор — в журнал как исходная. */
-      if (quiet.has(weapon)) {
+      if (quiet.has(weapon) || quietSuppressors.has(weapon)) {
         flashRules.set(weapon, "");
         continue;
       }
@@ -2353,12 +2382,26 @@ async function materialize(input, context, stateDir, tools) {
   const touchesLook = weaponPatches.some((item) =>
     item.change.patch.some((binding) => binding.look),
   );
+  /* Вторая вспышка `<FlashFxAlt>` — поле вида, которого прежний помощник не
+     знает: он молча оставил бы звёздочку у дула (11.12.2026). */
+  const touchesFlashAlt = weaponPatches.some((item) =>
+    item.change.patch.some(
+      (binding) => binding.look && binding.look.flashFxAlt !== undefined,
+    ),
+  );
+  /* Вспышка глушителя — в блоке обвеса, без `<Fx>`: прежний помощник отказал
+     бы на нём «Weapon Fx block is missing». */
+  const touchesSuppressor = weaponPatches.some((item) =>
+    item.change.patch.some((binding) => binding.weapon.startsWith("COMPONENT_")),
+  );
   await assertFeatures([
     ...compiled.helperFeatures,
     ...(weaponPatches.length ? ["weapons-meta-tracer-batch"] : []),
     ...(clearsTracer ? ["weapons-meta-tracer-clear"] : []),
     ...(touchesFlash ? ["weapons-meta-flash"] : []),
     ...(touchesLook ? ["weapons-meta-muzzle-look"] : []),
+    ...(touchesFlashAlt ? ["weapons-meta-flash-alt"] : []),
+    ...(touchesSuppressor ? ["weapons-meta-component-flash"] : []),
   ]);
   /*
    * Клоны эффектов попадания строятся из штатных правил ядра игрока: нет
@@ -3028,7 +3071,13 @@ async function materialize(input, context, stateDir, tools) {
           : {}),
       })),
     /* Стволы без вспышки и дыма: пустые поля в их файлах оружия. */
-    quiet: [...flashRules].filter(([, rule]) => !rule).map(([weapon]) => weapon),
+    quiet: [...flashRules]
+      .filter(([weapon, rule]) => !rule && !quietSuppressors.has(weapon))
+      .map(([weapon]) => weapon),
+    /* Глушители, у которых погашена их своя вспышка. */
+    quietSuppressors: [...flashRules]
+      .filter(([weapon, rule]) => !rule && quietSuppressors.has(weapon))
+      .map(([weapon]) => weapon),
     restoredFlashes: weaponPatches.flatMap((item) => item.change.flashRestored),
     /* Дым из ствола: ствол, клон и донор; и стволы, которым вернулся их дым. */
     smokes: [...smokeRules]

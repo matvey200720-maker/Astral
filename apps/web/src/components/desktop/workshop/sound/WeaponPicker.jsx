@@ -6,6 +6,7 @@ import {
   WeaponSheet as SharedWeaponSheet,
 } from "../weapon-picker/WeaponPicker.jsx";
 import { useGameWeaponIcons } from "../gun/useGameWeaponIcons.js";
+import { weaponTitle } from "./sound-copy.js";
 import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
 
 /*
@@ -41,7 +42,7 @@ export function WeaponChip({ weapon, open = false, onToggle }) {
     <SharedWeaponChip
       className="snd-weapon-chip"
       image={weaponImage(weapon, useGameWeaponIcons())}
-      title={weapon.title}
+      title={weaponTitle(weapon)}
       open={open}
       onToggle={onToggle}
     />
@@ -60,7 +61,7 @@ function WeaponSheetView({ weapon, marked, onChange, onClose }) {
         title: tr(group.title),
         items: group.weapons.map((item) => ({
           id: item.id,
-          title: item.title,
+          title: weaponTitle(item),
           image: weaponImage(item, fromGame),
         })),
       })),

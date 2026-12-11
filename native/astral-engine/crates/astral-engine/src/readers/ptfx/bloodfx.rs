@@ -2,8 +2,11 @@
 //! два списка записей отверстий (входных и выходных).
 //!
 //! Окну нужны три числа: версия, число обычных входных записей и число обычных
-//! выходных. Форма файла проверяется целиком: повреждённый файл — отказ команды,
-//! а не пустой редактор. Модуль чистый: диска не касается, ничего не пишет.
+//! выходных. Читается терпимо, как `packages/bloodfx/document.js`: строки вне секций,
+//! чужие секции и потерянный `_END` пропускаются с записью в `foreign` (09.12.2026:
+//! чужой bloodfx.dat в update.rpf игрока с одной лишней строкой ронял всю вкладку), а
+//! отказ остаётся там, где данных нет — таблица не той формы, нет обязательной секции,
+//! пустой и слишком длинный файл. Модуль чистый: диска не касается, ничего не пишет.
 
 use std::{collections::HashMap, fmt};
 
@@ -40,6 +43,7 @@ open_record! {
         entry => usize;
         exit => usize;
         irregular => Vec<IrregularRecord>;
+        foreign => Vec<Foreign>;
     }
 }
 
@@ -52,6 +56,46 @@ open_record! {
         line => usize;
         fields => usize;
         problem => String;
+    }
+}
+
+/// Что за место файла не читается.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignKind {
+    /// Строка вне секций: комментарий `//` или `;`, `end`, лишняя версия, мусор.
+    Outside,
+    /// `ИМЯ_END` без своей открытой секции.
+    StrayEnd,
+    /// Секция, которой в bloodfx.dat игры нет: всё внутри пропущено.
+    Unknown,
+    /// Известная секция не закрыта до следующей или до конца файла: прочитана до этого места.
+    Unclosed,
+    /// Известная секция встретилась второй раз: правки лягут во вторую.
+    Duplicate,
+    /// Номера версии в файле нет.
+    NoVersion,
+}
+
+open_record! {
+    /// Место файла, которое не читается, но и не роняет разбор. `line` — номер строки с нуля;
+    /// `lines` — сколько значимых строк пропущено (для `Outside`, `StrayEnd` и `Unknown`).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    Foreign {
+        kind => ForeignKind;
+        line => usize;
+        name => String;
+        lines => usize;
+    }
+}
+
+impl Foreign {
+    fn new(kind: ForeignKind, line: usize, name: &str, lines: usize) -> Self {
+        Foreign {
+            kind,
+            line,
+            name: name.to_owned(),
+            lines,
+        }
     }
 }
 
@@ -96,11 +140,6 @@ fn is_effect_name_column(column: usize) -> bool {
 enum Refusal<'a> {
     Empty,
     Oversized,
-    NoVersion,
-    Stray,
-    Unclosed(&'a str),
-    Unknown(&'a str),
-    UnexpectedEnd(&'a str),
     Absent(&'a str),
     TableRows {
         label: &'a str,
@@ -124,11 +163,6 @@ impl fmt::Display for Refusal<'_> {
         match self {
             Refusal::Empty => out.write_str("bloodfx.dat пуст."),
             Refusal::Oversized => out.write_str("bloodfx.dat превышает 4 МБ."),
-            Refusal::NoVersion => out.write_str("bloodfx.dat начинается не с номера версии."),
-            Refusal::Stray => out.write_str("Данные bloodfx.dat вне секции."),
-            Refusal::Unclosed(name) => write!(out, "Секция {name} не закрыта."),
-            Refusal::Unknown(name) => write!(out, "Неизвестная секция bloodfx.dat: {name}"),
-            Refusal::UnexpectedEnd(name) => write!(out, "Неожиданное завершение секции: {name}"),
             Refusal::Absent(name) => write!(out, "В bloodfx.dat нет секции {name}."),
             Refusal::TableRows { label, found } => {
                 write!(out, "{label}: ожидается 22 строк, найдено {found}.")
@@ -256,39 +290,25 @@ impl<'t> Row<'t> {
     }
 }
 
-/// Закрытая секция со своими строками.
-struct Section<'t>(Slot, Vec<Row<'t>>);
+/// Секция, которую проход сейчас читает. `slot` пуст у чужой секции: её строки только считаются.
+struct Open<'t> {
+    slot: Option<Slot>,
+    name: &'t str,
+    line: usize,
+    rows: Vec<Row<'t>>,
+    seen: usize,
+}
 
-/// Читает следующую секцию целиком; `Ok(None)` — строки кончились между секциями.
-fn read_section<'t>(
-    items: &mut dyn Iterator<Item = (usize, &'t str)>,
-) -> Outcome<'t, Option<Section<'t>>> {
-    let Some((_, head)) = items.next() else {
-        return Ok(None);
-    };
-    let name = match marker(head) {
-        Some((Edge::Start, name)) => name,
-        Some((Edge::End, name)) => return Err(Refusal::UnexpectedEnd(name)),
-        None => return Err(Refusal::Stray),
-    };
-    let slot = Slot::named(name).ok_or(Refusal::Unknown(name))?;
-
-    let mut rows = Vec::new();
-    for (line, text) in items {
-        match marker(text) {
-            // Новая секция, пока эта открыта, — всё равно что конец файла: не закрыта.
-            Some((Edge::Start, _)) => break,
-            Some((Edge::End, closing)) if closing == name => {
-                return Ok(Some(Section(slot, rows)));
-            }
-            Some((Edge::End, closing)) => return Err(Refusal::UnexpectedEnd(closing)),
-            None => {
-                let cells = text.split(is_js_space).filter(|c| !c.is_empty());
-                rows.push(Row(line, cells.collect()));
-            }
+impl<'t> Open<'t> {
+    fn start(line: usize, name: &'t str) -> Self {
+        Open {
+            slot: Slot::named(name),
+            name,
+            line,
+            rows: Vec::new(),
+            seen: 1,
         }
     }
-    Err(Refusal::Unclosed(name))
 }
 
 /// Итог секции записей: сколько обычных и какие нерегулярные.
@@ -367,30 +387,117 @@ fn judge_holes(label: &'static str, rows: &[Row]) -> HoleVerdict {
     (rows.len() - odd.len(), odd)
 }
 
-/// Сводка из прочитанного: все таблицы и обе секции записей обязаны быть.
-fn assemble<'t>(
-    version: &str,
+/// Проход по значимым строкам: версия вне секций, потом секции одна за другой.
+struct Pass<'t> {
+    version: Option<&'t str>,
+    open: Option<Open<'t>>,
+    foreign: Vec<Foreign>,
     tables_seen: [bool; TABLE_COUNT],
     verdicts: [Option<HoleVerdict>; 2],
-) -> Outcome<'t, BloodFxSummary> {
-    let missing_table = SECTION_NAMES
-        .iter()
-        .zip(tables_seen)
-        .find_map(|(name, seen)| (!seen).then_some(*name));
-    if let Some(name) = missing_table {
-        return Err(Refusal::Absent(name));
+}
+
+impl<'t> Pass<'t> {
+    fn new() -> Self {
+        Pass {
+            version: None,
+            open: None,
+            foreign: Vec::new(),
+            tables_seen: [false; TABLE_COUNT],
+            verdicts: [None, None],
+        }
     }
-    let [entry, exit] = verdicts;
-    let (entry_count, entry_odd) = entry.ok_or(Refusal::Absent(SECTION_NAMES[TABLE_COUNT]))?;
-    let (exit_count, exit_odd) = exit.ok_or(Refusal::Absent(SECTION_NAMES[TABLE_COUNT + 1]))?;
-    let mut irregular: Vec<IrregularRecord> = entry_odd.into_iter().chain(exit_odd).collect();
-    irregular.sort_by_key(|record| record.line);
-    Ok(BloodFxSummary {
-        version: version.to_string(),
-        entry: entry_count,
-        exit: exit_count,
-        irregular,
-    })
+
+    fn skip(&mut self, kind: ForeignKind, line: usize, name: &str, lines: usize) {
+        self.foreign.push(Foreign::new(kind, line, name, lines));
+    }
+
+    /// Закрывает открытую секцию (если есть): `explicit` — её закрыл свой `_END`.
+    /// Таблица не той формы — отказ, как и раньше.
+    fn close(&mut self, explicit: bool) -> Outcome<'t, ()> {
+        let Some(open) = self.open.take() else {
+            return Ok(());
+        };
+        let Some(slot) = open.slot else {
+            self.skip(ForeignKind::Unknown, open.line, open.name, open.seen);
+            return Ok(());
+        };
+        if !explicit {
+            self.skip(ForeignKind::Unclosed, open.line, open.name, 0);
+        }
+        let repeated = match slot.kind() {
+            Kind::Table(n) => {
+                check_table(slot.label(), &open.rows)?;
+                std::mem::replace(&mut self.tables_seen[n], true)
+            }
+            Kind::Holes(n) => {
+                let was = self.verdicts[n].is_some();
+                self.verdicts[n] = Some(judge_holes(slot.label(), &open.rows));
+                was
+            }
+        };
+        if repeated {
+            self.skip(ForeignKind::Duplicate, open.line, open.name, 0);
+        }
+        Ok(())
+    }
+
+    /// Одна значимая строка файла.
+    fn feed(&mut self, number: usize, text: &'t str) -> Outcome<'t, ()> {
+        let mark = marker(text);
+        if let Some((Edge::Start, name)) = mark {
+            self.close(false)?;
+            self.open = Some(Open::start(number, name));
+            return Ok(());
+        }
+        if let (Some((Edge::End, name)), Some(open)) = (mark, self.open.as_mut()) {
+            if open.name == name {
+                open.seen += 1;
+                return self.close(true);
+            }
+        }
+        match (self.open.as_mut(), mark) {
+            (Some(open), _) if open.slot.is_none() => open.seen += 1,
+            (Some(_), Some((_, name))) => self.skip(ForeignKind::StrayEnd, number, name, 1),
+            (Some(open), None) => {
+                let cells = text.split(is_js_space).filter(|c| !c.is_empty());
+                open.rows.push(Row(number, cells.collect()));
+            }
+            (None, Some((_, name))) => self.skip(ForeignKind::StrayEnd, number, name, 1),
+            (None, None) if self.version.is_none() && is_version(text) => {
+                self.version = Some(text);
+            }
+            (None, None) => self.skip(ForeignKind::Outside, number, "", 1),
+        }
+        Ok(())
+    }
+
+    /// Сводка из прочитанного: все таблицы и обе секции записей обязаны быть.
+    fn finish(mut self) -> Outcome<'t, BloodFxSummary> {
+        self.close(false)?;
+        if self.version.is_none() {
+            self.skip(ForeignKind::NoVersion, 0, "", 0);
+        }
+        let missing_table = SECTION_NAMES
+            .iter()
+            .zip(self.tables_seen)
+            .find_map(|(name, seen)| (!seen).then_some(*name));
+        if let Some(name) = missing_table {
+            return Err(Refusal::Absent(name));
+        }
+        let [entry, exit] = self.verdicts;
+        let (entry_count, entry_odd) = entry.ok_or(Refusal::Absent(SECTION_NAMES[TABLE_COUNT]))?;
+        let (exit_count, exit_odd) = exit.ok_or(Refusal::Absent(SECTION_NAMES[TABLE_COUNT + 1]))?;
+        let mut irregular: Vec<IrregularRecord> = entry_odd.into_iter().chain(exit_odd).collect();
+        irregular.sort_by_key(|record| record.line);
+        self.foreign.sort_by_key(|item| item.line);
+        Ok(BloodFxSummary {
+            version: self.version.unwrap_or("").to_string(),
+            entry: entry_count,
+            exit: exit_count,
+            irregular,
+            foreign: self.foreign,
+        })
+    }
 }
 
 /// Проверки текста целиком: пустой — раньше слишком длинного.
@@ -404,27 +511,13 @@ fn precheck(input: &str) -> Outcome<'static, ()> {
     }
 }
 
-/// Построчный проход: версия, потом секции одна за другой.
+/// Построчный проход.
 fn read_summary(input: &str) -> Outcome<'_, BloodFxSummary> {
-    let mut items = significant_lines(input);
-    let version = match items.next() {
-        Some((_, line)) if is_version(line) => line,
-        Some(_) => return Err(Refusal::NoVersion),
-        None => "",
-    };
-
-    let mut tables_seen = [false; TABLE_COUNT];
-    let mut verdicts: [Option<HoleVerdict>; 2] = [None, None];
-    while let Some(Section(slot, rows)) = read_section(&mut items)? {
-        match slot.kind() {
-            Kind::Table(n) => {
-                check_table(slot.label(), &rows)?;
-                tables_seen[n] = true;
-            }
-            Kind::Holes(n) => verdicts[n] = Some(judge_holes(slot.label(), &rows)),
-        }
+    let mut pass = Pass::new();
+    for (number, text) in significant_lines(input) {
+        pass.feed(number, text)?;
     }
-    assemble(version, tables_seen, verdicts)
+    pass.finish()
 }
 
 #[cfg(test)]

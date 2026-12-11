@@ -41,8 +41,34 @@ import { stageMark, stageMarksOn } from "./stage-marks.js";
  * Листы для холста (`loadSceneImage`) и весь кадр при выключенном выключателе — прежний вызов с одним аргументом, до пикселя.
  */
 function bitmapOfWebp(bytes, { frame = false } = {}) {
-  const straight = frame || stageExperiments().has("straight-alpha");
-  return stageExperiments().has("bitmap-thread") ? bitmapInThread(bytes, straight) : bitmapHere(bytes, straight);
+  const experiments = stageExperiments();
+  const straight = frame || experiments.has("straight-alpha");
+  return decodeInThreadWanted(experiments) ? bitmapInThread(bytes, straight) : bitmapHere(bytes, straight);
+}
+
+/*
+ * Поток картинок по просьбе редактора (10.12.2026, лаг выбора зоны в «Зонах»: профиль V8 в настоящем Electron, закрытая сборка, ×4 — при выборе зоны
+ * `new Blob` и `createImageBitmap` листов места — 520 мс главного потока кусками по 12–28 мс, они и складывались с отрисовкой в кадры дольше 50 мс).
+ * Редактор, что ставит сцену за сценой (`ZonesStage.jsx`), просит поток на время своей жизни: `wantSheetDecodeInThread()` → функция «отпустить». Пока
+ * просьба есть, листы делает поток опыта `bitmap-thread` (те же вызовы `createImageBitmap` с теми же параметрами — кадры те же, замер 16.11: 0 расхождений
+ * из 20 пар). Запись опыта главнее просьбы: `bitmap-thread` — поток везде, `bitmap-thread=off` — главный поток и у просящего (замер «до/после» из одной сборки).
+ * Без просьбы и без записи — прежний путь, до вызова.
+ */
+let threadAsks = 0;
+
+export function wantSheetDecodeInThread() {
+  threadAsks += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    threadAsks = Math.max(0, threadAsks - 1);
+  };
+}
+
+function decodeInThreadWanted(experiments) {
+  if (experiments.has("bitmap-thread")) return String(experiments.text("bitmap-thread")).toLowerCase() !== "off";
+  return threadAsks > 0;
 }
 
 /* Прежний путь: Blob и `createImageBitmap` в главном потоке. */

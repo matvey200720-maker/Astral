@@ -37,16 +37,21 @@ class PictureJob {
 }
 
 export function useIconsTool(input) {
-  const { config, apply, notify, tool, onAsset } = input;
+  const { config, apply, notify, tool, onAsset, onDeleteAsset, project } = input;
   const pickCell = useValueCell(null);
   const queryCell = useValueCell("");
   const model = useBlipIcons(tool === "icons");
 
-  // Работа значков заменяется целиком, подпись и ключ склейки даёт окно значков
-  function replaceWork(work, label, property) {
-    return apply({ ...config, blipIcons: work }, label, property);
+  // Работа значков заменяется целиком, подпись и ключ склейки даёт окно значков. `dropAsset` — своя картинка, которую правка
+  // отпускает (корзинка V1, эталон «Лого»): поле и запись из проекта — одной правкой студии (workshop-studio/own-assets.js).
+  // Записи нет в проекте или окно без onDeleteAsset — обычная правка.
+  function replaceWork(work, label, property, dropAsset = "") {
+    const next = { ...config, blipIcons: work };
+    const known = (project?.assets || []).some((asset) => asset.id === dropAsset);
+    if (dropAsset && onDeleteAsset && known) return onDeleteAsset(dropAsset, () => next);
+    return apply(next, label, property);
   }
-  const onWork = useCallback(replaceWork, [config, apply]);
+  const onWork = useCallback(replaceWork, [config, apply, onDeleteAsset, project]);
 
   const index = model.index;
   function makePicture() {

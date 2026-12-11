@@ -1,5 +1,5 @@
 import { cacheHousekeepingRunning, compactRestorePointsNow } from "./cache-housekeeping.js";
-import { restorePointsGuard } from "./restore-points-move.js";
+import { restorePointWritersBusy, restorePointsGuard, restorePointsMoving } from "./restore-points-move.js";
 import { createStorageManager } from "./storage-manager.js";
 import { defaultCacheRootFor, legacyStateRootFor } from "./closed-part/part-04.js";
 import { appLog } from "./app-log.js";
@@ -61,9 +61,13 @@ const announceFastInstall = (event) => {
 export function createDesktopStorage(parts) {
   const { app, session, workshopOperations, activeOperations, updates } = parts;
   const roots = storageRoots(app);
-  const pointsGuard = restorePointsGuard(writingProbe(workshopOperations, activeOperations));
+  const writing = writingProbe(workshopOperations, activeOperations);
+  const pointsGuard = restorePointsGuard(writing);
+  /* Прерванные транзакции перед переносом доводятся, только пока ничего не пишет и точки не переезжают: откат точкой
+     под замком переезда отказал бы, и восстановление стёрло бы журнал. Пишут — перенос и так откажет под замком. */
+  const journals = { busy: () => Boolean(writing()) || restorePointWritersBusy() || restorePointsMoving() };
   const userDataRoot = app.getPath("userData");
-  const manager = createStorageManager({ ...roots, pointsGuard, userDataRoot, announceFastInstall, log: (entry) => appLog.record(entry), ...storageChores(session, updates) });
+  const manager = createStorageManager({ ...roots, pointsGuard, journals, userDataRoot, announceFastInstall, log: (entry) => appLog.record(entry), ...storageChores(session, updates) });
   /* Установка из мастерской началась — хранилище предлагает «Быструю установку», если ещё не предлагало. */
   workshopOperations.watchInstallStart?.(() => manager.offerFastInstall());
   return manager;

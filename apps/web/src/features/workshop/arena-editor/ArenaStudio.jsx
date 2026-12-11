@@ -97,6 +97,9 @@ import ArenaRpNotice from "./ArenaRpNotice.jsx";
 import "../../../components/desktop/workshop/arena/arena-studio.css";
 import { trFill } from "../../../locales/tr-fill.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import ArenaLayersV1 from "./ArenaLayersV1.jsx";
+import { arenaV1RowOfRoute, arenaV1Selection } from "./arena-layers-v1-rows.js";
 
 const ARENA_STORAGE_KEY = "astral.arenas.project.v1";
 const CONTRACT = RECOLOR_PROJECTS.arenas;
@@ -502,6 +505,13 @@ export default function ArenaStudio({ onExit, onNotice }) {
   const sceneTools = useMemo(() => toolsOfScene(tools, arenaView), [tools, arenaView]);
   const tool = sceneTools.some((item) => item.id === savedTool) ? savedTool : arenaView === "outside" ? "facade" : "floor";
   const toolFor = useSceneToolMemory(tools, arenaView, tool);
+  /*
+   * Новый вид мастерской (V1 «на месте строки», слово владельца 10.12.2026, только альфа): слева слои арены, открытая строка —
+   * взятый раздел. Инструмент в руке с прошлого раза (узор, своя модель, эмблема, текст) — его строка открыта сразу: в руке не
+   * остаётся того, чего не видно.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => (v1 && ["patterns", "models", "emblem", "text"].includes(tool) ? tool : null));
 
   /* Перелёт задан ниже (`flyTo` ждёт сцену кадра): модели и колонка зовут его через ссылку. */
   const flyRef = useRef(null);
@@ -951,6 +961,35 @@ export default function ArenaStudio({ onExit, onNotice }) {
     [models, onTool, onTextPage, onNotice, tool, server, asset, onItemSelect, onItemToggle],
   );
 
+  /* V1: щелчок по кадру раскрывает строку того, по чему щёлкнули: вещь зала — строку её категории, своя модель — «Свои модели». */
+  const onAimV1 = useCallback(
+    (hit, route) => {
+      const keepModels = models.active && models.edit.selected && !hit?.model;
+      onAim(hit, route);
+      if (hit?.model) setV1Open("models");
+      else if (!keepModels) {
+        const row = arenaV1RowOfRoute(server, route);
+        if (row) setV1Open(row);
+      }
+    },
+    [onAim, models, server],
+  );
+  /* V1: другая сцена или сервер — строки другие, открытая сворачивается. */
+  const onViewV1 = useCallback(
+    (next) => {
+      setV1Open(null);
+      onView(next);
+    },
+    [onView],
+  );
+  const onServerV1 = useCallback(
+    (next) => {
+      setV1Open(null);
+      onServer(next);
+    },
+    [onServer],
+  );
+
   const deferred = useDeferredValue(project);
   const label = server === "majestic" ? "Majestic" : "GTA 5 RP";
   /* Кадр арены для «Студии»: тот же кадр (тот же вид) с работой, где на месте поверхности стоит холст студии. */
@@ -968,6 +1007,51 @@ export default function ArenaStudio({ onExit, onNotice }) {
   /* Работа открыта на арене мода (25.10.2026, «Редактировать» у арены каталога): зал мода и его листы — своя студия на той же работе. */
   if (project.mod) return <ArenaModStudio editor={editor} onExit={onExitMod} onStandard={onLeaveMod} onNotice={onNotice} />;
 
+  const inspectorProps = {
+    tool,
+    project,
+    onStandard,
+    onSurface,
+    onSection,
+    emblems,
+    onNotice,
+    onPlacing,
+    textPage,
+    onTextPage,
+    focus,
+    onFocus,
+    element,
+    onElement: onElementMenu,
+    aim,
+    onHover: setHovered,
+    onFly: flyTo,
+    items: {
+      selection: itemSel,
+      onSelect: onPanelSelect,
+      /* Shift по строке — в набор или из набора (страница «N вещей» — у панели). */
+      onToggle: onItemToggle,
+      onScope: onItemScope,
+      onShellPaint,
+      shellPaint: project[server].shellPaint || null,
+      shots,
+      home: arenaServerInventory(server)?.view?.inside?.eye || null,
+      onTool,
+      onFind: onItemFind,
+      partsOf: itemPartsOfKey,
+      onPiece: onItemPiece,
+      onElement: onItemElement,
+      asset,
+      removed: removedItems,
+      onRemove: onItemRemove,
+      onRestore: onItemRestore,
+      onLook: onItemLook,
+      onHover: onItemsHover,
+    },
+    template: currentTemplate,
+    templateBusy,
+    onTemplate,
+  };
+
   return (
     <EditorShell
       className="fx-editor recolor-editor arena-editor"
@@ -975,7 +1059,7 @@ export default function ArenaStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская арены")}
       status={[editor.status, label, modMissing ? tr("мод арены не поставлен") : ""].filter(Boolean).join(" · ")}
-      tabs={<PageTabs role="group" label={tr("Сервер")} options={SERVER_OPTIONS} value={server} onChange={onServer} />}
+      tabs={<PageTabs role="group" label={tr("Сервер")} options={SERVER_OPTIONS} value={server} onChange={v1 ? onServerV1 : onServer} />}
       scene={{
         label: tr("Откуда смотреть"),
         /* Значки сцены (шапка одной дорожкой, 29.10): ряды кресел — зал, здание — площадь. */
@@ -984,11 +1068,13 @@ export default function ArenaStudio({ onExit, onNotice }) {
           { value: "outside", label: tr("Снаружи"), icon: <Buildings /> },
         ],
         value: arenaView,
-        onChange: onView,
+        onChange: v1 ? onViewV1 : onView,
       }}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      /* V1: тонкая обводка — у строк, где вещей много (кресла, полотна, вещи зала); пол, стены, фасад, звезда — без подсветки. */
+      selection={v1 ? arenaV1Selection(v1Open) : undefined}
       /* Рисованной карточки над колонкой нет (`design-qa.md`, п. 9, 30.10.2026): картинка — это кадр. */
       toolCards={false}
       guide={models.active ? models.guide : editor.guide(placing && arenaView === "outside", { aim: "править то, что под курсором" })}
@@ -999,64 +1085,41 @@ export default function ArenaStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
-        <>
-          <RebuiltArenaBanner editor={editor} />
-          <ArenaRpNotice project={project} />
-          <PanelHint paragraphs={toolHint} />
-          <ArenaSubTabs members={members} value={tool} onChange={onToolPicked} server={server} />
-          {models.active ? (
-            models.panel
-          ) : tool === "patterns" ? (
-            stamp.panel
-          ) : (
+        v1 ? (
+          <>
+            <RebuiltArenaBanner editor={editor} />
+            <ArenaRpNotice project={project} />
             <StudioLiveProvider project={project} render={renderLive}>
-              <ArenaInspector
-                tool={tool}
-                project={project}
-                onStandard={onStandard}
-                onSurface={onSurface}
-                onSection={onSection}
-                emblems={emblems}
-                onNotice={onNotice}
-                onPlacing={onPlacing}
-                textPage={textPage}
-                onTextPage={onTextPage}
-                focus={focus}
-                onFocus={onFocus}
-                element={element}
-                onElement={onElementMenu}
-                aim={aim}
-                onHover={setHovered}
-                onFly={flyTo}
-                items={{
-                  selection: itemSel,
-                  onSelect: onPanelSelect,
-                  /* Shift по строке — в набор или из набора (страница «N вещей» — у панели). */
-                  onToggle: onItemToggle,
-                  onScope: onItemScope,
-                  onShellPaint,
-                  shellPaint: project[server].shellPaint || null,
-                  shots,
-                  home: arenaServerInventory(server)?.view?.inside?.eye || null,
-                  onTool,
-                  onFind: onItemFind,
-                  partsOf: itemPartsOfKey,
-                  onPiece: onItemPiece,
-                  onElement: onItemElement,
-                  asset,
-                  removed: removedItems,
-                  onRemove: onItemRemove,
-                  onRestore: onItemRestore,
-                  onLook: onItemLook,
-                  onHover: onItemsHover,
-                }}
-                template={currentTemplate}
-                templateBusy={templateBusy}
-                onTemplate={onTemplate}
+              <ArenaLayersV1
+                editor={editor}
+                inspector={inspectorProps}
+                scene={arenaView}
+                open={v1Open}
+                onOpen={setV1Open}
+                nav={{ tool, onTool, onToolPicked, onTextPage, onItemSelect }}
+                stampPanel={sceneTools.some((item) => item.id === "patterns") ? stamp.panel : null}
+                modelsPanel={sceneTools.some((item) => item.id === "models") ? models.panel : null}
+                templates={{ current: currentTemplate, busy: templateBusy, onApply: onTemplate }}
               />
             </StudioLiveProvider>
-          )}
-        </>
+          </>
+        ) : (
+          <>
+            <RebuiltArenaBanner editor={editor} />
+            <ArenaRpNotice project={project} />
+            <PanelHint paragraphs={toolHint} />
+            <ArenaSubTabs members={members} value={tool} onChange={onToolPicked} server={server} />
+            {models.active ? (
+              models.panel
+            ) : tool === "patterns" ? (
+              stamp.panel
+            ) : (
+              <StudioLiveProvider project={project} render={renderLive}>
+                <ArenaInspector {...inspectorProps} />
+              </StudioLiveProvider>
+            )}
+          </>
+        )
       }
     >
       <ArenaStage
@@ -1076,7 +1139,7 @@ export default function ArenaStudio({ onExit, onNotice }) {
         onCamera={editor.onCamera}
         {...models.stageProps}
         /* После свойств «Моделей»: выбор колесом арены сам спрашивает их первыми. */
-        onAim={tool === "patterns" ? stamp.onAim : onAim}
+        onAim={tool === "patterns" ? stamp.onAim : v1 ? onAimV1 : onAim}
         tool={models.active ? "" : tool}
         /* «Слои»: строка под курсором светит вещи своей модели — тем же путём, что у «Предметов зала», пока курсор на ней. */
         items={{ active: (tool === "items" || (tool === "layers" && Boolean(hoverItems))) && !models.active, key: itemSel.key, keys: itemSel.keys, scope: itemSel.scope, material: itemSel.material, part: itemSel.part, piece: itemSel.piece, entities: itemEntities, onClear: onItemClear, onToggle: onItemToggle, focus: itemFly, hidden: goneItems, onShow: onShowSelected, onMove: onItemMove }}

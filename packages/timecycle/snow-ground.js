@@ -6,6 +6,11 @@
  * он пишет только цвет поверхности, смешивая его с белым по доле снега. Доля задана в байткоде двумя числами — множителем
  * 0,8 (`mul`) и маской 1,0 (`and`). Сила 0..1 умножает оба; при нуле шейдер отдаёт цвет поверхности как есть.
  *
+ * Цвет снега (10.12.2026) — третье место: вектор с тремя 0,88 в одной инструкции (в игре — `mad`, полоса без цвета — 0). Шейдер смешивает в квадратах цвета
+ * (`lerp(a², 0,88, доля)`, затем `sqrt`), поэтому цвет человека `c` (0..1 по каналу) кладётся как `0,88 · c²`: белый —
+ * штатные байты, полный снег даёт `0,94 · c`. Полосы вектора с 0,88 по возрастанию — красный, зелёный, синий: в шейдере
+ * без MSAA это x, y, z, в MSAA-вариантах x, y, w (цвет поверхности там читается `ldms … t7.xywz`).
+ *
  * Что здесь не меняется никогда: модель шейдера (ps_4_0 / ps_4_1 — иначе DirectX 10 его не создаст), длина кода и файла.
  * Меняются два числа и контрольная сумма DXBC. Файлы берутся из игры самого человека и не раздаются.
  *
@@ -37,10 +42,15 @@ export const SNOW_SHADER_ENTRIES = Object.freeze(
 /* Числа штатного шейдера. */
 const STOCK_SCALE = 0.8;
 const STOCK_MASK = 1;
+const STOCK_WHITE = 0.88;
 const MUL = 56;
 const AND = 1;
+const ADD = 0;
+const MAD = 50;
 const CUSTOM_DATA = 53;
 const IMMEDIATE_SCALAR = 0x00004001;
+const IMMEDIATE_VECTOR = 0x00004002;
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 
 /* Тексты отказов без переменных частей: окно переводит их по словарю. Подробность — в `detail`, для журнала. */
 export const SNOW_SHADER_UNKNOWN_MESSAGE =
@@ -214,28 +224,61 @@ const floatBits = (value) => {
 };
 
 /*
- * Где в программе стоят два числа доли снега: ровно один `mul` с числом 0,8 и ровно один `and` с числом 1,0. Ищутся только в
- * ШТАТНОМ шейдере: в правленом сверяются те же адреса (нулей и других совпадающих чисел в программе может быть несколько).
+ * Где в программе стоят числа снега: ровно один `mul` с числом 0,8, ровно один `and` с числом 1,0 и ровно один вектор, где
+ * три полосы из четырёх — 0,88 (цвет: в игре это `mad`, четвёртая полоса 0; `add` — так же собирает смешение компилятор). Ищутся только в ШТАТНОМ шейдере: в правленом сверяются те же адреса (нулей
+ * и других совпадающих чисел в программе может быть несколько).
  */
 function snowConstants(code, instructions) {
   const wantScale = floatBits(Math.fround(STOCK_SCALE));
   const wantMask = floatBits(STOCK_MASK);
-  const found = { scale: [], mask: [] };
+  const wantWhite = floatBits(Math.fround(STOCK_WHITE));
+  const found = { scale: [], mask: [], colour: [] };
   for (const item of instructions) {
-    if (item.op !== MUL && item.op !== AND) continue;
+    const vector = item.op === MAD || item.op === ADD;
+    if (item.op !== MUL && item.op !== AND && !vector) continue;
     for (let i = 1; i < item.words - 1; i += 1) {
       const at = item.at + i * 4;
-      if (code.readUInt32LE(at) !== IMMEDIATE_SCALAR) continue;
+      const token = code.readUInt32LE(at);
+      if (vector && token === IMMEDIATE_VECTOR && i + 4 < item.words) {
+        const lanes = [0, 1, 2, 3].map((lane) => at + 4 + lane * 4);
+        const white = lanes.filter(
+          (lane) => code.readUInt32LE(lane) === wantWhite,
+        );
+        if (white.length === 3) found.colour.push(white);
+      }
+      if (token !== IMMEDIATE_SCALAR) continue;
       if (item.op === MUL && code.readUInt32LE(at + 4) === wantScale)
         found.scale.push(at + 4);
       if (item.op === AND && code.readUInt32LE(at + 4) === wantMask)
         found.mask.push(at + 4);
     }
   }
-  return found.scale.length === 1 && found.mask.length === 1
-    ? { scale: found.scale[0], mask: found.mask[0] }
+  return found.scale.length === 1 &&
+    found.mask.length === 1 &&
+    found.colour.length === 1
+    ? { scale: found.scale[0], mask: found.mask[0], colour: found.colour[0] }
     : null;
 }
+
+/** Цвет снега на земле: `#rrggbb` в нижнем регистре; белый и всё непонятное — `null` (штатный белый). Так же — `snow.js`. */
+export function snowGroundColour(raw) {
+  if (typeof raw !== "string" || !HEX_COLOUR.test(raw)) return null;
+  const value = raw.toLowerCase();
+  return value === "#ffffff" ? null : value;
+}
+
+/** Цвет снега на земле `#rrggbb` → доли 0..1 по каналам; белый и всё непонятное — `null` (штатный белый). */
+export function snowGroundTint(colour) {
+  const value = snowGroundColour(colour);
+  if (!value) return null;
+  return [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255);
+}
+
+/* Что лежит в полосе цвета: штатное 0,88, умноженное на квадрат канала (шейдер смешивает в квадратах). */
+const tintBits = (tint, lane) =>
+  floatBits(
+    Math.fround(Math.fround(STOCK_WHITE) * (tint ? tint[lane] ** 2 : 1)),
+  );
 
 /** Что за файл: модель `PS_snow`, его место и код. Сумма обязана сходиться — иначе файл битый или собран не так. */
 export function readSnowShader(file) {
@@ -248,7 +291,7 @@ export function readSnowShader(file) {
   return { ...place, code, model, instructions };
 }
 
-/** Штатный ли это `PS_snow`: оба числа на месте. */
+/** Штатный ли это `PS_snow`: числа доли и белый цвет на месте. */
 export function isStockSnowShader(file) {
   try {
     const { code, instructions } = readSnowShader(file);
@@ -264,26 +307,31 @@ export const snowAmount = (percent) =>
   Math.min(100, Math.max(0, Math.round(Number(percent)))) / 100;
 
 /**
- * Файл эффектов с силой снега на земле `percent` (0..100) из ПОДЛИННОГО файла игры. 100 % — сам подлинный, байт в байт.
- * Собранный проверяется здесь же: модель та же, сумма сходится, длина та же, изменились только два числа и сумма.
+ * Файл эффектов с силой снега на земле `percent` (0..100) и цветом `colour` (`#rrggbb`, `null` — белый, как в игре) из
+ * ПОДЛИННОГО файла игры. 100 % и белый — сам подлинный, байт в байт. Собранный проверяется здесь же: модель та же, сумма
+ * сходится, длина та же, изменились только числа снега и сумма.
  */
-export function buildSnowShaderFile(original, percent) {
+export function buildSnowShaderFile(original, percent, colour = null) {
   const source = readSnowShader(original);
   const places = snowConstants(source.code, source.instructions);
   if (!places) throw unknown("числа доли снега");
   const amount = snowAmount(percent);
+  const tint = snowGroundTint(colour);
   const out = Buffer.from(original);
-  if (amount === 1) return out;
+  if (amount === 1 && !tint) return out;
   const code = out.subarray(source.offset, source.offset + source.length);
   code.writeFloatLE(STOCK_SCALE * amount, places.scale);
   code.writeFloatLE(STOCK_MASK * amount, places.mask);
+  places.colour.forEach((at, lane) =>
+    code.writeUInt32LE(tintBits(tint, lane), at),
+  );
   dxbcChecksum(code).copy(code, 4);
-  verifySnowShaderFile(original, out, percent);
+  verifySnowShaderFile(original, out, percent, colour);
   return out;
 }
 
 /** Сторож перед установкой: собранный файл против подлинного. Бросает, если не то. */
-export function verifySnowShaderFile(original, built, percent) {
+export function verifySnowShaderFile(original, built, percent, colour = null) {
   const before = readSnowShader(original);
   const after =
     readSnowShader(
@@ -308,6 +356,13 @@ export function verifySnowShaderFile(original, built, percent) {
       floatBits(Math.fround(STOCK_MASK * amount))
   )
     throw fail("не те числа");
+  const tint = snowGroundTint(colour);
+  if (
+    places.colour.some(
+      (at, lane) => after.code.readUInt32LE(at) !== tintBits(tint, lane),
+    )
+  )
+    throw fail("не тот цвет");
   const allowed = new Set();
   const mark = (from, length) => {
     for (let i = 0; i < length; i += 1) allowed.add(before.offset + from + i);
@@ -315,6 +370,7 @@ export function verifySnowShaderFile(original, built, percent) {
   mark(4, 16);
   mark(places.scale, 4);
   mark(places.mask, 4);
+  for (const at of places.colour) mark(at, 4);
   for (let i = 0; i < built.length; i += 1)
     if (built[i] !== original[i] && !allowed.has(i))
       throw fail("изменено лишнее");

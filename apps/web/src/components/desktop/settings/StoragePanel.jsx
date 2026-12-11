@@ -105,9 +105,27 @@ const bindUi = (dispatch) => ({
   hush: () => dispatch({ type: "notice", pending: null }),
 });
 
+/*
+ * Отказы переноса кэша из главного процесса (`storage-manager.js: MSG`, `restore-points-move.js`) приходят русским текстом:
+ * окно узнаёт их по куску фразы и говорит словами своего языка (`storage-copy.js`). Прежде их показывал общий разбор
+ * отказов — русский текст как есть и на de/pl (тикет 11.12.2026).
+ */
+const MOVE_REFUSALS = [
+  [/Дождитесь окончания установки/, "refuseInstalling"],
+  [/не смог довести прерванную установку/, "refuseJournal"],
+  [/переносит точки отката/, "refusePointsMoving"],
+  [/Перенос данных уже выполняется/, "refuseMoveRunning"],
+  [/не может быть вложена в текущую/, "refuseNested"],
+  [/уже содержит другие файлы/, "refuseForeign"],
+];
+
 // Способы сказать: слово из словаря или человеческая подпись отказа.
 const word = (key) => (words) => words[key];
-const failure = (error) => (_words, lang) => humanFailure(error, lang);
+const failure = (error) => (words, lang) => {
+  const text = String(error?.message || error || "");
+  const known = MOVE_REFUSALS.find(([mark]) => mark.test(text));
+  return known ? words[known[1]] : humanFailure(error, lang);
+};
 
 // Подписка на ход копирования и первое чтение состояния; порядок: подписка, затем чтение.
 function useBridgeSync(dispatch) {
@@ -155,9 +173,16 @@ function createActions(env) {
     absorb(result, { moving: null });
   };
 
-  const fail = async (job, error) => {
+  /*
+   * Отказ — панель сразу в покое: строки переноса нет, кнопки снова доступны, причина — под своей строкой. Сводка
+   * хранилища перечитывается следом и окно не держит: на кэше в десятки гигабайт её ответ шёл секундами, и всё это время
+   * висело «Копирую данные · 0 % · Готовлю папку…» рядом с отказом (тикет 11.12.2026).
+   */
+  const fail = (job, error) => {
     if (error?.name !== "AbortError") ui.say(job.target, failure(error));
-    await refresh();
+    ui.merge({ moving: null });
+    ui.busy(null);
+    void refresh();
   };
 
   // Одно действие за раз; занятость снимается всегда.
@@ -168,7 +193,7 @@ function createActions(env) {
     try {
       succeed(job, await job.call());
     } catch (error) {
-      await fail(job, error);
+      fail(job, error);
     } finally {
       ui.busy(null);
     }
@@ -717,7 +742,8 @@ export default function StoragePanel({ language, onNotify = null, onOpenDownload
     section(
       { className: "settings-card" },
       folderRow(view),
-      moving ? moveRow(view) : null,
+      /* Строка переноса — по ходу из главного процесса: пока открыт выбор папки или перенос ещё может отказать, её нет. */
+      status.moving ? moveRow(view) : null,
       clearRow(view),
       cacheRow(view),
       budget ? budgetRow(view) : limitRow(view),

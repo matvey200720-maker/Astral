@@ -531,20 +531,38 @@ export function createArenaCustomizerService({
             replay: arenaReplayRecord(built),
           }
         : null;
-      const installed = await install(
-        installOptions(
-          built,
-          { root, targetId, stateDir },
-          {
-            replaceModIds: replacementIds(currentPlan),
-            rpfComposer: composeRpf,
-            contentXmlProvider: provideContentXml,
-            dlcListProvider: provideDlcList,
-            assertRuntimeSafety: () => assertRuntimeSafe(game),
-            onProgress,
-            ...(engineInstall ? { engineInstall } : {}),
-          },
-        ),
+      /* Место в update.rpf (`update-room.js`): набору мало места — дороги и растительность заранее уходят в полосы; движок отказал «архив за пределом» — то же и установка ещё раз. */
+      const room = await import("./update-room.js");
+      const replaceModIds = replacementIds(currentPlan);
+      const roomOptions = {
+        stateDir,
+        targetId: String(targetId || "default"),
+        gameRoot: root,
+        assertRuntimeSafety: () => assertRuntimeSafe(game),
+        wantedBytes: room.updateWantedBytes(built.manifest),
+        releasedModIds: replaceModIds,
+        onStage: (stage) =>
+          onProgress?.({ dependent: { ...stage, base: "room" } }),
+      };
+      if (roomOptions.wantedBytes > 0) await room.ensureUpdateRoom(roomOptions);
+      const installed = await room.withUpdateRoom(
+        () =>
+          install(
+            installOptions(
+              built,
+              { root, targetId, stateDir },
+              {
+                replaceModIds,
+                rpfComposer: composeRpf,
+                contentXmlProvider: provideContentXml,
+                dlcListProvider: provideDlcList,
+                assertRuntimeSafety: () => assertRuntimeSafe(game),
+                onProgress,
+                ...(engineInstall ? { engineInstall } : {}),
+              },
+            ),
+          ),
+        roomOptions,
       );
       return {
         ...installed,

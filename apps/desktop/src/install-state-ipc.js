@@ -379,13 +379,21 @@ export function registerInstallStateIpc({
       const controller = new AbortController();
       if (operationId) activeOperations.set(operationId, controller);
       const sendProgress = progressSender(event, IPC, operationId);
-      let game = await findGame(value.targetId);
+      /* Игру находит первая проверка внутри `try`: отказ поиска до него оставлял операцию в `activeOperations` до перезапуска,
+         и «Хранилище» отказывало в переносе «Дождитесь окончания установки» (тикет 11.12.2026). */
+      let game = null;
       const assertRuntimeSafety = async () => {
         game = await findGame(value.targetId);
         await assertInstallRuntimeSafe(game);
       };
       try {
         await assertRuntimeSafety();
+        /* update.rpf пропал, а рядом лаунчер RP — отказ «держит у себя», как у установки (11.12.2026,
+           `game-update-missing.js`; грузится по требованию: потолок старта). Режим RP решается при запуске — ждём его. */
+        await rpModeSettled();
+        await (await import("./game-update-missing.js")).assertUpdateNotHeld(
+          game?.gameRoot || game?.path || game?.root || "",
+        );
         /* Замер по фазам (сброс 12.10, `reset-timing.js`). */
         let engineTimings = null;
         const result = await restoreOriginalTarget({

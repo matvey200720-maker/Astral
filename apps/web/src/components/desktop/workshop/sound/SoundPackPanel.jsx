@@ -12,6 +12,7 @@ import {
 } from "../../../../api.js";
 import { applyWorkshopWork } from "../../../../features/workshop/install-queue/index.js";
 import { tr, useTr } from "../../../../locales/ui.js";
+import { soundTitle } from "./sound-copy.js";
 
 /*
  * Готовый набор звуков из папки.
@@ -241,7 +242,7 @@ export default function SoundPackPanel({
                 {/* Имя, а не код банка: «ptl_pistol» в списке находок — это
                     «Пистолет». Код остаётся в подсказке. */}
                 <span title={item.bank}>
-                  {describeBank(item.bank, item.archive).title}
+                  {soundTitle(describeBank(item.bank, item.archive).title)}
                 </span>
                 <small>{archiveName(item.archive)}</small>
               </li>

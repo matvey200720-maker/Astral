@@ -152,6 +152,15 @@ function entry(store, folder, source, buildId, launcherState = null) {
    * а `readinessIssues` по-прежнему перечисляет, чего из пары нет (панель «Игра» показывает это строками «Есть»/«Не найден»),
    * но на `installReadiness` это не влияет.
    */
+  /*
+   * Целая ли игра: без `update/update.rpf` Astral не может ни собрать слой, ни прочесть игру (журнал игрока 09.12.2026:
+   * вторая папка «Grant Theft Auto V (Astral)» без этого файла, вода и эффекты отказывали сырым ENOENT). Вторая папка
+   * собирается из файлов исходной игры один в один, так что без файла у исходной нет и у неё. `missingFiles` — только
+   * то, что нужно самому Astral; окно помечает такую игру в списке и в выборе вместо падения на первом же «Применить».
+   */
+  const missingFiles = exists(path.join(normalized, "update", "update.rpf"))
+    ? []
+    : ["update/update.rpf"];
   const readinessIssues = [];
   if (launcherState?.busy) readinessIssues.push("launcher-busy");
   if (!loader)
@@ -185,6 +194,7 @@ function entry(store, folder, source, buildId, launcherState = null) {
     loader,
     requiredLoader: "RageOpenV",
     readinessIssues,
+    missingFiles,
     installReadiness: launcherState?.busy ? "launcher-busy" : "ready",
     safetyMode: "isolated-mods",
     onlinePolicy: "follow-server-rules",

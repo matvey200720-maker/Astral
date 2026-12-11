@@ -15,8 +15,11 @@ import {
   sharedOf,
 } from "./world-map-customizer/wiring.js";
 import StageLoadOverlay from "../../../features/workshop/stage-loader/StageLoadOverlay.jsx";
+import { workshopV1Enabled } from "../../../features/workshop/workshop-v1/enabled.js";
+import { largeMapV1Shell } from "./large-map-v1/shell.jsx";
 import MapSceneStage from "./WorldMapStage.jsx";
 import { MapFontsContext } from "./world-map/MapFontsContext.jsx";
+import { MapTonePreviewProvider } from "./world-map/MapTonePreview.jsx";
 import {
   actionProps,
   busyInput,
@@ -194,6 +197,8 @@ function inspectorOf(win, sheet) {
 function shellPropsOf(win) {
   const sheet = sheetOf(win);
   const actions = headerActionsOf(win);
+  // Вид V1 («на месте строки», только альфа): шесть вкладок вместо рейки; выключенный вид — прежний, ниже
+  if (workshopV1Enabled()) return largeMapV1Shell(win, sheet, actions);
   const inspector = inspectorOf(win, sheet);
   return {
     ...chromeOf(win, panelHeadFor(sheet)),
@@ -231,9 +236,12 @@ export default function WorldMapCustomizer(rawProps) {
     </EditorShell>
   );
 
+  // Живой тон подложки: ползунки тона панели и картинки кадра (`world-map/MapTonePreview.jsx`)
   return (
     <MapFontsContext.Provider value={fontsContext}>
-      {shell}
+      <MapTonePreviewProvider base={win.config.base}>
+        {shell}
+      </MapTonePreviewProvider>
     </MapFontsContext.Provider>
   );
 }

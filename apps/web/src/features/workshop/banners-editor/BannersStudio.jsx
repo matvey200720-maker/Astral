@@ -38,6 +38,8 @@ import { boardLabelText, boardsText, trFill } from "../billboards-editor/billboa
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import BannersInspector, { bannersText } from "./BannersInspector.jsx";
 import BannersStage from "./BannersStage.jsx";
+import BannersLayersV1, { bannerOfRow, bannerRowOf, bannersV1Selection } from "./BannersLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 
@@ -182,6 +184,37 @@ export default function BannersStudio({ onExit, onNotice }) {
     [setSite, setBoard],
   );
 
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): полотна здания — строками на месте панели.
+     Раскрытая строка берёт полотно (камера на него), щелчок по полотну в кадре раскрывает его строку. */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => bannerRowOf(boardId));
+  const onV1Open = useCallback(
+    (row) => {
+      setV1Open(row);
+      const id = bannerOfRow(row);
+      if (id) onSelect(id);
+    },
+    [onSelect],
+  );
+  const onAimV1 = useCallback(
+    (aim) => {
+      onAim(aim);
+      setV1Open(bannerRowOf(aim.board));
+    },
+    [onAim],
+  );
+  const onSiteV1 = useCallback(
+    (id) => {
+      onSite(id);
+      setV1Open(null);
+    },
+    [onSite],
+  );
+  /* «Всё сразу»: один облик на все полотна здания одним шагом «Отменить». */
+  const onSiteLook = useCallback(
+    (patch, label) => commit((current) => applyBillboardLook(current, bannerSiteGroup(siteId), { ...normalizeBillboardLook({}), ...patch }), label),
+    [commit, siteId],
+  );
   const selected = useMemo(() => billboardFaceSpec(boardId, chosen?.board === boardId ? chosen.sheet : null), [boardId, chosen]);
   /* Лист рекламы игры не прочитан — по «?» у картинки, а не жёлтой строкой на кадре (п. 14). */
   const [sheetsReal, setSheetsReal] = useState(true);
@@ -190,9 +223,9 @@ export default function BannersStudio({ onExit, onNotice }) {
 
   const tabs = (
     <div className="recolor-actions" role="group" aria-label={tr("Какое здание в кадре")}>
-      <Button size="sm" variant="ghost" icon={<CaretLeft />} aria-label={tr("Предыдущее здание")} title={tr("Предыдущее здание")} onClick={() => onSite(siblingSite(siteId, -1))} />
-      <MenuButton label={siteLabel(site)} ariaLabel={tr("Какое здание в кадре")} options={options} value={siteId} onSelect={onSite} />
-      <Button size="sm" variant="ghost" icon={<CaretRight />} aria-label={tr("Следующее здание")} title={tr("Следующее здание")} onClick={() => onSite(siblingSite(siteId, 1))} />
+      <Button size="sm" variant="ghost" icon={<CaretLeft />} aria-label={tr("Предыдущее здание")} title={tr("Предыдущее здание")} onClick={() => (v1 ? onSiteV1 : onSite)(siblingSite(siteId, -1))} />
+      <MenuButton label={siteLabel(site)} ariaLabel={tr("Какое здание в кадре")} options={options} value={siteId} onSelect={v1 ? onSiteV1 : onSite} />
+      <Button size="sm" variant="ghost" icon={<CaretRight />} aria-label={tr("Следующее здание")} title={tr("Следующее здание")} onClick={() => (v1 ? onSiteV1 : onSite)(siblingSite(siteId, 1))} />
     </div>
   );
 
@@ -219,9 +252,10 @@ export default function BannersStudio({ onExit, onNotice }) {
       title={tr("Баннеры на зданиях")}
       status={status}
       tabs={tabs}
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? bannersV1Selection(v1Open) : undefined}
       guide={editor.guide(false, { aim: tr("править полотно под курсором") })}
       guideKey="banners"
       guideFlash={editor.cameraMode}
@@ -232,6 +266,24 @@ export default function BannersStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={project} render={renderLive}>
+          {v1 ? (
+            <BannersLayersV1
+              siteId={siteId}
+              project={project}
+              boardId={boardId}
+              open={v1Open}
+              onOpen={onV1Open}
+              onBoard={onBoard}
+              onBoardStock={onBoardStock}
+              onApplyAll={onApplyAll}
+              onSiteStock={onSiteStock}
+              onSiteLook={onSiteLook}
+              removedChanged={removedChanged.length}
+              onRemovedStock={onRemovedStock}
+              onNotice={onNotice}
+              sheetsUnread={!sheetsReal}
+            />
+          ) : (
           <BannersInspector
             siteId={siteId}
             project={project}
@@ -246,6 +298,7 @@ export default function BannersStudio({ onExit, onNotice }) {
             onNotice={onNotice}
             sheetsUnread={!sheetsReal}
           />
+          )}
         </StudioLiveProvider>
       }
     >
@@ -257,7 +310,7 @@ export default function BannersStudio({ onExit, onNotice }) {
         angle={angle}
         onAngle={onAngle}
         onCamera={editor.onCamera}
-        onAim={onAim}
+        onAim={v1 ? onAimV1 : onAim}
         highlight={selected}
         onSheets={setSheetsReal}
       />

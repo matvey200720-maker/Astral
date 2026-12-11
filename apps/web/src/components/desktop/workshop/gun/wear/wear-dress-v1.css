@@ -1,0 +1,491 @@
+/*
+ * Мастерская одежды «Вариант 1 — на месте строки» (`WearDressV1.jsx`, только альфа). Лист едет вместе с ленивым куском V1: в release не
+ * грузится. Правила — под `.ui-editor-shell[data-v1]`, как у общего листа V1 (`components/ui/v1/v1.css`). Всё в одну строку: длинное —
+ * многоточием, полный текст — в подсказке.
+ */
+@layer overrides {
+  .ui-editor-shell[data-v1] .wear-v1 {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  /* Поиск и «Все · Игра · Каталог» — одной строкой: поиск сжимается, переключатель — нет. */
+  .ui-editor-shell[data-v1] .wear-v1-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-search > .ui-text-field,
+  .ui-editor-shell[data-v1] .wear-v1-search > label,
+  .ui-editor-shell[data-v1] .wear-v1-search > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-filter {
+    flex: 0 0 auto;
+  }
+
+  /* Силуэт плитки, пока снимка нет. */
+  .ui-editor-shell[data-v1] .wear-v1-blank {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--astral-ink-faint);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-blank > svg {
+    width: 44%;
+    height: 44%;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-blank[aria-busy="true"] {
+    background: var(--astral-surface-wash);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-blank.is-failed {
+    color: var(--astral-warning);
+  }
+
+  /* «Загрузить своё» (общая плитка V1): под плюсом надпись, что грузится — подписью плитки, серым. */
+  .ui-editor-shell[data-v1]
+    .wear-v1-gallery
+    .ui-v1-tile.is-own
+    .ui-v1-tile-image {
+    /* База плитки — одна клетка на всю высоту (`grid-template: 100% / 100%`): вторая строка (надпись) уезжала за край. */
+    grid-template: none;
+    align-content: center;
+    justify-items: center;
+    gap: 3px;
+    padding: 3px 2px;
+  }
+
+  .ui-editor-shell[data-v1]
+    .wear-v1-gallery
+    .ui-v1-tile.is-load
+    .ui-v1-tile-image
+    > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-gallery .ui-v1-tile-load {
+    max-width: 100%;
+    font-size: var(--astral-text-micro);
+    font-weight: 650;
+    line-height: 1.15;
+    text-align: center;
+    overflow-wrap: break-word;
+  }
+
+  .ui-editor-shell[data-v1]
+    .wear-v1-gallery
+    .ui-v1-tile.is-own.is-load
+    .ui-v1-tile-name {
+    color: var(--astral-ink-faint);
+    font-weight: 500;
+  }
+
+  /* Расцветка без картинки — номер на образце цвета. */
+  .ui-editor-shell[data-v1]
+    .wear-v1-gallery
+    .ui-v1-tile-image
+    > b:not(.ui-v1-tile-load) {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .ui-editor-shell[data-v1]
+    .wear-v1-gallery
+    .ui-v1-tile.is-lost
+    .ui-v1-tile-image {
+    opacity: 0.55;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-detail-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-detail-note > .wear-v1-note {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* Невидимая метка низа галереи: доехала до края панели — подгружаются следующие плитки. */
+  .ui-editor-shell[data-v1] .wear-v1-tail {
+    display: block;
+    height: 1px;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-note {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    line-height: 1.4;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-note.is-problem {
+    color: var(--astral-warning);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-chips,
+  .ui-editor-shell[data-v1] .wear-v1-fine-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-chips > .ui-button,
+  .ui-editor-shell[data-v1] .wear-v1-fine-actions > .ui-button {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-chips > .ui-button > span,
+  .ui-editor-shell[data-v1] .wear-v1-fine-actions > .ui-button > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Тату на теле — строками: имя и зона, справа «Снять с тела». */
+  .ui-editor-shell[data-v1] .wear-v1-body-list {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body-list > li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 4px;
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface-wash);
+  }
+
+  /* Строка тела: глаз слева, карандаш, «как было» и корзинка справа (11.12.2026); имя без глаза — с отступом строки. */
+  .ui-editor-shell[data-v1] .wear-v1-body-list > li > span:first-child {
+    padding-left: 6px;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body-list > li > .ui-button {
+    flex: none;
+    min-width: 28px;
+    min-height: 28px;
+  }
+
+  /* Спрятанная глазом — приглушена, плашки «скрыто» нет (правило глаза V1). */
+  .ui-editor-shell[data-v1] .wear-v1-body-list > li.is-off > span {
+    opacity: 0.55;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body-list > li > span {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body-list b,
+  .ui-editor-shell[data-v1] .wear-v1-body-list small,
+  .ui-editor-shell[data-v1] .wear-v1-pack b,
+  .ui-editor-shell[data-v1] .wear-v1-pack small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-body-list small,
+  .ui-editor-shell[data-v1] .wear-v1-pack small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+  }
+
+  /* Карточка пака: «вещь → место игры» строками. */
+  .ui-editor-shell[data-v1] .wear-v1-pack {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack > li {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 14px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack.is-saved > li {
+    grid-template-columns: 34px minmax(0, 1fr) auto auto;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack > li > svg {
+    width: 14px;
+    height: 14px;
+    color: var(--astral-ink-faint);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack-thumb {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    overflow: hidden;
+    border-radius: var(--astral-radius-xs);
+    background: var(--astral-surface-sunken);
+    color: var(--astral-ink-muted);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack-name,
+  .ui-editor-shell[data-v1] .wear-v1-pack-place {
+    display: grid;
+    min-width: 0;
+  }
+
+  /* Имя вещи и место, тату на теле — шрифтом строки списка, а не крупным `b` по умолчанию: «вещь → место» влезает в узкую панель. */
+  .ui-editor-shell[data-v1] .wear-v1-body-list b,
+  .ui-editor-shell[data-v1] .wear-v1-pack b {
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-pack-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* «Сохранить как пак» — во всю ширину низа панели, как на V1. */
+  .ui-editor-shell[data-v1] .wear-v1-pack-button {
+    width: 100%;
+  }
+
+  /* Персонаж в полный рост на всю высоту кадра (альфа 154, п. 7 и 16: «маленький персонаж в огромном кадре, под кадром пусто»).
+     Каркас V1 «в окне» растягивает первого ребёнка кадра, а у студии одежды первые — скрытые поля файлов и окна: сцена (`.gun-stage`)
+     тянется своим правилом. Камера вписывает персонажа по высоте сцены, как в прежнем виде. */
+  .ui-editor-shell.is-clothing-v1[data-v1][data-fit="window"]
+    > .ui-editor-body
+    > .ui-editor-canvas
+    > .gun-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Вещь — целиком в плитке, с полями (альфа 154, п. 15–16: «плитки вылезают везде, нормально только на штанах»). Обложки вещей
+     каталога — 3 : 2, снимки студии — шире высоты, а плитка квадратная: общий лист V1 заполняет её («cover») и режет рукава и края,
+     узкие штаны уцелевали случайно. У одежды картинка вписывается целиком — как в прежнем виде («contain»), — и в плитках галерей
+     (вещи, цвета), и в картинке строки места, и в списке пака. */
+  .ui-editor-shell[data-v1] .wear-v1 .ui-v1-tile-image > img,
+  .ui-editor-shell[data-v1] .wear-v1 .ui-v1-row-thumb > img,
+  .ui-editor-shell[data-v1] .wear-v1 .wear-v1-pack-thumb img {
+    box-sizing: border-box;
+    padding: 6%;
+    object-fit: contain;
+  }
+
+  /* Вкладки мест слева, как у Мастерской анимаций (альфа 154, п. 17): панель шире общей — в ней сетка вещей, а не настройки. */
+  .ui-editor-shell.is-clothing-v1[data-v1][data-layout="studio"] {
+    --editor-panel-w: clamp(320px, 28vw, 560px);
+  }
+
+  /* Плитка вещи с галочкой «в пак» в углу: щелчок по плитке — примерить, галочка — добавить своей строкой или убрать. */
+  .ui-editor-shell[data-v1] .wear-v1-pick {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+
+  /* Мишень — 28 px (аудит «hit-target»), сам кружок — 22 (`::before`): кнопка прозрачна, как у кружков расцветки. */
+  .ui-editor-shell[data-v1] .wear-v1-tick {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    display: grid;
+    place-items: center;
+    width: var(--astral-control-h-xs);
+    height: var(--astral-control-h-xs);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--astral-ink);
+    background: none;
+    cursor: pointer;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick::before {
+    content: "";
+    grid-area: 1 / 1;
+    width: 22px;
+    height: 22px;
+    box-sizing: border-box;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: 50%;
+    background: var(--astral-surface-raised);
+    transition: background var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick:hover::before {
+    background: var(--astral-surface-hover);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: -2px;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick.is-on {
+    color: var(--astral-bg);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick.is-on::before {
+    border-color: var(--astral-ink);
+    background: var(--astral-ink);
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tick > svg {
+    position: relative;
+    grid-area: 1 / 1;
+    width: 12px;
+    height: 12px;
+  }
+
+  /*
+   * Тату игры на вкладке «Тело» (`WearTattoosV1.jsx`, кадр владельца к альфе 155): один ряд «где на теле» на всю ширину, сетка — плитками вещей
+   * V1. Тушь бывает и тёмной, и белой, всегда на прозрачном: подложка тёмная, как у плиток вещей, а под самим рисунком — светлое пятно,
+   * чтобы тёмная тушь читалась; светло-серых квадратов на тёмной теме больше нет.
+   */
+  .ui-editor-shell[data-v1] .wear-v1-tattoos {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-where {
+    width: 100%;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo .ui-v1-tile-image {
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--astral-ink) 30%, var(--astral-surface-sunken)) 0%,
+      color-mix(in srgb, var(--astral-ink) 12%, var(--astral-surface-sunken))
+        70%,
+      var(--astral-surface-sunken) 100%
+    );
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo .wear-tattoo-pic {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--astral-ink-faint);
+    font-size: 22px;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo .wear-tattoo-pic > img,
+  .ui-editor-shell[data-v1] .wear-v1-tattoo .wear-tattoo-pic .wear-black-shot {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 8%;
+    object-fit: contain;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo .wear-black-figure {
+    padding: 8%;
+  }
+
+  /* Пока тату ложится на тело, сетка ждёт, но не гаснет: плитки остаются видны. */
+  .ui-editor-shell[data-v1] .wear-v1-tattoo:disabled {
+    cursor: progress;
+    opacity: 1;
+  }
+
+  .ui-editor-shell[data-v1]
+    .wear-v1-tattoo[aria-busy="true"]
+    .ui-v1-tile-image {
+    border-color: var(--astral-line-focus);
+  }
+
+  /* Подпись части тела — на всю строку сетки, только когда частей в сетке несколько (левая и правая рука, виды грима). */
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-zone {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 2px 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    font-weight: 600;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-zone > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-zone > small {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-micro);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-more,
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-note,
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-tail {
+    grid-column: 1 / -1;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-more {
+    display: flex;
+    justify-content: center;
+  }
+
+  /* Сетка пуста (игра не найдена, ничего не нашлось): слова — в ряд с «+ Своя тату», а не отдельным рядом под одинокой плиткой. */
+  .ui-editor-shell[data-v1]
+    .wear-v1-tattoo-grid
+    > .is-own
+    + .wear-v1-tattoo-note {
+    grid-column: 2 / -1;
+    align-self: center;
+    margin: 0;
+  }
+
+  .ui-editor-shell[data-v1] .wear-v1-tattoo-tail {
+    height: 1px;
+  }
+}

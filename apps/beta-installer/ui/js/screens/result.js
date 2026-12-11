@@ -57,7 +57,7 @@ export function mountUninstallDone(ctx) {
 export function mountError(ctx) {
   const { locale, state, t } = ctx;
   const { httpStatus, presented, rawCode } = state.error;
-  const { text: textKey, title: titleKey } = errorKeys({ code: presented.code, field: false });
+  const { text: textKey, title: titleKey } = errorKeys({ code: presented.code, field: false, holder: presented.holder });
 
   const sizeOf = (field) => {
     const known = state.confirmed?.[field] ?? state.init?.[field];
@@ -65,6 +65,7 @@ export function mountError(ctx) {
   };
   const subs = {
     free: sizeOf("freeBytes"),
+    holder: presented.holder ?? "",
     name: productName(state.selected || state.confirmed?.channel),
     need: sizeOf("requiredBytes"),
     path: state.init?.installDir ?? "",

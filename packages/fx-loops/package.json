@@ -10,6 +10,7 @@
   "exports": {
     ".": "./index.js",
     "./format.js": "./format.js",
+    "./weapon-groups.js": "./weapon-groups.js",
     "./timeline.js": "./timeline.js",
     "./ivf.js": "./ivf.js",
     "./depth-codec.js": "./depth-codec.js",

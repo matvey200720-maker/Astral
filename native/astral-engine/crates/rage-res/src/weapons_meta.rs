@@ -314,6 +314,8 @@ pub struct Look {
     pub flash_fx_fp: Option<String>,
     pub smoke_fx_fp: Option<String>,
     pub shell_fx_fp: Option<String>,
+    /// Вторая вспышка `FlashFxAlt`: игра ставит её вместо `FlashFx` с шансом `FlashFxAltChance`.
+    pub flash_fx_alt: Option<String>,
 }
 
 const XYZ: &[&str] = &["x", "y", "z"];
@@ -330,7 +332,7 @@ enum Change<'a> {
 type Pick = for<'a> fn(&'a Look) -> Option<Change<'a>>;
 
 /// Поля вида выстрела в порядке применения: элемент `Fx` и выбор правки.
-const LOOK_RULES: [(&str, Pick); 12] = [
+const LOOK_RULES: [(&str, Pick); 13] = [
     ("FlashFxScale", |l| l.flash_scale.map(|value| Change::Number { value, max: 10.0 })),
     ("FlashFxLightEnabled", |l| l.light_enabled.map(Change::Switch)),
     ("FlashFxLightRGBAMin", |l| {
@@ -353,6 +355,7 @@ const LOOK_RULES: [(&str, Pick); 12] = [
     ("FlashFxFP", |l| l.flash_fx_fp.as_deref().map(Change::Effect)),
     ("MuzzleSmokeFxFP", |l| l.smoke_fx_fp.as_deref().map(Change::Effect)),
     ("ShellFxFP", |l| l.shell_fx_fp.as_deref().map(Change::Effect)),
+    ("FlashFxAlt", |l| l.flash_fx_alt.as_deref().map(Change::Effect)),
 ];
 
 impl Change<'_> {
@@ -466,7 +469,14 @@ fn apply_binding(doc: &Document, edits: &mut Edits, binding: &Binding) -> Result
     ])?;
 
     let item = find_item(doc, want.weapon, edits)?;
+    // Обвес-глушитель (`weaponcomponents.meta`) держит свою вспышку прямо в блоке, без `Fx`: ему можно поменять
+    // только `FlashFx` - «без вспышки» гасит и её.
+    let component_flash = want.tracer.is_none()
+        && binding.look.is_none()
+        && want.flash.is_some()
+        && item.attribute("type").is_some_and(|kind| kind.starts_with("CWeaponComponent"));
     let fx = child_named(item, "Fx")
+        .or(component_flash.then_some(item))
         .ok_or_else(|| Error::broken(format!("Weapon Fx block is missing: {}", want.weapon)))?;
     let target = Target { fx, weapon: want.weapon };
 
@@ -798,6 +808,25 @@ mod tests {
         let out = run(crlf, &[tracer("W", "x")]).unwrap();
         assert!(!out.contains('\r') && !out.contains("&#xD;"), "{out:?}");
         assert!(out.contains("<Note>a\nb</Note>"), "{out:?}");
+    }
+
+    #[test]
+    fn the_second_flash_is_emptied_like_the_first() {
+        let fx = "<FlashFx>muz_assault_rifle</FlashFx><FlashFxAlt>muz_alternate_star</FlashFxAlt><FlashFxAltChance value=\"0.200000\" />";
+        let look = Look { flash_fx_alt: Some(String::new()), ..Look::default() };
+        let quiet = Binding { weapon: "W".into(), flash_fx: Some(String::new()), look: Some(look), ..Binding::default() };
+        let out = run(&doc(fx), &[quiet]).unwrap();
+        assert!(out.contains("<FlashFx /><FlashFxAlt /><FlashFxAltChance"), "{out:?}");
+    }
+
+    #[test]
+    fn a_suppressor_flash_is_emptied_without_an_fx_block() {
+        let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Blob><Infos><Item type=\"CWeaponComponentSuppressorInfo\"><Name>COMPONENT_AT_PI_SUPP</Name><FlashFx>muz_pistol_silencer</FlashFx></Item></Infos></Blob>\n";
+        let quiet = Binding { weapon: "COMPONENT_AT_PI_SUPP".into(), flash_fx: Some(String::new()), ..Binding::default() };
+        assert!(run(text, &[quiet.clone()]).unwrap().contains("<Name>COMPONENT_AT_PI_SUPP</Name><FlashFx /></Item>"));
+        // След или вид у обвеса не ставятся: блока `Fx` у него нет.
+        let traced = Binding { tracer_fx: Some("t".into()), ..quiet };
+        assert_eq!(run(text, &[traced]).unwrap_err(), "Weapon Fx block is missing: COMPONENT_AT_PI_SUPP");
     }
 
     #[test]

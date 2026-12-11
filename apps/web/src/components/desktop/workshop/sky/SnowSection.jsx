@@ -3,10 +3,13 @@
  *
  * Второго состояния нет: «выключен», «всегда» и «метель» — те же выключатели и вечная погода, что во вкладке «Погода»
  * (`snowMode`/`setSnowMode` в `look.js`), а цвет, прозрачность, скорость, густота и видимость — `look.snowfall` (`snow.js`).
- * «Снег на земле» (`look.snowGround`) — правка шейдера игры: сколько белого покрова оставить. Включает покров сервер или
- * игра, и подпись под ползунком прямо это говорит.
+ * «Снег на земле» (лежащий покров, правка шейдера игры) в прежней панели с 10.12 — своя вкладка: `GroundSnowSection.jsx`.
+ * В новом виде мастерской V1 (только альфа) он — часть этой строки (слово владельца 11.12): глаз у заголовка (скрыт — 0 %, белой
+ * земли нет), «Сколько снега» и цвет той же палитрой, что у падающего снега; кадр красит землю выбранным цветом. Ставится в игру
+ * вместе с небом по «Применить». Строка V1 отдаёт `onSnowGround`, прежняя панель — нет.
  */
 
+import { useState } from "react";
 import {
   SNOWFALL_LIMITS,
   SNOW_ALWAYS_WEATHERS,
@@ -19,17 +22,10 @@ import SegmentedControl from "../../../ui/SegmentedControl.jsx";
 import Select from "../../../ui/Select.jsx";
 import Slider from "../../../ui/Slider.jsx";
 import Switch from "../../../ui/Switch.jsx";
+import { V1Part } from "../../../ui/v1/index.js";
 import { tr, useTr } from "../../../../locales/ui.js";
 import WeatherIcon from "../weather-icons.jsx";
-
-const SNOW_COLOURS = Object.freeze([
-  "#cfe3ff",
-  "#9ec5ff",
-  "#ffd6e8",
-  "#e0d4ff",
-  "#d4ffe6",
-  "#ffe8b0",
-]);
+import { SNOW_COLOURS } from "./sky-weather.js";
 
 const KIND_LABELS = Object.freeze({
   XMAS: "Рождество",
@@ -76,11 +72,51 @@ function modeHint(mode, chameleon) {
       );
 }
 
+/* «Снег на земле» в строке V1: глаз — лежит или убран (0 %); снова показанный возвращает силу, что стояла до «убран». */
+function GroundSnowPart({ look, onSnowGround }) {
+  const share = look.snowGround ?? 1;
+  const lies = share > 0;
+  const [kept, setKept] = useState(lies ? share : 1);
+  return (
+    <V1Part
+      title={tr("Снег на земле")}
+      visible={lies}
+      onVisibleChange={(next) => onSnowGround({ share: next ? kept : 0 })}
+      hint={
+        <>
+          {tr("Работает, когда снег на земле включил сервер или игра.")}{" "}
+          {tr("Применяется дольше обычного: переписывается update2.rpf.")}
+        </>
+      }
+    >
+      <Slider
+        label={tr("Сколько снега")}
+        value={percent(share)}
+        min={0}
+        max={100}
+        step={5}
+        format={formatPercent}
+        onChange={(value) => {
+          if (value > 0) setKept(value / 100);
+          onSnowGround({ share: value / 100 });
+        }}
+      />
+      <ColorSwatches
+        label={tr("Цвет снега на земле")}
+        colours={SNOW_COLOURS}
+        auto="Как в игре"
+        value={look.snowGroundColour}
+        onChange={(colour) => onSnowGround({ colour })}
+      />
+    </V1Part>
+  );
+}
+
 export default function SnowSection({
   look,
   onSnowMode,
   onSnowfall,
-  onSnowGround,
+  onSnowGround = null,
   onToggle,
 }) {
   useTr();
@@ -118,6 +154,11 @@ export default function SnowSection({
           />
         )}
         <p className="fx-hint">{modeHint(mode, weather.chameleon === true)}</p>
+        {!onSnowGround && (
+          <p className="fx-hint">
+            {tr("Лежащий снег — во вкладке «Снег на земле».")}
+          </p>
+        )}
       </section>
       <section className="ui-panel fx-section" aria-label={tr("Падающий снег")}>
         <h3>{tr("Падающий снег")}</h3>
@@ -189,25 +230,9 @@ export default function SnowSection({
       >
         {tr("Хлопья и видимость как в игре")}
       </Button>
-      <section className="ui-panel fx-section" aria-label={tr("Снег на земле")}>
-        <h3>{tr("Снег на земле")}</h3>
-        <Slider
-          label={tr("Сколько снега")}
-          value={percent(look.snowGround ?? 1)}
-          min={0}
-          max={100}
-          step={5}
-          format={formatPercent}
-          onChange={(value) => onSnowGround(value / 100)}
-        />
-        <p className="fx-hint">
-          {tr("Работает, когда снег на земле включил сервер или игра.")}
-        </p>
-        <p className="fx-hint">
-          {tr("100 % — как в игре, 0 % — без белой земли.")}{" "}
-          {tr("Применяется дольше обычного: переписывается update2.rpf.")}
-        </p>
-      </section>
+      {onSnowGround && (
+        <GroundSnowPart look={look} onSnowGround={onSnowGround} />
+      )}
     </>
   );
 }

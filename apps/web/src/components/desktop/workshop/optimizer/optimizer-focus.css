@@ -8,5 +8,74 @@
     & .optimization-part-tile.is-from-mod > .ui-pick-media {
       color: var(--astral-accent);
     }
+
+    /*
+     * Что с частью в очереди (10.12.2026): «Идёт установка» с заливкой по ходу работы, «В очереди». Плашка встаёт
+     * на место строки «что меняет», а сама строка прячется, но держит место: высота плитки не меняется, и соседние
+     * плитки не прыгают, пока человек щёлкает дальше. Ячейка описания — от имени до края плитки, на любом языке
+     * плашка в ней целиком и одной строкой (`optimizer-part-status.js`, сторож — `optimizer-part-chip.test.js`).
+     *
+     * Общий `.ui-pick-badge` — значок-иконка 28 × 28 в углу плитки (`position: absolute`): здесь он текст, поэтому
+     * положение, размер, тень и слой сброшены, иначе слово вылезает за плитку на соседнюю (глазной прогон альфы 10.12).
+     */
+    & .optimization-parts-grid > .optimization-part-tile > .ui-pick-badge {
+      position: static;
+      inset: auto;
+      z-index: auto;
+      display: block;
+      grid-row: 2;
+      grid-column: 2 / -1;
+      align-self: start;
+      justify-self: start;
+      inline-size: auto;
+      block-size: auto;
+      max-inline-size: 100%;
+      overflow: hidden;
+      padding: 2px 8px;
+      border-radius: 999px;
+      box-shadow: none;
+      background: var(--astral-surface-raised);
+      color: var(--astral-ink-muted);
+      font-size: var(--astral-text-micro);
+      font-weight: 600;
+      line-height: var(--astral-line-tight);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &
+      .optimization-parts-grid
+      > .optimization-part-tile.has-badge
+      > .ui-pick-copy
+      > small {
+      visibility: hidden;
+    }
+
+    &
+      .optimization-parts-grid
+      > .optimization-part-tile.is-running
+      > .ui-pick-badge {
+      background: var(--astral-accent-soft);
+      color: var(--astral-ink);
+    }
+
+    /* Заливка — доля работы, та же, что у строки «В процессе». */
+    & .optimization-parts-grid > .optimization-part-tile.is-running {
+      background-image: linear-gradient(
+        90deg,
+        var(--astral-accent-soft) var(--opt-part-fill, 0%),
+        transparent var(--opt-part-fill, 0%)
+      );
+    }
+
+    /* Отказ — словами на месте строки «что меняет», цветом ошибки. */
+    &
+      .optimization-parts-grid
+      > .optimization-part-tile.is-failed
+      > .ui-pick-copy
+      > em {
+      color: var(--astral-danger);
+      font-style: normal;
+    }
   }
 }

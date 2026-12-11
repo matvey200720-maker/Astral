@@ -15,6 +15,7 @@ import * as packPlace from "./clothing-pack-place.js";
 import { majesticGamePath } from "./launcher-game-paths.js";
 import * as paint from "./clothing-paint.js";
 import * as replace from "./clothing-replace.js";
+import { workshopV1Allowed } from "./workshop-v1-flag.js";
 import * as clothingSkin from "./clothing-skin.js";
 import * as readHost from "./game-read-host.js";
 import * as orderApi from "./game-clothing-order.js";
@@ -830,6 +831,28 @@ export function registerGunpackIpc(deps) {
         const deps = writeDeps(value, "clothing-replace");
         const trust = await trustFields(catalog);
         return replace.applyClothingReplacement(value, stateDir, {
+          ...deps,
+          ...packPlaceDeps(value, stateDir),
+          downloadsDir,
+          ...trust,
+        });
+      },
+    },
+    {
+      /* Несколько своих вещей на одной вещи игры (задача владельца 10.12.2026): только мастерская V1 (с 1.0.32 она во всех каналах). */
+      key: "CLOTHING_COMBO_APPLY",
+      via: "free",
+      call: async (input) => {
+        if (!workshopV1Allowed())
+          throw Object.assign(new Error("Несколько вещей на одной вещи игры — пока только в альфе."), { code: "CHANNEL_DENIED" });
+        needCatalog();
+        const value = safeInput(input);
+        const { stateDir, downloadsDir } = await installOptions();
+        const catalog = catalogPackages();
+        const deps = writeDeps(value, "clothing-replace");
+        const trust = await trustFields(catalog);
+        const { applyClothingCombo } = await import("./clothing-combo.js");
+        return applyClothingCombo(value, stateDir, {
           ...deps,
           ...packPlaceDeps(value, stateDir),
           downloadsDir,

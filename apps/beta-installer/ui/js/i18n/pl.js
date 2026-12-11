@@ -281,6 +281,9 @@ export default Object.freeze({
   "error.FOLDER_BUSY.action": "Wybierz folder",
   "error.APP_RUNNING.title": "Astral jest uruchomiony",
   "error.APP_RUNNING.text": "Zamknij Astral i spróbuj ponownie.",
+  "error.FILE_IN_USE.title": "Plik zajęty przez inny program",
+  "error.FILE_IN_USE.text": "Pliki Astral blokuje „{holder}”. Zamknij ten program albo uruchom ponownie komputer i spróbuj jeszcze raz.",
+  "error.FILE_IN_USE.textUnknown": "Pliki Astral blokuje inny program, najczęściej antywirus. Uruchom ponownie komputer i spróbuj jeszcze raz.",
   "error.HASH_MISMATCH.title": "Plik uszkodzony podczas pobierania",
   "error.HASH_MISMATCH.text":
     "Suma kontrolna się nie zgadza. Pobierz plik jeszcze raz.",

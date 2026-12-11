@@ -84,13 +84,43 @@ export function previewConditions(weather) {
   });
 }
 
+/* Цвета снега под рукой — у хлопьев («Снег») и у снега на земле («Снег на земле»); свой — палитрой. */
+export const SNOW_COLOURS = Object.freeze([
+  "#cfe3ff",
+  "#9ec5ff",
+  "#ffd6e8",
+  "#e0d4ff",
+  "#d4ffe6",
+  "#ffe8b0",
+]);
+
+/*
+ * Цвет снега на земле в кадре — как его кладёт игра. Шейдер `PS_snow` смешивает в квадратах и штатный белый 0,88 меняет на 0,88·c²
+ * (`@modovik/timecycle/snow-ground.js`): против белого земля темнеет на c² по каналу, а не по кривой sRGB. Сверх альбедо снег в игре
+ * светят блики и дымка, и этот свет от цвета не зависит — его доля `GROUND_SNOW_NEUTRAL` подобрана по кадрам 11.12.2026: GTA (XMAS
+ * 12:00, #ff40c0, DX11/10.1/10) против квартала мастерской с той же камерой, зелёный к белому — 0,17 и там, и там. Белый остаётся белым.
+ */
+export const GROUND_SNOW_NEUTRAL = 0.08;
+
+export function groundSnowTint(colour) {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(colour || ""));
+  if (!match) return null;
+  return [0, 2, 4].map((at) => {
+    const channel = Number.parseInt(match[1].slice(at, at + 2), 16) / 255;
+    return channel * channel * (1 - GROUND_SNOW_NEUTRAL) + GROUND_SNOW_NEUTRAL;
+  });
+}
+
 /*
  * Настройки вкладки «Снег» в кадре (`snow.js`): цвет, прозрачность, скорость и густота хлопьев; «видимость» — дымка кадра в снегопад
  * и метель (туман самих файлов погоды кадр и так берёт из сборки). Не снег в кадре или настроек нет — условия как были.
- * `ground` — «Снег на земле» (`look.snowGround`): белая земля кадра следует за ползунком, `null` — как в игре.
+ * `ground` — «Снег на земле» (`look.snowGround`): белая земля кадра следует за ползунком, `null` — как в игре; `groundColour` — его
+ * цвет (`look.snowGroundColour`), в кадре — `groundTint` (`groundSnowTint`, линейный, как в игре), `null` — белый.
  */
-export function snowConditions(found, snowfall, ground = null) {
-  const conditions = ground === null || ground === undefined ? found : Object.freeze({ ...found, snow: found.snow * ground });
+export function snowConditions(found, snowfall, ground = null, groundColour = null) {
+  const covered = ground === null || ground === undefined ? found : { ...found, snow: found.snow * ground };
+  const groundTint = groundColour ? groundSnowTint(groundColour) : null;
+  const conditions = covered === found && !groundTint ? found : Object.freeze(groundTint ? { ...covered, groundTint } : covered);
   if (!snowfall || conditions.precipitation.kind !== "snow") return conditions;
   const hazy = SNOW_VIEW_WEATHERS.includes(conditions.weather);
   return Object.freeze({

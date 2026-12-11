@@ -14,6 +14,8 @@ import { gapsCaption, notFoundLine } from "./server-interiors-gaps-copy.js";
 /**
  * `interior` — запись реестра; `caps` — возможности проекта (`serverInteriorCapabilities`); `report` — отчёт сцены (`added`, `noModelBy`);
  * `work`, `editWork` — из `useServerInteriorWork`; `panel` — панель вещей (`useInteriorsItems`).
+ * `hideDeadSwitches` — новый вид (V1): выключателя, который у проекта не работает, нет вовсе (слово владельца 11.12 про Majestic:
+ * «ставить при установке… убери, оно же не нужно, оно не работает»); в прежнем виде он остаётся серым с причиной.
  */
 export default function ServerItemsInspector({
   interior,
@@ -25,6 +27,7 @@ export default function ServerItemsInspector({
   editWork,
   label,
   panel,
+  hideDeadSwitches = false,
 }) {
   useTr();
   const language = useUiLanguage();
@@ -80,26 +83,28 @@ export default function ServerItemsInspector({
           </p>
         </div>
       )}
-      {!outside && (interior.additions || addedCount > 0) && (
-        <div className="server-interiors-added">
-          <SwitchLine
-            label={tr("Ставить при установке")}
-            hint={tr(
-              caps.additions
-                ? "По умолчанию выключено: пока неизвестно, ставит ли сервер их сам"
-                : caps.notYet,
-            )}
-            disabled={!caps.additions}
-            checked={caps.additions ? work.additions : false}
-            onChange={(value) =>
-              editWork(
-                (current) => ({ ...current, additions: value }),
-                `${label}: ${tr("Ставить при установке")}`,
-              )
-            }
-          />
-        </div>
-      )}
+      {!outside &&
+        (interior.additions || addedCount > 0) &&
+        (caps.additions || !hideDeadSwitches) && (
+          <div className="server-interiors-added">
+            <SwitchLine
+              label={tr("Ставить при установке")}
+              hint={tr(
+                caps.additions
+                  ? "По умолчанию выключено: пока неизвестно, ставит ли сервер их сам"
+                  : caps.notYet,
+              )}
+              disabled={!caps.additions}
+              checked={caps.additions ? work.additions : false}
+              onChange={(value) =>
+                editWork(
+                  (current) => ({ ...current, additions: value }),
+                  `${label}: ${tr("Ставить при установке")}`,
+                )
+              }
+            />
+          </div>
+        )}
       {!outside && !paged && gapNames.length > 0 && (
         <div className="server-interiors-gaps" data-gaps-list="1">
           <p>{gapsCaption(language, interior.missing)}</p>

@@ -79,7 +79,7 @@ export default function BuildsPage(props) {
   const { setProfiles, onInstallBuild, onNavigate } = props;
   const { onCreateProfile, onDeleteProfile, onImportProfile } = props;
   const { cloudMode = false, catalogMods = NO_MODS, catalogConnection = null } = props;
-  const { getModSize = noModSize, animateInstall, queue = NO_QUEUE, language = "ru" } = props;
+  const { getModSize = noModSize, queue = NO_QUEUE, language = "ru" } = props;
 
   useTr();
   const creatingMemo = useRememberedState("builds:creating", false);
@@ -293,7 +293,7 @@ export default function BuildsPage(props) {
 
   function installOpened(event) {
     const current = { build: opened, view: openedView, enabledIds };
-    const calls = { animateInstall, setOpened, onInstallBuild, onNotice, announce, worksCopy };
+    const calls = { setOpened, onInstallBuild, onNotice, announce, worksCopy };
     return installFlow(event, current, calls);
   }
 

@@ -55,7 +55,7 @@ export const CLIMB_FILL_SWATCHES = Object.freeze([
   "#b388ff",
 ]);
 
-const OUTLINE_SWATCHES = Object.freeze([
+export const OUTLINE_SWATCHES = Object.freeze([
   "#000000",
   "#101419",
   "#1f2937",
@@ -63,13 +63,13 @@ const OUTLINE_SWATCHES = Object.freeze([
   "#ffffff",
 ]);
 
-const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,.dds";
+export const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,.dds";
 
 /* Пары меток, у которых вид обычно один: надписи от первого и третьего лица. */
-const TWINS = Object.freeze({ firstpov: "thirdpov", thirdpov: "firstpov" });
+export const TWINS = Object.freeze({ firstpov: "thirdpov", thirdpov: "firstpov" });
 
 /* Щит мода пуст: «Как в моде» у него — ничего, и это говорится прямо. */
-const BLANK_NOTE =
+export const BLANK_NOTE =
   "В моде этот щит пустой: картинка на нём прозрачная, и в игре его не видно. Принесите свою картинку — фото встанет на щит — или возьмите значок или слова.";
 
 /* Раздел панели. Имя — для читалки экрана: видимый заголовок у раздела —
@@ -381,14 +381,14 @@ function TextSection({ slot, marker, style, onPatchMarker, onPatchStyle, onNotic
  * Своя картинка
  * ------------------------------------------------------------------ */
 
-const ROTATIONS = Object.freeze([
+export const ROTATIONS = Object.freeze([
   { value: "0", label: "0°" },
   { value: "90", label: "90°" },
   { value: "180", label: "180°" },
   { value: "270", label: "270°" },
 ]);
 
-const FITS = Object.freeze([
+export const FITS = Object.freeze([
   { value: "contain", label: "Вписать" },
   { value: "cover", label: "Заполнить" },
 ]);
@@ -689,7 +689,7 @@ function ColourSection({ slot, design, onPatchStyle, onPatchMarker }) {
  * ------------------------------------------------------------------ */
 
 /** Свечение меток ночью, как у мода: его возвращает строка внизу «Размера». */
-const STOCK_BRIGHTNESS = createDefaultClimbDesign().style.brightness;
+export const STOCK_BRIGHTNESS = createDefaultClimbDesign().style.brightness;
 
 function SizeSection({
   slot,

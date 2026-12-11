@@ -48,7 +48,8 @@ export function ModelView({
       {shown ? (
         <React.Suspense
           fallback={
-            <ModWait what={clothing ? "clothing" : "gun"} />
+            /* Пока код вьюера едет (в первый раз) — картинка модели, а не пустое место; дальше её держит сам вьюер, пока едет модель. */
+            preview ? <img className="mod-model-still" src={preview} alt="" draggable="false" /> : <ModWait what={clothing ? "clothing" : "gun"} />
           }
         >
           <WeaponModelViewer

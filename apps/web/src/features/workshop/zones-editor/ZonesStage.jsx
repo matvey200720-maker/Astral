@@ -43,6 +43,7 @@ import Select from "../../../components/ui/Select.jsx";
 import { StageBar, StageBusy, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import { useStageSwitch } from "../../../components/ui/stage-switch.js";
 import ModelStage from "../model-stage/ModelStage.jsx";
+import { wantSheetDecodeInThread } from "../model-stage/scene-textures.js";
 import {
   ZONE_DISTRICTS_BY_KIND,
   fill,
@@ -61,7 +62,7 @@ import {
 } from "./zones-text.js";
 import { buildZoneShapeObjects } from "./zones-shape-objects.js";
 import { ISOLATE_FADE, isolateZone } from "./zones-isolate.js";
-import { PLAN_MARGIN, WORLD_PLACE_PART, mergeZonesIntoPlace, placeSheetPoint, planFocus, segmentBlocked, standEye, useZonePlacesAhead, useZoneWorldPlace, worldSheetSizes, zoneFootprints } from "./zones-world.js";
+import { PLAN_MARGIN, WORLD_PLACE_PART, mergeZonesIntoPlace, placeSheetPoint, planFocus, segmentBlocked, standEye, useHeldWorldPlace, useZonePlacesAhead, useZoneWorldPlace, worldSheetSizes, zoneFootprints } from "./zones-world.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { labelled } from "../model-stage/hover-label.js";
 
@@ -109,6 +110,8 @@ function withSurroundings(bounds) {
 }
 
 export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: askedZoneId, onZone, onCamera = null, onAim = null, aimed = false }) {
+  /* Выбор зоны ставит новое место со своими листами: их картинки делает поток, а не главный поток окна (`scene-textures.js: wantSheetDecodeInThread`). */
+  useEffect(() => wantSheetDecodeInThread(), []);
   useTr();
   const stageRef = useRef(null);
   const [loaded, setLoaded] = useState(null);
@@ -116,12 +119,15 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
      «Обновляю…», потом пересборка (19.10.2026, лаг правки). */
   const askedZone = findZoneItem(askedZoneId, askedKind);
   const placeSwitch = useStageSwitch(`${askedKind}|${askedZone.id}`);
-  const [kind, zoneId] = placeSwitch.value.split("|");
-  const zone = findZoneItem(zoneId, kind);
+  const [pickedKind, pickedZoneId] = placeSwitch.value.split("|");
+  const pickedZone = findZoneItem(pickedZoneId, pickedKind);
+  /* Настоящее место из игры игрока: готово — сцена кадра; нет — прежний кадр и честная подпись. Пока место новой зоны в пути (кэш Astral Desktop,
+     до `PLACE_HOLD_MS`), кадр держит прежнее место и прежнюю зону под «Обновляю…» (`useHeldWorldPlace`, 11.12): лишней сборки лент на чёрном нет. */
+  const pickedWorld = useZoneWorldPlace(pickedZone);
+  const shown = useHeldWorldPlace({ kind: pickedKind, zone: pickedZone, world: pickedWorld });
+  const { kind, zone, world } = shown;
   const hidden = zonesProjectIsHidden(project, kind);
   const war = isWarKind(kind);
-  /* Настоящее место из игры игрока: готово — сцена кадра; нет — прежний кадр и честная подпись. */
-  const world = useZoneWorldPlace(zone);
   const live = world.state === "ready" && world.zones ? world : null;
   /* Запасной кусок местности (или `null`) — только у обводов (бизвар, ВЗХ, порт), пока настоящего места нет; у зелёных и запретных зон без него — ленты на чёрном. */
   /* Пока настоящее место собирается, запасной кусок не показывается: он ужат (земля осколками, листы в 256 px) — «погрызенный» кадр (10.11.2026); только
@@ -147,7 +153,7 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
   const sheetSizes = useMemo(() => (live && asset ? sheetSizesOf(asset) : null), [live, asset, sheetSizesOf]);
   /* Соседние зоны списка — заранее, когда своё место уже в кадре: переход к ним берёт сцену и листы из кэша Astral Desktop (07.12). */
   const kindItems = useMemo(() => zoneItemsOf(kind), [kind]);
-  useZonePlacesAhead({ items: kindItems, zone, footprints, zones: world.zones, settled: Boolean(live && asset) });
+  useZonePlacesAhead({ items: kindItems, zone, footprints, zones: world.zones, settled: Boolean(live && asset) && !shown.holding });
   /* Сцена места — с зонами круга: их кладёт окно (`mergeZonesIntoPlace`). Функция читается кадром при новом адресе, а адрес одного места один.
      Размеры листов считаются здесь же, ДО кадра, и ложатся по самому описанию материала (`earlySizes`): первый облик кадра (`setLook` в том же
      проходе, где сцена встала, раньше, чем её увидит `onScene`) просит листы своих размеров, а не 512 у всех и потом ещё раз (замер запросов). */
@@ -349,7 +355,7 @@ export default function ZonesStage({ project, kind: askedKind, onKind, zoneId: a
           onClick={() => stageRef.current?.resetView()}
         />
       </StageBar>
-      <StageBusy busy={placeSwitch.busy} />
+      <StageBusy busy={placeSwitch.busy || shown.holding} />
       {/* Строки состояния кадра — в панели редактора, не на картинке. */}
       <StageNote>
         {war

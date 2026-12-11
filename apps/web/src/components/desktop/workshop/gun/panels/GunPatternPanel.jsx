@@ -97,7 +97,7 @@ function paintSwatch(canvas, pattern, colours) {
   context.putImageData(new ImageData(pixels, TILE_WIDTH, TILE_HEIGHT), 0, 0);
 }
 
-const PatternSwatch = memo(function PatternSwatch({ pattern, colours }) {
+export const PatternSwatch = memo(function PatternSwatch({ pattern, colours }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     paintSwatch(canvasRef.current, pattern, colours);
@@ -391,6 +391,25 @@ function usePatternDesk(layer) {
     reveal.current = true;
   };
   return { target, setTarget, pattern, ownPattern, chosen, roles, chosenRef, markReveal };
+}
+
+/* Вариант 1 мастерской (только альфа): тело строки узора — настройки выбранного узора без «Добавить узор» и без потёртости. */
+export function GunPatternChosen(props) {
+  const { layer, linked = false, onLayerPatch, onPaletteFromImage, onReplaceImage = null } = props;
+  const desk = usePatternDesk(layer);
+  const { pattern, ownPattern } = desk;
+  return el(
+    Fragment,
+    null,
+    ownPattern && ownSection({ ownPattern, linked, onReplaceImage, onLayerPatch }),
+    pattern && chosenSection(desk, { linked, onLayerPatch, onPaletteFromImage }),
+  );
+}
+
+/* Вариант 1: потёртость всего ствола — в «Всё сразу». */
+export function GunWearSection({ wear, onWear }) {
+  useTr();
+  return wearSection(wear, onWear);
 }
 
 export default function GunPatternPanel(props) {

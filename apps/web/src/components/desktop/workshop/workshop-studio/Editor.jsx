@@ -74,6 +74,7 @@ import {
   workshopAssetKey,
   workshopBlobBytes,
 } from "../workshop-assets.js";
+import { projectWithAsset, projectWithoutAsset } from "./own-assets.js";
 import StreetLightCustomizer from "../../../../features/workshop/street-light-editor/StreetLightCustomizer.jsx";
 import {
   forgetSection,
@@ -742,18 +743,9 @@ function Editor({
         moduleId: module.id,
         importedAt: new Date().toISOString(),
       };
-      const nextModuleConfig =
-        typeof moduleConfigUpdater === "function"
-          ? moduleConfigUpdater(asset)
-          : null;
+      /* Своя картинка места (п. 5 альфы 154, эталон «Лого»): новая заменяет прежнюю (own-assets.js). */
       commit(
-        {
-          ...project,
-          assets: [...project.assets, asset],
-          ...(nextModuleConfig
-            ? { modules: { ...project.modules, [module.id]: nextModuleConfig } }
-            : {}),
-        },
+        projectWithAsset(project, module.id, asset, moduleConfigUpdater),
         `${t("Импортирован файл")} «${file.name}»`,
         module.id,
       );
@@ -768,16 +760,27 @@ function Editor({
     }
     if (input?.target) input.target.value = "";
   };
-  const removeAsset = (asset) => {
+  /* `moduleConfigUpdater` — корзинка своей картинки места (п. 5 альфы 154): поле места сбрасывается («Как в игре») и запись
+     уходит одной правкой; запись, на которую ещё ссылается другое место, остаётся. `given` — запись или её id. */
+  const removeAsset = (given, moduleConfigUpdater = null) => {
+    const asset =
+      typeof given === "string"
+        ? project.assets.find((item) => item.id === given)
+        : given;
+    if (!asset) return;
+    const next = projectWithoutAsset(
+      project,
+      module.id,
+      asset,
+      moduleConfigUpdater,
+    );
     commit(
-      {
-        ...project,
-        assets: project.assets.filter((item) => item.id !== asset.id),
-      },
+      next.project,
       `${t("Удалён файл")} «${asset.name}»`,
       module.id,
       `asset:${asset.id}`,
     );
+    if (next.kept) return;
     notify(
       onNotice,
       t(
@@ -1066,6 +1069,7 @@ function Editor({
           applyMeter={applyMeter}
           applyHint={applyHint}
           onAsset={importAsset}
+          onDeleteAsset={removeAsset}
           onCancel={closeEditor}
           onLoadTiles={loadTiles}
           onLoadRadarColours={loadRadarColours}
@@ -1092,6 +1096,7 @@ function Editor({
         applyHint={applyHint}
         works={works}
         onAsset={importAsset}
+        onDeleteAsset={removeAsset}
         onCancel={closeEditor}
         onReset={() =>
           commit(

@@ -192,7 +192,7 @@ const markerKinds = () => [
 ];
 
 /* Своя эмблема: картинка человека вместо значка. Рамка — общий орган «Своя картинка»; что с файлом не так, говорит строка под ней. */
-function EmblemPicker({ marker, disabled, onChange }) {
+export function EmblemPicker({ marker, disabled, onChange }) {
   const picture = useAnimalEmblem(marker.emblem);
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState({ asset: "", name: "", transparent: true });

@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/start.js",
-    "./app": "./src/server.js"
+    "./app": "./src/server.js",
+    "./bundle-cover-rule": "./src/bundle-cover-rule.js"
   },
   "scripts": {
     "dev": "node --watch src/start.js",

@@ -1,7 +1,7 @@
 /*
  * Копия update.rpf «до Astral» (`pristine`) со вобранным сдвигом громкости (находка 04.12.2026).
  *
- * `pristine` — цель «Вернуть GTA V без модов» (`pristine-baseline.js`), первый кандидат при пропавшем update.rpf (`restoreMissingUpdate`), оригинал
+ * `pristine` — цель «Вернуть GTA V без модов» (`pristine-baseline.js`), до 11.12.2026 и кандидат при пропавшем update.rpf (теперь там отказ), оригинал
  * «режима Rockstar» (`rockstar-mode/originals.js`) и «до Astral» редакторов (`pre-astral-base.js`). Перебазирование при первой своей нативной правке
  * берёт в него тогдашний `original` как есть (`direct-update-rebase.js`, `adoptBaseline`), а очистка основ (`healShiftBase`) смотрит только
  * `compositionBase`. Поэтому сдвиг слоя «Окружения», вобранный основой до починки 10–11.11, оставался в `pristine` навсегда: у владельца `pristine`

@@ -21,6 +21,7 @@ import {
   successorLost,
 } from "../../library/retire-previous.js";
 import { readWorkshopProjects } from "../../../components/desktop/workshop/workshop-project.js";
+import { STUDIO_TRACE_RECORDS } from "../../../workshop-library.js";
 import { recordProjectInstallation } from "./project-installs.js";
 import { tr } from "../../../locales/ui.js";
 
@@ -61,6 +62,22 @@ function earlierInstalls({ projects, projectId, kind, installId, gameRoot }) {
   );
 }
 
+/* Мини-карта, которую «Библиотека» нашла по следам в игре (`restore-records.js`, 11.12.2026): работы под ней нет,
+   а мини-карта в игре одна — уходит, как прежняя версия. Запись следа стирает сама уборка
+   (`applyLibraryRemovalResult` в `retireReplacedInstalls`). */
+function tracedInstalls(kind, successorId) {
+  if (!ONE_PER_GAME_KINDS.has(kind)) return [];
+  const trace = Object.values(STUDIO_TRACE_RECORDS).find((item) => item.kind === kind);
+  let record = null;
+  try {
+    record = JSON.parse(globalThis.localStorage?.getItem(trace?.key) || "null");
+  } catch {
+    record = null;
+  }
+  const point = typeof record?.restorePointId === "string" ? record.restorePointId : "";
+  return point && point !== successorId ? [record] : [];
+}
+
 /**
  * @param {{
  *   projectId: string,
@@ -96,7 +113,10 @@ export async function recordNativeInstall({
     installId: record.installId,
     gameRoot,
   });
-  const previous = earlier.map((entry) => entry.item);
+  const previous = [
+    ...earlier.map((entry) => entry.item),
+    ...tracedInstalls(kind, record.restorePointId),
+  ];
   recordProjectInstallation(projectId, record);
   if (!previous.length) return record;
   /* Уборка — второй проход по архиву, такой же долгий, как запись. Очередь

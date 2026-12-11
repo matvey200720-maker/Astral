@@ -113,6 +113,15 @@ function PresetTile({ preset, thumbKey, project, view, models, onApply }) {
 /* Работа готового столба для плитки: столб вида на свежих фонарях. */
 const poleProjects = new Map(POLE_PRESETS.map((preset) => [preset.id, applyPolePreset(createLampProject(), preset.id)]));
 
+/* Картинка готового вида для плиток нового вида мастерской (V1, только альфа): та же плитка из того же хранилища. */
+export function LampPresetPicture({ thumbKey, project, view, models }) {
+  const thumb = usePresetThumb(thumbKey, project, models, view);
+  return thumb ? <img src={thumb} alt="" draggable="false" /> : <span className="lamp-preset-pending" />;
+}
+
+/** Работа готового столба для его плитки. */
+export const polePresetProject = (id) => poleProjects.get(id);
+
 /* Готовые фонари и столбы — в панели инструмента «Шаблоны»: сетками без
    переключателя, видны сразу. */
 function LampPresets({ models, modelsKey, onApply, onApplyPole = null }) {

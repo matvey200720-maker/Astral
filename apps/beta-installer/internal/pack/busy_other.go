@@ -12,3 +12,6 @@ import (
 func isBusy(err error) bool {
 	return errors.Is(err, fs.ErrPermission)
 }
+
+// isSharingViolation: вне Windows нарушения совместного доступа не бывает.
+func isSharingViolation(error) bool { return false }

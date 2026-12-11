@@ -36,6 +36,7 @@ pub static SHADERS: &[&str] = &[
     "normal_spec_decal",
     "normal_spec_decal_pxm",
     "normal_spec_decal_tnt",
+    "normal_spec_decal_detail",
     "normal_spec_detail",
     "normal_spec_detail_um",
     "normal_spec_reflect",
@@ -79,6 +80,7 @@ pub static SHADERS: &[&str] = &[
     "decal",
     "decal_diff_only_um",
     "decal_dirt",
+    "decal_glue",
     "decal_emissive_only",
     "decal_emissivenight_only",
     "decal_normal_only",
@@ -283,8 +285,8 @@ mod tests {
         let expected: [(&[&str], usize, &str); 10] = [
             (
                 SHADERS,
-                124,
-                "0af36fba0475489170f6ee705f2c482f355ff7d02cd51bf63e0c134d9cd19d03",
+                126,
+                "29cc7a2a27bd5ebbe24b06c131df82ce349ee7a6cc26f00a65ebdf4669f966e5",
             ),
             (
                 DIFFUSE_SAMPLERS,
@@ -386,6 +388,6 @@ mod tests {
                     .any(|l| l.contains(n))
             })
             .count();
-        assert_eq!(bare, 57);
+        assert_eq!(bare, 59);
     }
 }

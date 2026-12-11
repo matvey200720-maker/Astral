@@ -109,7 +109,10 @@ export const hasPartPackage = (mod) =>
   hasLocalPackage(mod) || cloudCatalogIDPattern.test(mod?.id);
 
 const lastSegment = (path) => String(path).split(/[\\/]/).pop();
-const fileNameOf = (record) => lastSegment(record.entry || record.target || "");
+/* Слой следа Astral (`astral-tracer-v1`): одна картинка `payload/tracer.dds` записана в манифесте под именами игры (`core.ypt`, `weapons.meta`),
+   имя для вида даёт источник — как у печи обложек. */
+const isTracerLayer = (record) => record.merge?.strategy === "astral-tracer-v1" && lastSegment(record.source || "").toLowerCase() === "tracer.dds";
+const fileNameOf = (record) => (isTracerLayer(record) ? "tracer.dds" : lastSegment(record.entry || record.target || ""));
 
 /* ---------- вид правки ---------- */
 
@@ -169,16 +172,22 @@ const addressOf = (source, baseUrl) => {
 };
 
 function* packagedRecords(mod, pattern) {
-  for (const record of mod.manifest.files || []) {
-    if (record.source && record.action !== "delete" && pattern.test(fileNameOf(record))) {
-      yield record;
-    }
-  }
+  yield* wantedRecords(mod.manifest.files, pattern);
 }
 
 /* Ход чтения для окон с честной полосой («МБ из МБ»): заявленный размер нужных записей манифеста и сколько уже пришло. Размер из манифеста, не с потолка: нет числа — полоса неопределённая (`total: 0`). */
 const declaredBytes = (records) => records.reduce((sum, record) => sum + (Number.isFinite(record.size) && record.size > 0 ? record.size : 0), 0);
-const wantedRecords = (files, pattern) => (files || []).filter((record) => record.source && record.action !== "delete" && pattern.test(fileNameOf(record)));
+// Картинка слоя следа записана несколько раз с одним источником: берётся один раз.
+const wantedRecords = (files, pattern) => {
+  const layers = new Set();
+  return (files || []).filter((record) => {
+    if (!record.source || record.action === "delete" || !pattern.test(fileNameOf(record))) return false;
+    if (!isTracerLayer(record)) return true;
+    const repeat = layers.has(record.source);
+    layers.add(record.source);
+    return !repeat;
+  });
+};
 
 const pullFile = async (download, address, record, onBytes = null) => {
   const response = await download(address);

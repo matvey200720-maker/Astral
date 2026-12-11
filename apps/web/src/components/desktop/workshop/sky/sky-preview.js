@@ -75,6 +75,8 @@ export function previewProject(document, look, weather = PREVIEW_WEATHER, mode =
 /**
  * Небо часа. `urban` — сила региона URBAN в месте кадра (`urbanStrength` пакета):
  * 0 — регион GLOBAL, как у неба без места; квартал города — 1, как в игре.
+ * Глаз кадра у облачных погод (XMAS, OVERCAST, …) не поправляется здесь таблицей: белый зенит купола в модели
+ * кадра не ярче горизонта (`gameFrameLuminance` пакета), и это даёт поправку всем экранам и часам сразу.
  */
 export const previewState = (document, project, hour, weather = PREVIEW_WEATHER, { urban = 0 } = {}) =>
   resolveSkyState({

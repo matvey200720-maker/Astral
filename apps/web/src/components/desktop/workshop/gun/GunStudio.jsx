@@ -8,3 +8,4 @@ export const PAINTING = closedPart;
 export default closedPart;
 export const gunTools = closedPart;
 export const packTool = closedPart;
+export const thumbnailIdentity = closedPart;

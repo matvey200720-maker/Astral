@@ -18,22 +18,31 @@ import { studioProfile } from "../studio-profiles.js";
 import { useGunpackLibrary } from "../useGunpackLibrary.js";
 import GunPackBoard from "./GunPackBoard.jsx";
 import { FOCUS_MS, createGunPackScene } from "./gun-pack-scene.js";
+import { holdThumbnails } from "../model-thumbnail.js";
 import { createPackModels } from "./pack-models.js";
-import { removeResetSkins, resetsInGame } from "./pack-reset.js";
+import { removeResetSkins, resetKeysOf, resetsInGame } from "./pack-reset.js";
 import { editedPackSlots, slotInfo } from "./pack-rows.jsx";
-import { clearPackReset, forgetPackPaint, projectStamp, readPackResets, readPackSlots, restampPackPaint, savePackPaint, writePackSlots } from "./pack-store.js";
+import { clearPackReset, forgetPackPaint, markPackReset, projectStamp, readPackResets, readPackSlots, restampPackPaint, savePackPaint, writePackSlots } from "./pack-store.js";
+import { forgetPackStickers, savePackStickers, savedStickerStamp, stickerPrintsOfProject, stickerSetStamp } from "./pack-stickers.js";
 import { count, fill, trKey, uiLanguage } from "../gun-copy.js";
+import { workshopV1Enabled } from "../../../../../features/workshop/workshop-v1/enabled.js";
+import { usePackGunEdit } from "./usePackGunEdit.js";
 import { tr, useTr } from "../../../../../locales/ui.js";
 
 const known = (slot) => Boolean(slotInfo(slot));
 /* Скрытая установка ствола с донором ждёт ещё и скачивание его файлов в «Мои паки» (на медленной сети дольше обычных 90 с). */
 const TAKE_TIMEOUT_MS = 240000;
+/* Подлёт крупного плана ~0,9 с; ствол ещё собирается — кадр ждёт его, но фоновые снимки дольше этого не держим. */
+const ZOOM_HOLD_MAX_MS = 2500;
 
 export default function WeaponWorkshop({ initialSlot = "", initialModel = "", onSwitchSlot = null, onExit, onNotice, catalogOf = null, ...studioProps }) {
   useTr();
   const language = uiLanguage();
   const profile = studioProfile("weapon");
   const [view, setView] = useState(() => (initialModel ? "gun" : "pack"));
+  /* Вариант 1 мастерской (альфа): щелчок по стволу не уводит в редактор, а берёт его крупным планом в этой же сцене (`scene.isolate`), и он правится на месте. */
+  const v1 = useMemo(() => workshopV1Enabled(), []);
+  const [picked, setPicked] = useState("");
   const [slots, setSlots] = useState(() => readPackSlots(known));
   const [statuses, setStatuses] = useState(() => new Map());
   const [hovered, setHovered] = useState("");
@@ -70,6 +79,23 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   const shownStamps = useRef(new Map());
   const focusTimer = useRef(0);
   const callbacks = useRef({});
+  /*
+   * Подлёт к стволу (вариант 1, альфа 155, п. 15: «первые секунды подвисает»): пока кадр едет, фоновые снимки плиток моделей ждут (`holdThumbnails`) — чтение
+   * модели из игры, её разбор и перерисовка доски с новой плиткой шли прямо посреди подлёта. Отпускает доехавший кадр, «весь пак», уход с экрана или потолок.
+   */
+  const zoomHold = useRef({ release: null, timer: 0 });
+  const endZoomHold = useCallback(() => {
+    const hold = zoomHold.current;
+    clearTimeout(hold.timer);
+    hold.release?.();
+    hold.release = null;
+  }, []);
+  const startZoomHold = useCallback(() => {
+    endZoomHold();
+    zoomHold.current.release = holdThumbnails();
+    zoomHold.current.timer = setTimeout(endZoomHold, ZOOM_HOLD_MAX_MS);
+  }, [endZoomHold]);
+  useEffect(() => endZoomHold, [endZoomHold]);
 
   /* Сцена — при первом показе экрана: заход сразу в редактор со страницы мода её не заводит. */
   const packOpen = view === "pack";
@@ -80,6 +106,8 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
         createGunPackScene({
           onHover: (slot) => setHovered(slot),
           onPick: (slot) => callbacks.current.edit?.(slot),
+          onEmptyPick: () => callbacks.current.release?.(),
+          onIsolateSettled: () => callbacks.current.settled?.(),
           onStatus: (slot, status) => setStatuses((current) => new Map(current).set(slot, status)),
         }),
       );
@@ -137,14 +165,29 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   );
   const edit = useCallback(
     (slot) => {
+      if (v1) {
+        if (!slot) return;
+        if (scene) startZoomHold();
+        scene?.isolate(slot);
+        setPicked(slot);
+        return;
+      }
       /* Кадр сперва подъезжает к стволу: переход читается как «вошёл в него». */
       scene?.focus(slot);
       clearTimeout(focusTimer.current);
       focusTimer.current = setTimeout(() => openGun(slot), scene ? FOCUS_MS : 0);
     },
-    [scene, openGun],
+    [v1, scene, openGun, startZoomHold],
   );
   callbacks.current.edit = edit;
+  callbacks.current.settled = endZoomHold;
+  /* Снова весь пак: соседи возвращаются на места. */
+  const release = useCallback(() => {
+    endZoomHold();
+    scene?.release();
+    setPicked("");
+  }, [scene, endZoomHold]);
+  callbacks.current.release = v1 ? release : null;
 
   /* Добавленный ствол — стандартный. Черновик без покраски только помнит, какой скин был открыт в прошлый раз: он уходит. Покраска человека остаётся, стирает её корзина. */
   const addSlot = useCallback(
@@ -163,19 +206,24 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   }, []);
   /* Что уже записано: «ствол → подпись черновика» (пусто — кадров нет). Тот же кадр дважды не пишется. */
   const paintSaved = useRef(new Map());
+  /* Записанные отпечатки наклеек: «ствол → подпись набора» (`pack-stickers.js`). */
+  const stickerSaved = useRef(new Map());
 
   /* Корзина убирает ствол целиком: снова добавленный будет стандартным, а не с прежней покраской. */
   const removeSlot = useCallback(
     (slot) => {
+      if (slot === picked) release();
       changeSlots(slots.filter((item) => item !== slot));
       clearGunDraft(slot);
       clearPackReset(slot);
       shownStamps.current.delete(slot);
       paintSaved.current.delete(slot);
       models.forget(slot);
+      stickerSaved.current.delete(slot);
       queuePaint(() => forgetPackPaint(slot));
+      queuePaint(() => forgetPackStickers(slot));
     },
-    [slots, changeSlots, models, queuePaint],
+    [slots, changeSlots, models, queuePaint, picked, release],
   );
 
   /* Кадр покраски — экрану, копия — в хранилище, чтобы и после перезапуска наклейки были на месте. Студия отдаёт его при уходе из ствола и сама, пока в нём правят (тихо, когда правки остановились): правка уходит в ганпак без «Применить» и «Сохранить». */
@@ -185,6 +233,15 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
       if (!project) return;
       const stamp = projectStamp(project);
       models.hand(slot, stamp, paint);
+      /* Отпечатки наклеек — рядом с кадром: доска запекает черновик после правки вне редактора («Перекрасить» на весь пак) с ними. */
+      const prints = paint.size ? stickerPrintsOfProject(project) : [];
+      const model = models.jobOf(slot)?.key || "";
+      const printsStamp = stickerSetStamp(model, prints);
+      const printsWas = stickerSaved.current.has(slot) ? stickerSaved.current.get(slot) : savedStickerStamp(slot);
+      if (printsStamp !== printsWas && (prints.length || printsWas)) {
+        stickerSaved.current.set(slot, printsStamp);
+        queuePaint(() => savePackStickers(slot, model, prints));
+      }
       /* Новый кадр — в сцену и при той же подписи: в прежнем, собранном из черновика, не было наклеек. */
       if (paint.size) {
         shownStamps.current.delete(slot);
@@ -271,7 +328,66 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   );
   const rail = useRailGroups({ groups: GUN_GROUPS, tools: railTools, tool: "pack", onTool: pickRailTool });
 
+  /* Из редактора ствола в варианте 1 — к тому же стволу крупным планом: сцена его и держит. */
   const backToPack = useCallback(() => setView("pack"), []);
+  /* Мастерская ствола из раскрытой строки: покраска, наклейки, обвес, своя .glb — открывается на нужном разделе. */
+  /* Карандаш строки (альфа 155, п. 15) ведёт в редактор своего ствола, даже если крупно сейчас другой. */
+  const openStudioAt = useCallback(
+    (section, slot = picked) => {
+      if (!slot) return;
+      remember("gun:section", section);
+      openGun(slot);
+    },
+    [picked, openGun],
+  );
+  /* Правки ствола на месте: модель, «Модель из другого ганпака», размер — в черновик, и сцена перерисовывает только этот ствол. */
+  const gunEdit = usePackGunEdit({
+    enabled: v1,
+    slot: picked,
+    slots,
+    scene,
+    models,
+    donorCatalog,
+    shownStamps,
+    onEdited: () => setTouched(editedPackSlots(slots)),
+    onNotice,
+  });
+  /*
+   * «Вернуть всё» пака (вариант 1, альфа 156): каждый ствол снова как в игре — черновик, кадр покраски и наклейки уходят, список стволов
+   * остаётся. Игру не трогает, как «Откатить» ствола: скин, что уже стоит, помечен на снятие — его снимет «Поставить ганпак».
+   */
+  const { dropEdits } = gunEdit;
+  const resetPack = useCallback(() => {
+    if (picked) release();
+    dropEdits();
+    for (const slot of slots) {
+      if (!readGunDraft(slot)) continue;
+      const model = models.choiceOf(slot)?.model || null;
+      let key = "";
+      try {
+        key = (model && profile.skin.target(model, slot)?.key) || "";
+      } catch {
+        key = "";
+      }
+      const standing = resetsInGame({ [slot]: resetKeysOf(slot, key, profile) }, profile)[slot];
+      if (standing) markPackReset(slot, standing);
+      clearGunDraft(slot);
+      paintSaved.current.delete(slot);
+      stickerSaved.current.delete(slot);
+      models.forget(slot);
+      queuePaint(() => forgetPackPaint(slot));
+      queuePaint(() => forgetPackStickers(slot));
+      const job = models.jobOf(slot);
+      if (!job) {
+        shownStamps.current.delete(slot);
+        continue;
+      }
+      shownStamps.current.set(slot, job.stamp);
+      scene?.showModel(slot, job);
+    }
+    setTouched(editedPackSlots(slots));
+    setResets(resetsInGame(readPackResets(), profile));
+  }, [picked, release, dropEdits, slots, models, profile, queuePaint, scene]);
   /* Стволы пака для столбика карточки «Ствол»: открытый со страницы мода уже в паке (эффект выше), но в первом кадре его ещё нет. */
   const packSlots = useMemo(
     () => (initialSlot && known(initialSlot) && !slots.includes(initialSlot) ? [...slots, initialSlot] : slots),
@@ -310,6 +426,7 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
       onEdit={edit}
       onRemove={removeSlot}
       onExit={onExit}
+      v1={v1 ? { picked, release, gunEdit, openStudio: openStudioAt, resetAll: resetPack } : null}
     />
   );
 }

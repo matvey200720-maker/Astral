@@ -26,6 +26,7 @@ import {
   CloudRain,
   Image,
   Moon,
+  Mountains,
   PaintBucket,
   Rainbow,
   Snowflake,
@@ -44,6 +45,7 @@ import {
   findWeather,
   isNightSlot,
   normalizeLook,
+  slotIsNeutral,
   parseKeyframeXml,
   parseProject,
   patchSlots,
@@ -68,6 +70,7 @@ import {
   setMoonBody,
   setSnowMode,
   setSnowGround,
+  setSnowGroundColour,
   setSnowfall,
   setStarSheet,
   slotGroup,
@@ -122,6 +125,8 @@ import { cameraGuide } from "../../../features/workshop/model-stage/stage-camera
 import SkyInspector, { CycleSection } from "./sky/SkyInspector.jsx";
 import GameSky, { skySourceTitle } from "./sky/GameSky.jsx";
 import SkyPresets from "./sky/SkyPresets.jsx";
+import TimecycleLayersV1, { SKY_ROW_TOOL, TimecycleScopeTabs, skyRowIsHourly, skyRowOfTool } from "./sky/TimecycleLayersV1.jsx";
+import { workshopV1Enabled } from "../../../features/workshop/workshop-v1/enabled.js";
 import {
   cloudTemplateAvailable,
   parseCloudBases,
@@ -306,6 +311,15 @@ const SKY_TOOLS = Object.freeze([
     note: "Падающий снег и метель",
     hint: "Снег можно выключить или оставить навсегда; ниже — цвет и густота хлопьев и видимость в метель",
   },
+  /* 10.12 (слово владельца): лежащий снег — на земле, крышах и дорогах; убрать, ослабить, перекрасить, снять. Без цифры: все заняты. */
+  {
+    id: "ground-snow",
+    label: "Снег на земле",
+    icon: <Mountains />,
+    group: "day",
+    note: "Лежащий снег: убрать, ослабить, перекрасить",
+    hint: "Снег на земле включает сервер или игра; здесь — сила покрова и цвет. «Поставить в игру» и «Снять из игры» работают сразу",
+  },
   {
     id: "atmosphere",
     label: "Атмосфера",
@@ -333,7 +347,7 @@ const SKY_TOOLS = Object.freeze([
  */
 const SKY_RAIL = Object.freeze([
   { id: "heavens", ids: ["sky", "sun", "moon", "clouds", "picture"], label: "Небо", icon: <PaintBucket />, group: "look" },
-  { id: "wx", ids: ["weather", "rainbow", "snow"], label: "Погода", icon: <CloudRain />, group: "day" },
+  { id: "wx", ids: ["weather", "rainbow", "snow", "ground-snow"], label: "Погода", icon: <CloudRain />, group: "day" },
   { id: "air", ids: ["atmosphere"], label: "Атмосфера", icon: <CloudFog />, group: "day" },
 ]);
 
@@ -556,7 +570,7 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
    */
   const [weatherFocus, setWeatherFocus] = useState(null);
   /* Пока открыт «Снег», кадр показывает снежную погоду, даже если выключателей не касались. */
-  const frameFocus = tool === "snow" ? snowToolFocus(look, weatherFocus) : weatherFocus;
+  const frameFocus = tool === "snow" || tool === "ground-snow" ? snowToolFocus(look, weatherFocus) : weatherFocus;
   const weatherPlan = useMemo(() => previewWeatherPlan(look, frameFocus), [look, frameFocus]);
   const weatherBase = weatherPlan.base;
   const weatherMode = weatherPlan.mode;
@@ -611,8 +625,8 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
   );
   const conditions = useMemo(() => {
     const found = previewConditions(weatherBase);
-    return isCalm(found) ? null : snowConditions(found, look.snowfall, look.snowGround);
-  }, [weatherBase, look.snowfall, look.snowGround]);
+    return isCalm(found) ? null : snowConditions(found, look.snowfall, look.snowGround, look.snowGroundColour);
+  }, [weatherBase, look.snowfall, look.snowGround, look.snowGroundColour]);
   /* Радуга в кадре светит по ступеням того же неба, что в кадре: ночью —
      тусклой, как поставит игра (`rainbow-light.js`). */
   const rainbowOn = look.weather.rainbow === true;
@@ -751,6 +765,16 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
     },
     [selection, setTool, showLight],
   );
+  /* Новый вид мастерской (V1, только альфа): открытая строка слоёв выбирает прежний инструмент. */
+  const v1 = workshopV1Enabled();
+  const [v1Row, setV1Row] = useState(() => (v1 ? skyRowOfTool(tool) : null));
+  const onV1Row = useCallback(
+    (row) => {
+      setV1Row(row);
+      if (row && SKY_ROW_TOOL[row] !== tool) onTool(SKY_ROW_TOOL[row]);
+    },
+    [onTool, tool],
+  );
 
   /*
    * Правка идёт в опорный кадр, а не в промежуточный час: игра хранит
@@ -763,6 +787,14 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
     const target = TIMECYCLE_SAMPLES[slot].hour;
     if (blend > 0.001 && Math.abs(hour - target) > 0.001) setHour(target);
   }, [hour, slot, setHour]);
+  /* Часы правки из шапки окна (новый вид, V1): то же, что выбор часов в прежней панели. */
+  const onScope = useCallback(
+    (next) => {
+      setScope(next);
+      settleOnSlot();
+    },
+    [setScope, settleOnSlot],
+  );
 
   const onPatch = useCallback(
     (patch, label) => {
@@ -858,10 +890,11 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
     [commit],
   );
 
-  /* Снег на земле: кадр показывает снегопад, чтобы белую землю было видно. */
+  /* Снег на земле: `{ share }` — сила покрова, `{ colour }` — цвет. Кадр показывает снегопад, чтобы землю было видно. */
   const onSnowGround = useCallback(
-    (share) => {
-      commit((current) => setSnowGround(current, share), "snow:ground");
+    (patch) => {
+      if (patch && "share" in patch) commit((current) => setSnowGround(current, patch.share), "snow:ground");
+      if (patch && "colour" in patch) commit((current) => setSnowGroundColour(current, patch.colour), "snow:ground-colour");
       setWeatherFocus("snow");
     },
     [commit],
@@ -1074,6 +1107,35 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
     return outcome;
   }
 
+  /*
+   * «Снег на земле» сам по себе (вкладка): поставить нынешние силу и цвет или снять — сразу, без остального неба.
+   * «Снять» возвращает к игре и вкладку: иначе следующее «Применить» поставило бы снег назад.
+   */
+  const [groundBusy, setGroundBusy] = useState(false);
+  async function writeSnowGround(take) {
+    if (!gameRoot || groundBusy) return;
+    if (!take && !skyGroundSnowCurrent(look.snowGroundColour)) {
+      onNotice?.(tr("Astral обновился — перезапустите его, чтобы поставить снег на земле"), "error");
+      return;
+    }
+    setGroundBusy(true);
+    try {
+      if (take) {
+        await removeSnowGround();
+        commit((current) => setSnowGroundColour(setSnowGround(current, null), null), "snow:ground-take");
+        onNotice?.(tr("Снег на земле возвращён к игре"));
+      } else {
+        const outcome = await setSkyGroundSnow({ gameRoot, share: look.snowGround, colour: look.snowGroundColour });
+        noteSnowGround(outcome);
+        onNotice?.(tr(outcome?.status === "removed" || outcome?.status === "absent" ? "Снег на земле возвращён к игре" : "Снег на земле поставлен в игру"));
+      }
+    } catch (error) {
+      onNotice?.(`${tr("Снег на земле не изменён:")} ${tr(sanitizeDesktopErrorMessage(error))}`, "error");
+    } finally {
+      setGroundBusy(false);
+    }
+  }
+
   /* Небо как в игре, а отдельные файлы (радуга, снег на земле) ещё стоят: снять только их. */
   async function removeSkyExtras() {
     if (rainbowInGame) {
@@ -1135,7 +1197,7 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
       );
       return;
     }
-    if (look.snowGround !== null && !skyGroundSnowCurrent()) {
+    if ((look.snowGround !== null || look.snowGroundColour !== null) && !skyGroundSnowCurrent(look.snowGroundColour)) {
       onNotice?.(
         tr("Astral обновился — перезапустите его, чтобы поставить снег на земле"),
         "error",
@@ -1249,11 +1311,13 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская таймциклов")}
       status={status}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
-      toolShortcuts={rail.shellShortcuts}
-      panelHead={rail.panelHead}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? undefined : rail.tool}
+      onTool={v1 ? undefined : rail.onTool}
+      toolShortcuts={v1 ? undefined : rail.shellShortcuts}
+      panelHead={v1 ? undefined : rail.panelHead}
+      tabs={v1 && skyRowIsHourly(v1Row) ? <TimecycleScopeTabs scope={scope} onScope={onScope} hourLabel={hourLabel} group={group} /> : undefined}
+      selection={v1 ? "none" : undefined}
       guide={guide}
       guideKey="timecycle"
       actions={
@@ -1312,6 +1376,56 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <TimecycleLayersV1
+            open={v1Row}
+            onOpen={onV1Row}
+            empty={empty}
+            onResetAll={resetEverything}
+            onResetHours={onReset}
+            hoursNeutral={selection.every((index) => slotIsNeutral(look.slots[index]))}
+            allAtOnce={
+              <>
+                <CycleSection cycle={look.cycle} onCycle={onCycle} />
+                <GameSky sources={skySources} busy={takingSource} onTake={onTakeSource} />
+                <SkyPresets document={skyDocument} baseKey={baseKey} textures={stageImages} cloudScene={cloudScene} onApply={onPreset} />
+              </>
+            }
+            look={look}
+            selection={selection}
+            scope={scope}
+            group={group}
+            onPatch={onPatch}
+            onPatchClouds={onPatchClouds}
+            viewSlot={slot}
+            onCloudTypes={onCloudTypes}
+            shownCloud={shownCloud}
+            onShowCloud={setCloudFocus}
+            onCloudTemplate={onCloudTemplate}
+            onToggle={onToggle}
+            onEternal={onEternal}
+            onChameleon={onChameleon}
+            onSnowMode={onSnowMode}
+            onSnowfall={onSnowfall}
+            onSnowGround={onSnowGround}
+            onMoonBody={onMoonBody}
+            onShowMoon={showMoon}
+            onStarSheet={onStarSheet}
+            onAtmosphere={onAtmosphere}
+            onLight={onLight}
+            onCloudSize={onCloudSize}
+            onAurora={onAurora}
+            onComet={onComet}
+            onRainbow={onRainbow}
+            onShowHour={showLight}
+            cloudThumbs={cloudThumbs}
+            templateThumbs={templateThumbs}
+            atmosphereThumbs={atmosphereThumbs}
+            templateUnavailable={templateUnavailable}
+            ownClouds={ownClouds.inspector}
+            shownWeather={weatherBase}
+          />
+        ) : (
         <>
           {rail.switcher}
           {tool === "templates" ? (
@@ -1352,6 +1466,13 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
             onSnowMode={onSnowMode}
             onSnowfall={onSnowfall}
             onSnowGround={onSnowGround}
+            groundSnow={{
+              inGame: snowGroundInGame,
+              busy: busy || groundBusy,
+              canWrite: Boolean(gameRoot) && hasDesktopBridge(),
+              onPut: () => writeSnowGround(false),
+              onTake: () => writeSnowGround(true),
+            }}
             onMoonBody={onMoonBody}
             onShowMoon={showMoon}
             onStarSheet={onStarSheet}
@@ -1372,6 +1493,7 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
           />
         )}
         </>
+        )
       }
     >
       {showBlock ? (

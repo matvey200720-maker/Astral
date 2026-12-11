@@ -31,8 +31,21 @@ function linkButton(text, onClick) {
   return h(Button, { variant: "link", size: "sm", onClick }, text);
 }
 
+/*
+ * Сырой текст движка — журнал для поддержки (его же уносит «Скопировать для тикета»): язык у него свой, не язык окна. Метка
+ * `lang` говорит об этом читалке экрана и сторожу шести языков, `translate="no"` — автопереводу браузера (11.12.2026).
+ */
+const CYRILLIC = /[\u0400-\u04FF]/;
+export const rawLanguageOf = (raw) => (CYRILLIC.test(raw) ? "ru" : "en");
+
 function expandable(summary, raw, copyButton) {
-  return h("details", null, h("summary", null, summary), h("pre", null, raw), copyButton);
+  return h(
+    "details",
+    null,
+    h("summary", null, summary),
+    h("pre", { lang: rawLanguageOf(raw), translate: "no" }, raw),
+    copyButton,
+  );
 }
 
 // Отказ буфера (в том числе его отсутствие) не показываем: текст остаётся на экране.

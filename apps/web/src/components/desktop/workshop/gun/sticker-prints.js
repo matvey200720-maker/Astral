@@ -66,3 +66,23 @@ export function outfitStickerLayers(project, materialName) {
   }
   return list;
 }
+
+/**
+ * Запечённое наклейки, под какой бы моделью окно его ни запомнило (`rememberStickerPrint` ключует моделью сцены редактора, а черновик
+ * ствола в ганпаке может хранить пустой `modelId`): самое свежее того же вида (`stickerBakeKey`), `{ key, byMaterial }` или `null`.
+ * Экран «Ганпак» берёт его на кадр доски, когда запекает черновик после правки вне редактора («Всё сразу» → «Перекрасить»).
+ */
+export function stickerPrintOf(sticker) {
+  if (!sticker?.id) return null;
+  const key = stickerBakeKey(sticker);
+  const tail = `\n${sticker.id}`;
+  let found = null;
+  for (const [at, entry] of prints)
+    if (at.endsWith(tail) && entry.key === key) found = entry;
+  return found;
+}
+
+/** Есть ли у наклейки запечённое нынешнего вида под моделью `modelId` — то, что возьмёт `outfitStickerLayers`. */
+export const stickerPrintedUnder = (modelId, sticker) =>
+  Boolean(sticker?.id) &&
+  prints.get(entryKey(modelId, sticker.id))?.key === stickerBakeKey(sticker);

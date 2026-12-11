@@ -4,6 +4,7 @@ import { labelsForScene } from "./world-map/gpu/labels-scene.js";
 import { mapRendererMode } from "./world-map/gpu/map-renderer-flag.js";
 import { READABLE_PX, isGradientPaint, paintBox, paintLine } from "@modovik/vector-map";
 import { createSceneCuller } from "./world-map-cull.js";
+import { ToneImage } from "./world-map/MapTonePreview.jsx";
 import { measureTextAdvance } from "./world-map-text-measure.js";
 
 const NOT_ID_CHAR = /[^A-Za-z0-9_-]/g;
@@ -252,6 +253,8 @@ function drawImage(item, shared) {
       : null,
     el("image", attrsFrom(IMAGE_ATTRS, item, { rounded, clipId, tintId, own: !rounded })),
   ].filter(Boolean);
+  /* Подложка с тоном запечки (`tone`): тон под рукой показывает фильтр поверх неё (`MapTonePreview.jsx`). */
+  if (item.tone && !rounded) return el(ToneImage, { baked: item.tone }, ...pieces);
   if (!rounded) return el(Fragment, null, ...pieces);
   const wrapper = { opacity: item.opacity, transform: placement(item), style: effectStyle(item) };
   return el("g", wrapper, ...pieces);

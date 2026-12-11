@@ -32,7 +32,7 @@ import { healPristineShift } from "./pristine-shift.js";
 import { healPristineAstral } from "./pristine-astral.js";
 import { preAstralHashes } from "./pristine-baseline.js";
 import { copyAbsorbed, copyWorkOver, exists } from "./storage-state.js";
-import { ensureStoredFile, storedFileTimes } from "./chunk-store.js";
+import { ensureStoredFile } from "./chunk-store.js";
 import { noteAbsorbed, noteLiveBefore } from "./engine-steps.js";
 import { copyFileCancellable } from "./transaction.js";
 import {
@@ -119,40 +119,27 @@ export async function hasRewoundAbsorption({ target, gameRoot }) {
 }
 
 /*
- * update.rpf удалили руками (задача 1 ТЗ 10.10.2026: «ручное удаление
- * файлов»). У Astral есть копия игры без своих записей — «до Astral»
- * (`pristine`), очищенная основа (`withoutAstral`) или защищённая копия
- * первой подготовки, — она и кладётся на место, если снята после последнего
- * обновления игры (по времени GTA5.exe: копия прежней версии вернула бы
- * устаревший архив). Дальше установка идёт как обычно: слои лягут поверх.
+ * update.rpf нет на месте. До 11.12.2026 Astral клал на его место свою копию
+ * оригинала и собирал слои поверх (задача 1 ТЗ 10.10.2026, «ручное удаление
+ * файлов»). Журнал игрока 11.12.2026 (1.0.29, Majestic): 09.12 update.rpf
+ * пропал, пока его держал у себя лаунчер Majestic, Astral собрал архив
+ * заново и поставил ещё 20 работ, а Majestic потом вернул свою копию поверх —
+ * всё поставленное 09.12 в игре пропало без следа. Теперь отказ: что
+ * сказать человеку (лаунчер RP рядом — закрыть его; нет — проверка файлов
+ * игры), решает главный процесс по коду и папке (`apps/desktop/src/
+ * game-update-missing.js`). Первая подготовка сюда не доходит (нет
+ * `resource`), её отказ — `assertNoForeignAstralLayer`; своя оборванная
+ * подмена возвращается при запуске (`archive-swap-recovery.js`).
  */
-async function restoreMissingUpdate({ target, resource, livePath, root, paths, targetKey, baseTools, signal }) {
-  const executable = await fs.stat(path.join(root, "GTA5.exe")).catch(() => null);
-  /* Копия «до Astral» со сдвигом громкости, вобранным до 10.11, — сначала лечится (`pristine-shift.js`); вылечить нечем, а след сдвигового слоя есть, — она пропускается: дальше копии, которые лечит очистка основ. */
-  /* Записи самого Astral в копии «до Astral» — тоже (`pristine-astral.js`): снять нечем, а они известны, — копия пропускается. */
-  const astral = paths ? await healPristineAstral({ target, resource, paths, targetKey, gameRoot: root, baseTools, signal }) : { status: "none" };
-  const shifted = paths ? await healPristineShift({ target, resource, paths, targetKey, gameRoot: root, baseTools, signal }) : { status: "none" };
-  const candidates = [shifted.status === "unhealable" || astral.status === "unhealable" ? null : resource.pristine, resource.original, resource.compositionBase]
-    .filter((item) => item?.exists && item.path && (item === resource.pristine || item.withoutAstral === true || /update-update\.rpf\.original\.rpf$/i.test(item.path)));
-  for (const candidate of candidates) {
-    /* Копия кусками собирается; время — исходного файла, а не сборки (`chunk-store.js`). */
-    if (!(await exists(candidate.path))) continue;
-    const stat = await storedFileTimes(candidate.path);
-    if (!stat) continue;
-    if (executable && executable.mtimeMs > (stat.birthtimeMs || stat.mtimeMs)) continue;
-    await fs.mkdir(path.dirname(livePath), { recursive: true });
-    const stage = `${livePath}.astral-stage-${randomUUID()}`;
-    try {
-      await copyFileCancellable(candidate.path, stage, signal, null, "", { durable: true });
-      await fs.rename(stage, livePath);
-    } catch (error) {
-      await fs.rm(stage, { force: true }).catch(() => {});
-      throw error;
-    }
-    noteReconcile(target, { kind: "update-restored", from: path.basename(candidate.path) });
-    return true;
-  }
-  return false;
+export const UPDATE_MISSING_CODE = "ASTRAL_UPDATE_MISSING";
+
+function updateMissingError(root) {
+  return Object.assign(
+    new Error(
+      "update/update.rpf is missing. Repair GTA V before installing mods.",
+    ),
+    { code: UPDATE_MISSING_CODE, gameRoot: root },
+  );
 }
 
 /* Метка папки слоя Astral (`astral-layer.js`; здесь своим именем — без
@@ -603,16 +590,8 @@ async function rebaseDirectUpdate({
   /* Застрявшие в «ждут новой версии» без обновления игры (до 03.12.2026 так делала любая подмена update.rpf) — снова обычные «снятые» (`stock-guard.js`). */
   await releaseFalseWaiting(target, { archiveTarget });
   const livePath = resolveInside(root, archiveTarget);
-  /* Архив вернул сам Astral (его удалили руками) — моды не «сняты проверкой
-     файлов»: они ложатся обратно этой же операцией. */
-  let restoredByAstral = false;
-  if (!(await exists(livePath))) {
-    restoredByAstral = await restoreMissingUpdate({ target, resource, livePath, root, paths, targetKey, baseTools, signal });
-    if (!restoredByAstral)
-      throw new Error(
-        "update/update.rpf is missing. Repair GTA V before installing mods.",
-      );
-  }
+  /* Архива нет — отказ, заново он не собирается (`updateMissingError`). */
+  if (!(await exists(livePath))) throw updateMissingError(root);
   throwIfAborted(signal);
   /* Отпечаток по записи файла (задача 8): архив, который движок сам только
      что положил и сверил, не перечитывается. */
@@ -643,7 +622,6 @@ async function rebaseDirectUpdate({
       liveHash !== expectedHash &&
       expectedHash &&
       parkRestored &&
-      !restoredByAstral &&
       typeof contentXmlProvider === "function"
     ) {
       const live = await readLiveRegistrations({
@@ -707,7 +685,7 @@ async function rebaseDirectUpdate({
     dlcListProvider,
   });
   throwIfAborted(signal);
-  if (parkRestored && !restoredByAstral)
+  if (parkRestored)
     await parkIfAstralLeft({ target, archiveTarget, resource, livePath, liveHash, liveContainers, liveDlcs, baseTools, signal });
   /*
    * Новая основа — живой архив без того, что положил в него сам движок:

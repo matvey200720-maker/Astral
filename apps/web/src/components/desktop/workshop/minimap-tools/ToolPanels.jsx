@@ -288,11 +288,14 @@ export function HpPositionPanel({
   selected = null,
   onSelect = null,
   onPatchWidget = null,
+  /* Вид V1: выключатель называется «Двигать по экрану», раскладки у прицела — «Рядом с прицелом» (владелец 11.12.2026). */
+  v1 = false,
 }) {
   return (
     <FineHost>
       <PositionPanel
         mode="hp"
+        v1={v1}
         config={config}
         commit={commit}
         patchMap={patchMap}

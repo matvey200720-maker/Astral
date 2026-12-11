@@ -870,6 +870,26 @@
   }
 }
 
+/* Хода ещё нет: ровная бегущая полоса. Без движения — тихая заливка во всю ширину. */
+.ui-button-progress.is-sweeping {
+  width: 40%;
+  animation: ui-button-sweep 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    width: 100%;
+    animation: none;
+  }
+}
+
+@keyframes ui-button-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
 /* отметки пресетов */
 .ui-preset-marks {
   gap: 4px;

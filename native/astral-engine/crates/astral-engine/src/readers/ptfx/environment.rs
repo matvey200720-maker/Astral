@@ -161,7 +161,49 @@ pub const FAMILIES: &[Family] = &[
             "ptfx_multi_sheet_006_mist",
         ],
     },
+    // «Дым от гранат» (`GRENADE_SMOKE_FAMILY`): копии листов «Дыма», в порядке штатных.
+    Family {
+        id: "grenade-smoke",
+        preview: "astral_gren_smoke_wispy_anim",
+        textures: &[
+            "astral_gren_smoke_wispy_anim",
+            "astral_gren_smoke_new_plumes",
+            "astral_gren_smoke_billow_anim_rgba",
+            "astral_gren_smoke_static_rgba",
+            "astral_gren_ribbon_smoke",
+        ],
+    },
 ];
+
+/// Штатный лист «Дыма» и его копия у гранат (`GRENADE_SMOKE_COPIES` в
+/// `packages/ptfx-studio/grenade-smoke.js`). Копию кладёт в ядро только установка, а пиксели у
+/// неё штатные: превью и сцена берут лист и сетку штатного, а имя — копии.
+pub const GRENADE_SMOKE_COPIES: &[(&str, &str)] = &[
+    ("ptfx_smoke_wispy_anim", "astral_gren_smoke_wispy_anim"),
+    ("ptfx_smoke_new_plumes", "astral_gren_smoke_new_plumes"),
+    (
+        "ptfx_smoke_billow_anim_rgba",
+        "astral_gren_smoke_billow_anim_rgba",
+    ),
+    ("ptfx_smoke_static_rgba", "astral_gren_smoke_static_rgba"),
+    ("ptfx_ribbon_smoke", "astral_gren_ribbon_smoke"),
+];
+
+/// Штатный лист, с которого снята копия гранат; `None` — это не копия.
+pub fn grenade_smoke_source(name: &str) -> Option<&'static str> {
+    GRENADE_SMOKE_COPIES
+        .iter()
+        .find(|(_, copy)| copy.eq_ignore_ascii_case(name))
+        .map(|&(source, _)| source)
+}
+
+/// Копия гранат штатного листа; `None` — у листа копии нет.
+pub fn grenade_smoke_copy(source: &str) -> Option<&'static str> {
+    GRENADE_SMOKE_COPIES
+        .iter()
+        .find(|(stock, _)| stock.eq_ignore_ascii_case(source))
+        .map(|&(_, copy)| copy)
+}
 
 /// Длинная сторона превью.
 const PREVIEW_SIDE: f64 = 192.0;
@@ -494,13 +536,22 @@ impl<'s> Builder<'s> {
         })
     }
 
-    /// Запись листа: поля по порядку.
-    fn sheet(&self, texture: &TextureRef, format: Format, dxt: Dxt) -> Result<Sheet> {
-        let (rgba, tinted) = self.level(texture, format, dxt)?;
+    /// Запись листа: поля по порядку. `copy` — имя копии гранат, если лист показан за неё.
+    fn sheet(
+        &self,
+        texture: &TextureRef,
+        format: Format,
+        dxt: Dxt,
+        copy: Option<&str>,
+    ) -> Result<Sheet> {
+        let (rgba, ours) = self.level(texture, format, dxt)?;
+        // Покраска штатного листа у копии гранат — чужая правка («Дым»), не её.
+        let tinted = ours && copy.is_none();
+        let name = copy.unwrap_or(texture.name.as_str());
         let grid = grid_for(self.source.grids, &texture.name);
         let preview = self.preview(&rgba, texture, grid)?;
         let fields = map_of([
-            ("texture", Value::from(texture.name.as_str())),
+            ("texture", Value::from(name)),
             ("width", Value::from(texture.width)),
             ("height", Value::from(texture.height)),
             ("format", Value::from(format.name())),
@@ -516,21 +567,23 @@ impl<'s> Builder<'s> {
             ("preview", preview.value()),
         ]);
         Ok(Sheet {
-            key: texture.name.to_lowercase(),
+            key: name.to_lowercase(),
             fields,
         })
     }
 
-    /// Листы семейства: найденные, полные, блочного формата — по порядку названий.
+    /// Листы семейства: найденные, полные, блочного формата — по порядку названий. Копия
+    /// гранат показывается своим штатным листом.
     fn sheets(&self, family: &Family) -> Result<Vec<Sheet>> {
         family
             .textures
             .iter()
-            .filter_map(|wanted| {
-                let texture = self.catalogue.find(wanted)?;
+            .filter_map(|&wanted| {
+                let source = grenade_smoke_source(wanted);
+                let texture = self.catalogue.find(source.unwrap_or(wanted))?;
                 let format = texture.format.filter(|_| texture.complete)?;
                 let dxt = block_format(format)?;
-                Some(self.sheet(texture, format, dxt))
+                Some(self.sheet(texture, format, dxt, source.map(|_| wanted)))
             })
             .collect()
     }

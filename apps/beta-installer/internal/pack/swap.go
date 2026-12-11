@@ -50,13 +50,20 @@ func (p retryPolicy) do(op func() error) error {
 // ErrBusy узнаётся через errors.Is у любой ошибки «папка занята».
 var ErrBusy = errors.New("directory is busy or access is denied")
 
-// BusyError — «занято» с путём, который вызывающий показывает человеку.
+// BusyError — «занято» с путём, который вызывающий показывает человеку, и теми, кто
+// держал файлы в последний раз (если Patience их искала).
 type BusyError struct {
-	Path string
-	Err  error
+	Path    string
+	Err     error
+	Holders []Holder
 }
 
-func (e *BusyError) Error() string        { return fmt.Sprint(e.Path, ": ", e.Err) }
+func (e *BusyError) Error() string {
+	if len(e.Holders) == 0 {
+		return fmt.Sprint(e.Path, ": ", e.Err)
+	}
+	return fmt.Sprint(e.Path, ": ", e.Err, " (held by ", describe(e.Holders), ")")
+}
 func (e *BusyError) Unwrap() error        { return e.Err }
 func (e *BusyError) Is(target error) bool { return errors.Is(ErrBusy, target) }
 
@@ -66,22 +73,38 @@ func renameRetrying(from, to string) error {
 }
 
 // relocate переименовывает и называет виновника: «занято» превращается
-// в *BusyError с путём blame, прочие ошибки идут как есть.
+// в *BusyError с путём blame, прочие ошибки идут как есть. Занятый источник
+// доводится по Patience (своих держателей снять, чужих подождать).
 func relocate(blame, from, to string) error {
-	err := renameRetrying(from, to)
-	if isBusy(err) {
-		return &BusyError{Path: blame, Err: err}
+	err := renameEnduring(from, from, to)
+	if !isBusy(err) {
+		return err
 	}
-	return err
+	var busy *BusyError
+	if errors.As(err, &busy) {
+		return &BusyError{Path: blame, Err: busy.Err, Holders: busy.Holders}
+	}
+	return &BusyError{Path: blame, Err: err}
+}
+
+// renameEnduring — переименование по политике, а если held занят — ещё и по Patience.
+func renameEnduring(held, from, to string) error {
+	return endure(held, func() error { return renameFn(from, to) }, renameRetrying(from, to))
 }
 
 // RenameRetry переименовывает файл или папку; в BusyError попадает путь источника.
 func RenameRetry(from, to string) error { return relocate(from, from, to) }
 
-// RemoveAllRetry стирает path целиком, повторяя на любую ошибку.
+// RemoveAllRetry стирает path целиком, повторяя на любую ошибку; если path держит
+// процесс — по Patience (своих снять, чужих подождать).
 func RemoveAllRetry(path string) error {
-	return removePolicy.do(func() error { return os.RemoveAll(path) })
+	op := func() error { return os.RemoveAll(path) }
+	return endure(path, op, removePolicy.do(op))
 }
+
+// RemoveAllOnce стирает path одной попыткой, без повторов и Patience: для запасных мест,
+// которые не обязаны освободиться.
+func RemoveAllOnce(path string) error { return os.RemoveAll(path) }
 
 // Фазы замены. Нулевая — «ничего не сделано или всё откатано».
 type swapPhase uint8

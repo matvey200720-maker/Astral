@@ -33,6 +33,9 @@ const VOWELS = new Set([..."aeiouyäöüáàâãåæéèêëíìîïóòôõøú
 const INSEPARABLE = new Set(["ch", "sh", "ck", "ph", "th", "ng", "qu", "sz", "cz", "rz", "dz", "zh", "kh", "ts", "tz", "pf", "gh", "wh"]);
 /* Знаки, с которых слог не начинается. */
 const NEVER_START = new Set([..."ьъй"]);
+/* Мягкий и твёрдый знак — часть согласной перед ними: «Импуль-сный», а не слово без единого переноса (владелец 11.12,
+   «Мастерская звуков»: «Импульсны/й» рвался без дефиса). */
+const SIGNS = new Set([..."ьъ"]);
 
 const isLetter = (char) => /\p{L}/u.test(char);
 const isVowel = (char) => VOWELS.has(char.toLowerCase());
@@ -44,6 +47,11 @@ const isVowel = (char) => VOWELS.has(char.toLowerCase());
 function sounds(chars) {
   const result = [];
   for (let index = 0; index < chars.length; index += 1) {
+    const previous = result[result.length - 1];
+    if (SIGNS.has(chars[index].toLowerCase()) && previous?.letter && !previous.vowel) {
+      previous.text += chars[index];
+      continue;
+    }
     const pair = `${chars[index]}${chars[index + 1] || ""}`.toLowerCase();
     const triple = `${pair}${chars[index + 2] || ""}`.toLowerCase();
     const length = triple === "sch" ? 3 : INSEPARABLE.has(pair) ? 2 : 1;

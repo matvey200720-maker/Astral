@@ -78,6 +78,7 @@ func (r *Runner) RollbackOld(ctx context.Context) Outcome {
 	if bad := rootProblem(r.cfg.Root, true); bad != nil {
 		return *bad
 	}
+	defer pack.UsePatience(r.patience(func() []string { return nil }))()
 	if pid := r.cfg.PID; pid > 0 {
 		if exited, err := r.sys.WaitExit(pid, r.cfg.WaitPID); err != nil || !exited {
 			return refuse(codeAppRunning, fmt.Sprintf("the launcher (pid %d) did not exit within %s", pid, r.cfg.WaitPID))
@@ -146,9 +147,10 @@ func (v *reversal) perform() Outcome {
 		if err := v.returnApp(); err != nil {
 			r.log.Printf("rollback-old: could not return app.old: %v", err)
 			r.startPrevious(lay)
+			code, holder := r.busyRefusal(err)
 			return Outcome{
 				Version: rec.Version, Code: ExitFailed, Kind: "error",
-				Err: &bridge.Error{Code: codeDenied, Detail: "rollback_old_failed: " + err.Error()},
+				Err: &bridge.Error{Code: code, Holder: holder, Detail: "rollback_old_failed: " + err.Error()},
 			}
 		}
 		logIfError(r.log, pack.RemoveAllRetry(lay.AppBad()), "rollback-old: could not remove app.bad: %v")

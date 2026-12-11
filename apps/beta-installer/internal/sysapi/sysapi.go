@@ -32,6 +32,14 @@ type UninstallInfo struct {
 	InstallDate          string // ГГГГММДД
 }
 
+// Holder — процесс, который держит файл (по Restart Manager) или запущен из папки.
+type Holder struct {
+	PID     int
+	Name    string // имя для человека: имя приложения по Restart Manager или имя exe
+	Exe     string // полный путь к exe; пусто, если спросить нельзя (чужие права)
+	Service string // короткое имя службы, если файл держит служба
+}
+
 // System — окружение, процессы, оболочка и реестр. Методы могут вызываться из
 // разных горутин.
 type System interface {
@@ -59,6 +67,14 @@ type System interface {
 	// (Astral.exe --rockstar-agent: у него нет окна, и он держит папку app) и просит его выйти.
 	// reached — агент ответил по каналу управления.
 	StopRockstarAgent() (reached bool, err error)
+	// Holders — кто держит файлы files (Restart Manager: открытые файлы и загруженные
+	// модули) и какие процессы запущены из папки under или глубже (пусто — не искать).
+	// Сам установщик в список не попадает. Ошибка — только если не спросить ни так, ни так.
+	Holders(files []string, under string) ([]Holder, error)
+	// DeleteOnReboot просит Windows стереть пути при следующей загрузке
+	// (MoveFileEx DELAY_UNTIL_REBOOT; папки — после своего содержимого). Без прав
+	// администратора Windows обычно отказывает: тогда ошибка.
+	DeleteOnReboot(paths ...string) error
 
 	// Ярлыки.
 	DesktopDir() (string, error)

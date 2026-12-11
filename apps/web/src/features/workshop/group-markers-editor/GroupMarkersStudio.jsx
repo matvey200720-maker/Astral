@@ -59,6 +59,8 @@ import {
 import { largestStockPng, rememberGroupMarkerStock } from "./group-markers-stock.js";
 import { inGameLine, installedText, markCountText } from "./group-markers-text.js";
 import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import GroupMarkersLayersV1, { groupMarkersV1IsMark } from "./GroupMarkersLayersV1.jsx";
 
 const EDITOR = "group-markers";
 const GUIDE = Object.freeze([
@@ -108,6 +110,40 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
 
   const commit = useCallback((update, label = null) => history.commit((current) => normalizeGroupMarkersProject(update(current)), label), [history]);
   const onEdit = useCallback((id, edit, label) => commit((current) => withGroupMarkerEdit(current, id, edit), label), [commit]);
+  /*
+   * Новый вид мастерской (V1 «на месте строки», слово владельца 10.12.2026, только альфа): слева слои меток, открытая строка
+   * метки — метка в кадре; выбор метки над кадром раскрывает её строку. Сразу открыта метка в кадре.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => markId);
+  const onV1Open = useCallback(
+    (id) => {
+      setV1Open(id);
+      if (groupMarkersV1IsMark(id)) setMarkId(id);
+    },
+    [setMarkId],
+  );
+  const onV1Mark = useCallback(
+    (id) => {
+      setMarkId(id);
+      setV1Open(id);
+    },
+    [setMarkId],
+  );
+  /* V1, «Всё сразу»: все метки одним цветом — размер и обводка у меток остаются, скрытые остаются скрытыми; одним шагом отмены. */
+  const paintAllV1 = useCallback(
+    (colour) =>
+      commit((current) => {
+        let next = current;
+        EDITOR_GROUP_MARKERS.forEach((item) => {
+          const edit = next.marks[item.id];
+          if (edit?.mode === "hidden") return;
+          next = withGroupMarkerEdit(next, item.id, { mode: "colour", color: colour, ...groupMarkerFinishOf(edit) });
+        });
+        return next;
+      }, "Цвет метки"),
+    [commit],
+  );
 
   /* --- Игра: листы меток --- */
 
@@ -460,9 +496,11 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Групповые метки")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      /* V1: в кадре одна метка над улицей, выбирать в кадре нечего — без подсветки. */
+      selection={v1 ? "none" : undefined}
       guide={GUIDE}
       guideKey="group-markers"
       actions={
@@ -504,6 +542,29 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <GroupMarkersLayersV1
+            project={project}
+            open={v1Open}
+            onOpen={onV1Open}
+            markId={mark.id}
+            previews={previews}
+            picture={picture}
+            pictureBusy={pictureBusy}
+            pictureError={pictureError}
+            animated={edit?.animated === true}
+            gameFound={gameFound}
+            failure={failure}
+            changed={changedCount}
+            stock={stock}
+            onEdit={onEdit}
+            onPicture={onPicture}
+            onText={onText}
+            onPreset={onPreset}
+            onStandard={onStandard}
+            onAllColour={paintAllV1}
+          />
+        ) : (
         <GroupMarkersInspector
           tool={tool}
           project={project}
@@ -522,12 +583,13 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
           onPreset={onPreset}
           onStandard={onStandard}
         />
+        )
       }
     >
       <GroupMarkersStage
         marks={markOptions}
         markId={mark.id}
-        onMark={setMarkId}
+        onMark={v1 ? onV1Mark : setMarkId}
         edit={edit}
         stockImage={stockImages.get(mark.id) || null}
         picture={picture}

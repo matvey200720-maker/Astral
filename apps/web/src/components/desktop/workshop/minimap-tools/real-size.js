@@ -83,8 +83,38 @@ export function realScrollTarget({
 export const realViewSizeText = (resolution) =>
   `${resolution.width}×${resolution.height}`;
 
+/**
+ * Вид по умолчанию, пока человек не выбирал (ведущая, 10.12.2026): «1:1», когда разрешение игры известно — прочитано из settings.xml
+ * или указано в проекте («Разрешение игры»); иначе «Крупно»: экран 1920 × 1080 наугад в настоящих пикселях ничего не доказывает.
+ *
+ * @param {{width?:number|null,height?:number|null}|null} screenInfo экран игры для окна (`projectScreenInfo`)
+ */
+export const realViewByDefault = (screenInfo) =>
+  Number(screenInfo?.width) > 0 && Number(screenInfo?.height) > 0;
+
 /** Вид «1:1» к инструменту применим, когда радар показан малым видом и инструмент не рисует на нём мышью (тексты) и не про GPS. */
 export function realViewAvailable({ tool, bigView = false, placing = false }) {
   if (bigView || placing) return false;
   return tool !== "text" && tool !== "gps";
+}
+
+/**
+ * Во сколько раз «Крупно» больше игры (замечание владельца к альфе 154, 10.12.2026: «почему на большом хпшки не как в игре»).
+ * «Крупно» — то же изображение, что в игре, увеличенное равномерно: полосы, цифры и значки стоят долями радара. Глазу нужно число:
+ * ширина радара в кадре (CSS px × масштаб ОС — физические пиксели) к ширине радара на экране игрока. Неизвестно — `null`.
+ *
+ * @param {{radarWidth:number, ratio?:number, gameRadarWidth:number}} sizes
+ */
+export function largeViewZoom({ radarWidth, ratio = 1, gameRadarWidth }) {
+  const shown = finite(radarWidth, 0) * realViewRatio(ratio);
+  const game = finite(gameRadarWidth, 0);
+  return shown > 0 && game > 0 ? shown / game : null;
+}
+
+/** Увеличение для подписи: «3,8» (по языку окна), без лишних нулей; меньше 1,05 — «1». */
+export function largeViewZoomText(zoom, language = "ru") {
+  const value = zoom < 1.05 ? 1 : zoom;
+  return new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(
+    value,
+  );
 }

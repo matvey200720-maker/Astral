@@ -67,6 +67,7 @@ import { useCheckRemoved } from "../../hooks/useCheckRemoved.js";
 import { applyQueueOrder } from "../../features/downloads/queue-order.js";
 import { isPageHidden } from "./navigation/hidden-pages.js";
 import { useRestorableMods } from "../../features/library/restorable-mods.js";
+import { useInstalledAfterWorkshop } from "../../features/library/useInstalledAfterWorkshop.js";
 import { useWaitingUpdates } from "../../hooks/useWaitingUpdates.js";
 import { waitingCopyFor } from "../../features/library/waiting-copy.js";
 import { preparationStop, shellNoticesFor } from "./shell-notices.js";
@@ -89,7 +90,6 @@ import * as catalogWork from "../../features/workshop/works/catalog-work.js";
 import { useDetailTrail } from "../../features/catalog/detail-trail.js";
 import { useMouseNavigation } from "./useMouseNavigation.js";
 import {
-  animateInstallToDownloads,
   BundleContext,
   bundleMembers,
   bundleOriginsOf,
@@ -116,7 +116,6 @@ import {
   useAutoResume, useDownloadsRequests, useForeignQuestionOpen,
   useInstallProgressBridge,
   useSimulatedProgress,
-  useWorkInstallFlight,
 } from "../../features/downloads/index.js";
 import {
   recordDesktopCatalogDownload,
@@ -650,6 +649,7 @@ export default function DesktopApp() {
     [game?.id, announceReconcile, onCheckProfile],
   );
   syncProfileRef.current = syncInstalledProfile;
+  useInstalledAfterWorkshop(syncInstalledProfile, !demoMode); /* работа мастерской встала (склейка одежды) — «Библиотека» видит её без перезагрузки окна */
   const { preparation, prepareGame } = usePreparationFlow({
     account,
     bootstrapped,
@@ -900,13 +900,8 @@ export default function DesktopApp() {
     setSettingsOpen(false); // окно настроек выше страницы загрузок (z 240 против 74): открытое, оно прячет её под собой, и нажатие «ничего не делает»
     setDownloadsOpen(true);
   }
-  /* «Применить» и «Установить» не раскрывают «В процессе»: работа летит в
-     угол, как в браузере (features/downloads/work-flight.js). Панель
-     открывает только человек: рейкой или нажатием на «Идёт установка…». */
-  useWorkInstallFlight(
-    workshopInstalls.jobs,
-    downloadsOpen && !downloadsClosing,
-  );
+  /* «Применить» и «Установить» не раскрывают «В процессе» и никуда не улетают (слово владельца 10.12.2026): ход — на самой
+     кнопке, «Идёт установка…» с заливкой. Панель открывает только человек: рейкой или нажатием на занятую кнопку. */
   useDownloadsRequests(openDownloads);
   /* Вопрос «оставить своё или заменить» (сборка или одиночная установка): «Загрузки» открываются сами, один раз на вопрос, не под набор в поле (`features/downloads/foreign-auto-open.js`, 17.11.2026). */
   useForeignQuestionOpen({ queue, visible: downloadsOpen && !downloadsClosing, open: openDownloads });
@@ -1664,7 +1659,6 @@ export default function DesktopApp() {
           cloudMode: profilesMode === "cloud",
           catalogConnection: cloud.connection,
           getModSize: modSizeBytes,
-          animateInstall: animateInstallToDownloads,
           queue,
           language,
         }}

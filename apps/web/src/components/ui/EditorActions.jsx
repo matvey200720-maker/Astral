@@ -13,6 +13,7 @@ import Button from "./Button.jsx";
 import CompareHold from "./CompareHold.jsx";
 import MenuButton from "./MenuButton.jsx";
 import { EditorRemovalContext } from "./editor-removal-context.js";
+import { V1RequiredContext } from "./v1/required.js";
 import { requestDownloadsPanel } from "../../features/downloads/open-requests.js";
 import { currentUiLanguage, tr, useTr } from "../../locales/ui.js";
 import { dataLangOf } from "../desktop/catalog/data-lang.js";
@@ -61,8 +62,9 @@ import { dataLangOf } from "../desktop/catalog/data-lang.js";
  * «ПРИМЕНИТЬ» ВО ВРЕМЯ ЗАПИСИ
  *
  * Запись в игру идёт сорок пять секунд, и всё это время кнопка — единственное
- * место в редакторе, которое о ней знает (сам кадр улетел в угол,
- * `features/downloads/work-crumple.js`, а «Загрузки» сами не открываются).
+ * место в редакторе, которое о ней знает: кадр никуда не улетает и «Загрузки»
+ * сами не открываются (слово владельца 10.12.2026 — «нажал установить, пошла
+ * анимация на кнопке, написано „идёт установка“, и оно заполняется»).
  * Владелец (ТЗ 08.10, вечер): статус — прямо на кнопке, одним словом:
  *
  *   [✓ Применить]  →  [⇣ Идёт установка… ▓▓▓░░░]  →  [✓ Установлено]  →  [✓ Применить]
@@ -139,13 +141,20 @@ function LoadingGlyph() {
  * Нажатие отвечает сразу (19.10.2026, владелец: «нажал применить, а реакция
  * была только через 3 секунды»). До очереди работа сохраняется — у студии
  * ствола это слои и обложка, — и кнопка всё это время стояла как
- * ненажатая. Теперь «Сохраняем…» встаёт в DOM синхронно (`flushSync`) до
+ * ненажатая. Теперь «Идёт установка…» встаёт в DOM синхронно (`flushSync`) до
  * начала сохранения и видна с первого же кадра, который оно отдаст.
  */
 function useImmediateApply(onClick) {
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
+  /* Взвод в самом эффекте: StrictMode (dev, песочница, стенды) пробно размонтирует и монтирует снова — без взвода `alive`
+     оставался false, и после асинхронного нажатия кнопка висела «Идёт установка…» (доска ганпака, 11.12.2026). */
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const press = (event) => {
     if (!onClick || saving) return;
     flushSync(() => setSaving(true));
@@ -169,15 +178,38 @@ function useImmediateApply(onClick) {
   return [saving, press];
 }
 
+/* «Установлено» — полторы секунды, потом обычная кнопка (владелец 10.12.2026). Очередь держит строку готовой работы дольше
+   (`WORKSHOP_INSTALL_DONE_MS`): её видно в «Загрузках», а кнопка уже своя. */
+export const APPLY_DONE_MS = 1500;
+
+function useBriefDone(done) {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!done) {
+      setExpired(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setExpired(true), APPLY_DONE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return done && !expired;
+}
+
 function ApplyButton({ apply }) {
   useTr();
   const share = useApplyShare(apply.meter);
   const failure = useApplyFailure(apply.meter);
   const failureDetail = useApplyFailureDetail(apply.meter);
   const [saving, press] = useImmediateApply(apply.onClick);
+  /* «Не настроил — покажи где» (п. 13 альфы 154): пустой обязательный выбор — применение не идёт, место показано. */
+  const required = useContext(V1RequiredContext);
+  const pressChecked = (event) => {
+    if (required?.stop()) return;
+    press(event);
+  };
   const working =
     saving || Boolean(apply.busy) || (share !== null && share < 100);
-  const done = !working && share === 100;
+  const done = useBriefDone(!working && share === 100);
   const failed = !working && !done && Boolean(failure);
   const state = working
     ? "working"
@@ -190,8 +222,9 @@ function ApplyButton({ apply }) {
   const queued = working && share === -1;
   const measured =
     working && !saving && typeof share === "number" && share >= 0;
+  /* Нажали — сразу «Идёт установка…»: сохранение проекта перед очередью — часть установки, а не своё слово. */
   const label = saving
-    ? tr("Сохраняем…")
+    ? apply.meter?.busy || tr("Идёт установка…")
     : working
     ? apply.busy || apply.meter?.busy || tr("Идёт установка…")
     : done
@@ -245,7 +278,7 @@ function ApplyButton({ apply }) {
             ? undefined
             : working
               ? () => requestDownloadsPanel()
-              : press
+              : pressChecked
         }
         title={title}
         /* Подсказка может назвать вещь или тату игры («поставить на «…»») — это данные: язык данных на кнопке, язык окна — на самой надписи, чтобы

@@ -24,6 +24,9 @@ import { EditorBackContext } from "./editor-back-context.js";
 import { EditorNotesContext } from "./editor-notes.js";
 import { PanelHelpContext } from "./panel-help.js";
 import { PanelPageContext } from "./panel-page-context.js";
+import { StageSelectionContext, stageSelectionMode } from "./v1/stage-selection.js";
+import { useV1Sheet } from "./v1/sheet.js";
+import { V1RequiredContext, useV1RequiredRegistry } from "./v1/required.js";
 import {
   Suspense,
   createElement,
@@ -76,6 +79,8 @@ const PROP_DEFAULTS = {
   dock: null,
   panelHead: null,
   hint: null,
+  // Правило выделения на кадре нового вида мастерской (V1): "none" — объект не поднимается и не подсвечивается, "outline" — тонкая обводка.
+  selection: "none",
 };
 
 const HINT_MS = 3200;
@@ -199,6 +204,8 @@ const rootAttributes = (view) =>
     ["data-tools", view.toolsMode],
     ["data-arrival", view.arrival],
     ["data-screen-room", ""],
+    ["data-v1", view.v1 ? "" : undefined],
+    ["data-selection", view.v1 ? view.selectionMode : undefined],
   ]);
 
 const isHintClass = (name) =>
@@ -312,12 +319,14 @@ function useStageLoad() {
 }
 
 // Метки на странице вокруг комнаты и на <html>; порядок вызовов задаёт порядок записей.
-function useRoomMarks(rootRef, { layout, fitValue, className, arrival }) {
+// Новый вид мастерской (V1) прячет рейку приложения у любой раскладки: в мастерской её нет нигде (правка 6 владельца, 10.12.2026).
+function useRoomMarks(rootRef, { layout, fitValue, className, arrival, v1 }) {
   const room = useState(roomGate.createRoomHolds)[0];
   useEditorFitHost(rootRef, fitValue);
-  const flush = layout === "studio";
+  // Сплошной экран — у «как в Photoshop» и у страницы V1 в окне: кадр до края окна у всех V1 (решение ведущей 11.12.2026, макет круга 2).
+  const flush = layout === "studio" || (v1 && layout === "page" && fitValue === "window");
   useEditorRoom();
-  useHolds(rootRef, "editor-layout", HOSTS.app, layout !== "page", ".desktop-content");
+  useHolds(rootRef, "editor-layout", HOSTS.app, layout !== "page" || v1, ".desktop-content");
   useHolds(rootRef, "editor-flush", HOSTS.content, flush);
   useHolds(rootRef, className, HOSTS.sheet);
   useHolds(rootRef, arrival ? "warm-editor" : "", HOSTS.parent);
@@ -479,13 +488,16 @@ const backButton = (handler, text) =>
     title: text,
   });
 
-const titleBlock = (className, { kicker, title, status }) =>
+// Новый вид мастерской (V1): всё в одну строку, обрезанное многоточием — полный текст в подсказке. Без V1 подсказок нет, как было.
+const tipOf = (v1, text) => (v1 && typeof text === "string" && text ? { title: text } : null);
+
+const titleBlock = (className, { kicker, title, status, v1 }) =>
   createElement(
     "div",
     { className: cls("ui-editor-title", className) },
     gate(kicker, (text) => createElement("span", null, text)),
-    createElement("h1", null, title),
-    gate(status, (text) => createElement("small", null, text)),
+    createElement("h1", tipOf(v1, title), title),
+    gate(status, (text) => createElement("small", tipOf(v1, text), text)),
   );
 
 const editionMark = (edition) =>
@@ -507,6 +519,8 @@ function helpWrap({ closedAt, skipped, onReplay }) {
     variant: "ghost",
     size: "sm",
     className: closedAt ? "ui-editor-help is-hinting" : "ui-editor-help",
+    /* Пока кнопка «ловит взгляд» (пульс масштабом, 3 с после «Пропустить»), её размер на экране не размер кнопки полосы: соседи по ряду её не равняют по себе. */
+    "data-audit-ignore": closedAt ? "row-height" : undefined,
     "aria-label": tr("Показать подсказки"),
     title: tr("Подсказки: шаг за шагом"),
   });
@@ -514,7 +528,7 @@ function helpWrap({ closedAt, skipped, onReplay }) {
     skipped ? "Подсказки выключены везде · вернуть — в настройках" : "Подсказки — здесь",
   );
   const hint = closedAt
-    ? createElement("span", { className: "ui-editor-help-hint", role: "status", key: closedAt }, caption)
+    ? createElement("span", { className: "ui-editor-help-hint", role: "status", key: closedAt, "data-audit-ignore": "text-overlap" }, caption)
     : null;
   return createElement("span", { className: "ui-editor-help-wrap" }, trigger, hint);
 }
@@ -591,7 +605,7 @@ const notesStrip = (notes, words, hasToggle) =>
       : null,
   );
 
-function panelHeading(head, notes, words) {
+function panelHeading(head, notes, words, v1) {
   const asks = notes.quiet || words.length > 0;
   const back = maybe(head.back, (arrow) =>
     createElement(Button, {
@@ -606,8 +620,8 @@ function panelHeading(head, notes, words) {
   const copy = createElement(
     "span",
     { className: "ui-editor-panel-copy" },
-    createElement("h2", null, head.label),
-    maybe(head.note, (note) => createElement("small", null, note)),
+    createElement("h2", tipOf(v1, head.label), head.label),
+    maybe(head.note, (note) => createElement("small", tipOf(v1, note), note)),
   );
   const tools =
     head.actions || asks
@@ -694,7 +708,7 @@ function studioBody(v) {
     createElement(
       "aside",
       { className: inspectorClass(v) },
-      named ? panelHeading(v.head, v.notes, v.words) : null,
+      named ? panelHeading(v.head, v.notes, v.words, v.v1) : null,
       named && v.notes.open && v.words.length > 0 ? helpBlock(v.words) : null,
       panel,
       notesStrip(v.notes, v.words, !named),
@@ -761,7 +775,6 @@ function useShellModel(p) {
   const layout = layoutOf(p.tools, p.board);
   const studio = layout === "studio";
   const sceneValue = p.scene?.value;
-  const fitValue = layout === "page" ? p.fit : "window";
 
   const arrival = useState(standingMark)[0];
   const [pageHead, setPageHead] = useState(null);
@@ -776,7 +789,15 @@ function useShellModel(p) {
     [layout, p.tools, sceneValue],
   );
 
-  const room = useRoomMarks(shellRef, { layout, fitValue, className: p.className, arrival });
+  const v1 = useV1Sheet();
+  /* Новый вид (V1) — всегда в окне, на всю ширину и высоту, без колонки по центру и без прокрутки страницы: панель и кадр едут
+     сами (слово владельца 10.12.2026, альфа 154, п. 7 — «под кадром пустота до низа окна, по бокам тоже пусто»).
+     Только у редактора — страницы с панелью (`inspector` или `rail`). Страница без панели — полка карточек («Интерьеры Majestic»)
+     или ворота набора: в окне её первый ребёнок тянулся на всю высоту, ряды сетки — за ним, и карточка была втрое выше
+     картинки с названием (слово владельца 11.12.2026, альфа 155). Такая страница едет, как в альфе 154. */
+  const panel = Boolean(p.inspector || p.rail);
+  const fitValue = layout === "page" && !(v1 && panel) ? p.fit : "window";
+  const room = useRoomMarks(shellRef, { layout, fitValue, className: p.className, arrival, v1 });
   const [[railRef, railEdges], [paneRef, paneEdges]] = [useScrollEdges(), useScrollEdges()];
 
   const activeTool = studio ? toolById(p.tools, p.tool) : null;
@@ -787,6 +808,8 @@ function useShellModel(p) {
   const showNames = Boolean(p.toolNames) && !names.chosenIcons && !names.narrow;
   const view = {
     ...p,
+    v1,
+    selectionMode: stageSelectionMode(v1, p.selection),
     layout,
     fitValue,
     arrival,
@@ -839,6 +862,8 @@ const veilOf = (view) =>
 export default function EditorShell(given) {
   useTr();
   const { view, room, shellRef, reportBusy } = useShellModel(withDefaults(given));
+  /* Обязательный выбор (п. 13 альфы 154): строки V1 пишутся сюда, «Применить» в шапке спрашивает перед работой. */
+  const required = useV1RequiredRegistry();
   const section = createElement(
     "section",
     { ref: shellRef, ...rootAttributes(view) },
@@ -848,9 +873,11 @@ export default function EditorShell(given) {
     veilOf(view),
   );
   const providers = [
+    [StageSelectionContext, view.selectionMode],
     [frameGate.FrameHoldContext, room.hold],
     [frameGate.StageBusyContext, reportBusy],
     [EditorNotesContext, view.notes.node],
+    [V1RequiredContext, required],
   ];
   return providers.reduceRight(
     (inner, [context, value]) => createElement(context.Provider, { value }, inner),

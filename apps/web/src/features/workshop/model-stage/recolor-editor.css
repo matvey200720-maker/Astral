@@ -374,6 +374,21 @@
   border-radius: 0;
 }
 
+/*
+ * Кадр страницы V1 до края окна (решение ведущей 11.12.2026, макет круга 2): «страница» V1 в окне — сплошным экраном, как «студия»
+ * (`v1.css`, метка `editor-flush`), рамку сцены снимает он же. Поля сцены — здесь: `.fx-stage` держал свои 12 px и пустую нижнюю
+ * дорожку под полосу (ещё 12 px зазора), и у билбордов и групповых меток сцена не доходила до края кадра. Органы кадра
+ * (`StageBar`, `StageCorner`) лежат поверх сцены, своя дорожка им не нужна.
+ */
+.ui-editor-shell[data-v1][data-fit="window"]:not([data-layout])
+  > .ui-editor-body
+  > .ui-editor-canvas
+  > .recolor-stage.is-studio {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
 .recolor-editor .recolor-preset {
   background: var(--fx-matte);
 }

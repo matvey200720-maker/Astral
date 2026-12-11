@@ -12,6 +12,11 @@
  * вблизи `tracer_close_01`. Прогулок в наборе нет (мини-карта берёт фон из aim без HUD).
  * Набор v5b (07.12.2026, 17 петель): v5 байт в байт и четыре попадания «от лица жертвы» (view victim: камера на месте штатной за спиной манекена,
  * стрелок напротив) — `hit_victim_close_chest_01`, `hit_victim_close_head_01`, `hit_victim_far_chest_01`, `hit_victim_far_head_01`: сетка мастерской полная.
- * Копия `manifest.json` — `tests/fixtures/fx-loops-set-v5b.manifest.json`, тест `fx-loops-set.test.js` сверяет с ней эту строку.
+ * Набор v7 (11.12.2026, 27 петель, ТЗ 09.12): один NPC, площадка Сэнди-Шорс, камера из-за плеча; килл — один проход (стоит <1 с, один выстрел, падает, после — эффект).
+ *   Петли по оружию (`weaponClass`): пистолет, ПП, дробовик — килл, трассер, попадание; второй ракурс (общий план) — `kill_close_chest_05`, `tracer_far_05`;
+ *   у каждой петли постер `poster.webp` (первый кадр, Т2). Из v5b байт в байт: прицелы, урон на экране, попадания от лица жертвы.
+ * Набор v8 (11.12.2026): v7 с пятью трассерами без NPC (слово владельца 11.12: «убери нпс из кадра у трейсеров») — `tracer_far_06`, `tracer_far_07` (второй ракурс),
+ *   `tracer_far_pistol_03`, `tracer_far_smg_02`, `tracer_far_shotgun_03`: очередь в стену ангара, в кадре только стрелок.
+ * Копия `manifest.json` — `tests/fixtures/fx-loops-set-v8.manifest.json`, тест `fx-loops-set.test.js` сверяет с ней эту строку.
  */
-export const FX_LOOPS_SET = "fe195598b5ac13f85fb33b45f27e7b1ab79a76b7da6d4d24ea5087bfc113dab6";
+export const FX_LOOPS_SET = "2cdc5b25898a6e11976368fd36a0c9639a4fcbf73c0973b273da6f86f10aa4e2";

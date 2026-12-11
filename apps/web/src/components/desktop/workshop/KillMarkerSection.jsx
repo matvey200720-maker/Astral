@@ -49,7 +49,7 @@ const kinds = () => [
 
 /* Восемь образцов, как у остальных цветов колонки: девятый уезжает строкой
    ниже в колонке 336 точек. */
-const MARKER_SWATCHES = Object.freeze([
+export const MARKER_SWATCHES = Object.freeze([
   "#ffffff",
   "#ff2d2d",
   "#ff7a1a",
@@ -59,30 +59,30 @@ const MARKER_SWATCHES = Object.freeze([
   "#a78bfa",
   "#ff3df0",
 ]);
-const OUTLINE_SWATCHES = Object.freeze([
+export const OUTLINE_SWATCHES = Object.freeze([
   "#000000",
   "#1f2937",
   "#7f1d1d",
   "#ffffff",
 ]);
 
-const directions = () => [
+export const directions = () => [
   { value: "cw", label: tr("По часовой") },
   { value: "ccw", label: tr("Против") },
 ];
 
 /* Что читает каждое движение — остальные ручки не показываются. */
-const amountLabel = (motion) =>
+export const amountLabel = (motion) =>
   ({
     swing: tr("Размах"),
     pulse: tr("Сила удара"),
     float: tr("Высота подъёма"),
     shake: tr("Сила дрожи"),
   })[motion];
-const RHYTHM_MOTIONS = new Set(["swing", "pulse", "shake", "flip"]);
+export const RHYTHM_MOTIONS = new Set(["swing", "pulse", "shake", "flip"]);
 
 const iconSources = new Map();
-function iconSource(id, colour) {
+export function iconSource(id, colour) {
   const key = `${id}:${colour}`;
   if (!iconSources.has(key))
     iconSources.set(
@@ -92,16 +92,16 @@ function iconSource(id, colour) {
   return iconSources.get(key);
 }
 
-const percent = (value) => `${Math.round(value)} %`;
-const turns = (value) =>
+export const percent = (value) => `${Math.round(value)} %`;
+export const turns = (value) =>
   `${(value / 100).toFixed(2).replace(/\.?0+$/, "")}${tr(" об/с")}`;
-const milliseconds = (value) =>
+export const milliseconds = (value) =>
   value >= 1000
     ? `${(value / 1000).toFixed(2)}${tr(" с")}`
     : `${Math.round(value)}${tr(" мс")}`;
 /* Точка сцены прицела — полтора пикселя на 1080p. */
-const points = (value) => `${Math.round(value)} · ≈${Math.round(value * 1.5)} px`;
-const shift = (value) => (value === 0 ? "0" : `${value > 0 ? "+" : "−"}${Math.abs(Math.round(value))}`);
+export const points = (value) => `${Math.round(value)} · ≈${Math.round(value * 1.5)} px`;
+export const shift = (value) => (value === 0 ? "0" : `${value > 0 ? "+" : "−"}${Math.abs(Math.round(value))}`);
 
 function SourceFields({ marker, change, missing, busy, onPickFile, fileRef }) {
   useTr();

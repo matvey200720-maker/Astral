@@ -109,44 +109,72 @@ const SECTIONS = new Map([
   ...BLOODFX_RECORD_SECTIONS.map(({ id, section }) => [section, { sink: "records", id, build: buildRecords }]),
 ]);
 
+/*
+ * Что в файле читается, а что нет. Секции игры и их строки — данные; всё остальное (строки вне секций, чужие секции, потерянный `_END`) окно не правит, но и
+ * не роняет: такие места пропускаются с записью в `foreign`, а текст файла остаётся байт в байт (документ хранит все строки). Не читается лишь то, без чего
+ * данных нет: таблица не той формы и отсутствующая секция — по-прежнему отказ.
+ *   outside   — строка вне секций (комментарий `//` или `;`, `end`, лишняя версия, мусор);
+ *   stray-end — `ИМЯ_END` без своей открытой секции;
+ *   unknown   — секция, которой в bloodfx.dat игры нет: всё внутри пропущено (`lines` — строк с маркерами);
+ *   unclosed  — известная секция не закрыта до следующей или до конца файла: прочитана до этого места;
+ *   duplicate — известная секция встретилась второй раз: правки лягут во вторую;
+ *   no-version — номера версии в файле нет.
+ * Номера строк — как у `irregular`: с нуля, по списку `lines`.
+ */
+const foreignItem = (kind, line, name = "", lines = 0) => ({ kind, line, name, lines });
+
 const readStructure = (lines) => {
   const sinks = { tables: {}, records: {} };
+  const foreign = [];
   let version = null;
   let open = null;
+
+  const close = (explicit) => {
+    if (!open.known) {
+      foreign.push(foreignItem("unknown", open.line, open.name, open.seen));
+    } else {
+      if (!explicit) foreign.push(foreignItem("unclosed", open.line, open.name));
+      const { sink, id, build } = SECTIONS.get(open.name);
+      if (Object.hasOwn(sinks[sink], id)) foreign.push(foreignItem("duplicate", open.line, open.name));
+      sinks[sink][id] = build(open.name, open.lines);
+    }
+    open = null;
+  };
 
   lines.forEach(({ text }, index) => {
     const trimmed = text.trim();
     if (trimmed === "" || trimmed.startsWith("#")) return;
-    if (version === null) {
-      if (!isVersion(trimmed)) throw new Error("bloodfx.dat начинается не с номера версии.");
-      version = trimmed;
+    const mark = sectionMark(trimmed);
+    if (mark?.kind === "start") {
+      if (open) close(false);
+      open = SECTIONS.has(mark.name)
+        ? { name: mark.name, line: index, known: true, lines: [] }
+        : { name: mark.name, line: index, known: false, seen: 1 };
       return;
     }
-    const mark = sectionMark(trimmed);
-    switch (mark?.kind) {
-      case "start":
-        if (open) throw new Error(`Секция ${open.name} не закрыта.`);
-        if (!SECTIONS.has(mark.name)) throw new Error(`Неизвестная секция bloodfx.dat: ${mark.name}`);
-        open = { name: mark.name, lines: [] };
-        break;
-      case "end": {
-        if (open?.name !== mark.name) throw new Error(`Неожиданное завершение секции: ${mark.name}`);
-        const { sink, id, build } = SECTIONS.get(open.name);
-        sinks[sink][id] = build(open.name, open.lines);
-        open = null;
-        break;
-      }
-      default:
-        if (!open) throw new Error("Данные bloodfx.dat вне секции.");
-        open.lines.push({ line: index, tokens: wordsOf(text) });
+    if (mark?.kind === "end" && open?.name === mark.name) {
+      if (!open.known) open.seen += 1;
+      close(true);
+      return;
     }
+    if (open) {
+      if (!open.known) open.seen += 1;
+      else if (mark) foreign.push(foreignItem("stray-end", index, mark.name, 1));
+      else open.lines.push({ line: index, tokens: wordsOf(text) });
+      return;
+    }
+    if (mark) foreign.push(foreignItem("stray-end", index, mark.name, 1));
+    else if (version === null && isVersion(trimmed)) version = trimmed;
+    else foreign.push(foreignItem("outside", index, "", 1));
   });
 
-  if (open) throw new Error(`Секция ${open.name} не закрыта.`);
+  if (open) close(false);
+  if (version === null) foreign.push(foreignItem("no-version", 0));
   for (const [name, { sink, id }] of SECTIONS) {
     if (!Object.hasOwn(sinks[sink], id)) throw new Error(`В bloodfx.dat нет секции ${name}.`);
   }
-  return { version, tables: sinks.tables, records: sinks.records };
+  foreign.sort((a, b) => a.line - b.line);
+  return { version: version ?? "", tables: sinks.tables, records: sinks.records, foreign };
 };
 
 export const parseBloodFx = (input) => {
@@ -154,14 +182,41 @@ export const parseBloodFx = (input) => {
   if (text.trim() === "") throw new Error("bloodfx.dat пуст.");
   if (text.length > MAX_CHARS) throw new RangeError("bloodfx.dat превышает 4 МБ.");
   const lines = [...splitLines(text)];
-  const { version, tables, records } = readStructure(lines);
-  return { version, lines, tables, records };
+  const { version, tables, records, foreign } = readStructure(lines);
+  return { version, lines, tables, records, foreign };
 };
 
 export const irregularRecords = (document) =>
   BLOODFX_RECORD_SECTIONS.flatMap(({ id, section }) =>
     (document.records?.[id]?.irregular ?? []).map((item) => ({ section: id, name: section, ...item })),
   ).sort((a, b) => a.line - b.line);
+
+// Места файла, которые не читаются (см. `foreignItem`); для документа без разбора — пусто.
+export const foreignBloodFx = (document) => document.foreign ?? [];
+
+// Сколько строк файла окно не читает и оставляет как есть: вне секций, лишние маркеры конца и всё внутри чужих секций.
+export const skippedBloodFxLines = (document) =>
+  foreignBloodFx(document).reduce((sum, item) => sum + (item.kind === "outside" || item.kind === "stray-end" || item.kind === "unknown" ? item.lines : 0), 0);
+
+// Строки журнала по-русски, номера строк — как в редакторе (с единицы).
+export const foreignBloodFxNotes = (document) =>
+  foreignBloodFx(document).map(({ kind, line, name, lines }) => {
+    const at = line + 1;
+    switch (kind) {
+      case "outside":
+        return `строка ${at}: вне секций, пропущена`;
+      case "stray-end":
+        return `строка ${at}: ${name}_END без открытой секции, пропущена`;
+      case "unknown":
+        return `строка ${at}: секция ${name} не из bloodfx.dat игры, пропущено строк: ${lines}`;
+      case "unclosed":
+        return `строка ${at}: секция ${name} не закрыта, прочитана до следующей секции или конца файла`;
+      case "duplicate":
+        return `строка ${at}: секция ${name} встречается второй раз, правки лягут во вторую`;
+      default:
+        return "в файле нет номера версии";
+    }
+  });
 
 export const serializeBloodFx = (document) =>
   document.lines.map(({ text, terminator }) => `${text}${terminator}`).join("");

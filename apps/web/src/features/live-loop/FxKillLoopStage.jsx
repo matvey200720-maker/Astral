@@ -13,9 +13,11 @@ import { prefetchPtfxBase, usePtfxBase } from "../../components/desktop/workshop
 import { tr, useTr } from "../../locales/ui.js";
 import { createSceneSource } from "../workshop/combat-stage/scene-source.js";
 import FxLoopStage from "./FxLoopStage.jsx";
+import { KILL_EFFECT_MS, killAfterMs } from "./loop-burst.js";
+import { killEffectEnvelope } from "@modovik/kill-effects";
 
 /* Сколько играет эффект после падения, мс, и положение «после конца»: вспышка догорела, экран чистый. */
-export const KILL_LOOP_MS = 4000;
+export const KILL_LOOP_MS = KILL_EFFECT_MS;
 export const KILL_AFTER_MS = 600000;
 
 /** Миг падения в петле, мс от начала показа: кадр `death.frame`; нет кадра — `death.tMs`, иначе начало. */
@@ -29,7 +31,7 @@ const deathTimeOf = (loop) => loop?.frames?.[loop?.death?.frame]?.tMs ?? loop?.d
  * @param {object} props.loop — `useFxLoop({ mode: "kill" })`
  * @param {boolean} [props.bypass] — «как было»: экран без эффекта
  * @param {object|null} [props.markerSequence] — кадры знака на килле
- * @param {number} [props.endMs] — сколько играет эффект после падения
+ * @param {number} [props.endMs] — сколько играет эффект после падения; без него — длина эффекта автора, не меньше `KILL_LOOP_MS`
  * @param {"card"|"full"} [props.size]
  * @param {boolean} [props.controls]
  * @param {string} [props.frameClass] — классы рамки кадра (редактор даёт рамку прежнего кадра)
@@ -37,7 +39,7 @@ const deathTimeOf = (loop) => loop?.frames?.[loop?.death?.frame]?.tMs ?? loop?.d
  * @param {*} [props.fallback]
  * @param {object} [props.source] — источник петель (тесты подставляют свой)
  */
-function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", bypass = false, markerSequence = null, endMs = KILL_LOOP_MS, size = "full", controls = true, frameClass = undefined, share = false, onView = null, onDistance = null, onStatus = null, fallback = null, source = null, createStage, createPlayer }) {
+function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", bypass = false, markerSequence = null, endMs = null, size = "full", controls = true, frameClass = undefined, share = false, onWeapon = null, onView = null, onDistance = null, onStatus = null, fallback = null, source = null, createStage, createPlayer }) {
   useTr();
   /* База эффектов игры игрока: вспышка и пуля выстрела собираются из её правил. */
   const ptfx = usePtfxBase();
@@ -88,6 +90,10 @@ function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", by
   }, [bound, lead, playhead]);
   const shown = lead ? playhead : head;
 
+  /* Длина килла автора — вспышка или знак, что дольше (как шкала редактора): по ней окно петли после падения. */
+  const effectMs = Math.max(killEffectEnvelope(project).duration, project?.marker?.enabled ? Number(project.marker.duration) || 0 : 0);
+  /* Без явного endMs эффект играет не меньше своей длины (до 5 с), а не обрезается на 4 с. */
+  const shownEndMs = endMs ?? Math.max(KILL_LOOP_MS, effectMs);
   /* Падение в петле: часы эффекта с нуля; закончились — «после конца». Пока шкала ведёт, падения петли эффект не запускают. */
   const onDeath = useCallback(() => {
     if (leadRef.current) return;
@@ -95,7 +101,7 @@ function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", by
     const started = performance.now();
     const step = () => {
       const ms = performance.now() - started;
-      if (ms >= endMs) {
+      if (ms >= shownEndMs) {
         head.set(KILL_AFTER_MS);
         return;
       }
@@ -103,7 +109,7 @@ function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", by
       frame.current = requestAnimationFrame(step);
     };
     step();
-  }, [head, endMs]);
+  }, [head, shownEndMs]);
   const onDraw = useCallback((glCanvas) => capture.capture(glCanvas), [capture]);
 
   return (
@@ -116,10 +122,13 @@ function FxKillLoopStage({ project, loop, playhead = null, playback = "loop", by
       controls={controls}
       /* Редактор килл-эффекта даёт рамку прежнего кадра (`.fx-range` растягивает только каркас `.effects-studio`); карточка и предпросмотр — общую. */
       frameClass={frameClass}
+      onWeapon={onWeapon}
       onView={onView}
       onDistance={onDistance}
       onDeath={onDeath}
       onDraw={onDraw}
+      /* Окно вокруг падения — только без шкалы редактора (карточка, каталог): в редакторе автор удлиняет эффект, и шкала ушла бы за окно. */
+      killAfterMs={playhead ? undefined : killAfterMs(effectMs)}
       onPlayer={onPlayer}
       autoplay={!lead}
       onStatus={onStatus}

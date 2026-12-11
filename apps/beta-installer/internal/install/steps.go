@@ -305,6 +305,11 @@ var classifyRules = []struct {
 		func(err error) bool { return errors.Is(err, pack.ErrBusy) },
 		func(r *Runner, run *installRun, err error) *bridge.Error {
 			running, _ := r.sys.RunningFrom(run.lay.Root)
+			if !running && pack.IsSharingViolation(err) {
+				// файл открыт другой программой без права на удаление (антивирус, OneDrive) —
+				// не «нет доступа к папке» (10.12.2026)
+				return problem("FILE_IN_USE", true, applog.Redact(err.Error()))
+			}
 			code := map[bool]string{true: "APP_RUNNING", false: "ACCESS_DENIED"}[running]
 			return problem(code, running, applog.Redact(err.Error()))
 		},

@@ -940,58 +940,6 @@
   }
 }
 
-.install-flight-card {
-  position: fixed;
-  z-index: 2000;
-  display: flex;
-  align-items: flex-end;
-  padding: 8px;
-  overflow: hidden;
-  pointer-events: none;
-  color: #f8fbff;
-  border: 1px solid rgba(231, 231, 231, 0.38);
-  border-radius: var(--astral-radius-lg);
-  background-color: #171717;
-  background-position: center;
-  background-size: cover;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
-    0 18px 44px rgba(7, 7, 7, 0.38);
-  will-change: transform, opacity, clip-path, border-radius;
-}
-
-.install-flight-card::before {
-  position: absolute;
-  inset: 0;
-  content: "";
-  background: linear-gradient(180deg, transparent 35%, rgba(8, 8, 8, 0.82));
-}
-
-.install-flight-card > span {
-  position: relative;
-  z-index: 1;
-  max-width: 100%;
-  overflow: hidden;
-  font-size: var(--astral-text-micro);
-  font-weight: 500;
-  line-height: 1;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
-}
-
-/* Работа мастерской летит без картинки: тёмная плашка с названием по центру. */
-.install-flight-card.is-plain {
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  background-image: linear-gradient(145deg, #2a2a2a, #141414);
-}
-
-.install-flight-card.is-plain::before {
-  display: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .desktop-app
     .desktop-content[data-page="settings"]

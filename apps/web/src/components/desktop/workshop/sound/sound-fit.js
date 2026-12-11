@@ -36,7 +36,7 @@
 import { FX_LIMITS } from "@modovik/sound-studio/sound-knobs";
 import { weaponVoiceSeconds } from "@modovik/sound-studio";
 import { tr } from "../../../../locales/ui.js";
-import { soundDecimal } from "./sound-copy.js";
+import { soundDecimal, soundTitle, weaponTitle } from "./sound-copy.js";
 
 const seconds = (value) =>
   tr("{value} с").replace(
@@ -72,7 +72,7 @@ export function weaponNeed(weapon) {
       wave.sampleRate ? Math.max(most, wave.samples / wave.sampleRate) : most,
     0,
   );
-  const title = weapon?.title || tr("ствол");
+  const title = weaponTitle(weapon) || tr("ствол");
   return {
     seconds: shot,
     limit: longest || shot,
@@ -164,7 +164,7 @@ export function targetNeed(target, { loopPoint = null, limit = 30 } = {}) {
         limit: target.seconds,
         over: "exact",
         loops: false,
-        what: tr("песня «{title}»").replace("{title}", target.title),
+        what: tr("песня «{title}»").replace("{title}", soundTitle(target.title)),
         why: tr("Трек занимает место песни и держит её длину — {seconds}: длиннее обрежется, короче — тишина или повтор.").replace("{seconds}", seconds(target.seconds)),
       };
     return {
@@ -172,7 +172,7 @@ export function targetNeed(target, { loopPoint = null, limit = 30 } = {}) {
       limit,
       over: "refuse",
       loops: false,
-      what: target?.title ? tr("музыка «{title}»").replace("{title}", target.title) : tr("музыка"),
+      what: target?.title ? tr("музыка «{title}»").replace("{title}", soundTitle(target.title)) : tr("музыка"),
       why: tr("Музыка ставится целиком — до {minutes} минут.").replace("{minutes}", Math.round(limit / 60)),
     };
   }

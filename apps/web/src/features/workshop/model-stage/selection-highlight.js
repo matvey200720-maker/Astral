@@ -699,7 +699,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
     return highlightPalette(base.accent, base.ink, surface);
   }
 
-  function build(kind, meshes, rects, follow, steady = false, surface = "", alpha = HATCH_ALPHA) {
+  function build(kind, meshes, rects, follow, steady = false, surface = "", alpha = HATCH_ALPHA, outlineOnly = false) {
     /* Токены читаются один раз на слой подсветки: `getComputedStyle` сразу после фиксации React заставляет страницу
        пересчитать стили целиком (щелчок по предмету арены — 300 мс на ×4), а цвета с кадра не меняются. */
     const palette = paletteOf(surface);
@@ -727,6 +727,8 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
       steady,
       /* Прозрачность заливки слоя: обычная, или своя у описания (`fill`). */
       alpha,
+      /* Только контур, без заливки (V1, правило «outline»). */
+      outlineOnly,
     };
 
     /* Внешний контур на экране — у всего, кроме острова листа: у него кромку даёт развёртка (`rects`). */
@@ -808,7 +810,7 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
 
     /* Заливка — у выбранного; под курсором контур без заливки. У цели с известным цветом (`surface`) наоборот: выбранная — только контур (цвет подбирают на глаз), под курсором — слабая заливка. */
     const known = Boolean(surface);
-    if (known ? kind === "hover" : kind !== "hover") {
+    if (!outlineOnly && (known ? kind === "hover" : kind !== "hover")) {
       layer.material = pooled(`fill:${kind}`, () =>
         new THREE.ShaderMaterial({
           uniforms: {
@@ -870,7 +872,8 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
 
   return {
     /** `options.follow` — слой едет вместе с сеткой (своя модель мастерской, что двигается). */
-    set(kind, meshes, uvRects = null, { follow = false, steady: asked = false, surface = "", fill = 0 } = {}) {
+    /** `options.outline` — только контур, без заливки (новый вид мастерской V1, правило выделения «outline»: тонкая обводка без подсветки). */
+    set(kind, meshes, uvRects = null, { follow = false, steady: asked = false, surface = "", fill = 0, outline = false } = {}) {
       const rects = uvRects?.length ? uvRects.slice(0, MAX_RECTS) : null;
       /* Выбранное и своя модель держатся, пока выбраны (владелец 01.11.2026: «тыкаю — не показывает, что выделил»): вспышка гасла через 1,2 с,
          у экрана оставалась линия в 2 px, у стены и пола — ничего. Гаснет только правка (`change`); наведение — без штрихов. */
@@ -881,9 +884,9 @@ export function createSelectionHighlight({ parent, invalidate, kick = () => {}, 
       }
       /* Те же сетки и те же прямоугольники — ничего не меняем: наведение дёргается каждые сто мс. */
       const alpha = fill || HATCH_ALPHA;
-      if (same(layers[kind], meshes, rects, follow, (surface ? paletteOf(surface).outcome : "")) && Boolean(layers[kind]?.steady) === steady && layers[kind].alpha === alpha) return;
+      if (same(layers[kind], meshes, rects, follow, (surface ? paletteOf(surface).outcome : "")) && Boolean(layers[kind]?.steady) === steady && layers[kind].alpha === alpha && Boolean(layers[kind].outlineOnly) === outline) return;
       drop(kind);
-      build(kind, meshes, rects, follow, steady, surface || "", alpha);
+      build(kind, meshes, rects, follow, steady, surface || "", alpha, outline);
       invalidate();
       if (kind !== "hover") kick();
     },

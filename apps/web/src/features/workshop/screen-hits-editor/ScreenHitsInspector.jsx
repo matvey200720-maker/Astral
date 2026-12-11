@@ -33,9 +33,9 @@ import { SCREEN_HIT_PICTURE_TYPES } from "./screen-hit-pictures.js";
 import { paintScreenHitsTile, screenHitsMaskCanvas, screenHitsMaskPreview } from "./screen-hits-painter.js";
 import { tr, useTr } from "../../../locales/ui.js";
 
-const SWATCHES = Object.freeze(["#d4202a", "#8f0d14", "#ff3b3b", "#ff7a00", "#ffd400", "#e8eef5", "#00e5ff", "#7a5cff", "#ff2bd6", "#1f1f1f"]);
-const COLOUR_MODES = Object.freeze(["solid", "gradient"]);
-const SHAPE_NOTES = Object.freeze({
+export const SWATCHES = Object.freeze(["#d4202a", "#8f0d14", "#ff3b3b", "#ff7a00", "#ffd400", "#e8eef5", "#00e5ff", "#7a5cff", "#ff2bd6", "#1f1f1f"]);
+export const COLOUR_MODES = Object.freeze(["solid", "gradient"]);
+export const SHAPE_NOTES = Object.freeze({
   game: "Капля Rockstar — как сейчас в игре",
   soft: "Ровное свечение без формы",
   splash: "Пятно и брызги к центру",
@@ -81,7 +81,7 @@ function TileCanvas({ width, height, paint, deps, label }) {
   return <canvas ref={ref} className="screen-hits-tile" width={width} height={height} aria-label={label} role="img" />;
 }
 
-function ShapeArt({ project, shape, drop, picture }) {
+export function ShapeArt({ project, shape, drop, picture }) {
   const preview = useMemo(() => {
     const look = { ...project, shape, count: shape === "own" ? project.count : Math.min(project.count, 5) };
     return screenHitsMaskPreview(look, { drop, picture });
@@ -345,7 +345,7 @@ function OffNote({ onRestore }) {
   );
 }
 
-function PresetArt({ project, presetId, drop, picture }) {
+export function PresetArt({ project, presetId, drop, picture }) {
   useTr();
   const look = useMemo(() => applyScreenHitsPreset(project, presetId), [project, presetId]);
   const mask = useMemo(() => screenHitsMaskCanvas(look, { drop, picture }), [look, drop, picture]);

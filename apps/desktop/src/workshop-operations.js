@@ -146,6 +146,7 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
   WORKSHOP_APPLY_CLOTHING_SKIN: "Покраска одежды",
   WORKSHOP_REMOVE_CLOTHING_SKIN: "Покраска одежды",
   CLOTHING_REPLACE_APPLY: "Замена одежды",
+  CLOTHING_COMBO_APPLY: "Замена одежды",
   WORKSHOP_APPLY_SERVER_TATTOO: "Тату сервера",
   /* Тату игры (задача 10): пакет в Astral Clothing DLC — запись в игру. */
   WORKSHOP_APPLY_TATTOO_PAINT: "Тату",

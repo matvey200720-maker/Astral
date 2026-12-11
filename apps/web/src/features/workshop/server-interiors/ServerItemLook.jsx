@@ -158,6 +158,8 @@ function OwnReach({ glossy, copies }) {
  * носят эти листы (`single` — лист один), листы из общих словарей игры (не ставятся) и строка, почему нет «Только эта вещь» (пусто — есть).
  * `over` — своя картинка здесь встаёт плашкой поверх вещи (`picture-over.js`), а не листом: `{ shared }` — лист страницы общий с другими местами; плашка
  * берётся и у наложения. Решение (`true`/`false`) уходит четвёртым аргументом в `onFill` и `onElementLook`.
+ * `oneNote` — своей копии вещи здесь нет (новый вид V1): `{ count, over }` — сколько вещей заденет правка (строкой сверху, вместо строки охвата внизу)
+ * и встанет ли «Своя картинка» плашкой поверх только этой вещи.
  * `surface` — факты о поверхности под курсором (`use-server-surface.js`); `only` — состояние «только эта поверхность»: `{ on, full, others, looks }` (`full` —
  * отмеченных столько, сколько держит работа; `others` — есть ещё отмеченные; `looks` — облики для органа листа), `onOnly(вкл)`, `onSurfaceLook(облик, подпись)`.
  */
@@ -193,6 +195,7 @@ export default function ServerItemLook({
   copies = 0,
   over = null,
   stock = null,
+  oneNote = null,
 }) {
   useTr();
   const language = useUiLanguage();
@@ -268,6 +271,23 @@ export default function ServerItemLook({
           value={scope}
           onChange={onScope}
         />
+      ) : null}
+      {oneNote && !surfaceOn ? (
+        <>
+          <p className="fx-hint" role="note" data-server-one-note={oneNote.count}>
+            {trFill(
+              "На этом сервере своя копия вещи пока не ставится: правка ляжет на все вещи с этими листами — здесь их {0}.",
+              oneNote.count,
+            )}
+          </p>
+          {oneNote.over && !organ.pictureless ? (
+            <p className="fx-hint" data-server-one-over="">
+              {tr(
+                "Только эту вещь меняет «Своя картинка»: она встанет плашкой поверх, остальные не изменятся.",
+              )}
+            </p>
+          ) : null}
+        </>
       ) : null}
       {stock?.note && !surfaceOn ? (
         <p className="fx-hint" data-server-stock-note="">
@@ -349,7 +369,7 @@ export default function ServerItemLook({
         <OwnReach glossy={glossy && !noShine} copies={copies} />
       ) : stock ? (
         <StockReach stock={stock} />
-      ) : (
+      ) : oneNote ? null : (
         <Reach glossy={glossy && !noShine} sharing={sharing} />
       )}
       {stock?.shared?.length ? (

@@ -65,6 +65,15 @@ type Fake struct {
 	WaitedPIDs, Killed []int
 	UninstallRoots     rootMap
 
+	// KillHook зовётся после записи в Killed (без замка): тест может «освободить» файл.
+	KillHook func(pid int) error
+	// HoldersHook отвечает на Holders; без него держателей нет.
+	HoldersHook func(files []string, under string) ([]Holder, error)
+	// HolderAsks — сколько раз спросили Holders; RebootDeletes — что просили стереть при загрузке.
+	HolderAsks      int
+	RebootDeletes   [][]string
+	RebootDeleteErr error
+
 	Picked     string
 	PickErr    error
 	PickStarts []string
@@ -162,8 +171,13 @@ func (f *Fake) SelfExe() (path string, err error) {
 }
 
 func (f *Fake) Kill(pid int) (err error) {
-	defer f.lock()()
+	f.mu.Lock()
 	collect(&f.Killed, pid)
+	hook := f.KillHook
+	f.mu.Unlock()
+	if hook != nil {
+		err = hook(pid)
+	}
 	return
 }
 
@@ -263,6 +277,23 @@ func (f *Fake) StopRockstarAgent() (reached bool, err error) {
 	f.RockstarAgentStops++
 	reached, f.AgentHoldsRoot = f.AgentHoldsRoot, false
 	return
+}
+
+// Holders зовёт HoldersHook без замка (хук может трогать подделку сам).
+func (f *Fake) Holders(files []string, under string) ([]Holder, error) {
+	f.mu.Lock()
+	f.HolderAsks++
+	hook := f.HoldersHook
+	f.mu.Unlock()
+	if hook == nil {
+		return nil, nil
+	}
+	return hook(files, under)
+}
+
+func (f *Fake) DeleteOnReboot(paths ...string) error {
+	defer f.lock()()
+	return collectIfOK(f.RebootDeleteErr, &f.RebootDeletes, slices.Clone(paths))
 }
 
 func (f *Fake) RunningFrom(dir string) (running bool, err error) {

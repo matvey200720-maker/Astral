@@ -83,5 +83,38 @@ export function unparkPoints(points, storage = globalThis.localStorage) {
  * поменять OpenIV, и работы тогда на месте.
  */
 export function detachedPoints(status) {
-  return (status?.native?.items || []).filter((item) => item?.state === "detached").map((item) => item.id);
+  return pointsIn(status, "detached");
+}
+
+/**
+ * Какие точки работ хоста стоят в игре: архив игры — их сборка или собран поверх них без разрыва (`applied`).
+ * Погребённые (`buried`) и неизвестные — нет: про них ответа «в игре» у стопки нет.
+ */
+export function appliedPoints(status) {
+  return pointsIn(status, "applied");
+}
+
+const pointsIn = (status, state) =>
+  (status?.native?.items || []).filter((item) => item?.state === state).map((item) => item.id);
+
+/**
+ * Снятые точки по ответу `getLibraryStatus` — в обе стороны. Откреплённые уходят в «снятые»; снятая точка, которая
+ * снова стоит в игре, из них выходит. Игрок 11.12.2026 (Majestic): лаунчер проекта на время игры уносит update.rpf и
+ * потом кладёт свою копию обратно. Пока архива не было, Astral собрал новый, и прежняя мини-карта ушла в «снятые». Копия
+ * вернула её в игру, а «Библиотека» её больше не показывала, и снять её было нечем: выход из «снятых» был только через
+ * «Установить снова». Возвращает, изменилось ли что-то.
+ */
+export function syncParkedPoints(status, storage = globalThis.localStorage) {
+  const detached = detachedPoints(status);
+  const applied = appliedPoints(status);
+  if (!detached.length && !applied.length) return false;
+  const parked = readParkedInstalls(storage);
+  let changed = false;
+  for (const point of list(detached))
+    if (!parked.points.has(point)) {
+      parked.points.add(point);
+      changed = true;
+    }
+  for (const point of list(applied)) changed = parked.points.delete(point) || changed;
+  return changed && writeParkedInstalls(storage, parked);
 }

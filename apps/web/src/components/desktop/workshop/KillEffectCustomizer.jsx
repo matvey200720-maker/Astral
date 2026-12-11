@@ -22,7 +22,16 @@
  * эффект.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
@@ -54,6 +63,7 @@ import {
   killEffectEnvelope,
   killEffectModifierSnippet,
   killEffectOverridesTone,
+  killMarkerSourceKey,
   parseKillEffectProject,
   resolveKillEffectFields,
   withKillEffectTone,
@@ -103,7 +113,7 @@ import CombatKillStage from "../../../features/workshop/combat-stage/CombatKillS
 import { combatBodiesAvailable } from "../../../features/workshop/combat-stage/combat-bodies.js";
 import FxKillFrameStage from "../../../features/workshop/fx-frame/FxKillFrameStage.jsx";
 import { registerFrameShot } from "../../../features/workshop/frame-shot.js";
-import { FRAME_VIEW_OPTIONS, choiceOptions } from "../../../features/workshop/fx-frame/frame-choices.js";
+import { FRAME_VIEW_OPTIONS, FRAME_WEAPON_OPTIONS, choiceOptions } from "../../../features/workshop/fx-frame/frame-choices.js";
 import KillEffectStage from "./KillEffectStage.jsx";
 import {
   KillScrub,
@@ -119,19 +129,22 @@ import {
 } from "./kill-marker-frames.js";
 import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 import { failureReason } from "../../../utils/installFailure.js";
+import { workshopV1Enabled } from "../../../features/workshop/workshop-v1/enabled.js";
 import {
   describeKillEffectFor,
   killCopyFor,
 } from "./kill-lang.js";
 
 const MAX_HISTORY = 60;
+/* Вариант 1 «на месте строки» (только альфа): отдельный ленивый кусок со своим листом `fx-v1.css`. */
+const KillEffectV1 = lazy(() => import("./KillEffectV1.jsx"));
 /* Снимок работы — на этой миллисекунде после выстрела (та же, что у штатной плитки: `scripts/stock-covers-live/recipes.mjs`). */
 const KILL_COVER_MOMENT_MS = 400;
 /* Ключ записи установки — он же ключ работы в очереди применения: пока
    эффект ждёт очереди или ставится, второго «Применить» у него нет. */
 const KILL_EFFECT_INSTALL_KEY = "astral.kill-effect.install.v1";
 
-const durationPresets = () => [
+export const durationPresets = () => [
   { id: "flash", label: tr("Вспышка"), value: 180 },
   { id: "vanilla", label: tr("Как в игре"), value: VANILLA_KILL_DURATION },
   { id: "cinema", label: tr("Кино"), value: 1400 },
@@ -143,7 +156,7 @@ const durationPresets = () => [
    красный — с него начинают почти все килл-эффекты серверов, — и ванильный
    холодный синий игры. У рамки — чёрный и тёмно-красный: так затемняют края
    ванильные эффекты. */
-const FLASH_SWATCHES = Object.freeze([
+export const FLASH_SWATCHES = Object.freeze([
   "#ff2500",
   "#ff7a1a",
   "#ffd400",
@@ -179,7 +192,7 @@ const GRADE_SWATCHES = Object.freeze([
  * имя раздела уже стоит заголовком панели), у раздела с несколькими — у
  * каждого канала свой.
  */
-const detailSections = () => [
+export const detailSections = () => [
   {
     id: "screen",
     title: tr("Кадр"),
@@ -330,20 +343,20 @@ const killGuide = () => [
   { keys: ["Ctrl", "Y"], text: tr("повторить") },
 ];
 
-const SWATCHES_BY_CHANNEL = Object.freeze({
+export const SWATCHES_BY_CHANNEL = Object.freeze({
   tint: FLASH_SWATCHES,
   vignette: FRAME_SWATCHES,
   grade: GRADE_SWATCHES,
 });
 
-const formatMs = (value) =>
+export const formatMs = (value) =>
   value >= 1000
     ? `${(value / 1000).toFixed(2)}${tr(" с")}`
     : `${Math.round(value)}${tr(" мс")}`;
 
 /* Часть ползунков ходит в сотых долях параметра игры: ползунок целочисленный,
    а подпись показывает то самое число, которое окажется в XML. */
-const fieldFormat = (item) =>
+export const fieldFormat = (item) =>
   item.format === "hundredths"
     ? (value) => (value / 100).toFixed(2)
     : undefined;
@@ -357,7 +370,7 @@ const fieldFormat = (item) =>
 const loneFieldLabel = (channelId) =>
   channelId === "exposure" ? tr("Яркость") : "";
 
-function fieldLabel(channel, item) {
+export function fieldLabel(channel, item) {
   if (channel.fields.length !== 1) return tr(item.label);
   return channel.optional
     ? loneFieldLabel(channel.id) || tr(item.label)
@@ -636,6 +649,8 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
   const project = state.present;
   useKillEffectDraft(project);
   const [tool, setTool] = useRememberedState("killEffect:tool", "flash");
+  /* Вариант 1 (только альфа): решение на всю жизнь окна — без колонки инструментов, список строк. */
+  const v1 = useMemo(() => workshopV1Enabled(), []);
   const rail = useRailGroups({ groups: KILL_GROUPS, tools, tool, onTool: setTool, letters: true, head: true });
   /* Положение внутри килла — не состояние редактора: оно меняется каждый
      кадр, и редактор, перерисованный от каждого, стоил бы шестьдесят полных
@@ -661,12 +676,15 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
   const [framesExist, setFramesExist] = useState(false);
   /* Ракурс серии (24.10 вечером): «Сбоку / От третьего лица»; пусто — как лучше (от третьего лица), если такая серия снята. */
   const [frameView, setFrameView] = useRememberedState("killEffect:frameView", "");
+  /* Вкладка оружия живой записи: эффект убийства один на все стволы, а запись из игры — своя у каждой группы. */
+  const [frameWeapon, setFrameWeapon] = useRememberedState("fxFrame:kill:weapon", "");
   const onFrameStatus = useCallback((status) => {
     setFrameStatus(status);
     if (status.shown) setFramesExist(true);
   }, []);
   const frameShown = Boolean(frameStatus?.shown) && stageMode !== "flat";
   const frameViewOptions = choiceOptions(FRAME_VIEW_OPTIONS, frameStatus?.views || [], tr);
+  const frameWeaponOptions = choiceOptions(FRAME_WEAPON_OPTIONS, frameStatus?.weapons || [], tr);
   const can3d = combatBodiesAvailable() && Boolean(gameRoot);
   const stage3d = can3d && stageMode !== "flat" && !stage3dFailed;
   const [gameState, setGameState] = useState(null);
@@ -724,6 +742,13 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
   }, [markerKey]);
   const markerMissing =
     marker.enabled && !markerPending && !markerSequence?.canvases?.length;
+  /* Вариант 1: первый кадр своей картинки знака — плитке своей картинки (п. 5 замечаний к альфе 154). Только когда кадры собраны
+     именно для неё: пока новые кадры читаются, в состоянии лежат прежние. В прежнем виде не считается. */
+  const markerPreview = useMemo(() => {
+    if (!v1 || !marker.enabled || marker.source.kind !== "image") return null;
+    if (markerSequence?.key !== killMarkerSourceKey(marker.source)) return null;
+    return markerSequence.canvases?.[0]?.toDataURL?.() || null;
+  }, [v1, marker.enabled, marker.source, markerSequence]);
 
   /* Правка проекта всегда проходит здесь: иначе половина ручек попадала бы в
      историю, а половина нет, и «отменить» вело бы себя случайно. */
@@ -791,6 +816,24 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
         }),
       );
     },
+    [commit],
+  );
+
+  /* Вариант 1: несколько каналов одним шагом истории («Всё сразу», «Вернуть как было», «⋯ → Скрыть»). */
+  const setChannels = useCallback(
+    (changes) =>
+      commit((current) =>
+        createKillEffectProject({
+          ...current,
+          template: null,
+          channels: Object.fromEntries(
+            Object.entries(current.channels).map(([id, value]) => [
+              id,
+              changes[id] ? { ...value, ...changes[id] } : value,
+            ]),
+          ),
+        }),
+      ),
     [commit],
   );
 
@@ -1379,12 +1422,13 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская килл-эффекта")}
       status={status}
-      tools={rail.tools}
-      tool={rail.tool}
-      onTool={rail.onTool}
-      toolShortcuts={rail.shellShortcuts}
-      panelHead={rail.panelHead}
-      guide={guide}
+      tools={v1 ? null : rail.tools}
+      tool={v1 ? null : rail.tool}
+      onTool={v1 ? null : rail.onTool}
+      toolShortcuts={v1 ? null : rail.shellShortcuts}
+      panelHead={v1 ? null : rail.panelHead}
+      fit={v1 ? "window" : undefined}
+      guide={v1 ? null : guide}
       guideKey="kill-effect"
       actions={
         <EditorActions
@@ -1467,9 +1511,31 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
       }
       inspector={
         <>
-          {rail.switcher}
+          {v1 ? null : rail.switcher}
           <div className="fx-inspector kill-inspector">
-            {panel}
+            {v1 ? (
+              <Suspense fallback={null}>
+                <KillEffectV1
+                  project={project}
+                  gameState={drift ? null : gameState}
+                  markerMissing={markerMissing}
+                  markerBusy={markerBusy}
+                  onProjectField={setProjectField}
+                  onChannelField={setChannelField}
+                  onToggleChannel={toggleChannel}
+                  onChannels={setChannels}
+                  onTone={setTone}
+                  onMarker={setMarker}
+                  onPickMarkerFile={pickMarkerFile}
+                  onTemplate={applyTemplate}
+                  onOpenInstalled={openInstalled}
+                  markerPreview={markerPreview}
+                  onResetAll={resetEverything}
+                />
+              </Suspense>
+            ) : (
+              panel
+            )}
           </div>
         </>
       }
@@ -1500,6 +1566,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
               bypass={comparing}
               markerSequence={markerSequence}
               view={frameView || undefined}
+              weapon={frameWeapon || undefined}
               onStatus={onFrameStatus}
               fallback={
                 stage3d ? (
@@ -1624,6 +1691,9 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
                 setStageMode(next);
               }}
             />
+          )}
+          {frameShown && frameWeaponOptions.length > 0 && (
+            <SegmentedControl size="sm" label={tr("Оружие в кадре")} options={frameWeaponOptions} value={frameStatus.weapon} onChange={setFrameWeapon} />
           )}
           {/* Ракурс серии — только когда снято больше одного (у набора до ракурсов выбирать не из чего). */}
           {frameShown && frameViewOptions.length > 0 && (

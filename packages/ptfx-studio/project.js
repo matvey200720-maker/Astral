@@ -570,12 +570,35 @@ function parseImpact(input) {
  * нетронутыми и вернутся, когда выключатель снимут.
  */
 export function effectiveImpact(impact) {
-  if (impact?.removeAll !== true) return impact;
+  if (impact?.removeAll !== true) return withoutHiddenLayers(impact);
   return {
     ...impact,
     enabled: true,
     zones: Object.fromEntries(
       zoneIds.map((id) => [id, { ...impact.zones[id], enabled: true, layers: [] }]),
+    ),
+  };
+}
+
+/*
+ * Слой, скрытый глазом (`hidden`), в игру не идёт и в предпросмотре не
+ * играет. Зона, у которой скрыты все слои, — как в игре: своего в ней не
+ * осталось, и игра рисует свою кровь. Ничего не скрыто — тот же объект: кадр
+ * не пересобирает клон зря.
+ */
+function withoutHiddenLayers(impact) {
+  const zones = impact?.zones;
+  if (!zones || !zoneIds.some((id) => zones[id]?.layers?.some((layer) => layer?.hidden === true)))
+    return impact;
+  return {
+    ...impact,
+    zones: Object.fromEntries(
+      zoneIds.map((id) => {
+        const zone = zones[id];
+        if (!zone?.layers?.some((layer) => layer?.hidden === true)) return [id, zone];
+        const layers = zone.layers.filter((layer) => layer?.hidden !== true);
+        return [id, layers.length ? { ...zone, layers } : { ...zone, enabled: false, layers: [] }];
+      }),
     ),
   };
 }

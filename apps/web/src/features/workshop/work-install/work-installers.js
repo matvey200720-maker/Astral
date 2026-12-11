@@ -314,7 +314,11 @@ const GATHERS = {
   sky: async (project) => {
     const wantsExtras = project.look?.weather?.rainbow || project.look?.clouds?.template;
     demand(!wantsExtras || (await skyInstallerCurrent()), WHY.skyStale);
-    demand((project.look?.snowGround ?? null) === null || skyGroundSnowCurrent(), WHY.snowGroundStale);
+    demand(
+      ((project.look?.snowGround ?? null) === null && (project.look?.snowGroundColour ?? null) === null) ||
+        skyGroundSnowCurrent(project.look?.snowGroundColour ?? null),
+      WHY.snowGroundStale,
+    );
     return {};
   },
   kill: async (project) => {

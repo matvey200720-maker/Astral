@@ -26,7 +26,47 @@ export function youtubeLinkOf(raw) {
   }
 }
 
-export function createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard = null }) {
+/*
+ * Отказ канала «не открылся update\update.rpf» — словами «в этой копии игры нет update\update.rpf» (журнал игрока
+ * 09.12.2026: сырой ENOENT у воды, эффектов и оружия). Один перевод на входе всех каналов вместо правки каждого сборщика.
+ * Тут — только дешёвый признак по тексту; проверка диска и сами слова — в `game-update-missing.js`, он грузится
+ * `import()` при первом таком отказе (потолок старта: `tests/main-startup-imports.test.js`).
+ */
+/* Журнал игрока 10.12.2026 (1.0.31): «Базовый RPF-архив для проверки не найден: update/update.rpf» у «Установить», «В update.rpf
+   нет ядра частиц» у дыма колёс, «Archive entry was not found: models/…» у одежды — признак шире: любое упоминание update.rpf и
+   отказы чтения архивов игры (решает диск или путь записи, `game-update-missing.js`). */
+const MENTIONS_GAME_FILES =
+  /update\.rpf|Archive (?:entry )?was not found|RPF directory not found|RPF entry not found|Базовый RPF-архив для проверки не найден/i;
+
+/**
+ * `gameFolderOf(input)` — папка игры цели запроса, когда окно прислало только `targetId` (установка, план): зовётся лишь после
+ * такого отказа и лишь если папки нет ни в тексте, ни в `gameRoot` запроса.
+ */
+export function withGameUpdateMissingWords(
+  handler,
+  { gameFolderOf = null } = {},
+) {
+  return (...args) => {
+    const outcome = handler(...args);
+    if (!outcome || typeof outcome.then !== "function") return outcome;
+    return outcome.then(undefined, async (error) => {
+      if (!MENTIONS_GAME_FILES.test(String(error?.message ?? ""))) throw error;
+      const { asGameUpdateMissing } = await import("./game-update-missing.js");
+      const input = args[1];
+      throw await asGameUpdateMissing(error, {
+        hint: typeof input?.gameRoot === "string" ? input.gameRoot : null,
+        resolve: gameFolderOf ? () => gameFolderOf(input) : null,
+      });
+    });
+  };
+}
+
+export function createElectronBoundary({
+  ipcMain,
+  assertIpcArguments,
+  crashGuard = null,
+  gameFolderOf = null,
+}) {
   const ipcNonce = randomBytes(32).toString("base64url");
   let trustedRendererContents = null;
   let trustedRendererOrigin = "";
@@ -83,7 +123,16 @@ export function createElectronBoundary({ ipcMain, assertIpcArguments, crashGuard
      Запрос к файлам игры, посреди которого Astral дважды умер, третий раз
      отказывает словами (`ipc-crash-guard.js`). */
   const handleIpc = (channel, handler) => {
-    const observed = watchHandler(channel, observeIpc(channel, crashGuard ? crashGuard.wrap(channel, handler) : handler));
+    const observed = watchHandler(
+      channel,
+      observeIpc(
+        channel,
+        withGameUpdateMissingWords(
+          crashGuard ? crashGuard.wrap(channel, handler) : handler,
+          { gameFolderOf },
+        ),
+      ),
+    );
     const guarded = (event, nonce, ...args) => {
       if (!validNonce(nonce)) throw new Error("Invalid IPC capability.");
       assertIpcArguments(channel, args);

@@ -26,6 +26,8 @@ type Error struct {
 	Detail        string `json:"detail,omitempty"`
 	RetryAfterSec int    `json:"retryAfterSec,omitempty"`
 	HTTPStatus    int    `json:"httpStatus,omitempty"`
+	// Holder — кто держит файл (для FILE_IN_USE): имя программы для текста окна.
+	Holder string `json:"holder,omitempty"`
 }
 
 func (e *Error) Error() string {
@@ -47,6 +49,7 @@ var eventFields = []eventField{
 	{"detail", func(e *Error) (any, bool) { return e.Detail, e.Detail != "" }},
 	{"retryAfterSec", func(e *Error) (any, bool) { return e.RetryAfterSec, e.RetryAfterSec > 0 }},
 	{"httpStatus", func(e *Error) (any, bool) { return e.HTTPStatus, e.HTTPStatus > 0 }},
+	{"holder", func(e *Error) (any, bool) { return e.Holder, e.Holder != "" }},
 }
 
 // baseEventBody — тело события с одной только стадией.

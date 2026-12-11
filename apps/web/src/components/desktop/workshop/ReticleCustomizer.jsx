@@ -40,6 +40,8 @@ import {
 import { useWorkActions } from "../../../features/workshop/works/useWorkActions.jsx";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRailGroups } from "../../ui/useRailGroups.jsx";
+import { useWorkshopV1 } from "../../ui/v1/index.js";
+import ReticleCustomizerV1 from "./reticle-v1/ReticleCustomizerV1.jsx";
 import EditorActions from "../../ui/EditorActions.jsx";
 import EditorShell from "../../ui/EditorShell.jsx";
 import PageTabs from "../../ui/PageTabs.jsx";
@@ -423,7 +425,7 @@ const VARIANT_FREE_TOOLS = new Set(["weapons", "visibility", "ammo", "damage", "
 /* Плитка вида стоит на той же матовой подложке, что и кадр. */
 const RETICLE_PLATE = "#141517";
 
-export default function ReticleCustomizer({
+function ReticleCustomizerOld({
   project,
   activeModuleId,
   ordinary,
@@ -770,5 +772,14 @@ export default function ReticleCustomizer({
       )}
       {workActions.dialogs}
     </EditorShell>
+  );
+}
+
+/* Вид V1 (мастерская «на месте строки», только альфа, 10.12.2026): выключенный вид — прежний редактор, как был. */
+export default function ReticleCustomizer(props) {
+  return useWorkshopV1() ? (
+    <ReticleCustomizerV1 {...props} />
+  ) : (
+    <ReticleCustomizerOld {...props} />
   );
 }

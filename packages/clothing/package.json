@@ -76,7 +76,8 @@
     "./cutout-bleed": "./cutout-bleed.js",
     "./rebuild-plan": "./rebuild-plan.js",
     "./stock-body": "./stock-body.js",
-    "./composition": "./composition.js"
+    "./composition": "./composition.js",
+    "./combo": "./combo.js"
   },
   "dependencies": {
     "@modovik/gfx": "*",

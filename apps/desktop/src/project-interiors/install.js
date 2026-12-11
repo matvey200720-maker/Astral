@@ -275,6 +275,12 @@ export async function installedProjectInteriorsBytes({ readState, stateDir, targ
 const defaultTools = () => ({
   readState: inspectProfile,
   archiveSize: async (root) => (await fs.stat(path.join(root, "update", "update.rpf")).catch(() => null))?.size ?? null,
+  /* Сколько update.rpf освободили бы дороги и растительность, уйдя в полосы (`update-room.js`): сборка не отказывает набору, которому место даст шаг «Применить». Подмена — тесты. */
+  freeableBytes: async (options) =>
+    (await import("../update-room.js")).movableUpdateBytes(options),
+  /* Метка с числами к отказу «не хватает места»: что снять, с размерами (`update-room.js: markRoomRefusal`); модуль грузится по вызову. Подмена — тесты. */
+  markRoom: async (error, options) =>
+    (await import("../update-room.js")).markRoomRefusal(error, options),
   archiveSupport: provisionArchiveSupport,
   openGameNames,
   openReader: (root, keys) => lazyFolderReader(root, { keys }),
@@ -357,12 +363,39 @@ export async function buildProjectInteriorsPackage(input, stateDir, { gameRoot =
    */
   const archiveBytes = await tools.archiveSize(root);
   const released = archiveBytes === null ? 0 : await installedProjectInteriorsBytes({ readState: tools.readState, stateDir, targetId }).catch(() => 0);
-  const assertRoom = (wantedBytes) => {
+  /* Дороги и растительность, что уйдут в полосы перед установкой (`update-room.js`), тоже освобождают место: набор встанет, а не откажет на сборке. */
+  const freeable =
+    archiveBytes === null
+      ? 0
+      : await tools.freeableBytes({ stateDir, targetId }).catch(() => 0);
+  const assertRoom = async (wantedBytes) => {
     if (archiveBytes === null) return;
-    const room = rpf7Room({ archiveBytes, releasedBytes: released, wantedBytes });
-    if (!room.fits) throw refuse("archiveFull", Math.ceil(wantedBytes / MB), Math.floor(room.freeBytes / MB), Math.ceil(room.archiveBytes / MB), Math.floor(room.limitBytes / MB));
+    const room = rpf7Room({
+      archiveBytes,
+      releasedBytes: released + freeable,
+      wantedBytes,
+    });
+    if (!room.fits) {
+      const refusal = refuse(
+        "archiveFull",
+        Math.ceil(wantedBytes / MB),
+        Math.floor(room.freeBytes / MB),
+        Math.ceil(room.archiveBytes / MB),
+        Math.floor(room.limitBytes / MB),
+      );
+      throw await tools.markRoom(refusal, {
+        stateDir,
+        targetId,
+        wantedBytes,
+        archiveBytes,
+        releasedBytes: released + freeable,
+        readState: tools.readState,
+      });
+    }
   };
-  assertRoom(plan.reduce((sum, item) => sum + (item.unit.files?.bytes || 0), 0));
+  await assertRoom(
+    plan.reduce((sum, item) => sum + (item.unit.files?.bytes || 0), 0),
+  );
 
   const temporary = path.join(directory, "packages", `build-${randomUUID()}`);
   const readers = new Map();
@@ -441,7 +474,7 @@ export async function buildProjectInteriorsPackage(input, stateDir, { gameRoot =
       summary.push({ id, label: unit.label, project: item.project, files: files.length, bytes: bytesOfUnit, sheets: painted, shined, container: projectInteriorContainer(id) });
     }
 
-    assertRoom(total);
+    await assertRoom(total);
     const manifest = buildProjectInteriorsManifest(units);
     if (!isLocalProjectInteriorsManifest(manifest, "Legacy")) throw refuse("trust");
     const packageRoot = path.join(directory, "packages", manifest.projectInteriors.sourceDigest.slice("sha256:".length, "sha256:".length + 16));

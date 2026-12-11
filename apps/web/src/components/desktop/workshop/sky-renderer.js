@@ -8,6 +8,7 @@ import {
   rainbowHours,
   rainbowLightAt,
   rainbowVisibility,
+  viewZenithShare,
 } from "@modovik/timecycle";
 import { createCloudHatPass } from "./sky/cloud-hat-pass.js";
 import { DOME_EMPTY, createDomeCloudPass } from "./sky/dome-cloud-pass.js";
@@ -128,6 +129,7 @@ uniform float uPrecipKind;
 uniform float uPrecipAmount;
 uniform float uWind;
 uniform float uSnowCover;
+uniform vec3 uGroundSnowTint;
 uniform float uWetness;
 uniform float uMist;
 uniform float uFlash;
@@ -726,7 +728,7 @@ vec3 auxE4LandSurface(vec3 dir, vec2 spot, float range, float foam, vec3 ambient
     vec3 albedoDry = mix(((vec3(0.2, 0.21, 0.18) * plot) * grain), vec3(0.115, 0.115, 0.125), road);
     vec3 albedoSand = mix(albedoDry, vec3(0.36, 0.33, 0.28), foam * 0.75);
     float snowLayer = clamp((uSnowCover * (1.0 - (road * 0.7))) * mix(1.0, 0.75 + (0.5 * valueNoise(spot * 0.012)), detail), 0.0, 1.0);
-    vec3 albedoSnow = mix(albedoSand, SNOW_ALBEDO, snowLayer);
+    vec3 albedoSnow = mix(albedoSand, SNOW_ALBEDO * uGroundSnowTint, snowLayer);
     float puddles = smoothstep(0.35, 0.72, valueNoise((spot * 0.01) + 4.0));
     float wet = (uWetness * mix(0.5, 1.0, puddles)) * (1.0 - snowLayer);
     vec3 albedo = albedoSnow * mix(1.0, 0.42, wet);
@@ -842,7 +844,7 @@ void main() {
             float facade = 0.62 + (jumble(vec3(lot.x, lot.y, 23.0)) * 0.5);
             vec3 wallBase = vec3(0.19, 0.195, 0.205) * facade;
             float upward = clamp(wallNormal.z, 0.0, 1.0);
-            vec3 wallSnowy = mix(wallBase, SNOW_ALBEDO, uSnowCover * upward);
+            vec3 wallSnowy = mix(wallBase, SNOW_ALBEDO * uGroundSnowTint, uSnowCover * upward);
             vec3 wallAlbedo = wallSnowy * mix(1.0, 0.72, uWetness * (1.0 - upward));
             float cosSun = max(dot(wallNormal, uSunDirection), 0.0);
             float wallShadow;
@@ -1040,9 +1042,10 @@ function precipAmount({ weather }) {
   return kind === "none" ? 0 : clamp(fall.amount || 0, 0, 100) / 100;
 }
 
+/* Глаз игры по модели кадра; зенит входит в неё той долей, какую видит камера (`viewZenithShare`): вид неба, поднятый к зениту, темнеет, как глаз игры. */
 function exposureOf({ camera, state }) {
   const manual = camera.autoExposure === false;
-  const stops = manual ? 0 : gameExposureStops(state);
+  const stops = manual ? 0 : gameExposureStops(state, { zenithShare: viewZenithShare(state, camera) });
   return stops + (camera.exposureBias ?? 0);
 }
 
@@ -1088,6 +1091,7 @@ const SKY_UNIFORMS = [
   ["uPrecipAmount", "1f", precipAmount],
   ["uWind", "1f", percent("wind")],
   ["uSnowCover", "1f", percent("snow")],
+  ["uGroundSnowTint", "3f", ({ weather }) => weather?.groundTint || [1, 1, 1]],
   ["uWetness", "1f", percent("wetness")],
   ["uMist", "1f", percent("mist")],
   ["uFlash", "1f", ({ camera, weather }) => lightningFlash(timeOf(camera), weather?.lightning || 0)],

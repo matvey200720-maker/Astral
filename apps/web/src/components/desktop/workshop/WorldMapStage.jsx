@@ -131,7 +131,7 @@ export default function WorldMapStage(props) {
     ...marks,
   );
   const canvas = wrapped
-    ? h("div", { ref: liveRef, className: "wmc-canvas-live", style: geo.box }, sheet)
+    ? h("div", { ref: liveRef, className: "wmc-canvas-live", style: geo.box, "data-season-skip": "" }, sheet)
     : sheet;
 
   const drop = hovering.dropHandlers;

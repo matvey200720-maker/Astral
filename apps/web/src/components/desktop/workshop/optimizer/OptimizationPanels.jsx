@@ -18,11 +18,12 @@ export function OptimizationParts({
   copy,
   supported,
   onToggle,
+  statusOf = null,
   focus = null,
 }) {
   useTr();
   const { card, state, pending, failure, partOn } = entry;
-  const { title, busy } = optimizationCardView({
+  const { title } = optimizationCardView({
     card,
     locale,
     copy,
@@ -33,7 +34,8 @@ export function OptimizationParts({
   });
   const parts = optimizationCardParts(card);
   const count = parts.filter((part) => partOn(part)).length;
-  const locked = !supported || busy;
+  /* Установка части не запирает остальные (10.12.2026): нажатия копятся в очереди карточки, плитка говорит, что с ней. */
+  const locked = !supported;
   const fromMod = (part) =>
     focus?.layers.includes(part.id) ? focus.source || " " : "";
   return (
@@ -83,6 +85,7 @@ export function OptimizationParts({
             disabled={locked}
             onToggle={onToggle}
             fromMod={fromMod(part)}
+            status={statusOf?.(part) || null}
           />
         ))}
       </PickGrid>

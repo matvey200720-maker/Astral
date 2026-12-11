@@ -15,7 +15,7 @@ const SCREEN_CODES = Object.freeze(
   words(
     "BETA_ACTIVATION_DENIED BETA_ACTIVATION_REVOKED DPOP_INVALID BETA_TICKET_INVALID BETA_CHANNEL_DENIED " +
       "BETA_UNAVAILABLE SERVER_UNAVAILABLE NETWORK_UNAVAILABLE RATE_LIMITED DISK_FULL ACCESS_DENIED FOLDER_BUSY " +
-      "APP_RUNNING HASH_MISMATCH SIGNATURE_INVALID INSTALL_FAILED DAILY_LIMIT UNSUPPORTED_OS INTERNAL",
+      "APP_RUNNING FILE_IN_USE HASH_MISMATCH SIGNATURE_INVALID INSTALL_FAILED DAILY_LIMIT UNSUPPORTED_OS INTERNAL",
   ),
 );
 
@@ -25,7 +25,9 @@ const START_OVER = new Set(words("BETA_ACTIVATION_DENIED BETA_ACTIVATION_REVOKED
 // Повторять нечего: закрыть и написать команде.
 const NOTHING_TO_RETRY = new Set(words("UNSUPPORTED_OS SIGNATURE_INVALID INTERNAL ACCESS_DENIED"));
 // К этим кодам (и к незнакомым, они становятся INTERNAL) прикладывается «Открыть журнал».
-const WITH_LOG = new Set(words("INSTALL_FAILED FOLDER_BUSY SIGNATURE_INVALID ACCESS_DENIED HASH_MISMATCH INTERNAL"));
+const WITH_LOG = new Set(words("INSTALL_FAILED FOLDER_BUSY FILE_IN_USE SIGNATURE_INVALID ACCESS_DENIED HASH_MISMATCH INTERNAL"));
+// У этих кодов в тексте имя держателя файла ({holder}); без имени — текст `textUnknown`.
+const WITH_HOLDER = new Set(words("FILE_IN_USE"));
 const RETRY_STAGES = new Set(words("download install uninstall"));
 
 // Первое подходящее правило решает; порядок важен (side побеждает всё,
@@ -55,7 +57,7 @@ const presentError = (error, stage = "submit") => {
   const code = readCode(error);
   const retryable = Boolean(error?.retryable);
   const [, primary] = PRIMARY_RULES.find(([applies]) => applies({ code, stage, retryable }));
-  const { retryAfterSec, detail } = error ?? {};
+  const { retryAfterSec, detail, holder } = error ?? {};
 
   return {
     code,
@@ -65,6 +67,7 @@ const presentError = (error, stage = "submit") => {
     logs: stage === "side" || WITH_LOG.has(code),
     retryAfterSec: finiteOrNull(retryAfterSec),
     detail: textOrEmpty(detail),
+    holder: textOrEmpty(holder),
     stage,
   };
 };
@@ -72,7 +75,8 @@ const presentError = (error, stage = "submit") => {
 const errorKeys = (presented) => {
   if (presented.field) return { text: `field.${presented.code}` };
   const base = `error.${presented.code}`;
-  return { title: `${base}.title`, text: `${base}.text` };
+  const unnamed = WITH_HOLDER.has(presented.code) && !presented.holder;
+  return { title: `${base}.title`, text: `${base}.${unnamed ? "textUnknown" : "text"}` };
 };
 
 export { FIELD_CODES, SCREEN_CODES, errorKeys, presentError };

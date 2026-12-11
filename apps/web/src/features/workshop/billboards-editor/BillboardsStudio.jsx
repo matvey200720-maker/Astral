@@ -44,6 +44,8 @@ import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import BillboardsCanvas, { drawingSizeOf } from "./BillboardsCanvas.jsx";
 import { DEFAULT_BRUSH, normalizeBrush } from "./BillboardsDrawTool.jsx";
 import BillboardsInspector from "./BillboardsInspector.jsx";
+import BillboardsLayersV1, { billboardsV1Selection, billboardsV1Tool } from "./BillboardsLayersV1.jsx";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 import BillboardsStage from "./BillboardsStage.jsx";
 import { StudioLiveProvider } from "../texture-studio/StudioLive.jsx";
 import { billboardFaceSpec } from "./billboards-aim.js";
@@ -262,6 +264,31 @@ export default function BillboardsStudio({ onExit, onNotice }) {
     [boardId, commit],
   );
 
+  /* Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои на месте панели. Раскрытая строка держит
+     инструмент кадра (щит, рисунок, все щиты); щелчок по щиту в кадре и выбор в «Где стоят» раскрывают строку щита. */
+  const v1 = workshopV1Enabled();
+  const [v1Open, setV1Open] = useState(() => (tool === "draw" ? "draw" : tool === "board" ? "board" : "all"));
+  const onV1Open = useCallback(
+    (row) => {
+      setV1Open(row);
+      setTool(billboardsV1Tool(row));
+    },
+    [setTool],
+  );
+  const onSelectV1 = useCallback(
+    (id) => {
+      onSelect(id);
+      setV1Open("board");
+    },
+    [onSelect],
+  );
+  const onAimV1 = useCallback(
+    (aim) => {
+      onAim({ ...aim, tool: "board" });
+      setV1Open("board");
+    },
+    [onAim],
+  );
   const options = useMemo(() => boardMenuOptions(project, boardId), [project, boardId]);
   /* Щит над кадром: стрелки и меню района — строкой кнопок мест (`recolor-actions`). */
   const tabs = (
@@ -274,6 +301,7 @@ export default function BillboardsStudio({ onExit, onNotice }) {
         value={boardId}
         onSelect={(value) => {
           if (value !== "__where") return setBoard(value);
+          if (v1) setV1Open("board");
           setTool("board");
           setSearchKey((key) => key + 1);
         }}
@@ -300,9 +328,10 @@ export default function BillboardsStudio({ onExit, onNotice }) {
       title={tr("Мастерская билбордов")}
       status={status}
       tabs={tabs}
-      tools={tools}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : tools}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? billboardsV1Selection(v1Open) : undefined}
       guide={tool === "draw" ? drawGuide(brush.tool) : editor.guide(false, { aim: tr("править щит под курсором") })}
       guideKey="billboards"
       guideFlash={editor.cameraMode}
@@ -313,6 +342,31 @@ export default function BillboardsStudio({ onExit, onNotice }) {
       }
       inspector={
         <StudioLiveProvider project={project} render={renderLive}>
+          {v1 ? (
+            <BillboardsLayersV1
+              project={project}
+              boardId={boardId}
+              open={v1Open}
+              onOpen={onV1Open}
+              onAll={onAll}
+              onClearOwn={onClearOwn}
+              onOwn={onOwn}
+              onFollow={onFollow}
+              onStock={onStock}
+              onBoard={onBoard}
+              onSelect={onSelectV1}
+              onPreset={onPreset}
+              onStandard={onStandard}
+              onNotice={onNotice}
+              searchKey={searchKey}
+              brush={brush}
+              onBrush={setBrush}
+              onClearDrawing={onClearDrawing}
+              picked={picked}
+              onPick={setPicked}
+              onGroup={onGroup}
+            />
+          ) : (
           <BillboardsInspector
             tool={tool}
             project={project}
@@ -335,13 +389,14 @@ export default function BillboardsStudio({ onExit, onNotice }) {
             onPick={setPicked}
             onGroup={onGroup}
           />
+          )}
         </StudioLiveProvider>
       }
     >
       {tool === "draw" ? (
         <BillboardsCanvas project={project} boardId={boardId} settings={brush} onStroke={onStroke} onSheets={setSheetsReal} />
       ) : (
-        <BillboardsStage project={deferred} boardId={boardId} onCamera={editor.onCamera} onAim={onAim} highlight={selected} only={SHIELD} onSheets={setSheetsReal} />
+        <BillboardsStage project={deferred} boardId={boardId} onCamera={editor.onCamera} onAim={v1 ? onAimV1 : onAim} highlight={selected} only={SHIELD} onSheets={setSheetsReal} />
       )}
       {editor.works.dialogs}
     </EditorShell>

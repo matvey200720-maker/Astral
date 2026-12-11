@@ -181,6 +181,8 @@ function retryPhoto(photo, plate) {
   if (!source) return false;
   const tries = Number(photo.dataset.photoTries || 0);
   if (tries >= RETRY_PAUSES_MS.length) {
+    /* Повторы кончились: свой `onError` картинки, что идёт после этого слушателя, может убрать кадр совсем (`CardGallery`). */
+    photo.dataset.photoDead = "1";
     failPlate(plate);
     return true;
   }

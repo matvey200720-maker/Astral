@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { toneOf } from "./world-map/tone-preview.js";
 
 const LIMITS = {
   zoom: 1.5,
@@ -108,9 +115,12 @@ class Slate {
     this.flight = ticket;
     this.drawnKey = frameKey(frame);
     ticket.since = performance.now();
+    // Тон, с которым кусок считан: тон под рукой кадр показывает фильтром поверх него (`MapTonePreview.jsx`)
+    const tone = toneOf(this.base);
     processor
       .detail(this.base, rect, wide, high)
       .catch(() => null)
+      .then((piece) => (piece ? { ...piece, tone } : piece))
       .then(decoded)
       .then((piece) => this.land(ticket, piece, redraw));
   }
@@ -171,7 +181,10 @@ function drawerFor(slate, processor) {
 
 export function useVectorDetail(processor, base, rasterKey, stamp, sceneSize) {
   const [detail, setDetail] = useState(null);
-  const [slate] = useState(() => new Slate(setDetail));
+  /* Кусок ложится переходом: хук стоит в корне редактора, и приезд куска перерисовывает весь редактор. */
+  const [slate] = useState(
+    () => new Slate((piece) => startTransition(() => setDetail(piece))),
+  );
   slate.base = base;
   slate.size = sceneSize;
 

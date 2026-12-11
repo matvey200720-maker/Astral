@@ -37,6 +37,7 @@ import {
   isAstralSmoke,
   isCatalogTracerRule,
   muzzleDonorOf,
+  muzzleSuppressorSource,
   smokeDonorOf,
   tracerWeaponSource,
 } from "@modovik/tracer-contract";
@@ -52,7 +53,10 @@ import {
   sameLookValue,
 } from "./muzzle-look.js";
 
-const WEAPON_NAME = /^WEAPON_[A-Z0-9_]{1,60}$/;
+/* Ствол или обвес-глушитель со своей вспышкой (`STUDIO_MUZZLE_SUPPRESSORS`). */
+const WEAPON_NAME = /^(?:WEAPON|COMPONENT)_[A-Z0-9_]{1,60}$/;
+/* Где лежит описание ствола или глушителя. */
+const sourceOf = (id) => tracerWeaponSource(id) || muzzleSuppressorSource(id);
 const TRACER_NAME = /^[A-Za-z0-9_]{0,96}$/;
 const MAX_JOURNAL_BYTES = 256 * 1024;
 const MAX_JOURNAL_FILES = 64;
@@ -185,6 +189,37 @@ export function readTracerBindings(xml, weapons = null) {
       shotsPerSecond: shotsPerSecond(block),
     });
   });
+  /*
+   * Обвесы со своей вспышкой (`weaponcomponents.meta`): `<FlashFx>` прямо в
+   * блоке обвеса, без `<Fx>` и без следа. Читаются только блоки обвесов
+   * (`CWeaponComponent…Info`), а не имена обвесов в точках крепления ствола.
+   */
+  const parts = [
+    ...text.matchAll(
+      /<Item\s+type="CWeaponComponent\w*Info"\s*>\s*<Name>(COMPONENT_[A-Z0-9_]+)<\/Name>/g,
+    ),
+  ];
+  parts.forEach((match, index) => {
+    const name = match[1];
+    if ((wanted && !wanted.has(name)) || result.has(name)) return;
+    const block = text.slice(
+      match.index,
+      index + 1 < parts.length ? parts[index + 1].index : text.length,
+    );
+    const flash = /<FlashFx>([^<]*)<\/FlashFx>|<FlashFx\s*\/>/.exec(block);
+    if (!flash || /<Fx>/.test(block)) return;
+    result.set(name, {
+      weapon: name,
+      component: true,
+      tracerFx: null,
+      chanceSP: null,
+      chanceMP: null,
+      flashFx: (flash[1] || "").trim(),
+      smokeFx: null,
+      look: null,
+      shotsPerSecond: null,
+    });
+  });
   return result;
 }
 
@@ -260,7 +295,7 @@ export function planTracerWeaponFiles({
     });
   }
   const place = (weapon, list, label) => {
-    const source = tracerWeaponSource(weapon);
+    const source = sourceOf(weapon);
     const target = weaponTarget(source);
     if (!target) throw new Error(`Неизвестный ствол для ${label}: ${weapon}`);
     const entry = fileFor(target, source);
@@ -310,7 +345,7 @@ export function planTracerWeaponFiles({
       ...smokeRestores,
       ...lookRestores,
     ]
-      .map((item) => tracerWeaponSource(item.weapon))
+      .map((item) => sourceOf(item.weapon))
       .find((source) => weaponTarget(source) === file.target);
     const source =
       known ||
@@ -466,7 +501,9 @@ export function weaponFileChanges({
       ...(file.smokes || []),
       ...(file.looks || []),
     ]),
-  ].filter((weapon) => !current.has(weapon));
+    /* Глушителя в файле нет (обвесы заменены модом) — гасить нечего, а
+       стволы и остальная установка от этого не ломаются. */
+  ].filter((weapon) => !current.has(weapon) && !muzzleSuppressorSource(weapon));
   const restores = new Map(
     file.restores
       .filter((item) => !bound.has(item.weapon) && current.has(item.weapon))
@@ -569,6 +606,15 @@ export function weaponFileChanges({
   for (const weapon of smoked)
     if (current.has(weapon))
       firstPerson(weapon, "smokeFxFP", smokeRules.get(weapon), isAstralSmoke);
+  /*
+   * «Без вспышки и дыма» (пустое правило вспышки) гасит и вторую вспышку
+   * `<FlashFxAlt>`: игра ставит её вместо `<FlashFx>` на части выстрелов, и
+   * без этого у калаша, SMG и винтовок звёздочка у дула оставалась (11.12).
+   * Своя вспышка-клон вторую не трогает: она штатная, как у Rockstar.
+   */
+  for (const weapon of flashed)
+    if (flashRules.get(weapon) === "" && current.get(weapon)?.look?.flashFxAlt)
+      firstPerson(weapon, "flashFxAlt", "", () => false);
   const lookRestored = [];
   for (const [weapon, entry] of journal) {
     if (!entry.look || !current.has(weapon)) continue;

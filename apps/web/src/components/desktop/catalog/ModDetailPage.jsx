@@ -16,7 +16,6 @@ import { modCardCopy } from "./mod-card/modCardCopy.js";
 import { ImageSquare as SquareIcon } from "../../ui/icons.jsx";
 import { skyCycleOf } from "./mod-card/SkyCyclePlayer.jsx";
 import { modDetailCopy } from "./modDetailCopy.js";
-import { animateInstallToDownloads } from "./install-flight.js";
 import { modModelUrl } from "./ModModelPreview.jsx";
 import { motionEnabled } from "../../../motion-preference.js";
 import { useModVariant } from "./useModVariant.js";
@@ -31,7 +30,6 @@ import { localMediaCaption } from "../../../features/catalog/media-caption.js";
 import { reduxOwnersOf } from "../../../features/catalog/search-bundles.js";
 import { isSoundMod } from "../../../features/catalog/sound-packs.js";
 import { clothingChangeSummary } from "../../../features/clothing/change-summary.js";
-import { shownTargetName } from "../../../features/clothing/item-title.js";
 import { clothingOf } from "../../../features/clothing/clothing-catalog.js";
 import { withColourViews } from "../../../features/clothing/clothing-views.js";
 import { prewarmClothingInstall } from "../../../features/clothing/prewarm.js";
@@ -95,7 +93,11 @@ const given = (value, fallback) => (value === undefined ? fallback : value);
 
 const localeOf = (language) => LOCALES.get(language) ?? "ru-RU";
 const ownCoverOf = (item) => (hasOwnCover(item) ? coverFor(item) : "");
-const cardCoverImage = () => document.querySelector(".mod-card-cover img");
+/* Установка — сразу, без полёта обложки к «Загрузкам» (слово владельца 10.12.2026: ход виден на самой кнопке, никуда ничего не
+   улетает). Шаг — после текущего нажатия, как было и с полётом: окно выбора успевает закрыться. */
+const installSoon = (finish) => {
+  void Promise.resolve().then(finish);
+};
 
 // Каталог страницы: сначала образцы витрины, потом каталог; одинаковый id — одна запись, побеждает поздняя.
 const glue = (showcase, catalog) => {
@@ -328,7 +330,7 @@ const partActions = ({ installed, catalog, handlers, openEditorFor, openStandard
   return {
     replaces: (part) => partReplaces(part, installed, catalog),
     /* Части — по одному пакету (`single`): набор «Эффектов» и «Трейсеров» целиком ставит и снимает кнопка карточки, а не строка части окна «Компоненты». */
-    install: (part, source) => animateInstallToDownloads({ source, cover: ownCoverOf(part), label: part.name }).then(() => onInstall?.(...only(part))),
+    install: (part) => installSoon(() => onInstall?.(...only(part))),
     retry: (queueId) => onRetry?.(queueId),
     remove: onRemove ? (part) => onRemove(...only(part)) : null,
     edit: onNavigate ? (part, options) => openEditorFor(part, options) : null,
@@ -428,11 +430,6 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
     `${ready ? "on" : "off"}:${active?.queueId ?? ""}`,
   );
 
-  // Полёт обложки владельца (по умолчанию — мода страницы); обещание наружу не отдаётся.
-  const flyThen = (source, label, finish, owner = mod) => {
-    animateInstallToDownloads({ source, cover: ownCoverOf(owner), label }).then(finish);
-  };
-  const flyFromCard = (label, finish) => flyThen(cardCoverImage() || document.body, label, finish);
   const installTarget = () => {
     onInstall?.(target);
   };
@@ -445,11 +442,10 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
     return installKind || isClothingCard(mod) ? "place" : "";
   };
 
-  // Ветви по порядку; ничего не возвращает ни одна: наружу не уходит ни полёт, ни ответ обработчиков.
-  const handleInstall = (event) => {
-    const grab = () => cardCoverImage() || event?.currentTarget;
+  // Ветви по порядку; ничего не возвращает ни одна: наружу не уходит ни шаг установки, ни ответ обработчиков.
+  const handleInstall = () => {
     if (active?.failed && onRetry) {
-      flyThen(grab(), target.name, () => {
+      installSoon(() => {
         onRetry(active.queueId);
       });
     } else if (ready) {
@@ -460,7 +456,7 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
       const dialog = dialogFor();
       /* Вещь одежды ставится только после выбора, «на что поставить»: окно открывается всегда, без тихой установки. */
       if (dialog) setOpen(dialog, true);
-      else flyThen(grab(), target.name, installTarget);
+      else installSoon(installTarget);
     }
   };
 
@@ -472,16 +468,15 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
             choice: { ...choice, ...record, targets: record.targets ?? [record.target] },
           }))
         : [{ mod: target, choice }];
-      const chosen = steps.map((step) => (step.choice.target ? shownTargetName(step.choice.target) : "")).join(", ");
-      flyFromCard(`${target.name} → ${chosen}`, () => {
+      installSoon(() => {
         steps.forEach((step) => onInstall?.({ ...step.mod, clothingChoice: step.choice }));
       });
     },
     place: () => {
-      flyFromCard(target.name, installTarget);
+      installSoon(installTarget);
     },
     tattoo: ({ picks }) => {
-      flyFromCard(target.name, () => {
+      installSoon(() => {
         onInstall?.({ ...target, tattooSetChoice: { picks } });
       });
     },

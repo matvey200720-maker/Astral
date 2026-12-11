@@ -29,5 +29,6 @@ const RESTORE_CONDITIONS = [
   (job) => job?.status === "failed",
   (job) => job.errorKind === "foreign-scatter",
   (job) => String(job.key || "").startsWith(CARD_KEY_PREFIX),
-  (job) => Boolean(job.saved?.profile),
+  /* Россыпь пишет профиль: работа меняла переключатели карточки. */
+  (job) => Object.keys(job.saved?.tweaks || {}).length > 0,
 ];

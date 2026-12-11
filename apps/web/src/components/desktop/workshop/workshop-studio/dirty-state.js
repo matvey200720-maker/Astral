@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 // События, которыми человек берётся за работу: первое из них закрывает окно открытия.
 const CLOSING_EVENTS = Object.freeze(["pointerdown", "keydown", "click", "input", "change"]);
@@ -15,13 +15,19 @@ function listenAll(types, listener) {
   return () => types.forEach((type) => globalThis.removeEventListener(type, listener, true));
 }
 
-// Значение, которое догоняет живое через delay мс после последней правки.
+// Значение, которое догоняет живое через delay мс после последней правки. Ложится переходом: под ним
+// перерисовывается весь редактор, а срочная правка из таймера шла одним куском (большая карта, замер в
+// Electron, ×4: 22–49 мс после каждого отпускания ползунка). Значение и так отложенное — для «несохранено»
+// и подписи «Применить»; на нажатии берут текущий проект.
 export function useSettled(value, delay = 250) {
   const [shown, setShown] = useState(value);
   const behind = shown !== value;
 
   useEffect(
-    () => (behind ? after(delay, () => setShown(value)) : undefined),
+    () =>
+      behind
+        ? after(delay, () => startTransition(() => setShown(value)))
+        : undefined,
     [behind, value, delay],
   );
 

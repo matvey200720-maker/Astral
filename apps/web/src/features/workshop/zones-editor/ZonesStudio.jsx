@@ -19,11 +19,13 @@
  * «Применить», камера) — в `useRecolorEditor`.
  */
 
-import { useCallback, useDeferredValue } from "react";
+import { useCallback, useDeferredValue, useState } from "react";
 import { ArrowsOut, ListBullets, Palette, Swatches } from "../../../components/ui/icons.jsx";
 import { RECOLOR_PROJECTS } from "@modovik/climb-contract/recolor/projects";
+import { normalizeColourEffect } from "@modovik/climb-contract/recolor/colour-effects";
 import {
   ZONE_KINDS,
+  ZONES_PRESETS,
   applyZonesPreset,
   zoneEffect,
   zonesProjectIsHidden,
@@ -34,9 +36,11 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import ZonesInspector from "./ZonesInspector.jsx";
+import ZonesLayersV1 from "./ZonesLayersV1.jsx";
 import ZonesStage from "./ZonesStage.jsx";
-import { fill, findZoneItem, kindLabel, percentText, transparencyOf } from "./zones-text.js";
+import { fill, findZoneItem, isWarKind, kindLabel, opacityOf, percentText, transparencyOf } from "./zones-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 
 const ZONES_STORAGE_KEY = "astral.zones.project.v1";
 
@@ -159,6 +163,89 @@ export default function ZonesStudio({ onExit, onNotice }) {
     [replace],
   );
 
+  /*
+   * Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои вместо колонки инструментов. Открытая
+   * строка — вид в кадре (`kind`): переключатель над кадром и щелчок по зоне раскрывают свою строку; своё у вида — только «Всё
+   * сразу» открыто, свёрнутая строка и «Все зоны / Выбранная зона». Выбранная зона обведена в кадре тонким контуром (одна из
+   * многих одинаковых); вид целиком — без подсветки.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1All, setV1All] = useState(false);
+  const [v1Shut, setV1Shut] = useState(null);
+  const [v1Scope, setV1Scope] = useState("all");
+  /* Вид сменился (над кадром или строкой) — его строка открыта, выбор «Выбранная зона» забыт. */
+  const [v1Seen, setV1Seen] = useState(zoneKind);
+  if (v1 && v1Seen !== zoneKind) {
+    setV1Seen(zoneKind);
+    setV1All(false);
+    setV1Shut(null);
+    setV1Scope("all");
+  }
+  const v1Open = v1All ? "all" : v1Shut === zoneKind ? null : zoneKind;
+  const onV1Open = useCallback(
+    (id) => {
+      if (!id) {
+        setV1All(false);
+        setV1Shut(zoneKind);
+        return;
+      }
+      if (id === "all") {
+        setV1All(true);
+        return;
+      }
+      setV1All(false);
+      setV1Shut(null);
+      if (id !== zoneKind) setKind(id);
+    },
+    [zoneKind, setKind],
+  );
+  /* Щелчок по зоне в кадре: её строка, у зелёных и запретных — «Выбранная зона» (свой цвет этой зоны). */
+  const onV1Aim = useCallback(
+    (zone) => {
+      if (!zone) return;
+      setZoneId(zone.id);
+      setV1All(false);
+      setV1Shut(null);
+      if (!isWarKind(zone.kind)) setV1Scope("one");
+    },
+    [setZoneId],
+  );
+  const v1Selection = v1Open === zoneKind && v1Scope === "one" && !isWarKind(zoneKind) ? "outline" : "none";
+  /* Готовый вид одному виду зон: облик, прозрачность и форма этого вида — как у готового, остальные виды не тронуты. */
+  const onKindPreset = useCallback(
+    (group, id) => {
+      const preset = ZONES_PRESETS.find((item) => item.id === id);
+      if (!preset) return;
+      replace((current) => ({ ...current, [group]: applyZonesPreset(current, id)[group] }), `${kindLabel(group)}: ${tr(preset.label)}`);
+    },
+    [replace],
+  );
+  /* «Всё сразу»: один ровный цвет на все пять видов (свои цвета зон и линий уходят) и одна прозрачность на все. */
+  const onAllColour = useCallback(
+    (colour) =>
+      replace(
+        (current) => ({
+          ...current,
+          ...Object.fromEntries(
+            ZONE_KINDS.map((group) => [group, { ...current[group], look: normalizeColourEffect({ ...current[group].look, mode: "solid", colour }), perZone: false }]),
+          ),
+        }),
+        tr("Один цвет на все зоны"),
+      ),
+    [replace],
+  );
+  const onAllTransparency = useCallback(
+    (transparency) =>
+      commit(
+        (current) => ({
+          ...current,
+          ...Object.fromEntries(ZONE_KINDS.map((group) => [group, { ...current[group], opacity: opacityOf(transparency) }])),
+        }),
+        "Прозрачность всех зон",
+      ),
+    [commit],
+  );
+
   /* Кадр догоняет ползунок в свободное время; плитки — когда рука
      остановилась. */
   const deferred = useDeferredValue(project);
@@ -176,9 +263,10 @@ export default function ZonesStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская зон")}
       status={status}
-      tools={ZONES_TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : ZONES_TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? v1Selection : undefined}
       guide={editor.guide(false, { aim: tr("править зону под курсором") })}
       guideKey="zones"
       actions={
@@ -187,6 +275,27 @@ export default function ZonesStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <ZonesLayersV1
+            project={project}
+            presetProject={settled}
+            kind={zoneKind}
+            zoneId={selected}
+            open={v1Open}
+            onOpenChange={onV1Open}
+            scope={v1Scope}
+            onScope={setV1Scope}
+            onSelect={setZoneId}
+            onGroup={patchGroup}
+            onZoneOwn={patchZoneOwn}
+            onZoneLook={patchZoneLook}
+            onPreset={onPreset}
+            onKindPreset={onKindPreset}
+            onAllColour={onAllColour}
+            onAllTransparency={onAllTransparency}
+            onStock={editor.resetToMod}
+          />
+        ) : (
         <ZonesInspector
           tool={tool}
           project={project}
@@ -199,6 +308,7 @@ export default function ZonesStudio({ onExit, onNotice }) {
           onZoneLook={patchZoneLook}
           onPreset={onPreset}
         />
+        )
       }
     >
       <ZonesStage
@@ -208,8 +318,8 @@ export default function ZonesStudio({ onExit, onNotice }) {
         zoneId={selected}
         onZone={setZoneId}
         onCamera={editor.onCamera}
-        onAim={onAim}
-        aimed={tool === "zone"}
+        onAim={v1 ? onV1Aim : onAim}
+        aimed={v1 ? v1Selection === "outline" : tool === "zone"}
       />
       {editor.works.dialogs}
     </EditorShell>

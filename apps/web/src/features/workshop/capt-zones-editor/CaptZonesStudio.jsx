@@ -18,7 +18,7 @@
  * «Применить», камера) — в `useRecolorEditor`.
  */
 
-import { useCallback, useDeferredValue } from "react";
+import { useCallback, useDeferredValue, useState } from "react";
 import { CircleHalf, Palette, Swatches } from "../../../components/ui/icons.jsx";
 import { RECOLOR_PROJECTS } from "@modovik/climb-contract/recolor/projects";
 import {
@@ -28,6 +28,7 @@ import {
   captZoneLook,
   captZonesIsMod,
   captZonesIsStock,
+  createCaptZonesProject,
   findCaptZone,
   normalizeCaptZonesProject,
 } from "@modovik/climb-contract/recolor/capt-zones";
@@ -37,10 +38,12 @@ import useSettledValue from "../../../hooks/useSettledValue.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { useRecolorEditor } from "../model-stage/useRecolorEditor.jsx";
 import CaptZonesInspector from "./CaptZonesInspector.jsx";
+import CaptZonesLayersV1 from "./CaptZonesLayersV1.jsx";
 import CaptZonesStage from "./CaptZonesStage.jsx";
 import { captZoneAimTool } from "./capt-zones-aim.js";
 import { ALL_ZONES, glowText, percentText, transparencyOf, zonesCountText } from "./capt-zones-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
+import { workshopV1Enabled } from "../workshop-v1/enabled.js";
 
 const STORAGE_KEY = "astral.captzones.project.v1";
 
@@ -137,6 +140,65 @@ export default function CaptZonesStudio({ onExit, onNotice }) {
   const onStandard = useCallback(() => replace((current) => applyCaptZonesStandard(current), tr("Как в игре: зон каптов Astral нет")), [replace]);
   const onEnable = useCallback(() => commit((current) => ({ ...current, enabled: true }), "Зоны каптов вернулись"), [commit]);
 
+  /*
+   * Новый вид мастерской «Вариант 1» (слово владельца 10.12.2026, только альфа): слои вместо колонки инструментов. Открытая строка —
+   * зона над кадром (`target`): выбор над кадром и щелчок по шайбе раскрывают её строку; у «Все зоны» открыта «Всё сразу» или «Вид всех
+   * зон». Своё у вида — только какая из двух строк «всех зон» и свёрнутая строка. Зона в кадре одна — кадр её не подсвечивает.
+   */
+  const v1 = workshopV1Enabled();
+  const [v1AllRow, setV1AllRow] = useState("all");
+  const [v1Shut, setV1Shut] = useState(null);
+  const v1Now = target === ALL_ZONES ? v1AllRow : target;
+  const [v1Seen, setV1Seen] = useState(v1Now);
+  if (v1 && v1Seen !== v1Now) {
+    setV1Seen(v1Now);
+    setV1Shut(null);
+  }
+  const v1Open = v1Shut === v1Now ? null : v1Now;
+  const onV1Open = useCallback(
+    (id) => {
+      if (!id) {
+        setV1Shut(v1Now);
+        return;
+      }
+      setV1Shut(null);
+      if (id === "all" || id === "look") {
+        setV1AllRow(id);
+        setTarget(ALL_ZONES);
+      } else setTarget(id);
+    },
+    [v1Now, setTarget],
+  );
+  const onV1Aim = useCallback(
+    (zoneId) => {
+      if (!findCaptZone(zoneId)) return;
+      setV1Shut(null);
+      setTarget(zoneId);
+    },
+    [setTarget],
+  );
+  /* «⋯ → Вернуть как было» у зоны — её облик как у мода (у Муравейника свой), «Как у всех зон» — без своего облика. */
+  const onZoneMod = useCallback(
+    (id) =>
+      commit((current) => {
+        const mod = createCaptZonesProject().zones[id];
+        const zones = { ...current.zones };
+        if (mod) zones[id] = mod;
+        else delete zones[id];
+        return { ...current, zones };
+      }, tr("Вернуть как было")),
+    [commit],
+  );
+  const onZoneClear = useCallback(
+    (id) =>
+      commit((current) => {
+        const zones = { ...current.zones };
+        delete zones[id];
+        return { ...current, zones };
+      }, tr("Как у всех зон")),
+    [commit],
+  );
+
   /* Кадр догоняет ползунок в свободное время; плитки — когда рука остановилась. */
   const deferred = useDeferredValue(project);
   const settled = useSettledValue(project);
@@ -154,9 +216,10 @@ export default function CaptZonesStudio({ onExit, onNotice }) {
       backLabel={tr("Назад в мастерскую")}
       title={tr("Мастерская зон каптов")}
       status={status}
-      tools={TOOLS}
-      tool={tool}
-      onTool={setTool}
+      tools={v1 ? null : TOOLS}
+      tool={v1 ? undefined : tool}
+      onTool={v1 ? undefined : setTool}
+      selection={v1 ? "none" : undefined}
       guide={editor.guide(false, { aim: tr("править зону под курсором") })}
       guideKey="captzones"
       actions={
@@ -165,6 +228,23 @@ export default function CaptZonesStudio({ onExit, onNotice }) {
         </EditorActions>
       }
       inspector={
+        v1 ? (
+          <CaptZonesLayersV1
+            project={normal}
+            presetProject={settled}
+            open={v1Open}
+            onOpenChange={onV1Open}
+            onAll={onAll}
+            onZone={onZone}
+            onZoneReset={onZoneReset}
+            onZoneMod={onZoneMod}
+            onZoneClear={onZoneClear}
+            onPreset={onPreset}
+            onStandard={onStandard}
+            onEnable={onEnable}
+            onReset={editor.resetToMod}
+          />
+        ) : (
         <CaptZonesInspector
           tool={tool}
           project={normal}
@@ -180,9 +260,10 @@ export default function CaptZonesStudio({ onExit, onNotice }) {
           onReset={editor.resetToMod}
           isMod={captZonesIsMod(normal)}
         />
+        )
       }
     >
-      <CaptZonesStage project={deferred} target={target} onTarget={setTarget} onCamera={editor.onCamera} onAim={onAim} />
+      <CaptZonesStage project={deferred} target={target} onTarget={setTarget} onCamera={editor.onCamera} onAim={v1 ? onV1Aim : onAim} />
       {editor.works.dialogs}
     </EditorShell>
   );

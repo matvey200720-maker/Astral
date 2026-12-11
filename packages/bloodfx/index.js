@@ -7,8 +7,8 @@ export {
 } from "./reference.js";
 export { healOrphanedBloodRules } from "./orphans.js";
 export {
-  irregularRecords, parseBloodFx, recordField, recordIds, referencedEffectRules, replaceToken,
-  serializeBloodFx, tableRow,
+  foreignBloodFx, foreignBloodFxNotes, irregularRecords, parseBloodFx, recordField, recordIds, referencedEffectRules,
+  replaceToken, serializeBloodFx, skippedBloodFxLines, tableRow,
 } from "./document.js";
 export {
   BLOOD_BODY_PARTS, BLOOD_WEAPON_CLASSES, BLOOD_WEAPON_GROUPS, BLOOD_ZONES, BLOODFX_EMPTY_NAME,

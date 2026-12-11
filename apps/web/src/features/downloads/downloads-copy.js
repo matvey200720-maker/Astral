@@ -31,10 +31,16 @@ function pluralOf(language, count, forms) {
  * Причина в середине фразы — со строчной, но только если это не имя и не
  * аббревиатура: «GTA V запущена» остаётся «GTA V», а не «gta v». В немецком
  * существительные пишутся с прописной, там регистр не трогают вовсе.
+ * Имя программы в начале причины тоже остаётся как есть: «Majestic Launcher
+ * сейчас держит update.rpf у себя», а не «majestic Launcher» (11.12.2026).
  */
+const NAME_AT_START =
+  /^(?:Majestic|Rockstar|Steam|Epic|Windows|Microsoft|Astral|Discord|Grand Theft Auto)\b/u;
+
 function inSentence(reason, keepCase) {
   const text = String(reason || "");
-  if (keepCase || !/^\p{Lu}\p{Ll}/u.test(text)) return text;
+  if (keepCase || NAME_AT_START.test(text) || !/^\p{Lu}\p{Ll}/u.test(text))
+    return text;
   return text[0].toLocaleLowerCase() + text.slice(1);
 }
 
@@ -85,6 +91,8 @@ function copyOf(language) {
     );
   return {
     quotes: QUOTES[language],
+    /* Во французском перед двоеточием — неразрывный пробел. */
+    colon: language === "fr" ? "\u00a0: " : ": ",
     ...(language === "de" ? { keepCase: true } : {}),
     panel: {
       emptyText: say("Новые установки появятся здесь автоматически."),
@@ -292,7 +300,10 @@ export function failureNotice(item, failure, language = "ru") {
   const operation = copy.failed[item?.operation] ? item.operation : "install";
   const name = quoted(copy, item?.name || copy.nameless);
   const reason = inSentence(failure.reason, copy.keepCase);
-  return joinSentences(`${copy.failed[operation](name)}: ${reason}`, copy.details);
+  return joinSentences(
+    `${copy.failed[operation](name)}${copy.colon}${reason}`,
+    copy.details,
+  );
 }
 
 /** Всплывашка об успехе — с именем мода и тем, когда это увидеть в игре. */

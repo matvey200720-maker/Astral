@@ -567,6 +567,25 @@ function LookEditor(props) {
   );
 }
 
+/* Вид V1 «на месте строки» (только альфа, слово владельца 10.12.2026) берёт те же расчёты облика, что и `LookEditor`:
+   подгонку, градиент, студию и действия «Кадр по центру» / «Вернуть яркость». Прежняя панель его не вызывает. */
+function useLookParts(props) {
+  const o = settle(props, LOOK_DEFAULTS);
+  function set(patch, label) {
+    return o.onChange(patch, o.name + ": " + label);
+  }
+  const resources = useLookResources(o);
+  const take = useBoardPicture(adoptWith(set, tr("картинка")), o.onNotice);
+  const v = lookView(o, resources, set, take);
+  return {
+    view: v,
+    fit: v.frame.picture ? fitBlock(v) : null,
+    gradient: v.look.mode === "gradient" ? gradientFields(v) : [],
+    studio: v.studio ? studioButton(v) : null,
+    actions: tuningActions(v).filter(Boolean),
+  };
+}
+
 /* ---------- группа отмеченных полотен ---------- */
 
 // Хуки группы: язык, скрытое поле файла, признак «читаем».
@@ -836,13 +855,15 @@ function WhereRows(props) {
   ];
   const sectionProps = fromPairs([
     ["title", tr("Где стоят")],
-    ["help", tr("Щелчок по строке — щит в кадре, флажок — в группу для одного облика.")],
+    /* V1 (`noGroup`): подсказка — у «?» строки щита, а не своим «?» у «Где стоят» (п. 9). */
+    ["help", props.noGroup ? null : tr("Щелчок по строке — щит в кадре, флажок — в группу для одного облика.")],
     ["plain", true],
     ["data-billboards-section", "where"],
   ]);
   const section = h(ListGroup, sectionProps, ...controls, groups.length > 0 ? listing : emptyNote);
   const groupProps = { boardId, foundIds: filtered ? foundIds : [], picked, onPick, onGroup, onNotice };
-  return h(Fragment, null, section, h(GroupRows, groupProps));
+  /* `noGroup` — вид V1: отмеченные щиты там своей строкой «Отмеченные щиты». */
+  return h(Fragment, null, section, props.noGroup ? null : h(GroupRows, groupProps));
 }
 
 /* ---------- инструменты ---------- */
@@ -1002,5 +1023,5 @@ function BillboardsInspector(props) {
   return view({ ...props, sheetsUnread, searchKey });
 }
 
-export { LookEditor, useBoardPicture };
+export { LookEditor, useBoardPicture, useLookParts, WhereRows, saveAndAnnounce, gameLight, ALL_PIXELS };
 export default BillboardsInspector;
