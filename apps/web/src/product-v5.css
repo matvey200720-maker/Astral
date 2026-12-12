@@ -1101,29 +1101,32 @@
   }
 }
 
-/* Assemble the product shell once authentication hands control to the app. */
+/* Assemble the product shell once authentication hands control to the app.
+   12.12.2026 («задержка, когда что-то открываешь»): без пауз перед началом и за одну
+   ступень отклика (`--astral-duration-fast`) вместо 0,5–0,62 с с задержкой 0,06–0,34 с —
+   оболочка была видна целиком только через ~0,8 с. Первый и последний кадр те же. */
 
 .desktop-app > .desktop-titlebar {
   transform-origin: top center;
-  animation: astral-account-titlebar-in 0.48s cubic-bezier(0.2, 0.82, 0.2, 1)
-    0.06s backwards;
+  animation: astral-account-titlebar-in var(--astral-duration-fast)
+    cubic-bezier(0.2, 0.82, 0.2, 1) backwards;
 }
 
 .desktop-app > .desktop-sidebar {
   transform-origin: left center;
-  animation: astral-account-sidebar-in 0.56s cubic-bezier(0.16, 0.9, 0.24, 1)
-    0.12s backwards;
+  animation: astral-account-sidebar-in var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.9, 0.24, 1) backwards;
 }
 
 .desktop-app > .desktop-main {
   transform-origin: 52% 48%;
-  animation: astral-account-main-in 0.62s cubic-bezier(0.16, 0.9, 0.24, 1) 0.16s
-    backwards;
+  animation: astral-account-main-in var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.9, 0.24, 1) backwards;
 }
 
 .desktop-app > .desktop-main .desktop-content > * {
-  animation: astral-account-content-in 0.5s cubic-bezier(0.18, 0.84, 0.22, 1)
-    0.34s backwards;
+  animation: astral-account-content-in var(--astral-duration-fast)
+    cubic-bezier(0.18, 0.84, 0.22, 1) backwards;
 }
 
 @keyframes astral-account-titlebar-in {

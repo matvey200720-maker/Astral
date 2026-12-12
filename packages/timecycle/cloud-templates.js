@@ -287,6 +287,8 @@ export const findCloudTemplate = (id, own = null) =>
 
 const lower = (value) => String(value ?? "").toLowerCase();
 const isGround = (layer) => !(Number(layer?.heightTrigger) > 0);
+/** Видимый с земли слой (высота включения нулевая) — тот, что считается в пределе слоёв шапки. */
+export const isGroundCloudLayer = isGround;
 
 /**
  * Где шаблону жить у этого игрока: номер шапки-слота, если её не держит ни

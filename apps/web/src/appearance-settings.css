@@ -348,13 +348,13 @@
 
 .desktop-content.page-assembly-active > :not(.settings-hub) {
   transform-origin: 50% 12%;
-  animation: astral-page-enter 0.46s cubic-bezier(0.16, 0.9, 0.24, 1) backwards;
+  animation: astral-page-enter var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.9, 0.24, 1) backwards;
 }
 
 .desktop-content.page-assembly-active > :not(.settings-hub) > * {
-  animation: astral-panel-assemble 0.48s cubic-bezier(0.18, 0.84, 0.22, 1)
-    backwards;
-  animation-delay: 0.04s;
+  animation: astral-panel-assemble var(--astral-duration-fast)
+    cubic-bezier(0.18, 0.84, 0.22, 1) backwards;
 }
 
 /*
@@ -617,11 +617,15 @@
 
 /* Appearance V15: frontal grid, stable theme icons and palette-aware cubes. */
 
-/* Motion V13: keep Astral's in-app motion consistent across Windows machines. */
+/* Motion V13: keep Astral's in-app motion consistent across Windows machines.
+   12.12.2026 («задержка, когда что-то открываешь»): страница и её панели входят за одну ступень отклика
+   (`--astral-duration-fast`, 160 мс) и без пауз — раньше 0,48–0,5 с плюс 40–85 мс очереди, и раздел был виден
+   целиком только через ~0,55 с после появления. Откуда и куда едет страница — прежнее; движение выключено —
+   `[data-motion="off"]` обнуляет длительность, как и было. */
 .desktop-app[data-motion="full"]
   .desktop-content.page-assembly-active
   > :not(.settings-hub) {
-  animation-duration: 0.48s !important;
+  animation-duration: var(--astral-duration-fast) !important;
   animation-iteration-count: 1 !important;
 }
 
@@ -629,7 +633,7 @@
   .desktop-content.page-assembly-active
   > :not(.settings-hub)
   > * {
-  animation-duration: 0.5s !important;
+  animation-duration: var(--astral-duration-fast) !important;
   animation-iteration-count: 1 !important;
 }
 
@@ -637,8 +641,8 @@
   .desktop-content[data-page="workshop"]
   .workshop-tabs {
   transform-origin: 50% 0;
-  animation: astral-toolbar-drop 0.54s cubic-bezier(0.16, 0.9, 0.24, 1) 0.04s
-    backwards !important;
+  animation: astral-toolbar-drop var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.9, 0.24, 1) backwards !important;
 }
 
 @keyframes astral-toolbar-drop {
@@ -911,29 +915,8 @@
   .desktop-settings.clean-settings
   > article {
   will-change: opacity, transform;
-  animation: astral-settings-glass-in 620ms cubic-bezier(0.16, 0.88, 0.22, 1)
-    backwards !important;
-}
-
-.desktop-app
-  .desktop-content[data-page="settings"]
-  .desktop-settings.clean-settings
-  > article:nth-child(2) {
-  animation-delay: 55ms !important;
-}
-
-.desktop-app
-  .desktop-content[data-page="settings"]
-  .desktop-settings.clean-settings
-  > article:nth-child(3) {
-  animation-delay: 105ms !important;
-}
-
-.desktop-app
-  .desktop-content[data-page="settings"]
-  .desktop-settings.clean-settings
-  > article:nth-child(4) {
-  animation-delay: 155ms !important;
+  animation: astral-settings-glass-in var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.88, 0.22, 1) backwards !important;
 }
 
 @keyframes astral-settings-glass-in {
@@ -1018,7 +1001,7 @@
     [data-page="detail"]
   )
   > * {
-  animation: astral-primary-page-assemble 320ms
+  animation: astral-primary-page-assemble var(--astral-duration-fast)
     cubic-bezier(0.16, 0.88, 0.22, 1) backwards !important;
 }
 
@@ -1033,36 +1016,8 @@
   )
   > *
   > :is(header, nav, section, article, .home-command-search) {
-  animation: astral-primary-panel-assemble 340ms
+  animation: astral-primary-panel-assemble var(--astral-duration-fast)
     cubic-bezier(0.16, 0.88, 0.22, 1) backwards;
-}
-
-.desktop-app[data-motion="full"]
-  .desktop-content:is(
-    [data-page="overview"],
-    [data-page="catalog"],
-    [data-page="search"],
-    [data-page="workshop"],
-    [data-page="game-settings"],
-    [data-page="profiles"]
-  )
-  > *
-  > * + :is(header, nav, section, article, .home-command-search) {
-  animation-delay: 45ms;
-}
-
-.desktop-app[data-motion="full"]
-  .desktop-content:is(
-    [data-page="overview"],
-    [data-page="catalog"],
-    [data-page="search"],
-    [data-page="workshop"],
-    [data-page="game-settings"],
-    [data-page="profiles"]
-  )
-  > *
-  > * + * + :is(header, nav, section, article, .home-command-search) {
-  animation-delay: 85ms;
 }
 
 .desktop-app[data-motion="full"]
@@ -1074,15 +1029,8 @@
     .mod-detail-summary-compact,
     .mod-detail-recommended
   ) {
-  animation: astral-mod-piece-assemble 320ms cubic-bezier(0.16, 0.88, 0.22, 1)
-    backwards;
-}
-
-.desktop-app[data-motion="full"]
-  .desktop-content[data-page="detail"]
-  .mod-detail-page
-  > .mod-detail-recommended {
-  animation-delay: 115ms;
+  animation: astral-mod-piece-assemble var(--astral-duration-fast)
+    cubic-bezier(0.16, 0.88, 0.22, 1) backwards;
 }
 
 @keyframes astral-primary-page-assemble {

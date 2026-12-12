@@ -107,7 +107,8 @@
 }
 
 .desktop-app[data-motion="full"] .public-catalog-page .catalog-search-field {
-  animation: catalog-search-arrive 0.32s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  animation: catalog-search-arrive var(--astral-duration-fast)
+    cubic-bezier(0.32, 0.72, 0, 1) backwards;
 }
 
 .desktop-app[data-motion="full"] .public-catalog-results[data-search-run="a"] {
@@ -451,8 +452,8 @@
 /* Detail entrance and denser, easier-to-read metadata. */
 .desktop-app .mod-detail-page {
   transform-origin: center 26%;
-  animation: mod-detail-page-enter 520ms cubic-bezier(0.2, 0.78, 0.24, 1)
-    backwards;
+  animation: mod-detail-page-enter var(--astral-duration-fast)
+    cubic-bezier(0.2, 0.78, 0.24, 1) backwards;
 }
 
 @keyframes mod-detail-page-enter {

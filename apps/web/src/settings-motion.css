@@ -23,8 +23,11 @@
   --settings-ease: cubic-bezier(0.22, 0.68, 0.24, 1);
   /* Шаг между группами и шаг между плитками внутри группы — разные величины:
      групп на странице вдвое меньше, и они крупнее. */
-  --settings-step: 28ms;
-  --settings-tile-step: 30ms;
+  /* 12.12.2026 («задержка, когда что-то открываешь»): страница настроек встаёт одним куском за ступень отклика, без
+     очереди — шаги 0, а не убранные правила: вернуть волну можно одним числом. Прежние шаги: 28 и 30 мс, паузы панели
+     90 и 140 мс, длительности 380–500 мс — страница собиралась около секунды. */
+  --settings-step: 0ms;
+  --settings-tile-step: 0ms;
 }
 
 /* Сборка страницы ---------------------------------------------------------
@@ -32,17 +35,20 @@
    идут следом с шагом. */
 
 .settings-hub .ui-page-heading {
-  animation: settings-in-heading 460ms var(--settings-ease) backwards;
+  animation: settings-in-heading var(--astral-duration-fast)
+    var(--settings-ease) backwards;
 }
 
 .settings-hub .settings-nav {
-  animation: settings-in-rise 420ms var(--settings-ease) 40ms backwards;
+  animation: settings-in-rise var(--astral-duration-fast) var(--settings-ease)
+    backwards;
 }
 
 /* Группы меню приходят с шагом, сверху вниз. */
 .settings-hub .settings-nav-group {
-  animation: settings-in-tab 380ms var(--settings-ease) backwards;
-  animation-delay: calc(70ms + var(--settings-step) * var(--settings-index, 0));
+  animation: settings-in-tab var(--astral-duration-fast) var(--settings-ease)
+    backwards;
+  animation-delay: calc(var(--settings-step) * var(--settings-index, 0));
 }
 
 .settings-hub .settings-nav-group:nth-child(2) {
@@ -68,23 +74,22 @@
    а не вторая полная сборка на каждый щелчок по ряду. */
 
 .settings-hub .settings-section-panel {
-  --settings-panel-in: 90ms;
-  --settings-panel-body: 140ms;
-  animation: settings-in-panel 500ms var(--settings-ease)
+  --settings-panel-in: 0ms;
+  --settings-panel-body: 0ms;
+  animation: settings-in-panel var(--astral-duration-fast) var(--settings-ease)
     var(--settings-panel-in) backwards;
 }
 
 .settings-hub .settings-section-panel[data-settings-entry="switch"] {
   --settings-panel-in: 0ms;
-  --settings-panel-body: 60ms;
-  --settings-step: 16ms;
-  --settings-tile-step: 18ms;
-  animation-duration: 280ms;
+  --settings-panel-body: 0ms;
+  animation-duration: var(--astral-duration-fast);
 }
 
 /* Группы внутри панели: подпись, строка, ряд плиток — каждая своим шагом. */
 .settings-hub .settings-section-panel > :is(article, section) > * {
-  animation: settings-in-group 420ms var(--settings-ease) backwards;
+  animation: settings-in-group var(--astral-duration-fast) var(--settings-ease)
+    backwards;
   animation-delay: calc(
     var(--settings-panel-body) + var(--settings-step) * var(--settings-index, 0)
   );
@@ -97,7 +102,7 @@
 .settings-hub
   .settings-section-panel[data-settings-entry="switch"]
   .language-choice-row {
-  animation-duration: 260ms;
+  animation-duration: var(--astral-duration-fast);
 }
 
 .settings-hub .settings-section-panel > :is(article, section) > :nth-child(2) {
@@ -129,10 +134,11 @@
    Номер группы приезжает сюда наследованием (`--settings-index`), номер плитки
    внутри группы — свой (`--settings-tile`). */
 .settings-hub .language-choice-list > .language-choice-row {
-  animation: settings-in-tile 380ms var(--settings-ease) backwards;
+  animation: settings-in-tile var(--astral-duration-fast) var(--settings-ease)
+    backwards;
   animation-delay: calc(
     var(--settings-panel-body) + var(--settings-step) *
-      var(--settings-index, 0) + 60ms + var(--settings-tile-step) *
+      var(--settings-index, 0) + var(--settings-tile-step) *
       var(--settings-tile, 0)
   );
 }

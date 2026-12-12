@@ -27,6 +27,7 @@ import {
   lookClearCloudKeys,
   lookCloudKeys,
   lookCloudLighting,
+  lookCloudMix,
   lookCloudTemplateSlot,
   parseCloudHats,
   parseCloudKeyframes,
@@ -204,6 +205,16 @@ export function previewCloudPick(parsed, look, focus, plan = null) {
     const frag = cloudTemplateFrag(parsed.hats, template);
     const keys = lookClearCloudKeys(look, parsed.keyframes);
     return { frag, keys, layerFiles: groundCloudLayers(frag).map((layer) => layer.file) };
+  }
+  /* Несколько отмеченных видов — одна шапка со слоями всех (`lookCloudMix`): в кадре они лежат вместе, как в игре.
+     Общая шапка не встаёт (нет места, слоёв больше предела) — игра берёт одну из них, и кадр показывает выбранную. */
+  const mix = template ? null : lookCloudMix(look, parsed.hats, parsed.keyframes);
+  if (mix?.ok) {
+    const frag = cloudTemplateFrag(parsed.hats, mix.template);
+    if (frag) {
+      const keys = lookClearCloudKeys(look, parsed.keyframes);
+      return { frag, keys, layerFiles: groundCloudLayers(frag).map((layer) => layer.file), mix: true };
+    }
   }
   /* Шаблону у игрока нет места — в игре облака останутся его, и в кадре. */
   const shown = template ? { ...look, clouds: { types: null, template: null, own: look.clouds.own } } : look;

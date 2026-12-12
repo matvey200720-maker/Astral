@@ -109,7 +109,7 @@ export default function CloudBuilder({ own }) {
       <header className="sky-builder-head">
         <h3>{tr("Своё облако")}</h3>
         <Button variant="ghost" size="sm" icon={<X />} onClick={own.onClose}>
-          {tr("Назад к готовым")}
+          {tr("Назад к своим")}
         </Button>
       </header>
       <p className="sky-note is-plain">{tr("Своих моделей и листов облаков здесь нет: облако собирается из тех, что уже есть в вашей игре.")}</p>
@@ -257,7 +257,7 @@ export default function CloudBuilder({ own }) {
       {draft.saved && !problem && (
         <p className="sky-note" role="status">
           <Check aria-hidden="true" />
-          {tr("Сохранено: облако в списке «Мои» и в проекте.")}
+          {tr("Сохранено: облако в списке «Свои» и в проекте.")}
         </p>
       )}
       <div className="sky-builder-actions">

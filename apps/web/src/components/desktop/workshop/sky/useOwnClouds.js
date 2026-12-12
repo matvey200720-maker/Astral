@@ -239,6 +239,10 @@ export function useOwnClouds({ look, commit, cloudBases, cloudScene, document, b
     previewLook,
     inspector: {
       unavailable,
+      /* Файлы облаков игрока: по ним плитки видов считают слои общей шапки отмеченных (`cloudMixReport`). */
+      hats,
+      /* Файлы прочитаны, а место под шапку занял мод облаков. */
+      slotTaken: Boolean(cloudBases) && !lookCloudTemplateSlot(cloudBases.hats, cloudBases.keyframes),
       list,
       activeId: look.clouds.template,
       thumbs: ownThumbs,

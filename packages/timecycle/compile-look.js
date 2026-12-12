@@ -23,7 +23,7 @@ import {
 import { applyProject } from "./project.js";
 import { findWeather } from "./samples.js";
 import { LOOK_WEATHERS, lookWeatherEdits, resolveWeatherPlan } from "./look-apply.js";
-import { lookCloudKeyframesPlan, lookWeatherXmlPlan } from "./look-plan.js";
+import { lookCloudKeyframesPlan, lookCloudMix, lookWeatherXmlPlan } from "./look-plan.js";
 import { hexToLinear, normalizeLook } from "./look.js";
 import { parseWeatherTypes, patchWeatherCycles, patchWeatherTypes } from "./weather-xml.js";
 import {
@@ -32,6 +32,7 @@ import {
   patchCloudKeyframes,
 } from "./cloud-hats.js";
 import { cloudTemplateReport, findCloudTemplate, writeCloudTemplate } from "./cloud-templates.js";
+import { CLOUD_MIX_ID } from "./cloud-mix.js";
 import { CLOUD_SIZE_AVAILABLE, cloudSizeIsNeutral, patchCloudHatSize } from "./cloud-size.js";
 import { CLEAR_CLOUD_SETTING } from "./look-plan.js";
 import { LENS_FLARE_FILES, quietLensFlareXml } from "./lens-flare.js";
@@ -50,6 +51,15 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 /** Заметка отчёта: наборов облаков игрока не прочесть — облака не правятся. */
 export const CLOUD_KEYFRAMES_UNREADABLE =
   "cloudkeyframes.xml: облака игрока не читаются — оставлены как в игре";
+
+/* Почему отмеченные виды облаков не легли одной шапкой (`lookCloudMix`): что делает игра вместо этого. */
+const CLOUD_MIX_FALLBACK = Object.freeze({
+  files: "отмеченные облака не сложить в одну шапку без файлов облаков игры — игра берёт одно из них",
+  slot: "общей шапке отмеченных облаков нет места, его занял мод облаков — игра берёт одно из них",
+  layers: "у отмеченных облаков в вашей игре нет слоёв — игра берёт одно из них",
+  limit: "у отмеченных облаков {n} слоёв, игра показывает не больше {max} — игра берёт одно из них",
+  write: "игра берёт одно из отмеченных облаков",
+});
 
 /** Куда что ложится в архиве. */
 export const SKY_ARCHIVE_PATHS = Object.freeze({
@@ -257,6 +267,38 @@ export function compileSkyLook({ project, bases }) {
   }
 
   /*
+   * Несколько отмеченных видов (12.12.2026): их слои собираются в одну шапку на месте
+   * шапки-слота, и все погоды ссылаются на неё — виды лежат в небе вместе, а не по очереди.
+   * Шапка не встала (нет файлов, место занял мод, слоёв нет или больше предела) — отмеченные
+   * виды уходят маской набора, игра берёт одну из них со сменой погоды, и причина — в отчёте.
+   */
+  let mixWritten = false;
+  const mix = look.clouds.template ? null : lookCloudMix(look, cloudHats, cloudKeyframes);
+  if (mix && !mix.ok) skipped.push(`clouds.xml: ${CLOUD_MIX_FALLBACK[mix.reason] || CLOUD_MIX_FALLBACK.layers}`.replace("{n}", String(mix.report?.layers ?? 0)).replace("{max}", String(mix.report?.limit ?? 0)));
+  else if (mix?.ok) {
+    try {
+      const written = writeCloudTemplate(bases.clouds.xml, mix.template, {
+        cloudKeyframes,
+        clearSetting: CLEAR_CLOUD_SETTING,
+      });
+      files.push(
+        fileOut({
+          kind: "cloudhats",
+          id: "clouds",
+          file: "clouds.xml",
+          target: SKY_ARCHIVE_PATHS.clouds,
+          inUpdate: bases.clouds.inUpdate,
+          text: written.xml,
+          details: { template: CLOUD_MIX_ID, slot: written.slot.name, layers: written.layers, types: look.clouds.types },
+        }),
+      );
+      mixWritten = true;
+    } catch (error) {
+      skipped.push(`clouds.xml: ${error?.message || error} — ${CLOUD_MIX_FALLBACK.write}`);
+    }
+  }
+
+  /*
    * Большие облака (21.11.2026): размер, высота и скорость шапок. Правятся шапки файла — после готового неба облаков, если оно есть: тогда размер ложится и на шапку шаблона.
    */
   if (CLOUD_SIZE_AVAILABLE && !cloudSizeIsNeutral(look.cloudSize)) {
@@ -332,7 +374,7 @@ export function compileSkyLook({ project, bases }) {
   } else missing.push("weather.xml");
 
   if (cloudKeyframes) {
-    const plan = lookCloudKeyframesPlan(cloudLook, cloudKeyframes, types, cloudHats);
+    const plan = lookCloudKeyframesPlan(cloudLook, cloudKeyframes, types, cloudHats, { mix: mixWritten });
     if (Object.keys(plan).length) {
       const patched = patchCloudKeyframes(bases.cloudKeyframes.xml, plan);
       skipped.push(

@@ -7,8 +7,9 @@ import { tr, useTr } from "../../../../locales/ui.js";
 const CloudBuilder = lazy(() => import("./CloudBuilder.jsx"));
 
 /*
- * Ряд «Мои» под готовыми облаками (10.11.2026): свои облака проекта и личного списка и плитка «Собрать своё».
- * Пока открыт конструктор, ряд уступает ему место — кадр над панелью показывает черновик.
+ * Вкладка «Свои» (10.11.2026, 12.12.2026 — отдельная вкладка): первой плиткой «Собрать своё», дальше свои облака проекта
+ * и личного списка. Облаков игры здесь нет — они во вкладке «Как в игре». Пока открыт конструктор, ряд уступает ему место —
+ * кадр над панелью показывает черновик.
  */
 export default function OwnCloudRow({ own }) {
   useTr();
@@ -21,8 +22,19 @@ export default function OwnCloudRow({ own }) {
   const blocked = Boolean(own.unavailable);
   return (
     <section className="sky-own" aria-label={tr("Мои облака")}>
-      <h4 className="sky-own-title">{tr("Мои")}</h4>
       <div className="sky-cloud-grid is-ready" role="group" aria-label={tr("Мои облака")}>
+        <button
+          type="button"
+          className="sky-cloud is-add"
+          disabled={blocked}
+          title={blocked ? own.unavailable : tr("Собрать своё облако из моделей вашей игры")}
+          onClick={own.onNew}
+        >
+          <span className="sky-cloud-art is-plus" aria-hidden="true">
+            <Plus />
+          </span>
+          <b>{tr("Собрать своё")}</b>
+        </button>
         {own.list.map((item) => {
           const active = own.activeId === item.id;
           const thumb = own.thumbs[item.id] || null;
@@ -49,18 +61,6 @@ export default function OwnCloudRow({ own }) {
             </div>
           );
         })}
-        <button
-          type="button"
-          className="sky-cloud is-add"
-          disabled={blocked}
-          title={blocked ? own.unavailable : tr("Собрать своё облако из моделей вашей игры")}
-          onClick={own.onNew}
-        >
-          <span className="sky-cloud-art is-plus" aria-hidden="true">
-            <Plus />
-          </span>
-          <b>{tr("Собрать своё")}</b>
-        </button>
       </div>
       {blocked ? (
         <p className="sky-note">

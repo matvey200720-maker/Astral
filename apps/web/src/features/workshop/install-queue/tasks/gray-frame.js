@@ -107,7 +107,7 @@ async function runGrayFrame({ on, report }) {
     return {};
   }
   /* Радугу и готовые облака собирает свежий установщик: устаревший поставил бы их не так (как у «Применить» неба). */
-  if ((project.look.weather.rainbow || project.look.clouds.template) && !skyInstallerCurrent())
+  if ((project.look.weather.rainbow || sky.lookNeedsCloudHatFile(project.look)) && !skyInstallerCurrent())
     throw new Error(tr("Astral обновился — перезапустите его, чтобы поставить радугу и готовые облака"));
   const gameRoot = (await locateLegacyTarget()).path;
   await installEditorWork({

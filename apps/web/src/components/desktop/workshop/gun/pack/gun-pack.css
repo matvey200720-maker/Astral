@@ -200,4 +200,34 @@
     gap: 16px;
     min-width: 0;
   }
+
+  /* Сетка «Все стволы» — ~100 плиток; на первом заходе все считались и рисовались разом (замер 12.12: долгая задача 83 мс на обычном
+     процессоре, 550–650 мс на слабом ×4). Плитка вне окна пропускается (`content-visibility: auto`) и встаёт на место, когда
+     оказывается рядом с окном. Вид тот же: обводка «в паке», выделение и фокус рисует картинка плитки, и они выходят за рамку самой
+     плитки на 4 px (зазор между плитками 6 px), поэтому пропуск не режет их: `overflow-clip-margin` оставляет запас 6 px.
+     Полоса прокрутки не прыгает: высота непоказанной плитки — по ширине колонки (контейнер сетки: три колонки до 370 px, четыре
+     до 464 px, дальше пять — как `auto-fill` с минимумом 88 px и зазором 6 px) плюс подпись (в среднем полторы-две строки и 4 px
+     зазора: 25 px при трёх колонках, 27 при четырёх); показанное запоминается (`auto`), и высота сетки сходится к настоящей.
+     Ряд берёт высоту самой высокой плитки, поэтому ошибка не накапливается: у сетки в 100 плиток до 1 % против 12 % при «120 px». */
+  .ui-editor-shell[data-v1] .gun-pack-add-scroll {
+    container: gun-add-grid / inline-size;
+  }
+
+  .ui-editor-shell[data-v1] .gun-pack-add .ui-v1-tile {
+    content-visibility: auto;
+    overflow-clip-margin: 6px;
+    contain-intrinsic-block-size: auto calc((100cqw - 12px) / 3 + 25px);
+  }
+
+  @container gun-add-grid (min-width: 370px) {
+    .ui-editor-shell[data-v1] .gun-pack-add .ui-v1-tile {
+      contain-intrinsic-block-size: auto calc((100cqw - 18px) / 4 + 27px);
+    }
+  }
+
+  @container gun-add-grid (min-width: 464px) {
+    .ui-editor-shell[data-v1] .gun-pack-add .ui-v1-tile {
+      contain-intrinsic-block-size: auto calc((100cqw - 24px) / 5 + 27px);
+    }
+  }
 }

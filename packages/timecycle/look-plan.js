@@ -21,7 +21,8 @@ import {
 } from "./look-apply.js";
 import { cycleHours, hexToLinear, normalizeLook, skyPartColours } from "./look.js";
 import { TIMECYCLE_SAMPLES } from "./samples.js";
-import { cloudLightingFor, cloudTypesMask, sampleCloudKeys } from "./cloud-hats.js";
+import { cloudLightingFor, cloudTypesMask, findCloudHatType, sampleCloudKeys } from "./cloud-hats.js";
+import { cloudMixReport } from "./cloud-mix.js";
 import {
   cloudTemplateSlot,
   findCloudTemplate,
@@ -359,32 +360,82 @@ export const lookCloudTemplateSlot = (cloudHats, cloudKeyframes) =>
   cloudHats ? cloudTemplateSlot(cloudHats, cloudKeyframes, CLEAR_CLOUD_SETTING) : null;
 
 /**
+ * Сколько отмеченных видов облаков в виде. Готовое небо и «как в игре» — ноль.
+ */
+const markedKinds = (look) =>
+  Array.isArray(look.clouds.types) && look.clouds.template === null
+    ? look.clouds.types.filter((id) => findCloudHatType(id)).length
+    : 0;
+
+/**
+ * Общая шапка отмеченных видов: два вида и больше ложатся в небо вместе, одной
+ * шапкой на месте шапки-слота (`cloud-mix.js`), как готовое и собранное небо.
+ *
+ * `null` — общей шапки не нужно: отмечено меньше двух видов или выбрано
+ * готовое небо. Иначе `{ ok, … }`: `ok` — встанет (`template`, `slot`,
+ * `report`); не встанет — `reason`: `files` (нет файлов облаков игры), `slot`
+ * (место занял мод облаков), `layers` (слоёв нет), `limit` (слоёв больше
+ * предела). Не встанет — игра берёт одну из отмеченных шапок со сменой погоды
+ * (маска набора), и окно говорит это прямо.
+ */
+export function lookCloudMix(rawLook, cloudHats, cloudKeyframes) {
+  const look = normalizeLook(rawLook);
+  if (markedKinds(look) < 2) return null;
+  if (!cloudHats || !cloudKeyframes?.settings) return { ok: false, reason: "files" };
+  const slot = lookCloudTemplateSlot(cloudHats, cloudKeyframes);
+  const clear = cloudKeyframes.settings.get(CLEAR_CLOUD_SETTING);
+  if (!slot || !clear || slot.index >= clear.probability.length) return { ok: false, reason: "slot" };
+  const report = cloudMixReport(look.clouds.types, cloudHats);
+  if (!report.template) return { ok: false, reason: "layers", report };
+  if (!report.fits) return { ok: false, reason: "limit", report };
+  return { ok: true, template: report.template, slot, report };
+}
+
+/**
+ * Пишет ли вид шапку в clouds.xml: готовое небо и общая шапка отмеченных
+ * видов — да. Старому установщику такое поручать нельзя (`skyInstallerCurrent`).
+ */
+export const lookNeedsCloudHatFile = (rawLook) => {
+  const look = normalizeLook(rawLook);
+  return look.clouds.template !== null || markedKinds(look) >= 2;
+};
+
+/**
  * Правки cloudkeyframes.xml для вида: разрешённые шапки ясного набора и
  * ключи всех наборов, которые носят «ваши» погоды.
  *
  * `cloudHats` — разобранный `clouds.xml` игрока: из него берутся номера
  * битов. Без него — ванильный порядок.
+ *
+ * `options.mix === false` — общая шапка отмеченных видов не записана в
+ * clouds.xml (`lookCloudMix`): бит слота показал бы чужие облака, поэтому
+ * отмеченные виды идут маской набора.
  */
-export function lookCloudKeyframesPlan(rawLook, cloudKeyframes, types = [], cloudHats = null) {
+export function lookCloudKeyframesPlan(rawLook, cloudKeyframes, types = [], cloudHats = null, options = {}) {
   const look = normalizeLook(rawLook);
   const plan = {};
   if (!cloudKeyframes?.settings) return plan;
+  /* Ясный набор, разрешающий одну шапку — слот, куда она записана в clouds.xml
+     (`writeCloudTemplate`). */
+  const slotPlan = (clear, slot) => {
+    const keys = lookClearCloudKeys(look, cloudKeyframes);
+    return {
+      bits: (1 << slot.index) >>> 0,
+      probability: clear.probability.map((value, bit) => (bit === slot.index ? 5 : value)),
+      ...(Object.keys(keys).length ? { keys } : {}),
+    };
+  };
+  /* Несколько отмеченных видов: если общая шапка встанет (`lookCloudMix`), они ложатся в небо вместе. */
+  const mix = templateOf(look) || options.mix === false ? null : lookCloudMix(look, cloudHats, cloudKeyframes);
   /* Готовое небо: ясный набор разрешает одну шапку — слот, куда шаблон
      записан в clouds.xml (`writeCloudTemplate`). Места нет — ясный набор не
      трогается: без записанной шапки бит слота показал бы чужие облака. */
   if (templateOf(look)) {
     const clear = cloudKeyframes.settings.get(CLEAR_CLOUD_SETTING);
     const slot = lookCloudTemplateSlot(cloudHats, cloudKeyframes);
-    if (clear && slot && slot.index < clear.probability.length) {
-      const keys = lookClearCloudKeys(look, cloudKeyframes);
-      plan[CLEAR_CLOUD_SETTING] = {
-        bits: (1 << slot.index) >>> 0,
-        probability: clear.probability.map((value, bit) =>
-          bit === slot.index ? 5 : value,
-        ),
-        ...(Object.keys(keys).length ? { keys } : {}),
-      };
-    }
+    if (clear && slot && slot.index < clear.probability.length) plan[CLEAR_CLOUD_SETTING] = slotPlan(clear, slot);
+  } else if (mix?.ok) {
+    plan[CLEAR_CLOUD_SETTING] = slotPlan(cloudKeyframes.settings.get(CLEAR_CLOUD_SETTING), mix.slot);
   } else if (look.clouds.types !== null) {
     const clear = cloudKeyframes.settings.get(CLEAR_CLOUD_SETTING);
     if (clear) {
