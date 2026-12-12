@@ -1,6 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import ClipPlayer from "../../ui/ClipPlayer.jsx";
 import AuthorPage from "./AuthorPage.jsx";
+import ModOpeningFrame from "./ModOpeningFrame.jsx";
 import ModCard from "./mod-card/ModCard.jsx";
 import { catalogDownloadCount, packsContaining, packMembers, catalogCategoryForMod, postMates } from "../../../catalog-utils.js";
 import { hasOwnCover, coverFor, usesContainedMedia, usesWeaponMedia } from "../../../utils/catalogMedia.js";
@@ -654,6 +655,20 @@ function ModPage(props) {
   return <ModCard view={view} />;
 }
 
+/*
+ * Первый кадр — каркас (`ModOpeningFrame`), страница собирается следом переходом (11.12.2026, «нажал — открылось»): щелчок по
+ * карточке не ждёт тяжёлой сборки, старый экран не висит. Страница автора лёгкая и встаёт сразу.
+ */
+function ModPageOpening(props) {
+  const [built, setBuilt] = useState(false);
+  useEffect(() => {
+    startTransition(() => setBuilt(true));
+  }, []);
+  if (built) return <ModPage {...props} />;
+  const back = given(props.backName, "") || modDetailCopy(given(props.language, "ru")).backTo[given(props.returnTo, "catalog")];
+  return <ModOpeningFrame mod={props.mod} label={back} onBack={props.onBack} />;
+}
+
 export default function ModDetailPage(props) {
-  return isAuthorPage(props.mod) ? <AuthorPage {...props} /> : <ModPage {...props} />;
+  return isAuthorPage(props.mod) ? <AuthorPage {...props} /> : <ModPageOpening {...props} />;
 }

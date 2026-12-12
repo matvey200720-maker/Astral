@@ -20,6 +20,7 @@
  * узору и текстуре, которые и так бесконечны. Плитку, где вещь обрезана или вылезла за рамку, ловит `__astralAudit` (`tile-overflow`).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { tr, useTr } from "../../../locales/ui.js";
 import { Check, Plus, Trash } from "../icons.jsx";
 import {
@@ -32,6 +33,18 @@ import "./v1.css";
 const cx = (...parts) => parts.filter(Boolean).join(" ");
 const textOf = (value) =>
   typeof value === "string" || typeof value === "number" ? String(value) : "";
+
+/*
+ * Мерка подписей последней галереи окна по размеру плитки (`md` / `lg`). Соседняя галерея той же панели — та же строка подписи и тот же
+ * шрифт, поэтому первая отрисовка новой галереи берёт её готовой. Раньше каждая галерея мерила себя в слоевом эффекте: `clientWidth` и
+ * `getComputedStyle` посреди фиксации досчитывали стиль и раскладку всех плиток разом, а сама мерка тут же вызывала вторую отрисовку всех
+ * плиток (профиль 12.12.2026, студия звуков ×4: `measureV1Syllables` — 126 мс на «раскрыть» строку «Всё сразу», 162 мс на строку ствола).
+ * С меркой в руках галерея не меряет сама: её проверит наблюдатель размера сразу после первой раскладки, когда та уже посчитана (дёшево), и,
+ * если ширина другая, поправит ещё до отрисовки (`flushSync`). Мерки нет (первая галерея окна, галерея скрыта) — меряет по-старому.
+ */
+const lastMeasures = new Map();
+const sameMeasure = (a, b) =>
+  a?.room === b?.room && a?.family === b?.family && a?.size === b?.size;
 
 /* Подписи плиток «своё», что грузят, → слово второй строки. Строки — литералами для словаря; считается при отрисовке (язык мог смениться).
    Подпись со строчной («своя картинка» у скалолазания, завода, групповых меток; «своя эмблема» у животных) — та же плитка: перевод у неё
@@ -143,32 +156,49 @@ export function V1Gallery({
   const stockAt = items.findIndex((item) => item.id === fallback);
   const head = items.slice(0, stockAt + 1);
   const tail = items.slice(stockAt + 1);
-  /* Ширина строки подписи и её шрифт — для переносов по слогам только у слов шире строки (V1Syllables). Мерим до кадра и
-     заново, когда меняется ширина галереи (колонки `1fr` растут с панелью). */
-  const [measure, setMeasure] = useState(null);
+  /* Ширина строки подписи и её шрифт — для переносов по слогам только у слов шире строки (V1Syllables). Мерка соседней галереи — сразу
+     (`lastMeasures`), иначе мерим до кадра; заново — когда меняется ширина галереи (колонки `1fr` растут с панелью). */
+  const [measure, setMeasure] = useState(() => lastMeasures.get(size) ?? null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const shown = useRef(measure);
+  shown.current = measure;
   useLayoutEffect(() => {
     const gallery = galleryRef.current;
     if (!gallery) return undefined;
-    const take = () =>
-      setMeasure((last) => {
-        const next = measureV1Syllables(gallery);
-        return last?.room === next?.room &&
-          last?.family === next?.family &&
-          last?.size === next?.size
-          ? last
-          : next;
-      });
-    take();
-    /* Шрифт подгрузился после мерки — перемерить слова тем же шрифтом (холст до загрузки меряет запасным). */
+    const take = (urgent) => {
+      const next = measureV1Syllables(gallery);
+      if (next) lastMeasures.set(sizeRef.current, next);
+      /* Та же мерка, что на экране, — перерисовывать нечего (и принудительный сброс очереди не нужен). */
+      if (sameMeasure(shown.current, next)) return;
+      if (urgent) flushSync(() => setMeasure(next));
+      else setMeasure(next);
+    };
+    const inherited = lastMeasures.has(sizeRef.current);
+    if (!inherited) take(false);
+    /* Шрифт подгрузился после мерки — перемерить слова тем же шрифтом (холст до загрузки меряет запасным). Событием, а не
+       `document.fonts.ready`: чтение `ready` у загруженных шрифтов принудительно пересчитывает стили (профиль студии звуков ×4:
+       `get ready` 97 мс на раскрытии «Всё сразу», 59 мс — на строке), а решённый `ready` ещё и тут же перерисовывал все плитки
+       впустую и не ловил шрифт, который начнёт грузиться после первой раскладки. */
     let live = true;
-    document.fonts?.ready?.then(() => {
+    const fontSet = document.fonts;
+    const refont = () => {
       if (live) setMeasure((last) => (last ? { ...last } : last));
-    });
+    };
+    fontSet?.addEventListener?.("loadingdone", refont);
+    /* Наблюдатель зовёт сразу после первой раскладки: у галереи с чужой меркой это проверка, и поправка идёт до отрисовки. */
+    let first = inherited;
     const watch =
-      typeof ResizeObserver === "function" ? new ResizeObserver(take) : null;
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => {
+            take(first);
+            first = false;
+          })
+        : null;
     watch?.observe(gallery);
     return () => {
       live = false;
+      fontSet?.removeEventListener?.("loadingdone", refont);
       watch?.disconnect();
     };
   }, []);

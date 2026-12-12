@@ -153,7 +153,13 @@ function FxLoopStage({
         const opening = burstLoop(recorded, mode, { killAfterMs: handlersRef.current.killAfterMs });
         stage.setLoop(opening);
         const renderer = markingFirstFrame(stage.plateRenderer, () => alive && setDrawn(entry.id));
-        player = createPlayer({ host: boxRef.current, loop: opening, size: plateSize, renderer, onState: (next) => alive && setState(next) });
+        /* Плита мертва посреди показа (декодер падает на каждом кадре): хозяин получает ту же ошибку, что при неоткрывшейся петле, — и показывает прежнюю сцену, которая идёт сама. */
+        const onState = (next) => {
+          if (!alive) return;
+          setState(next);
+          if (next.status === "failed") setOpened({ id: entry.id, loop: null, error: String(next.error || "петля не играет") });
+        };
+        player = createPlayer({ host: boxRef.current, loop: opening, size: plateSize, renderer, onState });
         player.addLayer(stage.layer({ id: EFFECT_LAYER }));
         playerRef.current = player;
         if (import.meta.env?.DEV) window.__astralLoopPlayer = player;

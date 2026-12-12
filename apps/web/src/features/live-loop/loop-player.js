@@ -30,6 +30,15 @@ const LOOKAHEAD = Object.freeze({ card: 24, full: 10 });
 const BEHIND = 2;
 /* Кадров прогрева до первого показа. */
 const WARM_FRAMES = Object.freeze({ card: 12, full: 6 });
+/* Кадр, который не вышел из декодера столько раз подряд, считается потерянным: петля показывает прежний кадр и идёт дальше, а не стоит «буферизацией» насовсем. */
+const DECODE_ATTEMPTS = 3;
+/* Потерянный кадр пробуем взять снова не раньше чем через столько мс часов петли: сбой мог быть разовым, но долбить сломанный декодер каждый кадр незачем. */
+const LOST_RETRY_MS = 4000;
+/* Декодер завис и молчит (ни кадра, ни ошибки): столько мс часы стоят, прежде чем кадр признан потерянным. Сразу после потери срок короче — декодер, скорее всего, мёртв. */
+const STALL_GIVE_UP_MS = 5000;
+const STALL_GIVE_UP_AFTER_LOSS_MS = 800;
+/* Столько потерянных кадров подряд (ни один не декодировался) — плита мертва: петля сообщает «не вышла», хозяин показывает прежнюю сцену. */
+const LOST_STREAK_FAILED = 8;
 
 const defaultRaf = (callback) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(callback) : setTimeout(() => callback(Date.now()), 16));
 const defaultCaf = (handle) => (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame(handle) : clearTimeout(handle));
@@ -63,13 +72,21 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
   let seeked = true;
   let handle = 0;
   let disposed = false;
+  /* Часы тиков (сумма шагов, как у `playMs`, но идут и пока кадр не готов) — по ним сроки потерянных кадров; сколько мс подряд часы ждут кадр; сбои по кадрам. */
+  let clockMs = 0;
+  let stalledMs = 0;
+  let lostStreak = 0;
+  const failures = new Map();
+  /* Последний настоящий кадр, что был на экране: его показываем вместо потерянного. Он же лежит в `decoded`, а вышел из окна — живёт здесь, пока его не сменит другой. */
+  let held = null;
+  let heldIndex = -1;
   let sizeBox = { width: LOOP_SIZES[size].width, height: LOOP_SIZES[size].height };
   /* Декодированные кадры вокруг места показа: индекс → { color, depth } или обещание. */
   const decoded = new Map();
   const pending = new Map();
   let needsDepth = false;
 
-  const emit = () => onState?.({ status, done: progress.done, total: progress.total, stalled });
+  const emit = (error = "") => onState?.({ status, done: progress.done, total: progress.total, stalled, ...(error ? { error } : {}) });
 
   const wantsDepth = () => [...layers.values()].some((layer) => layer.needsDepth);
 
@@ -81,25 +98,79 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     return [...new Set(list)];
   }
 
+  const isLost = (index) => (failures.get(index)?.count ?? 0) >= DECODE_ATTEMPTS;
+  const lostCount = () => [...failures.values()].filter((miss) => miss.count >= DECODE_ATTEMPTS).length;
+
+  /* Кадр не декодировался: попытка записана; последняя из `DECODE_ATTEMPTS` — кадр потерян. Плита, где потеряно много кадров подряд, мертва целиком. */
+  function noteFailure(index) {
+    const miss = failures.get(index) ?? { count: 0, at: 0 };
+    miss.count += 1;
+    miss.at = clockMs;
+    failures.set(index, miss);
+    if (miss.count !== DECODE_ATTEMPTS) return;
+    lostStreak += 1;
+    if (lostStreak >= LOST_STREAK_FAILED && status === "ready") abandon();
+  }
+
   function ensure(index) {
     if (decoded.has(index) && (!needsDepth || decoded.get(index).depth) || pending.has(index)) return;
+    const miss = failures.get(index);
+    if (miss && miss.count >= DECODE_ATTEMPTS) {
+      if (clockMs - miss.at < LOST_RETRY_MS) return;
+      miss.count = DECODE_ATTEMPTS - 1;
+    }
     const task = Promise.resolve(loop.plates.decode(index, size, { depth: needsDepth })).then(
       (frame) => {
-        pending.delete(index);
-        if (disposed) return loop.plates.release?.(index, size, frame);
+        if (pending.get(index) === task) pending.delete(index);
+        if (disposed || status === "failed") return loop.plates.release?.(index, size, frame);
+        failures.delete(index);
+        lostStreak = 0;
+        /* Опоздавший кадр, который уже сменили другим (потерянный по таймеру, потом пришедший): лишний отпускаем. */
+        if (decoded.has(index) && (!needsDepth || decoded.get(index).depth)) return loop.plates.release?.(index, size, frame);
+        const older = decoded.get(index);
+        if (older && older !== held) loop.plates.release?.(index, size, older);
         decoded.set(index, frame);
         if (frame?.color?.width) sizeBox = { width: frame.color.width, height: frame.color.height };
         schedule();
       },
       () => {
-        pending.delete(index);
-        failed.add(index);
+        if (pending.get(index) === task) pending.delete(index);
+        if (disposed) return;
+        noteFailure(index);
+        schedule();
       },
     );
     pending.set(index, task);
   }
-  const failed = new Set();
 
+  /* Часы ждут кадр `index`: пока декодер не ответил ни кадром, ни ошибкой, считаем мс; дольше срока — кадр потерян, петля идёт дальше. */
+  function waitFor(index, elapsed) {
+    stalledMs += elapsed;
+    if (stalledMs < (lostStreak > 0 ? STALL_GIVE_UP_AFTER_LOSS_MS : STALL_GIVE_UP_MS)) return;
+    pending.delete(index);
+    failures.set(index, { count: DECODE_ATTEMPTS - 1, at: clockMs });
+    noteFailure(index);
+    stalledMs = 0;
+  }
+
+  /* Плита мертва (декодер падает на всех кадрах): всё отпущено, петля сообщает об этом, хозяин показывает прежнюю сцену. */
+  function abandon() {
+    status = "failed";
+    if (handle) caf(handle);
+    handle = 0;
+    releaseAll();
+    loop.plates.cancel?.(size);
+    emit("плита не декодируется");
+  }
+  /* Все удержанные кадры отпускаются по разу: тот, что на экране, мог остаться и в окне, и в `held`. */
+  function releaseAll() {
+    const frames = new Map([...decoded]);
+    if (held && ![...frames.values()].includes(held)) frames.set(heldIndex, held);
+    decoded.clear();
+    held = null;
+    heldIndex = -1;
+    for (const [index, frame] of frames) loop.plates.release?.(index, size, frame);
+  }
   function keepWindow(fromStep) {
     if (!plate) return;
     const keep = new Set(windowIndices(fromStep));
@@ -108,7 +179,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       if (keep.has(index)) continue;
       const frame = decoded.get(index);
       decoded.delete(index);
-      loop.plates.release?.(index, size, frame);
+      if (frame !== held) loop.plates.release?.(index, size, frame);
     }
   }
 
@@ -126,7 +197,8 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     }
     const { index, cycle } = frameAtStep(loop, atStep);
     const meta = loop.frames[index];
-    const here = decoded.get(index) || {};
+    /* Кадр потерян (декодер его не отдал) — на экране прежний настоящий кадр, часы идут дальше. */
+    const here = decoded.get(index) || (isLost(index) ? held : null) || {};
     const fresh = previous !== null && previous < atStep && !seeked ? shotsInWindow(loop, atStep, ((atStep - previous) * 1000) / loop.fps).map((item) => item.shot).reverse() : shotsAtStep(loop, atStep);
     const death = loop.death && index >= loop.death.frame && (cycle > 0 || atStep >= loop.death.frame) ? { frame: loop.death.frame, since: ((index - loop.death.frame) * 1000) / loop.fps } : null;
     return {
@@ -152,7 +224,17 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     };
   }
 
+  /* Настоящий кадр на экране становится «прежним»: прежний, что уже вышел из окна, отпускается. */
+  function hold(f) {
+    const frame = decoded.get(f.index);
+    if (!frame || frame === held) return;
+    if (held && ![...decoded.values()].includes(held)) loop.plates.release?.(heldIndex, size, held);
+    held = frame;
+    heldIndex = f.index;
+  }
+
   function drawFrame(f) {
+    if (f.plate) hold(f);
     renderer.begin?.(f);
     if (f.plate) renderer.setPlate?.(f);
     for (const layer of layers.values()) layer.draw(renderer.gl ?? null, f, layer.params);
@@ -167,7 +249,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     if (!plate) return true;
     const index = frameAtStep(loop, atStep).index;
     const have = decoded.get(index);
-    return Boolean(have && (!needsDepth || have.depth));
+    return Boolean(have && (!needsDepth || have.depth)) || isLost(index);
   };
 
   function tick(at) {
@@ -175,11 +257,13 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     if (disposed) return;
     const elapsed = lastTick ? Math.min(at - lastTick, MAX_STEP_MS) : 0;
     lastTick = at;
+    clockMs += elapsed;
     needsDepth = wantsDepth();
     if (status === "ready" && wantPlay) {
       const next = Math.max(0, stepAtTime(plate ? loop : { fps: 60 }, playMs + elapsed));
       keepWindow(next);
       if (ready(next)) {
+        stalledMs = 0;
         playMs += elapsed;
         step = next;
         if (stalled) {
@@ -192,10 +276,14 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
           stalled = true;
           emit();
         }
+        waitFor(frameAtStep(loop, next).index, elapsed);
       }
     } else if (dirty && status === "ready") {
       keepWindow(step);
-      if (ready(step)) drawFrame(buildFrame(step, null));
+      if (ready(step)) {
+        stalledMs = 0;
+        drawFrame(buildFrame(step, null));
+      } else waitFor(frameAtStep(loop, step).index, elapsed);
     }
     if (!disposed && status === "ready" && (wantPlay || (dirty && !ready(step)))) schedule();
     else lastTick = 0;
@@ -237,7 +325,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     host,
     /** Готова ли петля к показу (прогрев кадров прошёл) и сколько скачано. */
     get state() {
-      return { status, ...progress, stalled };
+      return { status, ...progress, stalled, lost: lostCount() };
     },
     /** Обещание прогрева; отказ — загрузка не вышла. */
     ready: loaded,
@@ -317,7 +405,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       handle = 0;
       for (const layer of layers.values()) layer.dispose?.();
       layers.clear();
-      if (plate) for (const [index, frame] of decoded) loop.plates.release?.(index, size, frame);
+      if (plate) releaseAll();
       decoded.clear();
       loop?.plates?.cancel?.(size);
     },

@@ -704,11 +704,13 @@ export async function gameShapeIndex(shapes = null, torsos = undefined) {
     index.set(`${match[1].toLowerCase()}|${folder}|${Number(match[2])}`, { sleeve: shape.sleeve, hood: Boolean(shape.hood) });
   }
   for (const [key, entry] of Object.entries(table?.tops || {})) {
-    const [, folder, number] = key.split("|");
+    const [gender, folder, number] = key.split("|");
     const hides = entry?.[1];
     if (!folder || !Number.isInteger(Number(number)) || !Number.isFinite(hides)) continue;
     const at = `jbib|${folder}|${Number(number)}`;
-    index.set(at, { ...(index.get(at) || {}), hides });
+    /* `trunk` — доля туловища, что торс этого места прячет (`hiddenTrunk` таблицы): окно по ней говорит «пропадут торс и руки» (`torso-fit.js`, `bodyCut`). Нет в таблице — поля нет. */
+    const trunk = table?.torsos?.[gender]?.[entry[0]]?.hiddenTrunk;
+    index.set(at, { ...(index.get(at) || {}), hides, ...(Number.isFinite(trunk) ? { trunk } : {}) });
   }
   /* Верхи без магазинной меты (базовая игра): торс оценён по крою самой вещи при переписи (`guess`), вещь помечена — окно скажет, что торс не прочитан, а оценён. */
   for (const [key, hides] of Object.entries(table?.guess || {})) {
@@ -1480,6 +1482,9 @@ export async function catalogColourPicture({ letter = "", colours = null, textur
  */
 const CATALOG_BUILD = "js3";
 
+/* Высота модели вещи каталога (`top`, м): по ней окно узнаёт вещь без тела — «торс и руки пропадут» (`packages/clothing/torso-fit.js`, `bodyCut`). Нет высоты — поля нет. */
+const heightOf = (shape) => (Number.isFinite(shape?.top) ? { top: shape.top } : {});
+
 /* Разобранные модели каталога в памяти Desktop: вещь и показ → `{ shape, drawable }`. */
 const parsedCatalogModels = new Map();
 const PARSED_LIMIT = 8;
@@ -1528,6 +1533,11 @@ export async function readCatalogClothingModel(input, context, deps) {
   /* Крой вещи каталога — как у вещи игры, по её модели (фикс 5). */
   const shapeFile = `${cached}.shape.json`;
   let shape = bytes ? await fs.readFile(shapeFile, "utf8").then(JSON.parse).catch(() => null) : null;
+  /* Крой в кэше без высоты (записан до 12.12.2026): модель собирается заново, высота нужна окну для «торс и руки пропадут». Вещи без кроя (не верх) файла кроя не имеют — их кэш цел. */
+  if (shape && !Number.isFinite(shape.top)) {
+    bytes = null;
+    shape = null;
+  }
   /* На модели не та расцветка, что просили (`catalogColourPicture`): такой GLB на диск не кладётся — ответ повторит подмену и в окне пометит плитку, а не запомнит её навсегда. */
   let colourLost = null;
   if (!bytes) {
@@ -1600,7 +1610,7 @@ export async function readCatalogClothingModel(input, context, deps) {
     }
     if (!colourLost) {
       await atomicWrite(cached, bytes);
-      if (shape?.sleeve) await atomicWrite(shapeFile, Buffer.from(JSON.stringify({ sleeve: shape.sleeve, hood: Boolean(shape.hood) }))).catch(() => {});
+      if (shape?.sleeve) await atomicWrite(shapeFile, Buffer.from(JSON.stringify({ sleeve: shape.sleeve, hood: Boolean(shape.hood), ...heightOf(shape) }))).catch(() => {});
     }
   }
   if (bytes.length > MAX_MODEL_BYTES)
@@ -1612,7 +1622,7 @@ export async function readCatalogClothingModel(input, context, deps) {
     id,
     size: bytes.length,
     bytes: asArrayBuffer(bytes),
-    ...(shape?.sleeve ? { shape: { sleeve: shape.sleeve, hood: Boolean(shape.hood) } } : {}),
+    ...(shape?.sleeve ? { shape: { sleeve: shape.sleeve, hood: Boolean(shape.hood), ...heightOf(shape) } } : {}),
     /* Только когда подмена была: ответ без неё прежний байт в байт. */
     ...(colourLost ? { colourLost } : {}),
   };

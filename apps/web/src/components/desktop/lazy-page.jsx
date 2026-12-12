@@ -10,12 +10,15 @@ import PageLoading from "../ui/PageLoading.jsx";
  * страницы строка «Загружаю…» (`ui/PageLoading.jsx`; прозрачная первые
  * 100 мс, чтобы быстрый кусок не мигал подписью), а не пустой экран.
  *
+ * `fallback(props)` — свой запасной кадр вместо строки: у страницы мода это каркас с названием (`ModOpeningFrame`), чтобы
+ * щелчок по карточке менял экран сразу, пока кусок едет.
+ *
  * Кусок можно подтянуть заранее (`preload`). Тогда первый показ обходится
  * без заглушки: React.lazy получает от загрузчика уже исполненный thenable,
  * разрешает страницу в том же рендере и не показывает запасной кадр, за
  * которым React ещё и придерживает содержимое на 300 мс.
  */
-export function lazyPage(load) {
+export function lazyPage(load, { fallback = null } = {}) {
   let loaded = null;
   let loading = null;
   const preload = () =>
@@ -28,7 +31,7 @@ export function lazyPage(load) {
   );
   function LazyPage(props) {
     return (
-      <Suspense fallback={<PageLoading />}>
+      <Suspense fallback={fallback ? fallback(props) : <PageLoading />}>
         <Page {...props} />
       </Suspense>
     );

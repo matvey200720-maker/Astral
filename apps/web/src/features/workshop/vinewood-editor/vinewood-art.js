@@ -11,7 +11,7 @@
  * рамкой (`vinewoodSelectionObject`).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   VINEWOOD_INVENTORY,
@@ -28,6 +28,7 @@ import {
 } from "@modovik/climb-contract/recolor/vinewood";
 import { getWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
 import { useOwnFontReady } from "../emblem/own-font.js";
+import { colorGestureId, subscribeColorGesture } from "../../../components/ui/color-gesture.js";
 import { loadSceneImage } from "../model-stage/scene-textures.js";
 import { shapeProxy } from "../model-stage/selection-highlight.js";
 import { VINEWOOD_PICK, VINEWOOD_SIGN_GROUPS } from "./vinewood-aim.js";
@@ -81,6 +82,32 @@ async function imagePixels(image, max = 0) {
   if (!context) return null;
   context.drawImage(image, 0, 0, width, height);
   return { rgba: context.getImageData(0, 0, width, height).data, width, height };
+}
+
+/* Тот же холст, новые пиксели: смена цвета не строит сетки букв заново. */
+function repaintTexture(texture, rgba) {
+  const canvas = texture?.image;
+  const context = canvas?.getContext?.("2d");
+  if (!context) return;
+  context.putImageData(new ImageData(new Uint8ClampedArray(rgba), canvas.width, canvas.height), 0, 0);
+  texture.needsUpdate = true;
+}
+
+/* Черновая краска, пока водят по палитре: пиксели считаются на половине размера и растягиваются на холст — вдвое меньше
+   работы на цвет (около 17 мс на ×1 при 2048 × 256), а полный размер возвращается на отпускании. */
+function repaintTextureQuick(texture, rgba, width, height) {
+  const canvas = texture?.image;
+  const context = canvas?.getContext?.("2d");
+  const draft = typeof document === "undefined" ? null : document.createElement("canvas");
+  if (!context || !draft) return false;
+  draft.width = width;
+  draft.height = height;
+  draft.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = true;
+  context.drawImage(draft, 0, 0, canvas.width, canvas.height);
+  texture.needsUpdate = true;
+  return true;
 }
 
 /* Картинка из хранилища окна → пиксели. */
@@ -220,11 +247,18 @@ export function vinewoodObjects(project, { sheets = {}, logo = null, detail = "f
     out.push(logoMesh);
   } else {
     const size = detail === "full" ? [2048, 256] : [512, 64];
-    const pixels = vinewoodWordPixels(normal, { width: size[0], height: size[1], metal: sheets.metal || null, layout: shape.layout });
-    const map = textureFrom(pixels, size[0], size[1]);
+    const paint = (work, scale = 1) => vinewoodWordPixels(work, { width: size[0] * scale, height: size[1] * scale, metal: sheets.metal || null, layout: shape.layout });
+    const map = textureFrom(paint(normal), size[0], size[1]);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0.15, side: THREE.FrontSide });
     const word = vinewoodWordObject(shape, material, { origin, simplify: detail === "full" ? 0.45 : 1.2, sides: detail === "full" });
-    if (word) out.push(word);
+    if (word)
+      out.push({
+        ...word,
+        repaint: (work, { draft = false } = {}) => {
+          if (draft && repaintTextureQuick(map, paint(work, 0.5), size[0] / 2, size[1] / 2)) return;
+          repaintTexture(map, paint(work));
+        },
+      });
     else {
       material.map?.dispose();
       material.dispose();
@@ -279,12 +313,19 @@ export function useVinewoodLogo(asset, { max = 2048 } = {}) {
  * Объекты кадра редактора: пересобираются по смыслу работы и листам.
  * `logo` — пиксели логотипа (`useVinewoodLogo`).
  */
-export function useVinewoodObjects({ asset, project, logo = null }) {
+export function useVinewoodObjects({ asset, project, logo = null, onPaint = null }) {
   const sheets = useVinewoodSheets(asset);
   const normal = normalizeVinewoodProject(project);
   /* Свой шрифт открылся из хранилища окна — буквы пересобираются им. */
   const fontReady = useOwnFontReady(normal.font === "custom" ? normal.fontAsset : "");
-  const key = JSON.stringify([normal.mode, normal.text, normal.font, normal.fontAsset, fontReady, normal.height, normal.width, normal.spacing, normal.look, normal.letters, normal.relief, normal.logo.asset, normal.logoHeight]);
+  const key = JSON.stringify([normal.mode, normal.text, normal.font, normal.fontAsset, fontReady, normal.height, normal.width, normal.spacing, normal.logo.asset, normal.logoHeight]);
+  /* Краска — отдельно от формы: цвет приходит раз за кадр, пока водят палитру, а сетки букв строятся десятки миллисекунд. */
+  const paintKey = JSON.stringify([normal.look, normal.letters, normal.relief]);
+  const painted = useRef(null);
+  /* Что докрасить начисто на отпускании палитры: черновая краска жеста → полный размер. */
+  const unfinished = useRef(null);
+  const paintDone = useRef(onPaint);
+  paintDone.current = onPaint;
   const objects = useMemo(
     () => vinewoodObjects(normal, { sheets, logo }),
     // Сетки пересобираются по смыслу работы (`key`), а не по новому объекту.
@@ -292,6 +333,29 @@ export function useVinewoodObjects({ asset, project, logo = null }) {
     [key, sheets, logo],
   );
   useEffect(() => () => objects.forEach((item) => item.dispose()), [objects]);
+  useEffect(() => {
+    const before = painted.current;
+    painted.current = { objects, paintKey };
+    /* Только что собранные объекты уже покрашены этой краской. */
+    if (!before || before.objects !== objects || before.paintKey === paintKey) return;
+    const draft = colorGestureId() !== 0;
+    for (const item of objects) item.repaint?.(normal, { draft });
+    unfinished.current = draft ? { objects, normal } : null;
+    paintDone.current?.();
+    // `normal` — та же работа, что дала `paintKey`; `onPaint` только просит кадр.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [objects, paintKey]);
+  useEffect(
+    () =>
+      subscribeColorGesture(() => {
+        const last = unfinished.current;
+        if (colorGestureId() !== 0 || !last) return;
+        unfinished.current = null;
+        for (const item of last.objects) item.repaint?.(last.normal);
+        paintDone.current?.();
+      }),
+    [],
+  );
   return objects;
 }
 

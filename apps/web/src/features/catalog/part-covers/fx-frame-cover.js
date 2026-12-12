@@ -794,7 +794,7 @@ export function sheetSize(width, height) {
  * Лист карточки — записью базы: сетка — автора (`ptxclipregions.dat` его пакета), иначе как у листа игры под тем же именем, иначе 1×1. Размер — свой, не
  * как у штатного листа: 13.11.2026 у HALLOWEEN `ptfx_blood_spray` — 2880 × 2880 (кадр 411 точек), а штатный лист в базе — превью, и пятно на кадре выходило мыльным.
  */
-async function sheetOfDds(bytes, like, grid) {
+export async function sheetOfDds(bytes, like, grid) {
   const top = decodeDds(wholeMipLevels(bytes)).levels[0];
   const { width, height } = sheetSize(top.width, top.height);
   const full = document.createElement("canvas");
@@ -868,15 +868,24 @@ function ruleSlot(base) {
  * попадания в тело; вспышка карабина, след, попадание в стену — сцена трассера. `card` — `{ strategy, merge, patches?, effects?,
  * dds: [{ name, bytes }], grids?, ownExport? }`. Ответ — `{ png, note }` или `{ reason }`.
  */
-export async function fxCoreCover({ card }) {
-  const [{ coreCoverPlan }, base] = await Promise.all([import("./core-cover.js"), loadBase()]);
-  if (!base?.impact?.model && !base?.tracerScene?.exports?.length) return { reason: "правил эффектов из игры нет (--game, --keys)" };
+/**
+ * Листы карточки ядра записями базы (`{ имя: { width, height, columns, rows, png } }`): лист, чьё имя есть у игры, ложится под её написанием имени. Их читает и кадр
+ * «Эффектов (ядро)» (`fxCoreCover`), и живая петля попаданий с ядром автора (`live-loop/author-hit-base.js`).
+ */
+export async function coreCardSheets(base, card) {
   const known = { ...(base.tracerScene?.sheets || {}), ...(base.impact?.sheets || {}) };
   const sheets = {};
   for (const { name, bytes } of card.dds || []) {
     const key = Object.keys(known).find((item) => item.toLowerCase() === name.toLowerCase());
     sheets[key || name] = await sheetOfDds(bytes, known[key], card.grids?.[name.toLowerCase()]);
   }
+  return sheets;
+}
+
+export async function fxCoreCover({ card }) {
+  const [{ coreCoverPlan }, base] = await Promise.all([import("./core-cover.js"), loadBase()]);
+  if (!base?.impact?.model && !base?.tracerScene?.exports?.length) return { reason: "правил эффектов из игры нет (--game, --keys)" };
+  const sheets = await coreCardSheets(base, card);
   const plan = coreCoverPlan(base, { ...card, sheets });
   if (!plan.scene) return { reason: plan.reason };
   if (plan.scene === "tracer") return coreTracerCover(base, plan);

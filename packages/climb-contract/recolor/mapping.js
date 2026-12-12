@@ -58,6 +58,7 @@ import MAPPING_INVENTORY from "./inventory/mapping.js";
 import MAPPING_STOCK from "./inventory/mapping-stock.js";
 import { normalizePlaceItems, placeItemsSignature } from "./place-item-looks.js";
 import { hasPlaceModels, joinLostInCode, normalizePlaceModels, placeModelsLostInCode, placeModelsSignatureField } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { MAPPING_INVENTORY, MAPPING_STOCK };
 
@@ -242,6 +243,9 @@ export function createMappingProject() {
 
 /** Приводит работу в порядок; места, которых в описи нет, отбрасываются. */
 export function normalizeMappingProject(input) {
+  return remembered(normalizeMappingProject, input, "", () => normalizeMappingProjectRaw(input));
+}
+function normalizeMappingProjectRaw(input) {
   const source = plain(input);
   const locations = plain(source.locations);
   const legacy = Number.isFinite(Number(source.schema)) && Number(source.schema) < 2;

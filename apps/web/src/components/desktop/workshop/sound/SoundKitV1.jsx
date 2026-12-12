@@ -191,6 +191,40 @@ function OwnFile({ design, asset, guideSeconds, need, onTrim, onFit }) {
   );
 }
 
+/*
+ * Плитка галереи под мышью или в фокусе → её вариант (11.12.2026, слово владельца: звук шаблона — сразу по щелчку): по ней
+ * студия заранее собирает звук. Галерея общая, своих меток у плиток нет — вариант ищется по подписи.
+ */
+function tileChoice(event, items) {
+  const tile = event.target?.closest?.(".ui-v1-tile");
+  if (!tile || tile.disabled) return null;
+  const name = tile.querySelector(".ui-v1-tile-name")?.textContent?.trim();
+  return items.find((item) => item.label === name)?.id ?? null;
+}
+
+/* Обёртка галереи, которая не меняет раскладку (`display: contents`): наведение и фокус плитки → `onWarm(вариант)`. */
+function WarmTiles({ items, onWarm, children }) {
+  const last = useRef(null);
+  const warm = (event) => {
+    const id = tileChoice(event, items);
+    if (id === null || id === last.current) return;
+    last.current = id;
+    onWarm?.(id);
+  };
+  return (
+    <div
+      className="snd-v1-warm"
+      onPointerOver={warm}
+      onFocus={warm}
+      onPointerLeave={() => {
+        last.current = null;
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 const presetItem = (preset) => ({
   id: preset.id,
   label: tr(preset.title),
@@ -232,9 +266,52 @@ export function WeaponSoundsV1({
   const language = useUiLanguage();
   const icons = useGameWeaponIcons();
   const [fileInput, pick] = useFilePick(actions.files);
+  /*
+   * Кнопки строки (▶ и свой файл) — одни и те же функции на всю жизнь списка: строка V1 перерисовывается, только если в ней
+   * поменялось видимое (`row-same.js`), а новые обработчики на каждый показ перерисовывали все 64 строки на любой щелчок
+   * (11.12.2026, «Не отвечает» у владельца на 63 изменённых стволах). Зовут они последние `actions` и выбор файла.
+   */
+  const latest = useRef({ actions, pick });
+  latest.current = { actions, pick };
+  const rowHandlers = useRef(new Map());
+  const handlersOf = (id) => {
+    let handlers = rowHandlers.current.get(id);
+    if (!handlers) {
+      handlers = {
+        listen: () => latest.current.actions.listen(id),
+        replace: () => latest.current.pick(id),
+      };
+      rowHandlers.current.set(id, handlers);
+    }
+    return handlers;
+  };
   const groups = useMemo(
     () => weaponSoundsByGroup(),
     // Язык — в зависимостях: названия групп переводятся при отрисовке.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [language],
+  );
+  /* Шаблоны «Всё сразу» — один список на язык. */
+  const allItems = useMemo(
+    () => [
+      {
+        id: "original",
+        label: tr("Голос игры"),
+        icon: <Waveform aria-hidden="true" />,
+      },
+      {
+        id: "silent",
+        label: tr("Без выстрела"),
+        icon: <Prohibit aria-hidden="true" />,
+      },
+      ...WEAPON_TEMPLATE_KEYS.map((template) => ({
+        id: template.key,
+        label: tr(template.title),
+        title: templateTitle(template.hint),
+        icon: <PresetIcon id={`all:${template.key}`} />,
+      })),
+    ],
+    // Язык — в зависимостях: подписи плиток переводятся при отрисовке.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [language],
   );
@@ -269,31 +346,16 @@ export function WeaponSoundsV1({
         summary={tr("Один шаблон на все стволы — свой файл остаётся")}
         applied={allTemplate !== "" && allTemplate !== "original"}
       >
-        <V1Gallery
-          label={tr("Шаблоны")}
-          note={String(WEAPON_TEMPLATE_KEYS.length)}
-          own={null}
-          items={[
-            {
-              id: "original",
-              label: tr("Голос игры"),
-              icon: <Waveform aria-hidden="true" />,
-            },
-            {
-              id: "silent",
-              label: tr("Без выстрела"),
-              icon: <Prohibit aria-hidden="true" />,
-            },
-            ...WEAPON_TEMPLATE_KEYS.map((template) => ({
-              id: template.key,
-              label: tr(template.title),
-              title: templateTitle(template.hint),
-              icon: <PresetIcon id={`all:${template.key}`} />,
-            })),
-          ]}
-          value={allTemplate}
-          onChange={(key) => actions.templateAll(key)}
-        />
+        <WarmTiles items={allItems} onWarm={actions.warmAll}>
+          <V1Gallery
+            label={tr("Шаблоны")}
+            note={String(WEAPON_TEMPLATE_KEYS.length)}
+            own={null}
+            items={allItems}
+            value={allTemplate}
+            onChange={(key) => actions.templateAll(key)}
+          />
+        </WarmTiles>
       </V1AllAtOnce>
       <V1Divider />
       {groups.map((group) => (
@@ -351,8 +413,8 @@ export function WeaponSoundsV1({
                       name={weaponTitle(weapon)}
                       canListen={choice !== "original" || canHearGame}
                       canReplace={!importing}
-                      onListen={() => actions.listen(weapon.id)}
-                      onReplace={() => pick(weapon.id)}
+                      onListen={handlersOf(weapon.id).listen}
+                      onReplace={handlersOf(weapon.id).replace}
                     />
                   ) : null
                 }
@@ -372,24 +434,26 @@ export function WeaponSoundsV1({
               >
                 {voiced && current ? (
                   <>
-                    <V1Gallery
-                      label={tr("Звук")}
-                      own={{
-                        label: tr("Свой звук"),
-                        disabled: importing,
-                        onClick: () => pick(weapon.id),
-                      }}
-                      items={items}
-                      value={choice}
-                      onChange={(id) =>
-                        actions.choose(
-                          id,
-                          (presets[weapon.group] || []).find(
-                            (item) => item.id === id,
-                          ),
-                        )
-                      }
-                    />
+                    <WarmTiles items={items} onWarm={actions.warm}>
+                      <V1Gallery
+                        label={tr("Звук")}
+                        own={{
+                          label: tr("Свой звук"),
+                          disabled: importing,
+                          onClick: () => pick(weapon.id),
+                        }}
+                        items={items}
+                        value={choice}
+                        onChange={(id) =>
+                          actions.choose(
+                            id,
+                            (presets[weapon.group] || []).find(
+                              (item) => item.id === id,
+                            ),
+                          )
+                        }
+                      />
+                    </WarmTiles>
                     {importing ? (
                       <p className="snd-kit-hint">{tr("Читаем файл…")}</p>
                     ) : null}

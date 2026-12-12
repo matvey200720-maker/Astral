@@ -37,6 +37,25 @@
  * сходятся в общих серединах — одна сплошная стенка вдоль оси ленты.
  * Ширина — сдвиг вершины поперёк ленты, общий у всех треугольников её
  * звена (в углу — по биссектрисе, как стык под углом).
+ *
+ * Стыки и поворот (исправление 11.12.2026, «при большой ширине на стыках
+ * ленты не соприкасаются, остаётся тонкая линия, которая не расширяется»).
+ * Что нашлось на настоящих лентах десяти районов при ширине 4 м:
+ *   1. Ширина точки считалась общей подгонкой по осям всех ячеек вокруг неё;
+ *      на коротких звеньях (дуги, «ступеньки» 0,3 м, углы) ось ячейки шумит.
+ *      Теперь точка идёт вдоль нормали оси у узла стенки на середине её же
+ *      поперечного ребра (там касательная — по двум соседним отрезкам, а у
+ *      конца цепочки, в который упирается другая, — общая для обоих концов).
+ *   2. Длинное звено на смене цвета режется диагональю на два треугольника
+ *      разных цветов; у острия каждого нет своего поперечника, и точка уезжала
+ *      куда придётся (клин, тонкая нитка). Острие берёт сдвиг точки того же
+ *      места в другом цвете — диагональ цветов остаётся диагональю.
+ *   3. Ленты соседних зон лежат вплотную (оси в 0,425 м, край каждой — на
+ *      границе). Обе росли от своих осей и налезали друг на друга (54 % площади
+ *      лент — под лентой другого цвета, в игре мерцание). Теперь у ленты с
+ *      соседом край у границы стоит на месте, а свободный растёт на всю
+ *      прибавку: ленты встречаются краями на самой границе, нахлёста нет.
+ *      Ленте без соседа, как и прежде, растёт в обе стороны от оси.
  */
 
 import { hexBytes, normalizeRecolourHex } from "./colour.js";
@@ -858,6 +877,360 @@ export function mslRibbon(source) {
     }
     shift[g * 2] = sx;
     shift[g * 2 + 1] = sy;
+  }
+
+  /*
+   * 5а. Угловой стык по оси (исправление 11.12.2026, «на стыках и поворотах
+   * остаётся тонкая линия»). Подгонка выше смешивает оси всех ячеек вокруг
+   * точки: на коротких звеньях (дуги, «ступеньки» в 0,3 м, слепки в углу)
+   * ось ячейки шумит, и точка уезжает клином или остаётся на месте. Здесь
+   * точка двигается по поперечнику своего же ребра: берётся узел стенки на
+   * середине ребра, у узла — касательная оси (по двум соседним отрезкам,
+   * короткие продолжаются до 0,15 м), и точка идёт вдоль нормали
+   * касательной — угол даёт стык по биссектрисе, прямая — просто нормаль.
+   * Общие рёбра соседних ячеек у них общие, поэтому лента остаётся сплошной
+   * без щели и без клина на любой ширине. Где узла нет — прежний ответ.
+   */
+  const candidates = Array.from({ length: groups }, () => []);
+  /* Длина поперечника у узла: у узких мест ленты мода (полуширина 0,21 м) прибавка должна быть той же, что у обычной; косые поперечники не трогаем. */
+  const TINY_RUNG = 0.12;
+  const rungLength = new Map();
+  for (let t = 0; t < count; t += 1) {
+    if (!live(t)) continue;
+    for (let e = 0; e < 3; e += 1) {
+      if (!proper(t, e)) continue;
+      const key = `e${keyOf(t, e)}`;
+      if (!nodes.has(key)) continue;
+      if (!rungLength.has(key)) {
+        const a = P(cornerOf(t, e));
+        const b = P(cornerOf(t, e + 1));
+        rungLength.set(key, Math.hypot(b[0] - a[0], b[1] - a[1]));
+      }
+      for (const g of [groupOf(t, e), groupOf(t, e + 1)]) if (!candidates[g].includes(key)) candidates[g].push(key);
+    }
+  }
+  const TANGENT_REACH = 0.15;
+  const reach = (key, at) => {
+    const origin = nodes.get(key).point;
+    let from = key;
+    let segment = at;
+    for (let guard = 0; guard < 12; guard += 1) {
+      const item = segments[segment];
+      const next = item.a === from ? item.b : item.a;
+      const point = nodes.get(next).point;
+      const further = links.get(next) || [];
+      if (Math.hypot(point[0] - origin[0], point[1] - origin[1]) >= TANGENT_REACH || further.length !== 2) return point;
+      from = next;
+      segment = further[0] === segment ? further[1] : further[0];
+    }
+    return nodes.get(from).point;
+  };
+  const cellComponent = new Map();
+  for (let t = 0; t < count; t += 1) if (live(t)) cellComponent.set(cell[t], component[t]);
+  const nodeComponent = (key) => cellComponent.get(segments[(links.get(key) || [0])[0]]?.cell);
+  const outwardDirs = (key) => {
+    const origin = nodes.get(key).point;
+    return (links.get(key) || [])
+      .map((at) => {
+        const point = reach(key, at);
+        const dx = point[0] - origin[0];
+        const dy = point[1] - origin[1];
+        const length = Math.hypot(dx, dy);
+        return length > 1e-6 ? [dx / length, dy / length] : null;
+      })
+      .filter(Boolean);
+  };
+  /* Концы цепочек по месту (клетки 0,1 м): угол границы — две цепочки, что кончаются в одной точке. */
+  const endGrid = new Map();
+  for (const [key, list] of links) {
+    if (list.length !== 1) continue;
+    const point = nodes.get(key).point;
+    const at = `${Math.round(point[0] * 10)},${Math.round(point[1] * 10)}`;
+    if (!endGrid.has(at)) endGrid.set(at, []);
+    endGrid.get(at).push(key);
+  }
+  const JOINT_REACH = 0.3;
+  /* Куда уходит парная цепочка из той же точки (не в ту же сторону: так лежит двойник). */
+  const jointMate = (key, own) => {
+    const point = nodes.get(key).point;
+    const mine = nodeComponent(key);
+    let best = null;
+    let bestDot = 0.9;
+    const cx = Math.round(point[0] * 10);
+    const cy = Math.round(point[1] * 10);
+    for (let x = cx - 1; x <= cx + 1; x += 1)
+      for (let y = cy - 1; y <= cy + 1; y += 1)
+        for (const other of endGrid.get(`${x},${y}`) || []) {
+          if (other === key || nodeComponent(other) === mine) continue;
+          const there = nodes.get(other).point;
+          if (Math.hypot(there[0] - point[0], there[1] - point[1]) > JOINT_REACH) continue;
+          const [dir] = outwardDirs(other);
+          if (!dir) continue;
+          const dot = own[0] * dir[0] + own[1] * dir[1];
+          if (dot < bestDot) {
+            bestDot = dot;
+            best = dir;
+          }
+        }
+    return best;
+  };
+  const tangents = new Map();
+  const tangentAt = (key) => {
+    if (tangents.has(key)) return tangents.get(key);
+    let result = null;
+    const outward = outwardDirs(key);
+    if (outward.length === 1) {
+      result = outward[0];
+      /* Конец цепочки, в который упирается другая: стык под углом, общий для обоих концов. */
+      const mate = jointMate(key, outward[0]);
+      if (mate) {
+        const dx = outward[0][0] - mate[0];
+        const dy = outward[0][1] - mate[1];
+        const length = Math.hypot(dx, dy) || 1;
+        result = [dx / length, dy / length];
+      }
+    } else if (outward.length > 1) {
+      /* Из нескольких отрезков (развилка) — две самые разные стороны. */
+      let bestDot = Infinity;
+      for (let i = 0; i < outward.length; i += 1)
+        for (let j = i + 1; j < outward.length; j += 1) {
+          const dot = outward[i][0] * outward[j][0] + outward[i][1] * outward[j][1];
+          if (dot < bestDot) {
+            bestDot = dot;
+            const dx = outward[i][0] - outward[j][0];
+            const dy = outward[i][1] - outward[j][1];
+            const length = Math.hypot(dx, dy) || 1;
+            result = bestDot > 0.5 ? null : [dx / length, dy / length];
+          }
+        }
+    }
+    tangents.set(key, result);
+    return result;
+  };
+  /*
+   * Ленты соседних зон лежат вплотную: у границы две ленты, оси в 0,425 м
+   * друг от друга, у каждой край на самой границе. Если расширять обе от
+   * своих осей, они налезают друг на друга (в игре — мерцание цветов), а
+   * между ними и соседним звеном остаются клинья. Поэтому у ленты с соседом
+   * (другая цепочка, параллельна, ось в 0,3–0,55 м сбоку) край у границы
+   * остаётся на месте, а растёт только свободный край — на всю прибавку.
+   * Соседи с обеих сторон или ни с одной — как раньше, от оси.
+   */
+  const SEG_CELL = 2;
+  const segGrid = new Map();
+  segments.forEach((item, at) => {
+    const a = nodes.get(item.a).point;
+    const b = nodes.get(item.b).point;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.02) return;
+    const x0 = Math.floor(Math.min(a[0], b[0]) / SEG_CELL) - 1;
+    const x1 = Math.floor(Math.max(a[0], b[0]) / SEG_CELL) + 1;
+    const y0 = Math.floor(Math.min(a[1], b[1]) / SEG_CELL) - 1;
+    const y1 = Math.floor(Math.max(a[1], b[1]) / SEG_CELL) + 1;
+    for (let x = x0; x <= x1; x += 1)
+      for (let y = y0; y <= y1; y += 1) {
+        const at2 = x * 100003 + y;
+        if (!segGrid.has(at2)) segGrid.set(at2, []);
+        segGrid.get(at2).push(at);
+      }
+  });
+  const partners = new Map();
+  /*
+   * Сосед — на той же высоте. Ленты мода лежат и на разных высотах (в
+   * Гетто, Миррор-Парке, Виноградниках — до 28 м друг над другом): в плане
+   * их оси тоже ложатся в 0,4 м, но в игре между ними воздух, и краю
+   * держаться не за что. Раньше такой «сосед» держал край на месте, и лента
+   * на этом куске росла в одну сторону на двойную прибавку, а в стороне от
+   * него — в обе: центр ленты скакал на ~1,8 м (клин и «ступенька» на звене;
+   * 6 % пар «соседей» стояли выше или ниже на 8 м и больше). У настоящих
+   * соседей разница высот — до полуметра (89 %).
+   */
+  const PARTNER_LEVEL = 1;
+  const partnerNear = (px, py, pz, tangent, mine) => {
+    const nx = -tangent[1];
+    const ny = tangent[0];
+    let left = false;
+    let right = false;
+    for (const at of segGrid.get(Math.floor(px / SEG_CELL) * 100003 + Math.floor(py / SEG_CELL)) || []) {
+      const item = segments[at];
+      if (cellComponent.get(item.cell) === mine) continue;
+      const a = nodes.get(item.a).point;
+      const b = nodes.get(item.b).point;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const length = Math.hypot(dx, dy);
+      if (length < 0.02 || Math.abs((dx * tangent[0] + dy * tangent[1]) / length) < 0.8) continue;
+      /* Ближайшая точка отрезка (в стыке двух отрезков проекция может выпасть из обоих). */
+      const along = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (length * length)));
+      const fx = a[0] + dx * along - px;
+      const fy = a[1] + dy * along - py;
+      const distance = Math.hypot(fx, fy);
+      if (distance < 0.12 || distance > 0.62) continue;
+      if (Math.abs(a[2] + (b[2] - a[2]) * along - pz) > PARTNER_LEVEL) continue;
+      /* Сосед сбоку, а не впереди: направление на него — поперёк оси. */
+      if (Math.abs(fx * tangent[0] + fy * tangent[1]) > 0.5 * distance) continue;
+      if (fx * nx + fy * ny > 0) left = true;
+      else right = true;
+    }
+    return [left, right];
+  };
+  const partnerAt = (key, tangent) => {
+    if (!partners.has(key)) {
+      const [px, py, pz] = nodes.get(key).point;
+      partners.set(key, partnerNear(px, py, pz, tangent, nodeComponent(key)));
+    }
+    return partners.get(key);
+  };
+  /*
+   * Точка без своего поперечника. В густых местах (слепки из десятков
+   * крошечных треугольников) у края нет ни одного поперечного ребра — прежняя
+   * подгонка там давала то место, куда уехала точка: «пролёт» без ленты или
+   * узкая нитка среди широких плит. Такая точка идёт от ближнего отрезка оси
+   * своей цепочки (до 0,9 м): её расстояние от оси растёт так же, как у
+   * соседей с поперечниками.
+   */
+  const AXIS_REACH = 0.9;
+  const axisNear = (px, py, mine) => {
+    let best = null;
+    let bestDistance = AXIS_REACH;
+    for (const at of segGrid.get(Math.floor(px / SEG_CELL) * 100003 + Math.floor(py / SEG_CELL)) || []) {
+      const item = segments[at];
+      if (cellComponent.get(item.cell) !== mine) continue;
+      const a = nodes.get(item.a).point;
+      const b = nodes.get(item.b).point;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const length = Math.hypot(dx, dy);
+      if (length < 0.02) continue;
+      const along = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (length * length)));
+      const foot = [a[0] + dx * along, a[1] + dy * along];
+      const distance = Math.hypot(px - foot[0], py - foot[1]);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { foot, level: a[2] + (b[2] - a[2]) * along, tangent: [dx / length, dy / length] };
+      }
+    }
+    return best;
+  };
+  const rungTangent = new Float64Array(groups * 2);
+  const fromAxis = (g, point, mine) => {
+    const axis = axisNear(point[0], point[1], mine);
+    if (!axis) return false;
+    const [ux, uy] = axis.tangent;
+    const lateral = -(point[0] - axis.foot[0]) * uy + (point[1] - axis.foot[1]) * ux;
+    const [nearLeft, nearRight] = partnerNear(axis.foot[0], axis.foot[1], axis.level, axis.tangent, mine);
+    const aside = lateral > 0 ? nearLeft : nearRight;
+    const beyond = lateral > 0 ? nearRight : nearLeft;
+    const factor = aside && !beyond ? 0 : beyond && !aside ? 2 : 1;
+    shift[g * 2] = -uy * lateral * factor;
+    shift[g * 2 + 1] = ux * lateral * factor;
+    rungTangent[g * 2] = ux;
+    rungTangent[g * 2 + 1] = uy;
+    return true;
+  };
+  const rungKey = new Array(groups).fill(null);
+  const onRung = new Uint8Array(groups);
+  for (let t = 0; t < count; t += 1) {
+    if (!live(t)) continue;
+    for (let k = 0; k < 3; k += 1) {
+      const g = group[t * 3 + k];
+      if (rungKey[g] !== null) continue;
+      rungKey[g] = "";
+      const point = P(cornerOf(t, k));
+      let best = null;
+      let bestMiss = Infinity;
+      for (const key of candidates[g]) {
+        const tangent = tangentAt(key);
+        if (!tangent) continue;
+        const centre = nodes.get(key).point;
+        const dx = point[0] - centre[0];
+        const dy = point[1] - centre[1];
+        const miss = Math.abs(dx * tangent[0] + dy * tangent[1]);
+        if (miss < bestMiss - 1e-9) {
+          bestMiss = miss;
+          best = [key, tangent, dx, dy];
+        }
+      }
+      if (!best) {
+        /* Поперечник есть, но касательной у него нет (острый угол): прежний ответ подгонки верный, его не трогаем. */
+        if (candidates[g].some((key) => rungLength.get(key) >= TINY_RUNG)) continue;
+        fromAxis(g, point, component[t]);
+        continue;
+      }
+      const [key, tangent, dx, dy] = best;
+      const across = -dx * tangent[1] + dy * tangent[0];
+      const [partnerLeft, partnerRight] = partnerAt(key, tangent);
+      const near = across > 0 ? partnerLeft : partnerRight;
+      const far = across > 0 ? partnerRight : partnerLeft;
+      /* Край у соседа стоит, свободный растёт за двоих; иначе — от оси. */
+      const grow = near && !far ? 0 : far && !near ? 2 : 1;
+      /* Прибавка к ширине одна на всех: у поперечника в полметра меньше — точка идёт на столько же дальше от оси. */
+      const span = rungLength.get(key);
+      const unit = span >= 0.12 && span < 0.36 ? MSL_MOD_WIDTH / span : 1;
+      shift[g * 2] = -tangent[1] * across * grow * unit;
+      shift[g * 2 + 1] = tangent[0] * across * grow * unit;
+      rungKey[g] = key;
+      /* Точка на своём поперечнике: ребро почти поперёк оси (а не диагональ длинного звена). */
+      if (bestMiss < 0.05 && Math.abs(across) > 0.02) onRung[g] = 1;
+      rungTangent[g * 2] = tangent[0];
+      rungTangent[g * 2 + 1] = tangent[1];
+    }
+  }
+  /*
+   * Смена цвета внутри звена. Длинное звено (5–6 м) на границе цветов режется
+   * диагональю на два треугольника разных цветов, а они сварены порознь (цвет
+   * в ключе): у жёлтого «острие» на дальнем конце звена, у голубого — на
+   * ближнем. У острия нет своего поперечника (диагональ идёт вдоль ленты), и
+   * оно уезжало бы куда придётся: клин между цветами, «тонкая нитка» на
+   * стыке. Точка на том же месте другого цвета лежит на поперечнике — берём её
+   * сдвиг: диагональ цветов остаётся диагональю на любой ширине.
+   */
+  const byPlace = new Map();
+  for (let t = 0; t < count; t += 1) {
+    if (!live(t)) continue;
+    for (let k = 0; k < 3; k += 1) {
+      const g = group[t * 3 + k];
+      const point = P(cornerOf(t, k));
+      const at = `${Math.round(point[0] * 1000)},${Math.round(point[1] * 1000)},${Math.round(point[2] * 1000)}`;
+      if (!byPlace.has(at)) byPlace.set(at, new Set());
+      byPlace.get(at).add(g);
+    }
+  }
+  for (const set of byPlace.values()) {
+    if (set.size < 2) continue;
+    const list = [...set];
+    for (const g of list) {
+      if (onRung[g]) continue;
+      const tx = rungTangent[g * 2];
+      const ty = rungTangent[g * 2 + 1];
+      if (!tx && !ty) continue;
+      for (const other of list) {
+        if (other === g || !onRung[other]) continue;
+        /* Тот же ход ленты: касательные почти параллельны. */
+        if (Math.abs(tx * rungTangent[other * 2] + ty * rungTangent[other * 2 + 1]) < 0.9) continue;
+        shift[g * 2] = shift[other * 2];
+        shift[g * 2 + 1] = shift[other * 2 + 1];
+        break;
+      }
+    }
+  }
+
+  /*
+   * Предохранитель. Законный сдвиг — не больше пары полуширин мода (угол,
+   * рост за двоих). Больше — вырожденный ответ подгонки (слепок из иголок):
+   * на ширине 4 м он давал «копьё» в 25 м поперёк карты.
+   */
+  const SHIFT_LIMIT = MSL_MOD_WIDTH * 2;
+  const tamed = new Uint8Array(groups);
+  for (let t = 0; t < count; t += 1) {
+    if (!live(t)) continue;
+    for (let k = 0; k < 3; k += 1) {
+      const g = group[t * 3 + k];
+      if (tamed[g] || Math.hypot(shift[g * 2], shift[g * 2 + 1]) <= SHIFT_LIMIT) continue;
+      tamed[g] = 1;
+      shift[g * 2] = 0;
+      shift[g * 2 + 1] = 0;
+      fromAxis(g, P(cornerOf(t, k)), component[t]);
+    }
   }
 
   let minX = Infinity;

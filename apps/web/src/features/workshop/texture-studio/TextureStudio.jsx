@@ -89,6 +89,7 @@ import Slider from "../../../components/ui/Slider.jsx";
 import ShortcutsDialog from "../../../components/ui/ShortcutsDialog.jsx";
 import { getWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
 import { FINISH_IMAGE_ACCEPT, saveFinishImage } from "../finish/finish-assets.js";
+import { flyClaims } from "../../../utils/fly-claim.js";
 import { hotkey, isTextEntry } from "../../../utils/hotkeys.js";
 import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 
@@ -591,6 +592,8 @@ function StudioWorkspace({ surface, session, onPlace, onClose, onNotice, switche
   useEffect(() => {
     const onKeyDown = (event) => {
       if (leaving || help) return;
+      /* Над 3D-видом студии W A S D Q E, «+»/«−» и Esc в полёте — камеры: палочка, штамп, ластик и сброс цветов на них не срабатывают. */
+      if (flyClaims(event)) return;
       if (event.key === " " && !isTextEntry(event.target) && event.target.tagName !== "BUTTON") {
         event.preventDefault();
         setSpaceHeld(true);

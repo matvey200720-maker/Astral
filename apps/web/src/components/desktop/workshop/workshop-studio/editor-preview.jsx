@@ -29,6 +29,7 @@ import {
 import { WorkshopMiniPreview } from "./cards.jsx";
 import { tr, useTr } from "../../../../locales/ui.js";
 import useHolds from "../../../ui/useHolds.js";
+import { flyClaims } from "../../../../utils/fly-claim.js";
 
 /*
  * Кадр предпросмотра в редакторе и лента ключевых кадров суток под ним.
@@ -216,7 +217,8 @@ function EditorPreview({
   const toggleFullscreen = () => setExpanded((current) => !current);
   useEffect(() => {
     if (!expanded) return undefined;
-    const onKeyDown = (event) => event.key === "Escape" && setExpanded(false);
+    /* В полёте первый Esc выводит из полёта, а не закрывает развёрнутый кадр. */
+    const onKeyDown = (event) => event.key === "Escape" && !flyClaims(event) && setExpanded(false);
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expanded]);

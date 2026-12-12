@@ -4,6 +4,7 @@ import useHolds from "./useHolds.js";
 import useEditorRoom from "./useEditorRoom.js";
 import useEditorFitHost from "./useEditorFitHost.js";
 import useScrollEdges from "./useScrollEdges.js";
+import { useColorSettled } from "./use-color-settled.js";
 import * as roomGate from "./screen-ready.js";
 import * as frameGate from "./stage-busy.js";
 import { tr, useTr } from "../../locales/ui.js";
@@ -606,7 +607,8 @@ const notesStrip = (notes, words, hasToggle) =>
   );
 
 function panelHeading(head, notes, words, v1) {
-  const asks = notes.quiet || words.length > 0;
+  // Пока полоса раскрыта, «?» остаётся: повторный щелчок по нему сворачивает (12.12.2026), а не теряет заголовок вместе с тихими строками.
+  const asks = notes.open || notes.quiet || words.length > 0;
   const back = maybe(head.back, (arrow) =>
     createElement(Button, {
       onClick: arrow.onClick,
@@ -775,6 +777,11 @@ function useShellModel(p) {
   const layout = layoutOf(p.tools, p.board);
   const studio = layout === "studio";
   const sceneValue = p.scene?.value;
+  /* Пока водят по палитре, колонка правок остаётся прежним элементом, и React её не перерисовывает (12.12.2026, «выбираю
+     цвет — редактор невероятно лагает»): на каждый цвет, что палитра отдаёт кадру, колонка перерисовывала сотни строк,
+     значков и кнопок ради подписи, которую всё равно не видно под указателем. Кадр получает цвет сразу, сама палитра
+     рисуется напрямую; отпустили — колонка догоняет одной отрисовкой. */
+  const inspector = useColorSettled(p.inspector);
 
   const arrival = useState(standingMark)[0];
   const [pageHead, setPageHead] = useState(null);
@@ -808,6 +815,7 @@ function useShellModel(p) {
   const showNames = Boolean(p.toolNames) && !names.chosenIcons && !names.narrow;
   const view = {
     ...p,
+    inspector,
     v1,
     selectionMode: stageSelectionMode(v1, p.selection),
     layout,

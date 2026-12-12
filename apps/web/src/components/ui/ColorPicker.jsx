@@ -1,5 +1,7 @@
 import { tr, useTr } from "../../locales/ui.js";
 import { useFrameCoalescedChange } from "./color-coalesce.js";
+import { beginColorGesture } from "./color-gesture.js";
+import { useColorSettled } from "./use-color-settled.js";
 import { createPortal } from "react-dom";
 import { useState, useRef, useLayoutEffect, useEffect, useCallback } from "react";
 import { ArrowCounterClockwise, Eyedropper } from "./icons.jsx";
@@ -209,19 +211,29 @@ const BOARD_RULES = {
   },
 };
 
+// `apply(..., true)` меняет только «живую» копию: во время жеста окно рисуется прямо в узлы, без отрисовки React.
 function useBoard(makeInitial) {
   const [board, setBoard] = useState(makeInitial);
   const live = useRef(board);
-  const apply = useCallback((kind, payload) => {
+  const apply = useCallback((kind, payload, silent = false) => {
     live.current = BOARD_RULES[kind](live.current, payload);
-    setBoard(live.current);
+    if (!silent) setBoard(live.current);
   }, []);
-  return [board, apply, live];
+  const settle = useCallback(() => setBoard(live.current), []);
+  return [board, apply, live, settle];
 }
 
+// Конец жеста — через два кадра: последняя правка могла ещё ждать своего кадра в поле.
+const afterTwoFrames = (run) => {
+  if (typeof requestAnimationFrame !== "function") run();
+  else requestAnimationFrame(() => requestAnimationFrame(run));
+};
+
 // Жест указателя: слушатели встают на сам орган и снимаются разом, когда жест кончился.
-function useDragSurface(sample) {
-  const latest = useLatest(sample);
+function useDragSurface(sample, drag) {
+  const latest = useLatest({ sample, drag });
+  const held = useRef(null);
+  useEffect(() => () => held.current?.(), []);
   return useCallback(
     (event) => {
       if (event.button !== 0) return;
@@ -229,14 +241,23 @@ function useDragSurface(sample) {
       const surface = event.currentTarget;
       surface.focus({ preventScroll: true });
       surface.setPointerCapture?.(event.pointerId);
+      held.current?.();
+      const root = surface.closest(".ui-color-picker");
+      // Всплывающее окно стоит на месте — рамка органа меряется раз. Панель цвета в редакторе (`is-inline`) может съехать.
+      const still = root && !root.classList.contains("is-inline") ? surface.getBoundingClientRect() : null;
       const readAt = (moment, last) => {
-        const box = surface.getBoundingClientRect();
+        const box = still || surface.getBoundingClientRect();
         const x = along(moment.clientX, box.left, box.width);
         const y = along(moment.clientY, box.top, box.height);
-        latest.current(x, y, last);
+        latest.current.sample(x, y, last);
       };
       const offs = [];
-      const release = () => offs.splice(0).forEach((off) => off());
+      const release = () => {
+        if (!offs.length) return;
+        held.current = null;
+        offs.splice(0).forEach((off) => off());
+        latest.current.drag.end();
+      };
       const track = (name, last, ends) =>
         offs.push(
           listen(surface, name, (moment) => {
@@ -247,6 +268,9 @@ function useDragSurface(sample) {
       track("pointermove", false, false);
       track("pointerup", true, true);
       track("pointercancel", false, true);
+      offs.push(listen(surface, "lostpointercapture", release), listen(window, "blur", release));
+      held.current = release;
+      latest.current.drag.begin(root);
       readAt(event, false);
     },
     [latest],
@@ -296,10 +320,10 @@ const followHsv = (prevHue, color) => {
 // ───────────────────── ядро окна: что делает каждое действие ─────────────────────
 
 function usePaletteBrain(link) {
-  const { color, alphaProp, hasAlpha } = link;
+  const { color, alphaProp, hasAlpha, words } = link;
   const colorOut = useFrameCoalescedChange(link.onChange);
   const alphaOut = useFrameCoalescedChange(link.onAlphaChange || undefined);
-  const [board, apply, live] = useBoard(() => ({
+  const [board, apply, live, settle] = useBoard(() => ({
     hsv: hexToHsv(color),
     alpha: readAlpha(alphaProp),
     hexDraft: null,
@@ -307,20 +331,82 @@ function usePaletteBrain(link) {
   }));
   // цвет, которому сейчас соответствует состояние: свой выбор или то, что пришло сверху
   const synced = useRef(color);
+  // жест: что отправлено за него (эхо редактора с опозданием не двигает точку назад) и узел окна для рисования
+  const gesture = useRef(null);
+  // окно убрали (Escape, смена редактора, слоя): конец жеста ждать некогда, а в скрытом окне двух кадров и не будет
+  const alive = useRef(true);
+  const finishing = useRef(new Set());
+  const sent = useRef(new Set());
+  const sentAlpha = useRef(new Set());
+  const incoming = useLatest({ color, alpha: readAlpha(alphaProp) });
 
   useEffect(() => {
-    if (synced.current !== color) {
+    if (synced.current === color) {
+      if (!gesture.current) sent.current.clear();
+    } else if (!gesture.current && !sent.current.has(color)) {
       synced.current = color;
+      sent.current.clear();
       apply("hsv", followHsv(live.current.hsv.h, color));
     }
   }, [color, apply, live]);
 
   useEffect(() => {
-    apply("alpha", readAlpha(alphaProp));
-  }, [alphaProp, hasAlpha, apply]);
+    const next = readAlpha(alphaProp);
+    if (gesture.current || (sentAlpha.current.has(next) && next !== live.current.alpha)) return;
+    sentAlpha.current.clear();
+    apply("alpha", next);
+  }, [alphaProp, hasAlpha, apply, live]);
 
-  // движение — только наружу через склейку; фиксация — сразу, потом «Недавние», потом onCommit
-  const emitMove = (hex) => colorOut.input(hex);
+  const paint = () => {
+    const { hsv, alpha } = live.current;
+    const views = organViews({ hsv, color: synced.current, alpha, hasAlpha, words });
+    paintPalette(gesture.current.root, { views, color: synced.current, alpha, hasAlpha });
+  };
+
+  const drag = {
+    begin(root) {
+      gesture.current = { root, last: null, end: beginColorGesture() };
+    },
+    end() {
+      const ended = gesture.current;
+      if (!ended) return;
+      gesture.current = null;
+      settle();
+      const finish = () => {
+        finishing.current.delete(finish);
+        ended.end();
+        // редактор уже догнал выбор — дальше любое иное значение пришло снаружи (отмена, сброс)
+        if (incoming.current.color === synced.current) sent.current.clear();
+        if (incoming.current.alpha === live.current.alpha) sentAlpha.current.clear();
+      };
+      finishing.current.add(finish);
+      if (alive.current) afterTwoFrames(finish);
+      else finish();
+    },
+  };
+
+  /* Окно ушло посреди жеста: общий жест (`color-gesture.js`) гасится сразу — иначе колонки всех редакторов стояли бы,
+     пока не начнётся следующий. Работает при любом порядке уборки слушателей органов и этого эффекта. */
+  useEffect(() => {
+    alive.current = true;
+    const waiting = finishing.current;
+    return () => {
+      alive.current = false;
+      const open = gesture.current;
+      gesture.current = null;
+      open?.end();
+      for (const finish of [...waiting]) finish();
+    };
+  }, []);
+
+  // движение — только наружу через склейку (повтор того же цвета не шлётся); фиксация — сразу, потом «Недавние», потом onCommit
+  const emitMove = (hex) => {
+    if (gesture.current) {
+      if (gesture.current.last === hex) return;
+      gesture.current.last = hex;
+    }
+    colorOut.input(hex);
+  };
   const emitFinal = (hex) => {
     colorOut.commit(hex);
     rememberColor(hex);
@@ -328,7 +414,10 @@ function usePaletteBrain(link) {
   };
   const adoptColor = (hsv, hex, final) => {
     synced.current = hex;
-    apply("hsv", hsv);
+    // прежнее значение редактора — тоже эхо: пока он не отрисовал новое, оно не возвращает точку и код назад
+    sent.current.add(color).add(hex);
+    apply("hsv", hsv, Boolean(gesture.current));
+    if (gesture.current) paint();
     (final ? emitFinal : emitMove)(hex);
   };
   const adoptHsv = (hsv, final) => adoptColor(hsv, hsvToHex(hsv), final);
@@ -337,7 +426,9 @@ function usePaletteBrain(link) {
     if (hex) adoptColor(hexToHsv(hex), hex, final);
   };
   const adoptAlpha = (value, final) => {
-    apply("alpha", value);
+    sentAlpha.current.add(incoming.current.alpha).add(value);
+    apply("alpha", value, Boolean(gesture.current));
+    if (gesture.current) paint();
     if (final) alphaOut.commit(value);
     else alphaOut.input(value);
   };
@@ -406,8 +497,12 @@ function usePaletteBrain(link) {
     adoptHex(found?.sRGBHex);
   };
 
+  // во время жеста показывается свой выбор, а не то, что успел отрисовать редактор
+  const own = gesture.current || sent.current.has(color);
   return {
-    board,
+    board: gesture.current ? live.current : board,
+    color: own ? synced.current : color,
+    drag,
     adoptHex,
     adoptAlpha,
     sampleSquare,
@@ -467,6 +562,58 @@ const ORGANS = {
     "aria-valuetext": `${percent} %`,
   }),
 };
+
+/* Что показывают квадрат и полосы при этом цвете: одна запись и для отрисовки React, и для рисования во время жеста. */
+function organViews({ hsv: { h, s, v }, color, alpha, hasAlpha, words }) {
+  const pure = hsvToHex({ h, s: 1, v: 1 });
+  const views = [
+    {
+      kind: "square",
+      data: { name: words.square, pure, sat: Math.round(s * 100), bright: Math.round(v * 100) },
+      thumb: { left: `${s * 100}%`, top: `${(1 - v) * 100}%`, paint: color },
+    },
+    { kind: "hue", data: { name: words.hue, degrees: Math.round(h * 360) }, thumb: { left: `${h * 100}%`, paint: pure } },
+  ];
+  if (hasAlpha) {
+    views.push({
+      kind: "alpha",
+      // строкой, чтобы NaN доехал до разметки словом, а не предупреждением React
+      data: { name: words.opacity, color, percent: String(Math.round(alpha * 100)) },
+      thumb: { left: `${alpha * 100}%`, paint: rgbaOf(color, alpha) },
+    });
+  }
+  return views;
+}
+
+const styleInto = (node, styles = {}) => {
+  for (const [name, value] of Object.entries(styles)) {
+    if (name.startsWith("--")) node.style.setProperty(name, value);
+    else if (value !== undefined) node.style[name] = value;
+  }
+};
+
+/* Жест: окно рисуется прямо в узлы тем же, что нарисовал бы React, — без единой отрисовки React на движение. */
+function paintPalette(root, { views, color, alpha, hasAlpha }) {
+  if (!root) return;
+  for (const view of views) {
+    const node = root.querySelector(`.ui-color-picker-${view.kind}`);
+    if (!node) continue;
+    for (const [name, value] of Object.entries(ORGANS[view.kind](view.data))) {
+      if (name === "style") styleInto(node, value);
+      else if (name.startsWith("aria-")) node.setAttribute(name, value);
+    }
+    const { left, top, paint } = view.thumb;
+    styleInto(node.firstElementChild, { left, top, background: paint });
+  }
+  const preview = root.querySelector(".ui-color-picker-preview");
+  if (preview) styleInto(preview, { "--ui-color-picker-colour": hasAlpha ? rgbaOf(color, alpha) : color });
+  const code = root.querySelector(".ui-color-picker-hex");
+  if (code) code.value = color.toUpperCase();
+  const channels = [...hexToRgb(color), Math.round(alpha * 100)];
+  root.querySelectorAll(".ui-color-picker-channel input").forEach((input, at) => {
+    input.value = String(channels[at]);
+  });
+}
 
 function Thumb({ left, top, paint }) {
   const at = top === undefined ? { left, background: paint } : { left, top, background: paint };
@@ -558,25 +705,23 @@ export function ColorPopover(props) {
   const cfg = fillProps(props, POPOVER_PROPS);
   const { label, swatches, swatchLabel } = cfg;
   const words = lexicon();
-  const color = normalizeHex(cfg.value) || "#000000";
   const hasAlpha = typeof cfg.onAlphaChange === "function";
   const recents = useRecentColors();
   const brain = usePaletteBrain({
-    color,
+    color: normalizeHex(cfg.value) || "#000000",
     alphaProp: cfg.alpha,
     hasAlpha,
+    words,
     onChange: cfg.onChange,
     onCommit: cfg.onCommit,
     onAlphaChange: cfg.onAlphaChange,
   });
-  const squareGrab = useDragSurface(brain.sampleSquare);
-  const hueGrab = useDragSurface(brain.sampleHue);
-  const opacityGrab = useDragSurface(brain.sampleOpacity);
+  const squareGrab = useDragSurface(brain.sampleSquare, brain.drag);
+  const hueGrab = useDragSurface(brain.sampleHue, brain.drag);
+  const opacityGrab = useDragSurface(brain.sampleOpacity, brain.drag);
 
-  const { board } = brain;
-  const { h, s, v } = board.hsv;
+  const { board, color } = brain;
   const rgb = hexToRgb(color);
-  const pure = hsvToHex({ h, s: 1, v: 1 });
   const defaultHex = normalizeHex(cfg.defaultValue);
   const swapChannel = (at, n) => rgb.map((c, i) => (i === at ? n : c));
 
@@ -604,32 +749,15 @@ export function ColorPopover(props) {
         : [],
     );
 
-  const organs = [
-    {
-      kind: "square",
-      data: { name: words.square, pure, sat: Math.round(s * 100), bright: Math.round(v * 100) },
-      thumb: { left: `${s * 100}%`, top: `${(1 - v) * 100}%`, paint: color },
-      grab: squareGrab,
-      key: brain.keySquare,
-    },
-    {
-      kind: "hue",
-      data: { name: words.hue, degrees: Math.round(h * 360) },
-      thumb: { left: `${h * 100}%`, paint: pure },
-      grab: hueGrab,
-      key: brain.keyHue,
-    },
-  ];
-  if (hasAlpha) {
-    organs.push({
-      kind: "alpha",
-      // строкой, чтобы NaN доехал до разметки словом, а не предупреждением React
-      data: { name: words.opacity, color, percent: String(Math.round(board.alpha * 100)) },
-      thumb: { left: `${board.alpha * 100}%`, paint: rgbaOf(color, board.alpha) },
-      grab: opacityGrab,
-      key: brain.keyOpacity,
-    });
-  }
+  const controls = {
+    square: { grab: squareGrab, key: brain.keySquare },
+    hue: { grab: hueGrab, key: brain.keyHue },
+    alpha: { grab: opacityGrab, key: brain.keyOpacity },
+  };
+  const organs = organViews({ hsv: board.hsv, color, alpha: board.alpha, hasAlpha, words }).map((view) => ({
+    ...view,
+    ...controls[view.kind],
+  }));
 
   const fits = swatches.map((item) => {
     const hex = normalizeHex(item);
@@ -742,7 +870,11 @@ export function ColorPopover(props) {
       {channelNodes}
     </div>
   );
-  const slots = [...organNodes, toolRow, channelGroup, ...shelves];
+  /* Ряды образцов — десятки кнопок (12.12.2026): пока водят указатель, редактор отдаёт цвет каждый кадр, и каждый раз
+     весь ряд перерисовывался бы ради рамки «выбран» у образца, который при перетаскивании почти никогда не совпадает.
+     Ряды остаются теми же элементами до конца жеста, React их пропускает; отпустили — догоняют. */
+  const heldShelves = useColorSettled(shelves);
+  const slots = [...organNodes, toolRow, channelGroup, ...heldShelves];
 
   return (
     <div

@@ -146,7 +146,7 @@ function FxKillFrameStageShell(props) {
   );
   /* Пока читается список петель, серия кадров не качается (14 МБ): есть петля — серию не покажут. */
   if (loop.status !== "ready") return <FxKillFrameStage {...props} hold={loop.status === "listing"} />;
-  return <FxKillLoopStage project={project} loop={loop} playhead={props.playhead} playback={props.playback} bypass={bypass} markerSequence={markerSequence} controls={false} frameClass="kill-combat fx-kill-frame fx-frame" onStatus={report} source={loopsSource} createStage={props.createLoopStage} createPlayer={props.createLoopPlayer} fallback={<FxKillFrameStage {...props} />} />;
+  return <FxKillLoopStage project={project} loop={loop} playhead={props.playhead} playback={props.playback} restart={props.restart} bypass={bypass} markerSequence={markerSequence} controls={false} frameClass="kill-combat fx-kill-frame fx-frame" onStatus={report} source={loopsSource} createStage={props.createLoopStage} createPlayer={props.createLoopPlayer} fallback={<FxKillFrameStage {...props} />} />;
 }
 
 export default memo(FxKillFrameStageShell);

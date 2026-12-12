@@ -90,7 +90,12 @@ export function useRowTool({ tool, chooseTool, rowTool, toolRow, firstRow }) {
     (id) => {
       setOpen(id);
       const wanted = id ? rowTool[id] : undefined;
-      if (wanted && wanted !== tool) chooseTool(wanted);
+      if (wanted && wanted !== tool) {
+        /* Смену инструмента мы вызвали сами: она не должна раскрыть «свою» строку инструмента вместо той, по которой щёлкнули
+           (иначе «Подписи зон» после «Моих значков» не раскрывались: открывались «Подписи на карте»). */
+        seen.current = wanted;
+        chooseTool(wanted);
+      }
     },
     [rowTool, tool, chooseTool],
   );

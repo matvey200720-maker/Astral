@@ -82,8 +82,6 @@ export default function WearPlaceV1({
   onRemoveOwn = null,
   /* «Вернуть всё» низа (как у остальных мастерских V1): снять все замены места — в игре встанет своя вещь места. */
   onResetAll = null,
-  /* Склейка «несколько своих вещей на одной вещи игры» под расцветками выбранной строки (`combo/WearComboRows.jsx`, 11.12.2026, только альфа): `({ slot, wornId, row }) => узел`. */
-  combo = null,
 }) {
   useTr();
   const [query, setQuery] = useState("");
@@ -264,9 +262,6 @@ export default function WearPlaceV1({
               </V1Field>
             ) : null}
             <ColourGallery colours={colours} />
-            {combo
-              ? combo({ slot: slot.id, wornId: row.item, row: row.key })
-              : null}
             <WearFine
               onEdit={onEdit}
               editDisabled={editDisabled}

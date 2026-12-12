@@ -119,6 +119,8 @@ export function normalizeClothingPaintRequest(input) {
     opacity,
     transfer,
     asIs,
+    /* Любое место (11.12.2026, владелец: «на что мне кайф, на то и ставлю»): окно мастерской одежды само разрешает вещь на другой вид (`crossFit`), и без этого слова запрос по-прежнему ставит её лишь на её же вид. */
+    cross: input?.cross === true,
     source:
       kind === "game"
         ? {
@@ -499,7 +501,7 @@ export async function buildClothingPaint(input, stateDir, deps = {}) {
       return names.filter((name) => parseAlternate(name)?.suffix === suffix);
     };
     for (const target of request.targets) {
-      const names = replaceNames(source.wear, target);
+      const names = replaceNames(source.wear, target, { cross: request.cross });
       const server = serverOfTarget(target, request.server);
       const routed = await routeOfTarget({ target, server, deps });
       if (!routed.pack) {
@@ -608,7 +610,8 @@ export async function buildClothingPaint(input, stateDir, deps = {}) {
           name: request.name,
           targetName: target.name,
           target,
-          component: source.wear.component,
+          /* Имена файлов следуют вещи, на которую ставят (`replaceNames`): при `cross` это не компонент источника. */
+          component: target.component || source.wear.component,
           /* Цвет вещи — без модели: она общая у всех цветов кроя. */
           files: [
             ...(names.model ? [{ name: names.model, bytes: model }] : []),

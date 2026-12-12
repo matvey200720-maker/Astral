@@ -44,25 +44,44 @@ const TOUCH_DELAY_MS = 3000;
 
 let opening = null;
 
+const OPEN_LIMIT_MS = 4000;
+
+function noteStore(why) {
+  import("./cover-journal.js")
+    .then(({ noteCoverFailure }) => noteCoverFailure({ kind: "хранилище", stage: "база картинок не открылась", why: String(why).slice(0, 80) }))
+    .catch(() => {});
+}
+
 function openStore() {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   opening ??= new Promise((resolve) => {
+    /* Не открылась (сбой, чужая вкладка, молчание дольше предела) — `null` сейчас, а следующее обращение пробует заново: сбой не навсегда. */
+    let waiting = 0;
+    const give = (db, why = "") => {
+      clearTimeout(waiting);
+      if (!db) {
+        opening = null;
+        noteStore(why);
+      }
+      resolve(db);
+    };
     let request;
     try {
       request = indexedDB.open(DB_NAME, DB_VERSION);
-    } catch {
-      resolve(null);
+    } catch (error) {
+      waiting = setTimeout(() => give(null, error?.name || "open бросил"), 0);
       return;
     }
+    waiting = setTimeout(() => give(null, "нет ответа"), OPEN_LIMIT_MS);
     request.onupgradeneeded = () => {
       const store = request.result.objectStoreNames.contains(STORE)
         ? request.transaction.objectStore(STORE)
         : request.result.createObjectStore(STORE);
       if (!store.indexNames.contains(BY_AGE)) store.createIndex(BY_AGE, BY_AGE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => resolve(null);
-    request.onblocked = () => resolve(null);
+    request.onsuccess = () => give(request.result);
+    request.onerror = () => give(null, request.error?.name || "ошибка");
+    request.onblocked = () => give(null, "занята другим окном");
   });
   return opening;
 }

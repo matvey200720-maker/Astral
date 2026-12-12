@@ -25,7 +25,7 @@ import {
 } from "@modovik/climb-contract/recolor/flags";
 import NavRow from "../../../components/ui/NavRow.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
-import { Flag } from "../../../components/ui/icons.jsx";
+import { CaretDown, CaretUp, Flag } from "../../../components/ui/icons.jsx";
 import {
   flagLookDraws,
   flagLookIsStock,
@@ -75,7 +75,6 @@ const THUMBS = { country: (look) => countryThumb(look.country, 380, 200) };
 // ---------- фабрики ----------
 
 const pair = (left, right) => `${left} · ${right}`;
-const when = (cond, make) => cond && make();
 const pick = (source, names) => Object.fromEntries(names.map((name) => [name, source[name]]));
 const countryName = (code) => flagCountry(code)?.label;
 
@@ -216,13 +215,15 @@ const receiveFile = (adopt, onNotice) => async (file) => {
 // сколько строк списка видов показано; выбранный далёкий вид раскрывает список сам
 const useKindRows = (target) => {
   const rows = [ALL_FLAGS].concat(FLAG_KINDS.map((item) => item.id));
-  const [more, setMore] = useState(false);
-  const expanded = more || rows.indexOf(target) >= FLAG_ROWS_SHOWN;
+  /* Слово человека о списке («раскрыт» или «свёрнут») действует, пока взят тот же вид; другой вид снова решает сам. */
+  const [word, setWord] = useState({ target: "", more: null });
+  const asked = word.target === target ? word.more : null;
+  const expanded = asked ?? rows.indexOf(target) >= FLAG_ROWS_SHOWN;
   return {
     rows,
     expanded,
     shown: expanded ? rows : rows.slice(0, FLAG_ROWS_SHOWN),
-    expand: () => setMore(true),
+    expand: () => setWord({ target, more: !expanded }),
   };
 };
 
@@ -382,13 +383,19 @@ const Parts = {
   },
 
   Kinds(c) {
+    /* Одна строка раскрывает остальные виды и сворачивает их обратно: повторный щелчок скрывает. */
     const rest = () =>
-      h(NavRow, { title: trFill("Ещё {0}", c.rows.length - FLAG_ROWS_SHOWN), onOpen: c.expand });
+      h(NavRow, {
+        title: c.expanded ? tr("Свернуть") : trFill("Ещё {0}", c.rows.length - FLAG_ROWS_SHOWN),
+        onOpen: c.expand,
+        "aria-expanded": c.expanded,
+        trailing: h(c.expanded ? CaretUp : CaretDown, { "aria-hidden": "true" }),
+      });
     return section(
       "kinds",
       { title: tr("Флаги игры") },
       c.shown.map((id) => kindRow(c, id)),
-      when(!c.expanded, rest),
+      rest(),
     );
   },
 

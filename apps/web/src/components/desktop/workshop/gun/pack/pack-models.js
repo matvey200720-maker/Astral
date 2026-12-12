@@ -10,9 +10,10 @@ import { weaponByShelf } from "@modovik/rpf-inspector/weapon-identity";
 import { locateLegacyGame } from "../../../../../features/workshop/install-queue/game-root.js";
 import { attachmentMode, attachmentSelection, attachmentWeapon } from "../gun-attachments.js";
 import { standardGunVariant } from "../gun-models.js";
-import { donorModelOf } from "../gun-donors.js";
+import { gameWeaponModelsAvailable } from "../../../../../api.js";
+import { DONORS_KEY, donorModelOf } from "../gun-donors.js";
 import { readGunDraft } from "../gun-drafts.js";
-import { ownModels, resolveOwnModelUrl } from "../gun-own-models.js";
+import { OWN_MODELS_KEY, ownModels, resolveOwnModelUrl } from "../gun-own-models.js";
 import { createPatternCache } from "../gun-patterns.js";
 import { bakeOutfitDraft } from "../outfit-paint.js";
 import { studioProfile } from "../studio-profiles.js";
@@ -21,9 +22,20 @@ import { lendModel, recallModels } from "./model-handoff.js";
 import { projectStamp, readPackPaint } from "./pack-store.js";
 import { STANDARD_LOOK, projectLook, sceneLook } from "./pack-look.js";
 import { lendStickerPrints } from "./pack-stickers.js";
+import { uiLanguage } from "../gun-copy.js";
 import { tr } from "../../../../../locales/ui.js";
 
 const PAINT_SIZE = 1024;
+const NO_ITEMS = Object.freeze([]);
+
+/* Текст записи хранилища как есть: по нему видно, что запись сменилась, без разбора. */
+function storedText(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
 
 /** Холст покраски в размер кадра «Ганпак»: большие листы экрану не нужны. */
 export function paintCopy(source, most = PAINT_SIZE) {
@@ -63,23 +75,36 @@ export function createPackModels({ library, catalogOf = () => [] }) {
 
   const blobUrl = (result) => URL.createObjectURL(new Blob([result.bytes], { type: "model/gltf-binary" }));
 
-  /* Все модели, что могут стоять на этом стволе: те же плитки, что «Модели» редактора (игра, «Мои паки», каталог с донорами, свои .glb). */
-  function variantsOf(slot, catalogItems = catalogOf(slot) || []) {
+  /*
+   * Все модели, что могут стоять на этом стволе: те же плитки, что «Модели» редактора (игра, «Мои паки», каталог с донорами, свои .glb).
+   * Реестр собирается из всего раздела «Ганпаки» каталога и всей библиотеки «Мои паки», поэтому не заново на каждый вызов: список плиток ствола
+   * живёт, пока не сменилось то, из чего он собран (замер 12.12: четыре сборки на каждый ствол пака на каждую добавку и корзину — две трети
+   * работы отрисовки). Подпись — список каталога и библиотеки (каждый держится одним массивом, пока не обновится), доступность игры, язык,
+   * запись своих моделей и память доноров: донор встаёт в плитки сразу.
+   */
+  const variantsCache = new Map();
+  function variantsOf(slot, catalogItems = catalogOf(slot) || NO_ITEMS) {
+    const packs = library.packs;
+    const signature = [catalogItems, packs, gameWeaponModelsAvailable(), uiLanguage(), storedText(OWN_MODELS_KEY), storedText(DONORS_KEY)];
+    const kept = variantsCache.get(slot);
+    if (kept && kept.signature.every((part, at) => Object.is(part, signature[at]))) return kept.variants;
     const registry = buildModelRegistry({
       builtin: profile.models(),
       game: profile.gameModels(slot),
       catalog: profile.catalogModels(slot, catalogItems),
       server: [],
-      packs: library.packs,
+      packs,
       custom: ownModels(profile.id),
     });
     const own = registry.slots.find((item) => item.slot === normalizeSlot(slot))?.variants || [];
     const custom = registry.entries.filter((entry) => entry.source === "custom" && entry.slot !== normalizeSlot(slot));
-    return [...own, ...custom];
+    const variants = [...own, ...custom];
+    variantsCache.set(slot, { signature, variants });
+    return variants;
   }
 
   function modelOf(slot, project) {
-    const catalogItems = catalogOf(slot) || [];
+    const catalogItems = catalogOf(slot) || NO_ITEMS;
     const variants = variantsOf(slot, catalogItems);
     const model = variants.find((entry) => entry.id === project?.modelId) || standardGunVariant(variants, slot);
     if (!model) return { model: null, selection: {}, variants, shapeable: false };
@@ -135,8 +160,7 @@ export function createPackModels({ library, catalogOf = () => [] }) {
      * Что стоит на стволе и из чего выбирать (вариант 1 мастерской: «Какой ствол в паке» прямо в строке ствола): `variants` — плитки моделей, `model` — выбранная,
      * `sizable` — размер этой модели уезжает в игру (ствол игры, «Мои паки», скин каталога; своя .glb подгоняется в редакторе), `scale` — размер из черновика.
      */
-    choiceOf(slot) {
-      const project = readGunDraft(slot);
+    choiceOf(slot, project = readGunDraft(slot)) {
       const { model, variants = [], shapeable } = modelOf(slot, project);
       const sizable = Boolean(model) && model.source !== "custom";
       return {
@@ -154,8 +178,7 @@ export function createPackModels({ library, catalogOf = () => [] }) {
       return readUrl(slot, { model: entry, mode: "", selection: {} });
     },
     /** Задание сцене на этот ствол, `null` — модели нет. `stamp` — подпись: та же, что в прошлый раз, значит кадр и так верный. */
-    jobOf(slot) {
-      const project = readGunDraft(slot);
+    jobOf(slot, project = readGunDraft(slot)) {
       const chosen = modelOf(slot, project);
       if (!chosen.model) return null;
       const attachKey = Object.keys(chosen.selection).length ? JSON.stringify(chosen.selection) : "";

@@ -222,7 +222,8 @@ export default function MapMajestic({ config, onConfig, pick = null, onPick = nu
                 <li key={entry.id} className={own.on ? "is-on" : ""} data-majestic={entry.id}>
                   <div className="wmc-majestic-row">
                     <i className="wmc-majestic-dot" aria-hidden="true" style={{ background: own.color || entry.color }} />
-                    <span className="wmc-majestic-copy">
+                    {/* Щелчок по названию включённой строки раскрывает и сворачивает её вид, как стрелка справа (с клавиатуры — стрелка). */}
+                    <span className="wmc-majestic-copy" onClick={own.on ? () => setOpened(open ? "" : entry.id) : undefined}>
                       <b>{title}</b>
                       <small>{counted(count, trForms(WORDS[entry.group]))}</small>
                     </span>

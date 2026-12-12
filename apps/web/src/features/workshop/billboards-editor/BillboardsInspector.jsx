@@ -743,7 +743,9 @@ function boardRowOf(ctx) {
 
 function districtOf(rowOf, view) {
   return ({ district: id, boards }) => {
-    const expanded = view.expandAll || view.open === id;
+    /* Поиск раскрывает все найденные районы, но повторный щелчок по району закрывает его и под поиском. */
+    const shut = view.shut.includes(id);
+    const expanded = !shut && (view.expandAll || view.open === id);
     const title = labelOf(id);
     const headProps = fromPairs([
       ["data-district", id],
@@ -751,7 +753,7 @@ function districtOf(rowOf, view) {
       ["caption", boardsText(boards.length)],
       ["trailing", caret(expanded)],
       ["expanded", expanded],
-      ["onOpen", () => view.setOpen(expanded ? "" : id)],
+      ["onOpen", () => view.fold(id, expanded)],
     ]);
     const head = h(ListRow, headProps);
     if (!expanded) return h(Fragment, { key: id }, head, false);
@@ -787,6 +789,10 @@ function WhereRows(props) {
     }
   }, [searchKey]);
 
+  /* Районы, которые человек закрыл вручную под поиском; выбор другого района или новый запрос сбрасывает слово. */
+  const shutKey = [query, kind, home].join("\u0000");
+  const [shutState, setShutState] = useState({ key: shutKey, ids: [] });
+  const shutIds = shutState.key === shutKey ? shutState.ids : [];
   const filtered = [query, kind !== "all"].some(Boolean);
   const showAll = filtered || every;
   const shown = showAll ? groups : groups.filter(({ district }) => district === home);
@@ -798,13 +804,34 @@ function WhereRows(props) {
     toggle: (id, on) => onPick(withMember(picked, id, on)),
     checking: marking || picked.size > 0,
   };
-  const view = { expandAll: filtered && foundIds.length <= FAR_LIMIT, open, setOpen };
+  const fold = (id, wasOpen) => {
+    const ids = shutIds.filter((one) => one !== id);
+    if (wasOpen) {
+      setShutState({ key: shutKey, ids: [...ids, id] });
+      if (open === id) setOpen("");
+      return;
+    }
+    setShutState({ key: shutKey, ids });
+    setOpen(id);
+  };
+  const view = { expandAll: filtered && foundIds.length <= FAR_LIMIT, open, setOpen, shut: shutIds, fold };
   const districtRows = shown.map(districtOf(boardRowOf(ctx), view));
 
   const moreDistricts =
     !showAll &&
     groups.length > shown.length &&
-    navRow(tr("Все районы"), trFill("Районов: {0}", groups.length), () => setEvery(true));
+    navRow(tr("Все районы"), trFill("Районов: {0}", groups.length), () => setEvery(true), {
+      "aria-expanded": false,
+    });
+  /* Раскрытое «Все районы» сворачивается тем же щелчком: остаётся район выбранного щита. */
+  const fewerDistricts =
+    every &&
+    !filtered &&
+    groups.length > 1 &&
+    navRow(tr("Все районы"), trFill("Районов: {0}", groups.length), () => setEvery(false), {
+      "aria-expanded": true,
+      trailing: caret(true),
+    });
   const markToggle =
     picked.size === 0 &&
     navRow(
@@ -826,7 +853,7 @@ function WhereRows(props) {
   );
   const mapPanel = map && h(ListSub, null, h(BillboardsMap, { found: foundIds, picked, boardId, onSelect }));
 
-  const listing = h("div", { className: "ui-list-group-list" }, districtRows, moreDistricts, markToggle, mapRow, mapPanel);
+  const listing = h("div", { className: "ui-list-group-list" }, districtRows, moreDistricts, fewerDistricts, markToggle, mapRow, mapPanel);
   const emptyNote = h(
     "div",
     { className: "ui-surface-picture-caption", role: "status" },

@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
-import { PhotoSkeleton, Skeleton, skeletonDelay } from "../../../components/ui/Skeleton.jsx";
+import { Skeleton, skeletonDelay } from "../../../components/ui/Skeleton.jsx";
 import { currentUiLanguage } from "../../../locales/ui.js";
 import { coverComponent } from "./cover-loaders.js";
+import CoverPicture from "./CoverPicture.jsx";
 import DrawnCover from "./DrawnCover.jsx";
 import { editorCoverKind } from "./editor-covers.js";
 import { stockCover } from "./stock-covers.js";
@@ -79,20 +80,28 @@ export default function EditorCover({ slotId, projectId = "", state = null }) {
   if (!kind || !coverComponent(kind)) return null;
   /* Работа человека без снимка — из её данных (`DrawnCover.jsx`, 10.12.2026): подкраска штатной картинки или 2D-рисунок печи, не штатный кадр. */
   if (work && !live)
-    return <DrawnCover kind={kind} projectId={projectId} state={state} stockUrl={stock?.url || null} delay={wave} />;
+    return (
+      <DrawnCover
+        kind={kind}
+        slotId={slotId}
+        projectId={projectId}
+        state={state}
+        stockUrl={stock?.url || null}
+        delay={wave}
+      />
+    );
   const shown = live ? null : stock;
   return (
     <span className="workshop-cover" data-cover={kind} aria-hidden="true">
-      {/* Плита под картинкой держит экран, пока та не доехала (`screen-ready.js`). */}
-      {shown && <PhotoSkeleton delay={wave} />}
+      {/* Плита под картинкой держит экран, пока та не доехала (`screen-ready.js`); сбой — повтор и знак редактора (`CoverPicture.jsx`). */}
       {shown ? (
-        <img
+        <CoverPicture
+          key={shown.url}
           className="workshop-cover-image workshop-cover-stock"
-          data-photo=""
           src={shown.url}
-          alt=""
-          draggable="false"
-          decoding="async"
+          kind={kind}
+          slotId={slotId}
+          delay={wave}
         />
       ) : live ? (
         <LiveCover kind={kind} projectId={projectId} state={state} delay={wave} />

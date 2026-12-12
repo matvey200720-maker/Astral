@@ -926,6 +926,11 @@
       box-shadow: none;
     }
 
+    /* «Руки»: место, где у вещи с короткими рукавами пропадут предплечья (любое место, 11.12.2026) — предупреждение того же цвета, что «Занято». */
+    & .clothing-item-frame .clothing-item-flags i.is-arms {
+      color: var(--astral-warning);
+    }
+
     & .clothing-item-frame .clothing-item-badge {
       top: 10px;
       right: 10px;

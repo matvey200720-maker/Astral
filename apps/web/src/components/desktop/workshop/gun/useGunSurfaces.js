@@ -2,6 +2,7 @@ import { useRef, useEffect } from "react";
 import * as Fonts from "../../../../features/workshop/emblem/emblem-fonts.js";
 import * as Studio from "@modovik/gun-studio";
 import * as Prints from "./sticker-prints.js";
+import { isBodySheets, restoreBodyPrints, saveBodyPrints } from "./body-sticker-prints.js";
 import * as Baked from "./baked-textures.js";
 import * as Patterns from "./gun-patterns.js";
 import * as Canvas from "./gun-canvas.js";
@@ -347,10 +348,11 @@ class Workbench {
   }
 
   async catchUp(project, run, moved) {
-    const pulls = [this.pullImages, this.pullRasters, this.pullFonts];
+    const pulls = [this.pullImages, this.pullRasters, this.pullFonts, this.pullBodyPrints];
     const verdicts = await Promise.all(pulls.map((pull) => attempt(pull.call(this, project))));
     if (run.stale || verdicts.some((verdict) => !verdict.ok)) return;
     const baked = this.bakeAll(project);
+    if (!this.onBody?.() && isBodySheets(this.surfaces.keys())) void saveBodyPrints(project, this.modelId);
     const touched = moved || baked || verdicts.some((verdict) => verdict.changed);
     if (touched) this.renderAll();
   }
@@ -689,6 +691,18 @@ class Workbench {
     this.renderAll();
   }
 
+  /* Все видимые наклейки тела напечатаны (или вернулись из хранилища): «Применить» с персонажа знает, на каких листах они лежат. */
+  stickersReady() {
+    const shown = (this.project?.stickers ?? []).filter((sticker) => sticker.visible !== false);
+    return isBodySheets(this.surfaces.keys()) && shown.length > 0 && shown.every((sticker) => this.prints.has(sticker.id));
+  }
+
+  /* Напечатанное на теле из хранилища мастерской: после перезапуска фото на персонаже без этого не нарисовать. */
+  async pullBodyPrints(project) {
+    /* Сбой хранилища не должен останавливать остальную догрузку и краску. */
+    return isBodySheets(this.surfaces.keys()) && restoreBodyPrints(project, this.modelId).catch(() => false);
+  }
+
   stickerMaterials() {
     return Array.from(this.surfaces.keys()).filter((name) => this.stickerLayers(name).length > 0);
   }
@@ -726,9 +740,9 @@ class Workbench {
 
   // Берёт из витрины то, что подходит к вещи; иначе забывает прежний оттиск
   borrowShowcase(sticker, key, have) {
-    const seen = this.showcase.get(sticker.id);
-    const fits = seen?.key === key && seen.modelId === this.modelId;
-    if (fits) this.prints.set(sticker.id, seen);
+    const seen = this.showcase.get(sticker.id) ?? Prints.stickerPrintAt(this.modelId, sticker.id);
+    const fits = seen?.key === key && (seen.modelId ?? this.modelId) === this.modelId;
+    if (fits) this.prints.set(sticker.id, { ...seen, modelId: this.modelId });
     else if (have) this.prints.delete(sticker.id);
     return fits || Boolean(have);
   }
@@ -957,6 +971,7 @@ const API_SHAPE = [
   ["bakeTextures", "scene"],
   ["inkImages", "scene"],
   ["stickerMaterials"],
+  ["stickersReady"],
   ["settled"],
   ["syncing"],
   ["setDragging", "scene"],

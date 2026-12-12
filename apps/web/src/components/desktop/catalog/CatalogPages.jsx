@@ -128,6 +128,7 @@ import {
 import { coveredWords } from "../../../features/library/covered-words.js";
 import { useLibrarySelection } from "../../../features/library/LibraryRemoval.jsx";
 import { useLibraryShelfRemoval } from "../../../features/library/useLibraryShelfRemoval.jsx";
+import { CoverSpare } from "../../../features/workshop/covers/CoverPicture.jsx";
 import InstalledPreview from "../../../features/workshop/covers/InstalledPreview.jsx";
 import { renderSlotCover, renderStockCover, slotCoverSpec } from "../../../features/workshop/covers/slot-cover.jsx";
 import { shelfWeaponIcon } from "../../../features/workshop/weapon-shelf-icon.js";
@@ -155,6 +156,7 @@ import {
 import {
   catalogMediaPresentation,
   coverFor,
+  hasOwnCover,
 } from "../../../utils/catalogMedia.js";
 import { clothingCatalogItems } from "../workshop/gun/clothing-models.js";
 import { wearSlotMods } from "../../../features/catalog/clothing-sections.js";
@@ -162,7 +164,6 @@ import { useCatalogDisclosure } from "../../../features/workshop/useCatalogDiscl
 import { useWorkshopState } from "../../../features/workshop/useWorkshopState.js";
 import { hasWorkOpenRequest } from "../../../features/workshop/works/work-open-request.js";
 import { listWorkshopWorks } from "../../../features/workshop/works/workshop-works.js";
-import { WorkshopImage } from "../../../WorkshopMedia.jsx";
 import { shelfTile } from "../../../utils/tile-thumb.js";
 import WorkshopPoster from "../../../features/workshop/poster/WorkshopPoster.jsx";
 import EditorSearch from "../../../features/workshop/poster/EditorSearch.jsx";
@@ -2268,6 +2269,8 @@ export function Catalog({
     const mark = workshopEditorMarkFor(slot);
     editors.request({
       slotId: slot.id,
+      /* Название плитки — на каркас, что встаёт сразу по щелчку (`useWorkshopEditors`). */
+      title: localized(slot.title),
       section,
       variant: mark?.sourceModId
         ? {
@@ -2305,9 +2308,9 @@ export function Catalog({
   ) => {
     const installedMod = installedIn(sectionId, slot.id);
     const installedDetailSlotId = installedMod?.catalogSlot || slot.id;
+    const slotPicked = slotPreviewOverrides[installedDetailSlotId] || "";
     const slotPreview =
-      slotPreviewOverrides[installedDetailSlotId] ||
-      (installedMod ? coverFor(installedMod) : "");
+      slotPicked || (installedMod ? coverFor(installedMod) : "");
     const slotInstalled = Boolean(installedMod);
     const editorMark = editorMarkIn(sectionId, slot);
     /* Работа без своего имени в библиотеке подписана тем, что о ней правда
@@ -2332,8 +2335,13 @@ export function Catalog({
     /* Плитка редактора на полке мастерской — штатная картинка вида, она не меняется от работы человека (владелец,
        25.10.2026); в библиотеке — работа, что стоит в игре: снимок кадра редактора, снятый при «Сохранить».
        Опубликованный мод в слоте показывается своей обложкой из каталога, как и раньше. */
+    const editorSlotWork =
+      slotInstalled && kind === "editor" && Boolean(slotCoverSpec(slot.id, installUnits));
+    /* У мода без своей картинки `coverFor` подставил бы случайный городской кадр: на плитке мастерской вместо него штатный кадр редактора, как у карточки части (`part-face.jsx`). */
+    const stockInstead =
+      editorSlotWork && !isLibrary && !slotPicked && !hasOwnCover(installedMod);
     const cover =
-      !slotInstalled && (kind === "editor" || isLibrary)
+      (!slotInstalled || stockInstead) && (kind === "editor" || isLibrary)
         ? isLibrary
           ? renderSlotCover(slot.id, installUnits)
           : renderStockCover(slot.id)
@@ -2341,7 +2349,7 @@ export function Catalog({
     /* Мод из каталога стоит в слоте редактора, а его картинка не приехала или чёрная пустышка (ТЗ 44А, п. 0):
        плитка показывает обложку самого редактора, а не чёрный прямоугольник. */
     const installedPicture =
-      slotInstalled && slotPreview && kind === "editor" && slotCoverSpec(slot.id, installUnits)
+      editorSlotWork && slotPreview && !stockInstead
         ? (
             <InstalledPreview
               src={slotPreview}
@@ -2363,7 +2371,9 @@ export function Catalog({
         cover:
           cover ||
           installedPicture ||
-          (posterFallback ? <WorkshopImage className="redux-visual-image" src={posterFallback} alt="" index={index} tile={shelfTile} /> : null),
+          (posterFallback ? (
+            <InstalledPreview src={posterFallback} index={index} tile={shelfTile} className="redux-visual-image" fallback={<CoverSpare slotId={slot.id} />} kind="картинка плитки" />
+          ) : null),
         installed: statusInstalled,
         open: () => (onOpen ? onOpen(slot, sectionId) : openSlotIn(sectionId, slot.id)),
         warm: () => editors.warm({ slotId: slot.id, section: sectionId }),

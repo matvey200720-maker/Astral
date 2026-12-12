@@ -27,6 +27,7 @@
 import { bytesHex, hexBytes } from "./colour.js";
 import { colourEffectAt, colourEffectStrip, normalizeColourEffect } from "./colour-effects.js";
 import CAPT_ZONES_INVENTORY from "./inventory/capt-zones.js";
+import { remembered } from "./memo-input.js";
 
 export { CAPT_ZONES_INVENTORY };
 
@@ -146,6 +147,9 @@ export function createCaptZonesProject() {
  * облики мода (у Муравейника клетка краснее и гуще остальных).
  */
 export function normalizeCaptZonesProject(input) {
+  return remembered(normalizeCaptZonesProject, input, "", () => normalizeCaptZonesProjectRaw(input));
+}
+function normalizeCaptZonesProjectRaw(input) {
   const source = plain(input);
   const look = normalizeColourEffect(source.look, { mode: "solid", colour: CAPT_ZONES_MOD.colour, colour2: "#ffffff", direction: "along", width: 6 });
   const zones = {};

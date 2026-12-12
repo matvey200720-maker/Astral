@@ -10,6 +10,8 @@ import {
 import { PhotoSkeleton, skeletonDelay } from "../../../../ui/Skeleton.jsx";
 import SoundStrip from "../../../../ui/voice-strip/SoundStrip.jsx";
 import { PartSign } from "../part-face.jsx";
+import OptimizationNotes from "./OptimizationNotes.jsx";
+import { optimizationPart } from "../../../../../features/catalog/optimization-part.js";
 import { tr } from "../../../../../locales/ui.js";
 import { coverThumbUrl } from "../../../../../utils/cover-thumb.js";
 import { youtubePosterUrl } from "../../../../../features/catalog/youtube-video.js";
@@ -148,7 +150,7 @@ function Slide({
     >
       {sign ? (
         <span className="xw-slide-sign" aria-hidden="true">
-          <PartSign part={item.part} />
+          {optimizationPart(item.part) ? <OptimizationNotes part={item.part} language={view.language} /> : <PartSign part={item.part} />}
         </span>
       ) : src || clip || awaiting ? (
         <>
@@ -217,11 +219,13 @@ function Slide({
           <Play weight="fill" />
         </span>
       )}
-      {label && badge && (
+      {/* На кадре с живой петлёй плашки нет (владелец, 12.12.2026): что за кадр — только в подсказке (`title`), надпись на картинке не нужна. */}
+      {label && badge && !loopPart && (
         <span className="xw-slide-chip" data-audit-ignore="caps">
           {label}
         </span>
       )}
+      {entry.optimization && !sign ? <OptimizationNotes part={entry.optimization} language={view.language} band /> : null}
       {entry.part && entry.name && !entry.bare && (
         <span className="xw-slide-name">{entry.name}</span>
       )}

@@ -1,11 +1,32 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { WorkshopImage } from "../../../WorkshopMedia.jsx";
+import { CoverSpare } from "../covers/CoverPicture.jsx";
 import { workshopPreviewFor } from "../../../workshop-visuals.js";
 import EditorCover from "../covers/EditorCover.jsx";
 import { hasEditorCover } from "../covers/editor-covers.js";
 import GunWorkCover from "./GunWorkCover.jsx";
 import WorkSnapshotCover from "./WorkSnapshotCover.jsx";
 import { workCoverKeys } from "./work-cover-keys.js";
+
+/* Снимок слота без редакторской обложки: не открылся — знак редактора вместо битой картинки. */
+function SlotPicture({ src, slotId, index }) {
+  const [broken, setBroken] = useState(false);
+  if (broken)
+    return (
+      <span className="workshop-cover" aria-hidden="true">
+        <CoverSpare slotId={slotId} />
+      </span>
+    );
+  return (
+    <WorkshopImage
+      className="workshop-work-image"
+      src={src}
+      alt=""
+      index={index}
+      onError={() => setBroken(true)}
+    />
+  );
+}
 
 /*
  * Обложка работы мастерской — одна на «Мои работы», сборки и окно новой сборки (Т-150): снимок кадра её редактора или обложка из каталога
@@ -37,7 +58,7 @@ export default function WorkCover({ work, index = 0 }) {
     <WorkSnapshotCover
       key={key}
       coverKeys={coverKeys}
-      fallback={<WorkshopImage className="workshop-work-image" src={workshopPreviewFor(work.section, work.slotId, 0)} alt="" index={index} />}
+      fallback={<SlotPicture src={workshopPreviewFor(work.section, work.slotId, 0)} slotId={work.slotId} index={index} />}
     />
   );
 }

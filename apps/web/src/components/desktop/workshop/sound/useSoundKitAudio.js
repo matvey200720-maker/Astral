@@ -53,6 +53,8 @@ const AUDITION_SHOTS = 5;
  * каждый шаг (ТЗ 24.10.2026, п. 3).
  */
 const PREPARE_DELAY_MS = 300;
+/* Мышь на плитке шаблона дольше этого — его звук собирается заранее; пробег мыши по сетке ничего не собирает. */
+const WARM_DELAY_MS = 120;
 
 function toBuffer(render) {
   if (!render) return null;
@@ -91,9 +93,15 @@ function cachedRender(cache, key, render) {
   if (known) return known;
   const pending = render();
   cache.set(key, pending);
-  pending.catch(() => {
-    if (cache.get(key) === pending) cache.delete(key);
-  });
+  /* Собранный звук помечен: проба готового шаблона звучит без «Готовим звук…» и лишней отрисовки студии. */
+  pending.then(
+    () => {
+      pending.ready = true;
+    },
+    () => {
+      if (cache.get(key) === pending) cache.delete(key);
+    },
+  );
   return pending;
 }
 
@@ -140,26 +148,27 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
 
   /* ── Звук ствола ───────────────────────────────────────────────────── */
 
+  const weaponKey = useCallback(
+    (weapon, design) =>
+      `${gameRoot}|${weapon.id}|${design ? designSignature(design) : "game"}`,
+    [gameRoot],
+  );
   const weaponBuffers = useCallback(
     (weapon, design) =>
-      cachedRender(
-        cache.current,
-        `${gameRoot}|${weapon.id}|${design ? designSignature(design) : "game"}`,
-        async () => {
-          const render = await renderWeaponPreview(weapon, design, {
-            host,
-            gameRoot,
-          });
-          return {
-            first: toBuffer(render.first),
-            shot: toBuffer(render.shot),
-            shots: (render.shots || []).map(toBuffer),
-            tail: toBuffer(render.tail),
-            cadence: render.cadence || null,
-          };
-        },
-      ),
-    [host, gameRoot],
+      cachedRender(cache.current, weaponKey(weapon, design), async () => {
+        const render = await renderWeaponPreview(weapon, design, {
+          host,
+          gameRoot,
+        });
+        return {
+          first: toBuffer(render.first),
+          shot: toBuffer(render.shot),
+          shots: (render.shots || []).map(toBuffer),
+          tail: toBuffer(render.tail),
+          cadence: render.cadence || null,
+        };
+      }),
+    [host, gameRoot, weaponKey],
   );
 
   /* Что должно звучать (последняя правка) и что уже собрано. Между ними —
@@ -238,13 +247,32 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
   const setWeapon = useCallback(
     (weapon, design) => {
       if (!weapon) return;
-      const key = `${gameRoot}|${weapon.id}|${design ? designSignature(design) : "game"}`;
+      const key = weaponKey(weapon, design);
       if (weaponWanted.current?.key === key) return;
       weaponWanted.current = { weapon, design, key };
       if (fireLoop.current) void pumpWeapon();
     },
-    [gameRoot, pumpWeapon],
+    [weaponKey, pumpWeapon],
   );
+
+  /*
+   * Звук шаблона заранее (11.12.2026, слово владельца: «звук должен звучать сразу»): мышь задержалась на плитке шаблона —
+   * его звук на этом стволе собирается в запас по ключу «ствол × замысел», и щелчок звучит без сборки. Пока идёт стрельба,
+   * запас не трогается: правка и так слышна в очереди.
+   */
+  const warmTimer = useRef(0);
+  const warmWeapon = useCallback(
+    (weapon, design) => {
+      globalThis.clearTimeout(warmTimer.current);
+      if (!weapon) return;
+      warmTimer.current = globalThis.setTimeout(() => {
+        if (fireLoop.current) return;
+        weaponBuffers(weapon, design).catch(() => {});
+      }, WARM_DELAY_MS);
+    },
+    [weaponBuffers],
+  );
+  useEffect(() => () => globalThis.clearTimeout(warmTimer.current), []);
 
   /* ── Попадания ─────────────────────────────────────────────────────── */
 
@@ -403,30 +431,46 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
     else startFire();
   }, [startFire, stopFire]);
 
+  const shotSeq = useRef(0);
   /**
    * Выстрел без стрельбы: одиночный по кнопке или короткая проба готового
    * звука (`audition`). `design` — замысел, который звучит прямо сейчас,
-   * если студия ещё не успела его передать.
+   * если студия ещё не успела его передать; `once` — проба одним выстрелом
+   * (шаблон в V1), `weapon` — ствол пробы, если это не ствол на кадре.
    */
   const shoot = useCallback(
-    async ({ design, audition = false } = {}) => {
+    async ({
+      design,
+      audition = false,
+      once = false,
+      weapon: other = null,
+    } = {}) => {
       const wanted = weaponWanted.current;
-      if (!wanted) return;
+      /* `weapon` — проба шаблона на другом стволе (образцовом во «Всё сразу»): звук его, вспышка у дула — только у ствола на кадре. */
+      const weapon = other || wanted?.weapon;
+      if (!weapon) return;
       /* Пока идёт стрельба, проба — это сама стрельба: правка и так
          слышна на ходу. */
       if (fireLoop.current && audition) return;
       if (fireLoop.current) stopFire({ release: false });
-      const weapon = wanted.weapon;
-      const chosen = design === undefined ? wanted.design : design;
-      setPreparing("single");
+      const chosen =
+        design === undefined ? (other ? null : wanted.design) : design;
+      /* Новый щелчок глушит прежний звук сразу и сам звучит, только если после него щелчков не было (слово владельца 11.12):
+         звук, собиравшийся дольше следующего щелчка, уже не нужен. */
+      const seq = ++shotSeq.current;
+      stopPlayback();
+      const task = weaponBuffers(weapon, chosen);
+      if (!task.ready) setPreparing("single");
       try {
-        const buffers = await weaponBuffers(weapon, chosen);
+        const buffers = await task;
         const clock = liveClock();
-        if (!clock || fireLoop.current) return;
+        if (!clock || fireLoop.current || seq !== shotSeq.current) return;
         stopPlayback();
         const plan = planOf(weapon, buffers);
         const count =
-          audition && plan.auto ? Math.min(AUDITION_SHOTS, plan.burst) : 1;
+          audition && !once && plan.auto
+            ? Math.min(AUDITION_SHOTS, plan.burst)
+            : 1;
         const start = clock.now + START_LEAD_SECONDS;
         const times = [];
         for (let index = 0; index < count; index += 1) {
@@ -447,12 +491,15 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
               (count - 1) * plan.cadence +
               Math.min(plan.cadence, buffers.shot?.duration || plan.cadence),
           );
-        weaponFeed.emit({ type: "clear" });
-        weaponFeed.emit({ type: "shots", times });
+        if (weapon.id === weaponWanted.current?.weapon?.id) {
+          weaponFeed.emit({ type: "clear" });
+          weaponFeed.emit({ type: "shots", times });
+        }
       } catch (error) {
-        fail(error);
+        if (seq === shotSeq.current) fail(error);
       } finally {
-        setPreparing((current) => (current === "single" ? "" : current));
+        if (seq === shotSeq.current)
+          setPreparing((current) => (current === "single" ? "" : current));
       }
     },
     [weaponBuffers, stopFire, weaponFeed, fail],
@@ -554,6 +601,8 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
 
   /** Тишина: стрельба, серия и всё, что звучит. */
   const stop = useCallback(() => {
+    /* Проба, чей звук ещё собирается, после «тишины» уже не зазвучит. */
+    shotSeq.current += 1;
     stopFire({ release: false });
     stopSeries();
     stopPlayback();
@@ -574,6 +623,7 @@ export function useSoundKitAudio({ host, gameRoot, onNotice }) {
     setHits,
     toggleFire,
     shoot,
+    warmWeapon,
     toggleSeries,
     hit,
     stop,

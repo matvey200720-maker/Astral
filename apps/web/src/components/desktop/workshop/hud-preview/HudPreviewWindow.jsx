@@ -47,6 +47,25 @@ import { tr, useTr } from "../../../../locales/ui.js";
 /** Доля кадра в проценты для inline-стилей. */
 const percent = (value) => `${value * 100}%`;
 
+/*
+ * Мерка кадра прошлого окна такого же вида (3.11, 12.12.2026).
+ *
+ * Замер до отрисовки читает раскладку посреди фиксации и тут же кладёт мерку в
+ * состояние: дерево окна (слой, холсты, плашки) рисуется дважды и стили
+ * пересчитываются дважды — при ×4 это 50–100 мс на каждом входе в редактор
+ * прицела, мини-карты, попаданий и трассеров. Кадр одного редактора от входа к
+ * входу тот же, поэтому первый кадр встаёт по прошлой мерке, и замер её только
+ * подтверждает: мерка совпала — перерисовки нет; не совпала (другое окно, другая
+ * панель) — исправляется там же, до отрисовки, как и прежде. Мерка ничего не
+ * решает за вёрстку: ключ — вид окна, а не его размер, и лишь стартовая догадка.
+ */
+const lastBoxes = new Map();
+
+function boxKey(className, design, stretch) {
+  const own = hudSize(design, null);
+  return `${className}|${own ? `${own.width}x${own.height}` : "-"}|${stretch}`;
+}
+
 /**
  * @param {object} props
  * @param {{width:number,height:number}|[number,number]} [props.design] Система
@@ -88,7 +107,9 @@ export default function HudPreviewWindow({
   useTr();
   const frameRef = useRef(null);
   const videoRef = useRef(null);
-  const [box, setBox] = useState(null);
+  const keyRef = useRef("");
+  keyRef.current = boxKey(className, design, stretch);
+  const [box, setBox] = useState(() => lastBoxes.get(keyRef.current) ?? null);
   const [scenes, setScenes] = useState({});
   const [broken, setBroken] = useState({});
 
@@ -216,6 +237,8 @@ export default function HudPreviewWindow({
       /* `getBoundingClientRect` видит растяжение родителя (`transform: scaleX`), слой — нет: ширина считается до него. */
       const width =
         stretch > 0 && stretch !== 1 ? rect.width / stretch : rect.width;
+      if (width > 0 && rect.height > 0)
+        lastBoxes.set(keyRef.current, { width, height: rect.height });
       setBox((current) =>
         current?.width === width && current?.height === rect.height
           ? current

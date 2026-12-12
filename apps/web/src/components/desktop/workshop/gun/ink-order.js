@@ -11,6 +11,15 @@
 
 export const INK_RENDER_ORDER = -10;
 
+/*
+ * Чернила — точная копия поверхности под ними (кожи тела или кожной части вещи: у перчаток с торсом рисунок ложится на саму вещь, вершины совпадают до последнего бита). Глубина двух таких полотен совпадает, и какое из них
+ * «ближе», решает округление в шейдере: у вещи с картой нормалей это другая программа, чем у чернил, и порядок меняется от видеокарты, от треугольника и от кадра к кадру позы. Отсюда пятна цвета кожи по границам
+ * треугольников и мерцание, когда на разрисованное тело надевают перчатки (12.12.2026, кадр владельца). Сдвиг глубины тот же, что у наклеек (`gun-decals.js`): в микроны, а вещь стоит от кожи на миллиметры и больше,
+ * поэтому поверх вещи рисунок не пробивается.
+ */
+export const INK_DEPTH_FACTOR = -2;
+export const INK_DEPTH_UNITS = -4;
+
 /** Чернила тату на теле: материал с меткой `astralDrawing` у тела мастерской (`astralTattooBody`). */
 export const isInkMaterial = (material) => Boolean(material?.userData?.astralDrawing && material.userData.astralTattooBody);
 
@@ -20,7 +29,18 @@ export function inkRenderOrder(node) {
   return list.some(isInkMaterial) ? INK_RENDER_ORDER : null;
 }
 
-/** Выставляет порядок чернилам во всём дереве `root`; возвращает, сколько сеток затронуто. */
+/** Сдвигает глубину чернил к камере; материалы без метки чернил в массиве не трогает. */
+export function liftInk(node) {
+  const list = Array.isArray(node?.material) ? node.material : [node?.material];
+  for (const material of list) {
+    if (!isInkMaterial(material)) continue;
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = INK_DEPTH_FACTOR;
+    material.polygonOffsetUnits = INK_DEPTH_UNITS;
+  }
+}
+
+/** Выставляет порядок и сдвиг глубины чернилам во всём дереве `root`; возвращает, сколько сеток затронуто. */
 export function orderInk(root) {
   let count = 0;
   root?.traverse?.((node) => {
@@ -28,6 +48,7 @@ export function orderInk(root) {
     const order = inkRenderOrder(node);
     if (order === null) return;
     node.renderOrder = order;
+    liftInk(node);
     count += 1;
   });
   return count;

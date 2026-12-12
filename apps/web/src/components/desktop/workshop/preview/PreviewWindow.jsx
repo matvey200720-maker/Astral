@@ -222,6 +222,9 @@ function formatHour(hour) {
  *   `fly` — свободный полёт: WASD ведут камеру, Q и E опускают и поднимают,
  *   Shift ускоряет, протяжка мышью осматривается. Клавиши окно слушает только
  *   в этом режиме и только когда никто не печатает.
+ * @param {(mode: "orbit"|"fly") => void} [props.onCameraMode] Режим камеры сменил сам кадр: W A S D подняли в полёт, Esc
+ *   или правая кнопка вывели из него. Выбор через `camera` его не вызывает — об этом хозяин знает сам; без вызова чип
+ *   «Полёт» у хозяина врал бы после Esc.
  * @param {import("react").ReactNode} [props.children] Накладка поверх кадра —
  *   собственные органы редактора, которым место на самой картинке: ракурсы
  *   арены. Кладётся внутрь кадра намеренно: плашка, выставленная относительно
@@ -248,6 +251,7 @@ export default function PreviewWindow({
   quality = "auto",
   onQualityChange = null,
   camera = "orbit",
+  onCameraMode = null,
   className = "",
   onReady = null,
   onError = null,
@@ -278,6 +282,8 @@ export default function PreviewWindow({
    */
   const readyRef = useRef(onReady);
   const errorRef = useRef(onError);
+  const cameraModeRef = useRef(onCameraMode);
+  cameraModeRef.current = onCameraMode;
   const settingsRef = useRef({ timeOfDay, weather, quality, camera });
   readyRef.current = onReady;
   errorRef.current = onError;
@@ -353,6 +359,7 @@ export default function PreviewWindow({
           assets: loaded,
           quality: settings.quality,
           camera: settings.camera,
+          onCameraMode: (mode) => cameraModeRef.current?.(mode),
           timeOfDay: settings.timeOfDay,
           weather: settings.weather,
           skyDocument: settings.skyDocument,

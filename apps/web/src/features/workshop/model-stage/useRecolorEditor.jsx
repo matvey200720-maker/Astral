@@ -33,6 +33,7 @@ import {
 } from "../../../api.js";
 import Button from "../../../components/ui/Button.jsx";
 import { useSkyHistory } from "../../../components/desktop/workshop/useSkyHistory.js";
+import { useColorSettled } from "../../../components/ui/use-color-settled.js";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
 import { useInstallRecord } from "../useInstallRecord.js";
 import { pickLegacy } from "../install-queue/game-root.js";
@@ -136,6 +137,9 @@ export function useRecolorEditor({
   }, [contract, storageKey]);
   const history = useSkyHistory(restore);
   const project = history.state;
+  /* Всё, что выводится из работы целиком (отпечаток для «Применить», строка состояния, «стандарт ли»), пока водят по палитре,
+     остаётся прежним и догоняет на отпускании: кадр получает цвет сразу, а считать работу на каждое движение незачем. */
+  const calm = useColorSettled(project);
   const installKey = RECOLOR_INSTALL_KEYS[set];
   const installRecord = useInstallRecord(installKey);
 
@@ -232,8 +236,8 @@ export function useRecolorEditor({
 
   const game = useLegacyGame();
   const installSignature = useMemo(
-    () => workSignature({ [set]: contract.signature(project) }),
-    [contract, project, set],
+    () => workSignature({ [set]: contract.signature(calm) }),
+    [contract, calm, set],
   );
   const applyButton = useWorkshopApplyButton(installKey, installSignature);
   const busy = applyButton.pending;
@@ -359,7 +363,7 @@ export function useRecolorEditor({
 
   /* Исходный облик набора без мода (или «Стандарт» арены): «Применить»
      снимает свою установку. */
-  const stock = stockMeansRemoval && (contract.isStock || contract.isMod)(project);
+  const stock = stockMeansRemoval && (contract.isStock || contract.isMod)(calm);
   const apply = hasDesktopBridge()
     ? {
         label: (stock && installRecord.record && removeLabel) || applyLabel || tr("Применить"),
@@ -407,9 +411,9 @@ export function useRecolorEditor({
     [cameraMode],
   );
 
-  const status = `${project.name || title} · ${
+  const status = `${calm.name || title} · ${
     /* Исходный облик — «Как в игре» во всех редакторах (`design-qa.md`, п. 15), не «Стандарт». */
-    contract.isStock?.(project) ? tr("Как в игре") : contract.isMod(project) ? tr(stockLabel) : tr("Есть изменения")
+    contract.isStock?.(calm) ? tr("Как в игре") : contract.isMod(calm) ? tr(stockLabel) : tr("Есть изменения")
   }`;
 
   return {

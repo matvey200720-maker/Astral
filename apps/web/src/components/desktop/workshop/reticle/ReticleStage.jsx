@@ -131,6 +131,7 @@ export default function ReticleStage({
     sceneRef,
     frameView.monitorAspect,
     frameGameWidth(frameView),
+    "reticle",
   );
   const showAmmo = Boolean(ammo && (ammoEditing || (ammo.enabled && screen)));
   const ammoFonts = useAmmoFontsReady();

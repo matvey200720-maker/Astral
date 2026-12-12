@@ -3,6 +3,7 @@
  * колонки (`catalog-tree-*`): рамка, затухание краёв, рейка и подсветка текущего пункта берутся из `catalog-browse.css`.
  * Колонка ничего не считает: место каталога приходит снаружи, выбор уходит `onRoute` в то же состояние, что и раньше.
  */
+import { useState } from "react";
 import TreeCollapse from "../../../components/desktop/catalog/TreeCollapse.jsx";
 import { CaretDown, SidebarSimple } from "../../../components/ui/icons.jsx";
 import useScrollEdges from "../../../components/ui/useScrollEdges.js";
@@ -80,7 +81,10 @@ function Branch({ item, view }) {
   const holdsCurrent =
     Boolean(view.current) &&
     item.children.some((child) => child.id === view.current.id);
-  const open = !view.rail && (holdsCurrent || view.opened.includes(item.id));
+  /* Ветка с текущей страницей раскрыта сама, но человек может свернуть её вручную: страница остаётся, ветка закрыта, пока он не перейдёт
+     в другое место (слово владельца 12.12.2026: повторный щелчок по раскрытому сворачивает — везде). */
+  const held = holdsCurrent && view.shutId !== item.id;
+  const open = !view.rail && (held || view.opened.includes(item.id));
   const press = () => {
     /* Подзаголовок — не пункт: ветка ведёт в первый вид. */
     const first = item.children.find((child) => !child.heading);
@@ -88,12 +92,15 @@ function Branch({ item, view }) {
       view.onRoute(first.route);
       return;
     }
-    if (!holdsCurrent && !open) {
-      view.setOpened([item.id]);
-      view.onRoute(first.route);
+    if (open) {
+      view.setOpened([]);
+      if (holdsCurrent) view.setShut(item.id);
       return;
     }
-    view.setOpened(open && !holdsCurrent ? [] : [item.id]);
+    view.setOpened([item.id]);
+    /* Свёрнутая вручную ветка с текущей страницей раскрывается там, где стоит; закрытая чужая ведёт в первый вид. */
+    if (holdsCurrent) view.setShut("");
+    else view.onRoute(first.route);
   };
   return (
     <li className="catalog-tree-node is-section" data-menu-item={item.id}>
@@ -152,12 +159,14 @@ function handleKey(event, view) {
   if (event.key === "ArrowRight" && state === "false") {
     event.preventDefault();
     view.setOpened([id]);
+    view.setShut("");
   } else if (event.key === "ArrowRight" && state === "true") {
     event.preventDefault();
     rows[at + 1]?.focus();
   } else if (event.key === "ArrowLeft" && state === "true") {
     event.preventDefault();
     view.setOpened([]);
+    view.setShut(id);
   } else if (event.key === "ArrowLeft") {
     const outer = row
       .closest(".catalog-tree-node")
@@ -229,6 +238,10 @@ export default function CatalogMenu({
   const [scrollRef, edges] = useScrollEdges();
   const expanded = open ?? ownOpen;
   const current = leafOfPlace(place);
+  /* Ветка, свёрнутая вручную, пока человек стоит на этой странице; ушёл на другую — слово устарело. */
+  const [shut, setShutState] = useState({ id: "", at: "" });
+  const shutId = shut.at === (current?.id || "") ? shut.id : "";
+  const setShut = (id) => setShutState({ id, at: current?.id || "" });
   const groups = visibleMenu(undefined, { counts, keep: current?.id });
   const parent =
     current &&
@@ -237,7 +250,9 @@ export default function CatalogMenu({
       .find((item) => item.children?.some((child) => child.id === current.id));
   /* Одна остановка Tab на колонку: у текущего пункта, а если ветка свёрнута или это рейка — у её родителя. */
   const hidden =
-    parent && (!expanded || !(opened.includes(parent.id) || current));
+    parent &&
+    (!expanded ||
+      !(opened.includes(parent.id) || (current && shutId !== parent.id)));
   const tabbed = (hidden ? parent : current || groups[0][0]).id;
   const view = {
     words,
@@ -250,6 +265,8 @@ export default function CatalogMenu({
     tabbed,
     opened,
     setOpened,
+    shutId,
+    setShut,
     onRoute,
   };
   return (

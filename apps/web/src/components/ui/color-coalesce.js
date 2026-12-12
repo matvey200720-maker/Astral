@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 
 // Одна правка за кадр: первая уходит сразу, накопленные — последней в начале следующего кадра.
+// Всё, что уходит наружу, — переходом React: перерисовка редактора режется на кванты и не держит указатель
+// на палитре (12.12.2026). Обработчик вызывается сразу, отложена только отрисовка.
 
 const framesExist = () => typeof requestAnimationFrame === "function";
 const askFrame = (run) => globalThis.requestAnimationFrame?.(run) ?? 0;
@@ -16,7 +18,12 @@ function createEngine(setDraft, handler) {
   let waiting = null;
 
   const deliver = (value) => {
-    engine.handler?.(value);
+    startTransition(() => {
+      engine.handler?.(value);
+    });
+  };
+  const show = (value) => {
+    startTransition(() => setDraft(value));
   };
   const shut = () => {
     if (engine.frame !== 0) dropFrame(engine.frame);
@@ -27,7 +34,7 @@ function createEngine(setDraft, handler) {
     if (waiting === null) return;
     const last = waiting;
     waiting = null;
-    setDraft(null);
+    show(null);
     deliver(last);
     engine.frame = askFrame(onFrame);
   };
@@ -36,7 +43,7 @@ function createEngine(setDraft, handler) {
     commit(value) {
       shut();
       waiting = null;
-      setDraft(null);
+      show(null);
       deliver(value);
     },
     dispose() {
@@ -61,7 +68,7 @@ function createEngine(setDraft, handler) {
       }
       if (engine.frame !== 0) {
         waiting = value;
-        setDraft(value);
+        show(value);
         return;
       }
       deliver(value);

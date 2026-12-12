@@ -88,6 +88,7 @@ function squareBox(item) {
 
 function makeContext(config, options) {
   const toggled = options.toggled || EMPTY_SET;
+  const shut = options.shut || EMPTY_SET;
   const query = lower(String(options.query || "")).trim();
   const frame = options.frame ? numericFrame(options.frame) : null;
   const picked = options.picked;
@@ -102,6 +103,7 @@ function makeContext(config, options) {
 
   return {
     toggled,
+    shut,
     query,
     frame,
     filtering: query !== "" || frame !== null,
@@ -110,10 +112,11 @@ function makeContext(config, options) {
   };
 }
 
-// Поиск и кадр раскрывают всё; выделение побеждает закрытие человеком;
-// ключ в toggled переворачивает умолчание.
+// Поиск и кадр раскрывают всё, выделение раскрывает свой путь, но повторный щелчок по раскрытому
+// закрывает и его (ключ в shut, 12.12.2026); ключ в toggled переворачивает умолчание.
 function isOpen(ctx, key, byDefault) {
-  const { toggled, path } = ctx;
+  const { toggled, path, shut } = ctx;
+  if (shut.has(key)) return false;
   if (ctx.filtering || path.has(key)) return true;
   return toggled.has(key) ? !byDefault : byDefault;
 }
@@ -533,7 +536,9 @@ export function buildLayerRows(config, options = {}) {
     if (open) part.write(rows);
   }
 
-  return { rows, total, shown };
+  // раскрыта ли строка сама (поиском, кадром или выделением), а не словом человека
+  const forced = (key) => ctx.filtering || ctx.path.has(key);
+  return { rows, total, shown, forced };
 }
 
 const findItem = (config, id, itemId) => config[id]?.items.find((item) => item.id === itemId);

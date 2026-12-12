@@ -104,6 +104,10 @@ const REQUEST_FIELDS = [
   ["still", (request) => (request?.still === true ? true : OMIT)],
   ["fx", (request) => request?.fx === true],
   ["fxClip", (request) => (request?.fxClip === true ? true : OMIT)],
+  /* Плитка из живой петли набора (`--fx-loops`): окно снимает тот же предпросмотр, что карточка. */
+  ["fxLoop", (request) => (request?.fxLoop === true ? true : OMIT)],
+  /* Кит ядра автора для плитки попадания (файлы кита, `packages/fx-loops/hit-kit.js`): печь отдаёт их окну рядом с файлами части. */
+  ["hitKit", (request) => (Array.isArray(request?.hitKit) && request.hitKit.length ? request.hitKit.map((file) => recordOf(FILE_SCHEMA, file, strictRead)) : OMIT)],
   ["fxView", (request) => (request?.fxView === "side" || request?.fxView === "third" ? request.fxView : OMIT)],
   ["code", (request) => (request?.code ? clipped(REQUEST_CODE_LIMIT)(request.code) : OMIT)],
   ["cover", (request) => (request?.cover ? recordOf(COVER_SCHEMA, request.cover, strictRead) : OMIT)],

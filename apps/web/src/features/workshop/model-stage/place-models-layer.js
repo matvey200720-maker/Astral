@@ -846,6 +846,8 @@ export function createPlaceModelsLayer({
 
   const onKeyDown = (event) => {
     if (event.altKey || event.metaKey || !selected) return;
+    /* Esc в полёте — выход из полёта (камера на окне), а не отмена и не снятие выбора: модель остаётся выбранной. */
+    if (event.code === "Escape" && isFlying()) return;
     /* Esc в режиме «щелчком по стене» отменяет его, а не снимает выбор. */
     if (event.code === "Escape" && placing) {
       event.preventDefault();

@@ -9,11 +9,11 @@
  * Плитки — того же вида, что у `V1Gallery` (`ui-v1-tile`), но с несколькими отмеченными сразу: у галереи каркаса выбор один.
  */
 
-import { useDeferredValue, useMemo } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useRef } from "react";
 import { Check, Crosshair } from "../../../../ui/icons.jsx";
 import TextField from "../../../../ui/TextField.jsx";
 import { V1Syllables } from "../../../../ui/v1/V1Syllables.jsx";
-import { count, fill, trKey } from "../gun-copy.js";
+import { count, fill, trKey, uiLanguage } from "../gun-copy.js";
 import { tr, useTr } from "../../../../../locales/ui.js";
 
 const ALL = "all";
@@ -24,7 +24,11 @@ const normalize = (value) =>
     .replace(/ё/g, "е")
     .trim();
 
-function GunTile({ item, inPack, edited, onClick }) {
+/*
+ * Плитка не перерисовывается, если с ней ничего не случилось: добавка и корзина меняют одну плитку из сотни (замер 12.12: каждая из ~100 плиток
+ * рисовалась на каждый щелчок по три раза). `language` — только чтобы плитка пересобралась со сменой языка: подписи читает `tr`.
+ */
+const GunTile = memo(function GunTile({ item, inPack, edited, onToggle }) {
   const name = tr(item.title);
   const hint = !inPack
     ? tr("Добавить в ганпак")
@@ -38,7 +42,7 @@ function GunTile({ item, inPack, edited, onClick }) {
       aria-pressed={inPack}
       title={`${name} — ${hint}`}
       data-slot={item.id}
-      onClick={onClick}
+      onClick={() => onToggle(item.id)}
     >
       <span className="ui-v1-tile-image" data-fit="contain">
         {item.image ? (
@@ -60,7 +64,7 @@ function GunTile({ item, inPack, edited, onClick }) {
       </span>
     </button>
   );
-}
+});
 
 /* `query`/`onQuery` — строка поиска живёт у доски: каркас собирает панель раздела заново, а поиск переживает смену раздела. */
 export default function PackAddGrid({
@@ -100,11 +104,22 @@ export default function PackAddGrid({
       ? tr("Все стволы")
       : tr(groups.find((group) => group.id === tab)?.title || "");
   const total = shown.reduce((sum, group) => sum + group.items.length, 0);
-  const toggle = (slot) => {
-    if (!inPack.has(slot)) onAdd(slot);
-    else if (edited.has(slot)) onShow(slot);
-    else onRemove(slot);
-  };
+  const language = uiLanguage();
+  /* Один обработчик на все плитки: свежие списки и действия он берёт из последнего показа. */
+  const latest = useRef(null);
+  latest.current = { inPack, edited, onAdd, onRemove, onShow };
+  const toggle = useCallback((slot) => {
+    const {
+      inPack: stand,
+      edited: changed,
+      onAdd: add,
+      onRemove: remove,
+      onShow: show,
+    } = latest.current;
+    if (!stand.has(slot)) add(slot);
+    else if (changed.has(slot)) show(slot);
+    else remove(slot);
+  }, []);
   return (
     <section className="gun-pack-add" aria-label={tr("Добавить оружие")}>
       {/* Заголовок и поиск стоят на месте, листается только сетка. */}
@@ -146,7 +161,8 @@ export default function PackAddGrid({
                     item={item}
                     inPack={inPack.has(item.id)}
                     edited={edited.has(item.id)}
-                    onClick={() => toggle(item.id)}
+                    language={language}
+                    onToggle={toggle}
                   />
                 ))}
               </div>

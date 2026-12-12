@@ -17,6 +17,7 @@ import { tracerShape } from "@modovik/tracer-contract";
 import { ArrowCounterClockwise } from "../../../components/ui/icons.jsx";
 import Button from "../../../components/ui/Button.jsx";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
+import { useColorPaced } from "../../../components/ui/use-color-settled.js";
 import { StageBar, StageNote } from "../../../components/ui/StageOverlay.jsx";
 import { useEffectsCopy } from "../../../components/desktop/workshop/effects-lang.js";
 import { onBloodSheetReady } from "../../../components/desktop/workshop/effects-sheets.js";
@@ -66,10 +67,10 @@ function FxSceneFrameStage({
   onDistance = null,
   zone = "body",
   onZone = null,
-  zones = null,
+  zones: zonesNow = null,
   pictures = null,
   base = null,
-  tracer = null,
+  tracer: tracerNow = null,
   fallback = null,
   source = null,
   createStage = createFrameStage,
@@ -79,6 +80,9 @@ function FxSceneFrameStage({
 }) {
   useTr();
   const copy = useEffectsCopy();
+  /* Палитру водят — зоны и след доходят до сцены не чаще раза в 120 мс: клоны частиц пересобираются заметно дольше кадра. */
+  const zones = useColorPaced(zonesNow);
+  const tracer = useColorPaced(tracerNow);
   const bone = mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined;
   /* Ракурс и расстояние: хозяин ведёт сам или кадр помнит выбор человека до конца сеанса (пусто — как лучше: от третьего лица, вблизи). */
   const [rememberedView, setRememberedView] = useRememberedState(`fxFrame:${mode}:view`, "");

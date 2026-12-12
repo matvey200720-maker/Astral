@@ -1,6 +1,7 @@
 import { gunSlotOf } from "./work-kinds.js";
 import { createElement as h, useEffect, useState } from "react";
 import { getWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
+import { CoverSpare } from "../covers/CoverPicture.jsx";
 
 const THUMB_PREFIX = "asset:gun:";
 const noop = () => {};
@@ -55,14 +56,31 @@ function useThumbnail(link) {
 
 const pictureProps = (src) => ({ alt: "", loading: "lazy", draggable: false, src });
 
+const note = (kind, src) => {
+  import("../covers/cover-journal.js")
+    .then(({ noteCoverFailure }) => noteCoverFailure({ kind: `работа: ${kind}`, stage: "картинка не открылась", src }))
+    .catch(noop);
+};
+
 const GunWorkCover = (props) => {
   const { className = "", kind = "weapon", state } = props;
   const stored = useThumbnail(thumbnailOf(state));
   const slot = gunSlotOf(state);
-  const src = stored.length > 0 ? stored : fallbackOf(kind, slot);
+  /* Миниатюра работы, за ней рисунок ствола из поставки, за ним знак: пустой полоски не бывает. */
+  const [dead, setDead] = useState("");
+  const art = fallbackOf(kind, slot);
+  const src = [stored, art].find((item) => item && !dead.split("|").includes(item)) || "";
   const classes = `gun-work-cover ${className}`.trim();
+  const drop = () => {
+    note(kind, src);
+    setDead((was) => `${was}|${src}`);
+  };
 
-  return h("span", { className: classes }, src ? h("img", pictureProps(src)) : null);
+  return h(
+    "span",
+    { className: classes },
+    src ? h("img", { ...pictureProps(src), key: src, onError: drop }) : h(CoverSpare),
+  );
 };
 
 export default GunWorkCover;

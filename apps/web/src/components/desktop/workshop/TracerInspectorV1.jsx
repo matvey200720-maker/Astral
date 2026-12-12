@@ -65,6 +65,7 @@ export { tracerEdits };
 import { count, trKey } from "./gun/gun-copy.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { useEffectsCopy } from "./effects-lang.js";
+import { useColorSettled } from "../../ui/use-color-settled.js";
 import "./tracer-v1.css";
 
 /* Плитка вида — та же текстура, что уедет в игру, нарисованная прямо в холст. `look` — строкой: ползунки толщины и стволы её не трогают. */
@@ -103,10 +104,10 @@ const lookOf = (profile) =>
     profile.glow,
   ].join("|");
 
-/* Плитки вида: все виды сразу — картинка цветом этого трассера (догоняет ползунки с низким приоритетом). */
+/* Плитки вида: все виды сразу — картинка цветом этого трассера (догоняет ползунки с низким приоритетом, палитру — после жеста). */
 function useStyleItems(look) {
   useTr();
-  const deferred = useDeferredValue(look);
+  const deferred = useDeferredValue(useColorSettled(look));
   return TRACER_STYLES.map((style) => ({
     id: style.id,
     label: tr(style.label),

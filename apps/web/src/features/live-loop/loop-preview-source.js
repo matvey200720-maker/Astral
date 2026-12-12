@@ -4,6 +4,9 @@ import { partKindOf } from "../catalog/part-kind.js";
 import { isCatalogBundle } from "../../catalog-utils.js";
 import { hasPartPackage, partWorkshopKind, readPartFiles } from "../catalog/part-workshop.js";
 import { importPart } from "../catalog/part-covers/part-import.js";
+import { hitKitDescriptor } from "@modovik/fx-loops/hit-kit.js";
+import { authorCardOf, authorZones } from "./author-hit-base.js";
+import { loadHitKit } from "./hit-kit-source.js";
 import { LOOP_PREVIEW_MODES, loopAvailabilityKnown, loopModeAvailable } from "./loop-availability.js";
 
 /*
@@ -109,6 +112,42 @@ async function tracerData(files) {
   return picture ? { mode: "tracer", dds: picture.bytes, profile: null, off: false } : null;
 }
 
+/*
+ * Шаблоны зоны, чьи листы — словарь миссии Rockstar (`scr_rcbarry2`: клоунские `muz_clown`, `scr_clown_bul`). Правило с таким именем вне миссии в игре
+ * не определено — его играет ядро автора со СВОИМИ листами: у NICK REDUX V4 это пустышки 4×4 (видимое попадание — его выход `exp_grd_grenade_lod`), у
+ * 0-38, KALYVAN и COMPETITIVE пусты все листы, у Majestic — перерисованные звёзды. Живая петля ядра автора не читает (его разбирает печь обложек,
+ * `cover-stage.js: authorHitShot`), и штатный шаблон показал бы жёлто-сине-красную комикс-звезду Rockstar вместо дыма автора (жалоба владельца 12.12.2026).
+ * Нечего честно показать — не рисуем образец: слой такого шаблона из маршрутов автора в петлю не идёт; в предпросмотре остаётся то, что правило
+ * автора не заменяет (вспышка ствола, след, попадание в стену).
+ */
+let dictionaryTemplates = null;
+async function dictionaryTemplateIds() {
+  if (!dictionaryTemplates) {
+    const { IMPACT_TEMPLATES } = await import("@modovik/ptfx-studio");
+    dictionaryTemplates = new Set(IMPACT_TEMPLATES.filter((item) => item.file).map((item) => item.id));
+  }
+  return dictionaryTemplates;
+}
+
+/** Зоны без слоёв-шаблонов из словаря миссии и список снятых шаблонов (`[]` — зоны те же, тот же объект). */
+export async function withoutDictionaryLayers(zones) {
+  const ids = await dictionaryTemplateIds();
+  const withheld = [];
+  const next = Object.fromEntries(
+    Object.entries(zones).map(([zoneId, zone]) => {
+      const layers = zone?.layers;
+      if (!Array.isArray(layers) || !layers.some((layer) => layer?.kind === "template" && ids.has(layer.template))) return [zoneId, zone];
+      const kept = layers.filter((layer) => {
+        const drop = layer?.kind === "template" && ids.has(layer.template);
+        if (drop && !withheld.includes(layer.template)) withheld.push(layer.template);
+        return !drop;
+      });
+      return [zoneId, { ...zone, layers: kept }];
+    }),
+  );
+  return { zones: withheld.length ? next : zones, withheld };
+}
+
 async function hitData(files, name) {
   const imported = await importPart("blood-routing", files, { name });
   const state = imported?.cover?.state;
@@ -117,8 +156,10 @@ async function hitData(files, name) {
   if (!impact) return null;
   const { effectiveImpact } = await import("@modovik/ptfx-studio");
   /* Как уйдут в игру: «Без эффектов» — пустые зоны, скрытые глазом слои — без них. */
-  const zones = effectiveImpact(impact).zones;
-  return zones ? { mode: "hit", zones, ...withGroups(weaponGroupsOfBlood(impact.weaponGroups)) } : null;
+  const effective = effectiveImpact(impact).zones;
+  if (!effective) return null;
+  const { zones, withheld } = await withoutDictionaryLayers(effective);
+  return { mode: "hit", zones, ...(withheld.length ? { withheld } : {}), ...withGroups(weaponGroupsOfBlood(impact.weaponGroups)) };
 }
 
 async function killData(files, name) {
@@ -127,6 +168,18 @@ async function killData(files, name) {
   if (!raw) return null;
   const { createKillEffectProject } = await import("@modovik/kill-effects");
   return { mode: "kill", project: createKillEffectProject(raw) };
+}
+
+/*
+ * Ядро автора у попаданий (12.12.2026): дескриптор `domain.hitKit` части ведёт к киту, что сделала сборка редукса. Кит есть — правило
+ * автора играет его клон (`author-hit-base.js`), а зоны по маршрутам (штатные шаблоны по имени правила) отпадают: они и были неверной картинкой. Кита нет — прежнее:
+ * шаблоны из словаря миссии в петлю не идут (`withoutDictionaryLayers`).
+ */
+async function withAuthorCore(data, part, deps) {
+  if (!hitKitDescriptor(part?.domain?.hitKit)) return data;
+  const files = await (deps.loadHitKit || loadHitKit)(part.domain.hitKit);
+  const card = files ? authorCardOf(files) : null;
+  return card ? { ...data, zones: authorZones(), authorHit: { card, id: part.domain.hitKit.id } } : data;
 }
 
 const BUILD = { tracer: (files) => tracerData(files), hit: hitData, kill: killData };
@@ -160,7 +213,7 @@ export function loadLoopPreview(part, mode, deps = {}) {
         : await read(part, FILE_KIND_OF_MODE[mode], { ...deps.partDeps, onProgress: deps.onProgress });
       const data = await build(files, part.name || "");
       if (!data) throw new Error("PREVIEW_EMPTY");
-      return data;
+      return mode === "hit" ? withAuthorCore(data, part, deps) : data;
     })();
     job.then(
       (data) => {

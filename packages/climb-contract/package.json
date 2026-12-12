@@ -137,6 +137,7 @@
     "./recolor/flag-art": "./recolor/flag-art.js",
     "./recolor/inventory/flags": "./recolor/inventory/flags.js",
     "./recolor/atms": "./recolor/atms.js",
+    "./recolor/memo-input": "./recolor/memo-input.js",
     "./recolor/project-interiors": "./recolor/project-interiors.js",
     "./recolor/project-interiors-packs": "./recolor/project-interiors-packs.js",
     "./recolor/server-interiors/registry": "./recolor/server-interiors/registry.js",

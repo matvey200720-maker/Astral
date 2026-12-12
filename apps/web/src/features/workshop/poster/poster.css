@@ -240,6 +240,8 @@
     aspect-ratio: 16 / 10;
     overflow: hidden;
     background: #000;
+    /* Свой слой наложения: картинка поставленного мода — `.redux-visual-image` с `z-index: -2` (`product-v5.css`); без него она уходила под чёрную плиту кадра, и плитка стояла пустой. */
+    isolation: isolate;
   }
 
   .wsp-art > * {
@@ -248,10 +250,15 @@
     object-fit: cover;
   }
 
-  /* Не штатный кадр (снимок поставленного мода, картинка из каталога): любой пропорции, поэтому целиком по центру, а не по краю. */
-  .wsp-art > img,
-  .wsp-art > .redux-visual-image {
+  /* Не штатный кадр (снимок работы): любой пропорции, поэтому целиком по центру, а не по краю. */
+  .wsp-art > img {
     object-fit: contain;
+    object-position: center;
+  }
+
+  /* Картинка мода из каталога заполняет кадр, как штатные (слово владельца: пустого места не оставлять): с `contain` у неё были чёрные полосы ~13 px сверху и снизу (12.12.2026). */
+  .wsp-art > .redux-visual-image {
+    object-fit: cover;
     object-position: center;
   }
 

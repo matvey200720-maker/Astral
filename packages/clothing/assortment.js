@@ -150,6 +150,9 @@ function optionalFields(input) {
     shape.hides = hides;
     /* `guess` — торс не прочитан по мете, а оценён по крою самой вещи игры (базовая игра, меты нет). */
     if (input.shape.guess === true) shape.guess = true;
+    /* `trunk` — доля туловища, что тот же торс прячет (`hiddenTrunk`): с ней окно говорит «пропадут торс и руки» (`torso-fit.js`, `bodyCut`). Только вместе с `hides`. */
+    const trunk = input.shape.trunk;
+    if (Number.isFinite(trunk) && trunk >= 0 && trunk <= 1) shape.trunk = trunk;
   }
   if (Object.keys(shape).length) extra.shape = shape;
 

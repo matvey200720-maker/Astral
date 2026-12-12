@@ -18,18 +18,36 @@ export default function ClothingTorsoNotes({
 }) {
   useTr();
   const torso = state?.torso;
-  if (!torso) return null;
-  const words = SLEEVE_WORDS[reachClass(torso.reach)];
+  /* Вещь без тела выше пояса на месте с торсом, что прячет туловище (12.12.2026, `bodyCut`): пропадут торс и руки целиком — это сказано отдельно от рукава. */
+  const body = state?.armsWarn ? Number(state?.bodyCuts) || 0 : 0;
+  if (!torso && !body) return null;
+  const words = torso ? SLEEVE_WORDS[reachClass(torso.reach)] : null;
   return (
     <>
-      {words && (
+      {body > 0 && (
+        <p className={className} role="note">
+          {tr(
+            "Мест, где пропадут торс и руки: {count} — они помечены «Руки». У вашей вещи нет тела выше пояса, а игра ставит под эти места торс, который прячет тело.",
+          ).replace("{count}", body)}
+        </p>
+      )}
+      {torso && words && (
         <p className={className} role="note">
           {tr(
             "Крой этой вещи: {model}. Ставь её на вещь с таким же рукавом — иначе в игре пропадут предплечья.",
           ).replace("{model}", tr(words))}
         </p>
       )}
-      {torso.cut > 0 && words && (
+      {torso && torso.cut > 0 && words && state.armsWarn && (
+        <p className={className} role="note">
+          {tr(
+            "Мест с закрытыми руками: {count} — они помечены «Руки». Можно выбрать и их, но предплечья на них пропадут: у твоей вещи {model}.",
+          )
+            .replace("{count}", torso.cut)
+            .replace("{model}", tr(words))}
+        </p>
+      )}
+      {torso && torso.cut > 0 && words && !state.armsWarn && (
         <p className={className} role="note">
           {tr(
             "Из них {count} — из-за рук: у твоей вещи {model}, а игра ставит под них торс с закрытыми руками — предплечья пропадут.",
@@ -38,7 +56,7 @@ export default function ClothingTorsoNotes({
             .replace("{model}", tr(words))}
         </p>
       )}
-      {torso.guessed > 0 && words && (
+      {torso && torso.guessed > 0 && words && (
         <p className={className} role="note">
           {tr(
             "У {count} из них торс не прочитан, а оценён по рукаву самой вещи игры: у вещей базовой игры магазинной меты нет.",
@@ -52,7 +70,7 @@ export default function ClothingTorsoNotes({
           ).replace("{model}", tr(words))}
         </p>
       )}
-      {torso.unknown > 0 && (
+      {torso && torso.unknown > 0 && (
         <p className={className} role="note">
           {tr(
             "Не проверено вещей: {count}. Торс игры под ними неизвестен, и твоя вещь на них может остаться без предплечий — посмотри в игре.",

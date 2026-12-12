@@ -25,10 +25,8 @@ import {
   attentionAllowsMotion,
   subscribeAttention,
 } from "../../../../attention.js";
-import {
-  createReturnTrip,
-  returnSeconds,
-} from "../../../../features/workshop/model-stage/camera-return.js";
+import { createParkedReturn } from "../../../../features/workshop/model-stage/camera-park.js";
+import { registerFlyClaim } from "../../../../utils/fly-claim.js";
 import {
   flyKeyAction,
   isTypingTarget,
@@ -52,6 +50,9 @@ import { markWheel } from "../../../ui/wheel-mark.js";
  * остаётся единственным, кто меряет кадры («авто»), и итог замера запоминает для остальных.
  */
 export { QUALITY_LEVELS, QUALITY_PROFILES };
+
+/* Разработка и сборка замера (`vite build --mode perf`): живые окна предпросмотра — `window.__astralPreviewStages` (камера и режим для стенда полёта). В поставке тестерам их нет. */
+const STAGE_REGISTRY = Boolean(import.meta.env?.DEV || import.meta.env?.MODE === "perf");
 
 /*
  * Шаг времени для кадра, снятого вручную. Шестьдесят кадров в секунду — не
@@ -549,66 +550,65 @@ export function createPreviewStage(host, options = {}) {
   }
 
   /*
-   * Домой из полёта (13.10.2026, владелец: «включаешь полёт и выходишь из
-   * него — камера не возвращается на стандартную позицию»).
+   * Камера после полёта — то же правило, что у общей камеры мастерской (`camera-park.js`, `stage-camera.js`).
    *
-   * Раньше выход ставил точку взгляда перед камерой там, где она оказалась,
-   * чтобы переключатель не дёргал зрителя туда, откуда он ушёл. Но тогда из
-   * полёта в «Вокруг» зритель оставался в чужом углу сцены, а вернуть вид
-   * можно было только заново. Теперь полёт — вылазка: орбита (`orbit`) за
-   * него не меняется — ни углы полёта, ни клавиши её не трогают, — и выход
-   * плавно перелетает на неё. Перелёт идёт по ходу окна (`elapsed`), как и
-   * всё остальное в `step`.
+   * Выход из полёта (Esc, правая кнопка) камеру не бросает на орбиту (владелец 31.10: «два щелчка правой — и в центр зала,
+   * бесит»), а оставляет там, где она стоит. Орбита (`orbit`) за полёт не меняется — ни углы полёта, ни клавиши её не
+   * трогают, — и первый жест над видом (протяжка, колесо) плавно ставит камеру на неё (владелец 11.12: «Escape, останавливаюсь
+   * и хочу покрутить левой — камера должна встать в стандартное место, где она и была»). Явная смена режима
+   * (`setCameraMode("orbit")`, вкладка «Вокруг») ведёт на орбиту сразу — человек просил именно её. Перелёт идёт по ходу окна
+   * (`elapsed`), как и всё остальное в `step`.
    */
-  const homeTrip = createReturnTrip();
-  let homeward = null;
+  const homeLook = new THREE.Matrix4();
+  /* Где камера стоит на орбите — позой, а не поставленной камерой: перелёт долетает туда, где орбита стоит сейчас. */
+  function orbitPose() {
+    const horizontal = Math.cos(orbit.pitch) * orbit.radius;
+    const position = new THREE.Vector3(
+      orbit.target.x + Math.sin(orbit.yaw) * horizontal,
+      orbit.target.y + Math.sin(orbit.pitch) * orbit.radius,
+      orbit.target.z + Math.cos(orbit.yaw) * horizontal,
+    );
+    const quaternion = new THREE.Quaternion().setFromRotationMatrix(
+      homeLook.lookAt(position, orbit.target, camera.up),
+    );
+    return { position, quaternion };
+  }
 
-  function flyHomeToOrbit() {
-    const fromPosition = camera.position.clone();
-    const fromQuaternion = camera.quaternion.clone();
-    applyOrbit();
-    const toPosition = camera.position.clone();
-    const toQuaternion = camera.quaternion.clone();
-    const travel =
-      fromPosition.distanceTo(toPosition) +
-      orbit.radius * 0.25 * fromQuaternion.angleTo(toQuaternion);
-    if (!homeTrip.begin(returnSeconds(travel, orbit.radius * 1.5), elapsed * 1000)) {
-      return;
-    }
-    camera.position.copy(fromPosition);
-    camera.quaternion.copy(fromQuaternion);
-    homeward = { fromPosition, toPosition, fromQuaternion, toQuaternion };
+  const park = createParkedReturn({
+    home: orbitPose,
+    blend: (from, to, share) => ({
+      position: from.position.clone().lerp(to.position, share),
+      quaternion: from.quaternion.clone().slerp(to.quaternion, share),
+    }),
+    travel: (from, to) =>
+      from.position.distanceTo(to.position) +
+      orbit.radius * 0.25 * from.quaternion.angleTo(to.quaternion),
+    reach: () => orbit.radius * 1.5,
+  });
+
+  /* Камера там, где её оставили после полёта. */
+  function parkHere() {
+    park.park({
+      position: camera.position.clone(),
+      quaternion: camera.quaternion.clone(),
+    });
+  }
+
+  /* Рука на виде: припаркованная камера идёт на орбиту, а жест уже двигает саму орбиту. */
+  function takeHome() {
+    if (park.release(elapsed * 1000)) updateAnimated();
   }
 
   function stepHomeward() {
-    const k = homeTrip.progress(elapsed * 1000);
-    if (k === null || k >= 1) {
-      homeward = null;
+    if (!park.returning) return;
+    const held = park.current(elapsed * 1000);
+    if (held) {
+      camera.position.copy(held.position);
+      camera.quaternion.copy(held.quaternion);
+    } else {
       applyOrbit();
       updateAnimated();
-    } else {
-      camera.position.lerpVectors(
-        homeward.fromPosition,
-        homeward.toPosition,
-        k,
-      );
-      camera.quaternion.slerpQuaternions(
-        homeward.fromQuaternion,
-        homeward.toQuaternion,
-        k,
-      );
     }
-    dirty = true;
-  }
-
-  /* Руку положили на камеру посреди перелёта: он кончается сразу — камера
-     уже на орбите и слушается руки, а не борется с перелётом за кадр. */
-  function settleHome() {
-    if (!homeward) return;
-    homeward = null;
-    homeTrip.cancel();
-    applyOrbit();
-    updateAnimated();
     dirty = true;
   }
 
@@ -638,8 +638,8 @@ export function createPreviewStage(host, options = {}) {
     return true;
   }
 
-  /* Смена режима камеры — и по просьбе окна, и от клавиш полёта. */
-  function changeMode(next) {
+  /* Смена режима камеры — и по просьбе окна, и от клавиш полёта. `leaving`: выход из полёта человеком (Esc, правая кнопка). */
+  function changeMode(next, leaving = false) {
     const wanted = ["orbit", "drive", "static", "fly"].includes(next)
       ? next
       : "orbit";
@@ -647,15 +647,19 @@ export function createPreviewStage(host, options = {}) {
     const wasFlying = mode === "fly";
     mode = wanted;
     if (mode === "fly") {
-      homeward = null;
-      homeTrip.cancel();
+      park.cancel();
       adoptFlyAngles();
       fly.entry = camera.position.clone();
       holdInBounds();
     } else if (wasFlying) {
       fly.keys.clear();
-      if (mode !== "drive") flyHomeToOrbit();
+      if (mode !== "drive") {
+        parkHere();
+        /* Явная смена режима — на орбиту сразу; Esc и правая кнопка (`leave`) оставляют камеру там, где она стоит. */
+        if (!leaving) takeHome();
+      }
     } else if (mode !== "drive") {
+      park.cancel();
       applyOrbit();
     }
     fly.looking = null;
@@ -691,7 +695,7 @@ export function createPreviewStage(host, options = {}) {
       probe.active ||
       mode === "drive" ||
       fly.keys.size > 0 ||
-      Boolean(homeward);
+      park.returning;
     if (animated) schedule();
   }
 
@@ -751,6 +755,8 @@ export function createPreviewStage(host, options = {}) {
      * сцене это нужно ровно так же.
      */
     if (dragging?.id === event.pointerId) dragging = null;
+    /* В полёте жест сцены (поставить вещь, схватить предмет) тоже не поворачивает камеру: осмотр — только вне заявки. */
+    if (fly.looking?.id === event.pointerId) fly.looking = null;
   }
 
   const onPointerDown = (event) => {
@@ -772,7 +778,7 @@ export function createPreviewStage(host, options = {}) {
       return;
     }
     if (mode !== "orbit") return;
-    settleHome();
+    takeHome();
     dragging = {
       id: event.pointerId,
       x: event.clientX,
@@ -817,7 +823,8 @@ export function createPreviewStage(host, options = {}) {
     orbit.pitch = clampPitch(
       dragging.pitch + ((event.clientY - dragging.y) / height) * 2.2 * TURN_GAIN,
     );
-    applyOrbit();
+    /* Камера ещё идёт на орбиту после полёта — ставит её `stepHomeward`, и жест двигает точку, куда она долетает. */
+    if (!park.returning) applyOrbit();
     requestRender();
   };
 
@@ -826,7 +833,7 @@ export function createPreviewStage(host, options = {}) {
       const click = rightClick.moved < 4 && event.type !== "pointercancel";
       rightClick = null;
       if (click && mode === "fly") {
-        changeMode("orbit");
+        changeMode("orbit", true);
         onCameraMode?.("orbit");
         requestRender();
       }
@@ -863,9 +870,9 @@ export function createPreviewStage(host, options = {}) {
        остановит тот, кто его и просил. */
     if (claimed.size) return;
     event.preventDefault();
-    settleHome();
+    takeHome();
     orbit.radius = clampRadius(orbit.radius * (1 + event.deltaY * 0.0012));
-    applyOrbit();
+    if (!park.returning) applyOrbit();
     requestRender();
   };
 
@@ -891,7 +898,7 @@ export function createPreviewStage(host, options = {}) {
     } else if (action === "leave") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      changeMode("orbit");
+      changeMode("orbit", true);
       onCameraMode?.("orbit");
       requestRender();
       return;
@@ -943,6 +950,13 @@ export function createPreviewStage(host, options = {}) {
   /* Колесо над кадром — приближение: метка для правила `scroll`. */
   markWheel(canvas);
   watchFlyKeys(true);
+  /* Клавиши полёта (и Esc в полёте) — камеры, и больше ничьи: слушатели рядом с кадром (`flyClaims`) молчат. */
+  const forgetFlyClaim = registerFlyClaim((event) => {
+    if (!hovered || isTypingTarget(event.target)) return false;
+    const action = flyKeyAction(event, { flying: mode === "fly" });
+    if (action === "start") return mode === "orbit";
+    return mode === "fly" ? action === "move" || action === "boost" || action === "leave" || action === "guard" : action === "guard";
+  });
 
   /* ---------- размер ---------- */
 
@@ -1225,7 +1239,7 @@ export function createPreviewStage(host, options = {}) {
     } else if (mode === "fly" && applyFly(delta)) {
       dirty = true;
     }
-    if (homeward) stepHomeward();
+    stepHomeward();
     followZenith();
     /* Замер меряет настоящую отрисовку, а не пустые проходы цикла: иначе
        «авто» выберет качество по скорости, с которой окно ничего не делает. */
@@ -1485,8 +1499,7 @@ export function createPreviewStage(host, options = {}) {
       minPitch,
       maxPitch,
     } = {}) {
-      homeward = null;
-      homeTrip.cancel();
+      park.cancel();
       if (target) orbit.target.set(target[0], target[1], target[2]);
 
       /* Пределы применяются раньше значений: сцена вправе одним вызовом и
@@ -1519,7 +1532,9 @@ export function createPreviewStage(host, options = {}) {
       orbit.radius = clampRadius(orbit.radius);
       orbit.pitch = clampPitch(orbit.pitch);
 
-      if (mode !== "drive") applyOrbit();
+      /* Сцена, что меняет орбиту посреди полёта, камеру из рук не выхватывает: в полёте она летит сама, а орбита — дом, куда её
+         поставит Esc и рука на виде. */
+      if (mode !== "drive" && mode !== "fly") applyOrbit();
       requestRender();
     },
     /**
@@ -1606,7 +1621,7 @@ export function createPreviewStage(host, options = {}) {
   updateAnimated();
   schedule();
 
-  return {
+  const stage = {
     context,
     metrics,
     requestRender,
@@ -1663,9 +1678,14 @@ export function createPreviewStage(host, options = {}) {
     get lighting() {
       return lighting;
     },
+    /* Камера и режим для стенда полёта (Esc → ЛКМ) — только в разработке и сборке замера: в поставке `null`. */
+    get debugFrame() {
+      return STAGE_REGISTRY ? { camera, canvas, mode, parked: Boolean(park.parked), returning: park.returning } : null;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (STAGE_REGISTRY && typeof window !== "undefined") window.__astralPreviewStages?.delete(stage);
       stop();
       warmup.stop();
       stopAttention();
@@ -1685,6 +1705,7 @@ export function createPreviewStage(host, options = {}) {
       /* Клавиши полёта висят на окне и сами бы не снялись: редактор закрывают
          и в полёте. */
       watchFlyKeys(false);
+      forgetFlyClaim();
       /* Заявки уходят вместе с окном: их слушатели висят не на холсте, и сами
          собой они бы не снялись — окно закрывают и посреди перетаскивания. */
       watchClaims(false);
@@ -1714,4 +1735,6 @@ export function createPreviewStage(host, options = {}) {
       releaseOverlay();
     },
   };
+  if (STAGE_REGISTRY && typeof window !== "undefined") (window.__astralPreviewStages ||= new Set()).add(stage);
+  return stage;
 }

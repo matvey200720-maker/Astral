@@ -93,6 +93,8 @@ export const installClothingPaint = ({
   opacity = 1,
   /* Вещь «как есть» (31.10.2026, комплект): красить нечего — на вещь сервера встаёт её собственная текстура. */
   asIs = false,
+  /* Любое место (11.12.2026): цель другого вида, чем вещь, — Desktop называет файлы по цели (`replaceNames` с `cross`). */
+  cross = false,
   /* Картинка заменёнки для библиотеки: кадр покраски из мастерской или обложка вещи каталога. */
   cover = "",
   state,
@@ -109,6 +111,7 @@ export const installClothingPaint = ({
       ...(server ? { server } : {}),
       ...(opacity < 1 ? { opacity } : {}),
       ...(asIs ? { asIs: true } : {}),
+      ...(cross ? { cross: true } : {}),
     },
     memo: {
       source: {

@@ -57,6 +57,7 @@ import {
   sampleTile,
   tintImagePixels,
 } from "./finish.js";
+import { remembered } from "./memo-input.js";
 
 export { ROAD_GROUP_ALL, ROAD_GROUP_BITS, ROAD_GROUP_IDS, roadPaintGroups };
 
@@ -276,6 +277,9 @@ function normalizeMarkings(input) {
 }
 
 export function normalizeRoadsProject(input) {
+  return remembered(normalizeRoadsProject, input, "", () => normalizeRoadsProjectRaw(input));
+}
+function normalizeRoadsProjectRaw(input) {
   const source = plain(input);
   const parts = plain(source.parts);
   return {

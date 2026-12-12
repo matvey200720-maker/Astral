@@ -9,7 +9,7 @@ import { useVirtualScrolled } from "../../ui/virtual-scrolled.js";
 import ModName from "./ModName.jsx";
 import StockCoverNote from "./StockCoverNote.jsx";
 import CartButton from "../../../features/cart/CartButton.jsx";
-import CardSound from "./CardSound.jsx";
+import SoundFace, { faceVariant } from "./SoundFace.jsx";
 import WeeklyTileCart from "../../../features/weekly/WeeklyTileCart.jsx";
 import { catalogDownloadCount } from "../../../catalog-utils.js";
 import { coverThumbUrl, useCoverThumbWidth } from "../../../utils/cover-thumb.js";
@@ -29,8 +29,11 @@ import { weaponsLabel } from "../../../features/catalog/selective/selective-copy
 import { isGrantedMod, isPrizeGunpack, prizeGunCount } from "../../../features/catalog/prize-pack.js";
 import { isGunpackMod } from "./catalogSections.js";
 import { PartSign } from "./mod-card/part-face.jsx";
+import { optimizationPoints } from "../../../features/catalog/optimization-points.js";
 import { optimizationPart } from "../../../features/catalog/optimization-part.js";
 import { isReduxBase } from "../../../features/catalog/bundles/component-groups.js";
+import { hudFaceOf } from "../../../features/catalog/hud-colour-face/hud-colour-face-rule.js";
+import HudColourFace from "./mod-card/HudColourFace.jsx";
 
 /* Петля при наведении (10.11.2026): код и лист едут, только когда у плитки есть петля; без наведения в плитке нет ни одного видео. */
 const HoverLoop = lazy(() => import("./HoverLoop.jsx"));
@@ -65,11 +68,11 @@ const NAME_RULES = {
 
 // Звук на карточке — полоска голоса на месте обложки (05.12.2026): найденный поиском звук пака, иначе первый звук; нажатие на волну
 // играет его тут же и до карточки не доходит. Нажатие гасится уже на «вниз», иначе сетка приняла бы его за начало перетаскивания.
-function SoundFrame({ sound }) {
+function SoundFrame({ sound, language }) {
   return createElement(
     "span",
     { className: "ui-media-card-frame astral-store-art is-voice", onPointerDown: (event) => event.stopPropagation() },
-    <CardSound sound={sound} />,
+    <SoundFace sound={sound} language={language} variant={faceVariant()} />,
   );
 }
 
@@ -79,8 +82,24 @@ function SoundFrame({ sound }) {
  */
 const signFace = (mod) => !hasOwnCover(mod) && (Boolean(optimizationPart(mod)) || isReduxBase(mod));
 
-function SignFrame({ mod }) {
-  return createElement("span", { className: "ui-media-card-frame astral-store-art is-part-sign", "aria-hidden": "true" }, <PartSign part={mod} />);
+function SignFrame({ mod, language }) {
+  /* Оптимизация: под значком — две первые строки того, что она меняет (12.12.2026), чтобы плитка говорила сама. */
+  const found = optimizationPart(mod) ? optimizationPoints(mod, language) : null;
+  const lines = found ? found.points.slice(0, 2) : [];
+  return createElement(
+    "span",
+    { className: `ui-media-card-frame astral-store-art is-part-sign${lines.length ? " has-points" : ""}`, "aria-hidden": "true" },
+    <PartSign part={mod} />,
+    lines.length ? (
+      <span className="part-sign-points">
+        {lines.map((text) => (
+          <span key={text} className="part-sign-point">
+            {text}
+          </span>
+        ))}
+      </span>
+    ) : null,
+  );
 }
 
 function Fact({ kind, icon, extra, children }) {
@@ -175,11 +194,14 @@ const CatalogModCard = (props) => {
   const corner = cornerOf({ mod, mods, words, language, found });
   const sound = cardSoundOf(mod, mods, hit?.id);
 
-  const sign = !sound && signFace(mod);
+  const hud = !sound ? hudFaceOf(mod) : null;
+  const sign = !sound && !hud && signFace(mod);
   const picture = sound
-    ? { media: <SoundFrame sound={sound} /> }
+    ? { media: <SoundFrame sound={sound} language={language} /> }
+    : hud
+      ? { media: <HudColourFace changes={hud.changes} language={language} /> }
     : sign
-      ? { media: <SignFrame mod={mod} /> }
+      ? { media: <SignFrame mod={mod} language={language} /> }
       : look.isRender
       ? { media: <RenderFrame src={src} art={fill} scrolled={scrolled} /> }
       : { mediaStyle: look.style };
@@ -225,7 +247,7 @@ const CatalogModCard = (props) => {
         {tr("Поставить вместо части")}
       </span>
     ) : null;
-  return createElement(MediaCard, cardProps, sound || sign || hasOwnCover(mod) ? null : <StockCoverNote language={language} />, picking ? null : mod.weeklyPick ? <WeeklyTileCart mod={mod} /> : <CartButton mod={mod} compact />, alive, put);
+  return createElement(MediaCard, cardProps, sound || sign || hud || hasOwnCover(mod) ? null : <StockCoverNote language={language} />, picking ? null : mod.weeklyPick ? <WeeklyTileCart mod={mod} /> : <CartButton mod={mod} compact />, alive, put);
 };
 
 export default memo(CatalogModCard);

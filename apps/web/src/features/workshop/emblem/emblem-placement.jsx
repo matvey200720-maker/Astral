@@ -15,6 +15,7 @@ import { normalizeDecalAngle, snapWallNormal } from "@modovik/climb-contract/rec
 import Button from "../../../components/ui/Button.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 import { StageCorner } from "../../../components/ui/StageOverlay.jsx";
+import { flyClaims } from "../../../utils/fly-claim.js";
 
 export const EMBLEM_PLACING_HINT = "Левая кнопка — поставить и вести · правая — камера · колесо — размер · Q и E — поворот";
 
@@ -65,7 +66,8 @@ export function useEmblemPlacement({ active, onPlace, onAdjust, sizeRange, onDon
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (event) => {
-      if (event.key === "Escape") onDone?.();
+      /* В полёте первый Esc выводит из полёта, эмблема остаётся в руке. */
+      if (event.key === "Escape" && !flyClaims(event)) onDone?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

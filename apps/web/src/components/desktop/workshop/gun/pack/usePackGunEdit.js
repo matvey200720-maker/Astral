@@ -29,7 +29,7 @@ import {
   rememberDonorPick,
   donorPickerItems,
 } from "../gun-donors.js";
-import { readGunDraft, writeGunDraft } from "../gun-drafts.js";
+import { gunDraftReader, readGunDraft, writeGunDraft } from "../gun-drafts.js";
 import { standardGunModelId } from "../gun-models.js";
 import {
   renderModelThumbnail,
@@ -51,6 +51,12 @@ const RECOLOUR_FITS = {
 /* Ползунок размера пишет черновик, когда рука остановилась: сцена растёт сразу, запись — одна на жест. */
 const SCALE_WRITE_MS = 300;
 const NO_VARIANTS = Object.freeze([]);
+const NO_TRAITS = Object.freeze({
+  sizable: NO_VARIANTS,
+  shapeable: NO_VARIANTS,
+  scale: 1,
+  look: STANDARD_LOOK,
+});
 
 /*
  * Черновик ствола с доски — сразу на штатной модели полки (`standardGunModelId`), а не с пустым `modelId`: скрытая студия
@@ -73,6 +79,8 @@ export function usePackGunEdit({
   enabled,
   slot,
   slots = NO_VARIANTS,
+  /* Доска пака на экране: со студии ствола возвращаются к паку, а черновики там правились — выбор стволов читается заново. */
+  active = true,
   scene,
   models,
   donorCatalog,
@@ -86,6 +94,13 @@ export function usePackGunEdit({
   const asked = useRef(new Set());
   const editedRef = useRef(onEdited);
   editedRef.current = onEdited;
+  /* Выбор стволов пака для «Всё сразу» (`traits` ниже): ответ на ствол живёт, пока его черновик не переписан. */
+  const traitsCache = useRef({
+    models: null,
+    version: -1,
+    active: true,
+    byslot: new Map(),
+  });
 
   const choice = useMemo(
     () => (enabled && slot ? models.choiceOf(slot) : null),
@@ -150,6 +165,7 @@ export function usePackGunEdit({
       ...project,
       modelScale: pending.value,
     }));
+    traitsCache.current.byslot.delete(pending.slot);
     const job = models.jobOf(pending.slot);
     if (job) shownStamps.current.set(pending.slot, job.stamp);
     editedRef.current?.();
@@ -168,22 +184,60 @@ export function usePackGunEdit({
     [slot, scene, flushScale],
   );
 
+  /*
+   * Что у каждого ствола пака умеет «Всё сразу»: размер у ствола игры, пака и скина каталога (своя .glb размера не держит), материал — у ствола игры.
+   * Выбор ствола читается один раз на ствол, а не четыре на каждую добавку и корзину (замер 12.12: каждая из четырёх проверок собирала реестр
+   * моделей заново у всех стволов пака): ответ живёт, пока не сменились `version` (черновик переписан здесь же), модели, экран пака и пока ствол в паке;
+   * новому стволу — один ответ, остальные берутся готовыми. Черновики читаются таблицей разом (`gunDraftReader`).
+   */
+  const traits = useMemo(() => {
+    if (!enabled) return NO_TRAITS;
+    const cache = traitsCache.current;
+    if (
+      cache.models !== models ||
+      cache.version !== version ||
+      cache.active !== active
+    ) {
+      Object.assign(cache, { models, version, active, byslot: new Map() });
+    }
+    const inPack = new Set(slots);
+    for (const known of cache.byslot.keys())
+      if (!inPack.has(known)) cache.byslot.delete(known);
+    const missing = slots.filter((one) => !cache.byslot.has(one));
+    if (missing.length) {
+      const read = gunDraftReader();
+      for (const one of missing)
+        cache.byslot.set(one, models.choiceOf(one, read(one)));
+    }
+    const sizable = [];
+    const shapeable = [];
+    const scales = new Set();
+    const looks = [];
+    for (const one of slots) {
+      const choice = cache.byslot.get(one);
+      if (choice?.sizable) {
+        sizable.push(one);
+        scales.add(choice.scale ?? 1);
+      }
+      if (choice?.shapeable) {
+        shapeable.push(one);
+        looks.push(choice.look || STANDARD_LOOK);
+      }
+    }
+    const first = looks[0] || STANDARD_LOOK;
+    return {
+      sizable,
+      shapeable,
+      scale: scales.size === 1 ? [...scales][0] : 1,
+      look: looks.every((look) => sameLook(look, first))
+        ? first
+        : STANDARD_LOOK,
+    };
+  }, [enabled, slots, models, version, active]);
+
   /* «Всё сразу» (вариант 1): один размер на все стволы пака, у которых он есть (своя .glb размера не держит). Сцена — сразу, черновики — одной записью на жест. */
-  const sizableSlots = useMemo(
-    () =>
-      enabled
-        ? slots.filter((one) => models.choiceOf(one)?.sizable)
-        : NO_VARIANTS,
-    // `version` — черновик переписан здесь же: выбор читается заново.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [enabled, slots, models, version],
-  );
-  const commonScale = useMemo(() => {
-    const values = new Set(
-      sizableSlots.map((one) => models.choiceOf(one)?.scale ?? 1),
-    );
-    return values.size === 1 ? [...values][0] : 1;
-  }, [sizableSlots, models]);
+  const sizableSlots = traits.sizable;
+  const commonScale = traits.scale;
   const [allScale, setAllScaleShown] = useState(commonScale);
   useEffect(() => setAllScaleShown(commonScale), [commonScale]);
   const allTimer = useRef(0);
@@ -221,22 +275,8 @@ export function usePackGunEdit({
   /* «Всё сразу»: материал и непрозрачность — у стволов игры (у пака, скина каталога и своей .glb в игру едет только размер), те же поля
      черновика и те же правила, что у строки «Материал» редактора: стекло и рентген без своей прозрачности сразу видны, смена материала
      возвращает его цвет. Сцена — сразу, черновики — одной записью на жест. */
-  const lookSlots = useMemo(
-    () =>
-      enabled
-        ? slots.filter((one) => models.choiceOf(one)?.shapeable)
-        : NO_VARIANTS,
-    // `version` — черновик переписан здесь же: выбор читается заново.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [enabled, slots, models, version],
-  );
-  const commonLook = useMemo(() => {
-    const looks = lookSlots.map(
-      (one) => models.choiceOf(one)?.look || STANDARD_LOOK,
-    );
-    const first = looks[0] || STANDARD_LOOK;
-    return looks.every((look) => sameLook(look, first)) ? first : STANDARD_LOOK;
-  }, [lookSlots, models]);
+  const lookSlots = traits.shapeable;
+  const commonLook = traits.look;
   const [allLook, setAllLookShown] = useState(commonLook);
   useEffect(() => setAllLookShown(commonLook), [commonLook]);
   const lookTimer = useRef(0);

@@ -377,13 +377,26 @@ function useTargetTracking(step, live, fitRect) {
   }, [step, live, fitRect]);
 }
 
-// размер карточки после каждой отрисовки
-function useCardSize(cardRef) {
+/*
+ * Размер карточки: при показе и смене шага и дальше по ResizeObserver (12.12.2026, «выбираю цвет — редактор лагает»).
+ * Раньше мерили после каждой отрисовки: пока открыт проход, каждый цвет, отданный палитрой, заставлял браузер
+ * считать вёрстку прямо в коммите редактора — 200–360 мс за три секунды перетаскивания в профиле.
+ */
+function useCardSize(cardRef, shownStep) {
   const [size, setSize] = useState(LIMITS.cardGuess);
   useLayoutEffect(() => {
-    const next = sizeOf(cardRef.current);
-    if (next && (next.width !== size.width || next.height !== size.height)) setSize(next);
-  });
+    const card = shownStep ? cardRef.current : null;
+    if (!card) return undefined;
+    const measure = () => {
+      const next = sizeOf(card);
+      if (next) setSize((was) => (was.width === next.width && was.height === next.height ? was : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(card);
+    return () => watcher.disconnect();
+  }, [cardRef, shownStep]);
   return size;
 }
 
@@ -667,7 +680,7 @@ export default function EditorTour(props) {
   }, [leave]);
 
   useTargetTracking(step, live, fitRect);
-  const size = useCardSize(cardRef);
+  const size = useCardSize(cardRef, !paused && step ? step : null);
   useAutoShow(tourKey, steps.map((one) => one.id).join("|"), core, live);
   useReplay(replayToken, core, live);
   useToolTip(tourKey, tool, core, live);

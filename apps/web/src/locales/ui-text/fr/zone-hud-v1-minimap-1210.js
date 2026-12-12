@@ -35,8 +35,8 @@ export const frZoneHudV1Minimap1210 = {
   "Сторона обводки": "Côté du contour",
   "Рамка не рисуется в кадре и уйдёт в игру пустой, если карта скрыта ползунком «Карта» = 0 % — «Положение карты».":
     "Le cadre n’est pas dessiné dans l’image et part vide dans le jeu si la carte est masquée par le curseur «\u00a0Carte\u00a0» = 0 % — «\u00a0Position de la carte\u00a0».",
-  "Ореол виден только в «1:1 в игре», в крупном кадре его нет.":
-    "Le halo n’est visible que dans «\u00a01:1 dans le jeu\u00a0», pas dans la vue agrandie.",
+  "Ореол виден только в «Экране игры», в крупном кадре его нет.":
+    "Le halo n’est visible que sur «\u00a0Écran du jeu\u00a0», pas dans la vue agrandie.",
   "Добавить: {0}": "Ajouter\u00a0: {0}",
   "{0}: скрыто": "{0}\u00a0: masqué",
   "{0}: показано": "{0}\u00a0: affiché",

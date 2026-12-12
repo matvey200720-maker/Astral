@@ -201,6 +201,11 @@ function releasePlate(event) {
   if (photo?.tagName !== "IMG" || !photo.hasAttribute("data-photo")) return;
   const plate = photo.previousElementSibling;
   if (!plate?.classList.contains("ui-skeleton")) return;
+  /* У картинки свои повторы и запасной вид (`covers/picture-retry.js`): плита остаётся скелетом до них, а сетка её не ждёт. */
+  if (event.type === "error" && photo.hasAttribute("data-photo-own")) {
+    plateSettled(plate);
+    return;
+  }
   if (event.type === "error" && retryPhoto(photo, plate)) return;
   markLoaded(plate);
 }

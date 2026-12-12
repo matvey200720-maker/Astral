@@ -18,7 +18,7 @@ import { rateLimit } from "express-rate-limit";
  * куска перезагружал окно (`stale-build.js`), и всё окно становилось голым JSON
  * «Слишком много запросов» — так выглядела ошибка на «Новой сборке».
  */
-export const UNCOUNTED_READS = /^\/api\/(media|packages|fx-scenes|fx-loops)\//;
+export const UNCOUNTED_READS = /^\/api\/(media|packages|fx-scenes|fx-loops|fx-hit-kits)\//;
 const isInterfaceRead = (path) => path !== "/api" && !path.startsWith("/api/");
 
 export function apiRateLimit(limit = process.env.MODOVIK_API_RATE_LIMIT) {

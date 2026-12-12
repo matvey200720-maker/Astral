@@ -122,16 +122,18 @@ const ProjectCard = (props) => {
     div(
       { className: "clothing-project-grid" },
       shown.map((one) => createElement(Tile, { key: one.key, option: one, selected: one.key === value, occupant: occupantOf(occupied, one.item), onPick: onChange })),
-      hidden > 0
+      /* «Ещё N» раскрывает остальные расцветки, а раскрытый список сворачивается тем же щелчком (12.12.2026). */
+      hidden > 0 || (opened && project.options.length > VISIBLE)
         ? button(
             {
               type: "button",
               className: "clothing-project-more",
+              "aria-expanded": opened,
               onClick: () => {
-                setOpened(true);
+                setOpened(!opened);
               },
             },
-            trFill("Ещё {0}", hidden),
+            opened ? tr("Свернуть") : trFill("Ещё {0}", hidden),
           )
         : null,
     ),

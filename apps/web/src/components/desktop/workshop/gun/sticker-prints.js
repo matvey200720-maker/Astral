@@ -49,6 +49,10 @@ export function rememberStickerPrint(modelId, sticker, key, byMaterial) {
   while (prints.size > PRINT_LIMIT) prints.delete(prints.keys().next().value);
 }
 
+/** Запечённое наклейки под моделью `modelId`: `{ key, byMaterial }` или `null`. */
+export const stickerPrintAt = (modelId, stickerId) =>
+  prints.get(entryKey(modelId, stickerId)) || null;
+
 /** Для проверок: забыть всё запечённое. */
 export const forgetStickerPrints = () => prints.clear();
 

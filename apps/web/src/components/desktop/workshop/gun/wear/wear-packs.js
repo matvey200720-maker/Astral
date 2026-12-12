@@ -179,6 +179,27 @@ export const targetKey = (target) =>
     : "";
 
 /**
+ * Другая строка комплекта, что уже заменяет одну из вещей игры `targets` (слово владельца 11.12.2026: «две вещи на одно место» — внятный отказ):
+ * `[ключ строки, запись]` или `null`. `places` — ключ строки → `{ choice: { targets }, row }` (`wornPlaces` студии), `self` — ключ той строки, что выбирает
+ * (её прежний выбор не мешает). Пустой выбор (нет номера и папки) ничьим не считается.
+ */
+export function rowTargetOwner(places, self, targets) {
+  const keys = new Set(
+    (targets || []).map(targetKey).filter((key) => key.replace(/\|/g, "")),
+  );
+  if (!keys.size) return null;
+  return (
+    Object.entries(places || {}).find(
+      ([key, entry]) =>
+        key !== self &&
+        (entry?.choice?.targets || []).some((target) =>
+          keys.has(targetKey(target)),
+        ),
+    ) || null
+  );
+}
+
+/**
  * Строки окна «Установить комплект», что встают на одну и ту же вещь игры (ставимые, не пропущенные, с выбором). Каждая пара — `{ slots: [a, b], target }`.
  * Ставить такое нельзя: вторая вещь молча перезаписала бы первую.
  */

@@ -2132,7 +2132,7 @@ export function windowKindOf(kind, own) {
 }
 
 async function windowRoute(job) {
-  const { kind, own, name, render, radar, radarStrict, radarZoom, radarAuthor, palette, state, spot, fxFrames, fxClip, onFramed, onFxNote } = job;
+  const { kind, own, name, render, radar, radarStrict, radarZoom, radarAuthor, palette, state, spot, fxFrames, fxClip, fxLoop, onFramed, onFxNote } = job;
   const radarPiece = kind === "minimap" && radar.length ? radarFile(radar) : null;
   const hudTable = minimapHudTable(job);
   if (typeof render !== "function") return null;
@@ -2156,6 +2156,10 @@ async function windowRoute(job) {
     /* Под рамкой карта автора: окно выбирает место радара по её файлам (больше зон, подписи целы); у радара игры место прежнее. */
     ["radarAuthor", kind === "minimap" && radarStrict === true && radarAuthor === true, true],
     ["fx", fxFrames, true],
+    /* Кадр из живой петли набора (`docs/fx-loops.md`): окно снимает тот же предпросмотр, что в карточке, а не сцену v1. */
+    ["fxLoop", fxFrames && fxLoop, true],
+    /* Кит ядра автора (`--fx-loops`, попадания): плитка играет правило автора, а не штатный шаблон. */
+    ["hitKit", fxFrames && fxLoop && kind === "blood-routing" && Array.isArray(job.hitKit) && job.hitKit.length > 0, job.hitKit],
     ["fxClip", fxClip, true],
     ["sea", Boolean(gameRoot), { gameRoot }],
     ["still", kind === "minimap-position", true],
@@ -2176,9 +2180,9 @@ async function tracerFiles(own) {
 }
 
 async function tracerRoute(job) {
-  const { own, name, render, fxFrames, fxClip, fxView, onFramed, onFxNote } = job;
+  const { own, name, render, fxFrames, fxClip, fxLoop, fxView, onFramed, onFxNote } = job;
   const sent = await tracerFiles(own);
-  const flags = [["fx", fxFrames, true], ["fxClip", fxClip, true], ["fxView", fxView, fxView]];
+  const flags = [["fx", fxFrames, true], ["fxLoop", fxFrames && fxLoop, true], ["fxClip", fxClip, true], ["fxView", fxView, fxView]];
   const shot = sent.length ? await consult(render, "tracers", sent, name, flags).catch(() => null) : null;
   if (frameOf(shot)) {
     if (shot.framed) onFramed?.(shot.framed);
@@ -2440,6 +2444,8 @@ async function draw({
   onStaged = null,
   fxFrames = false,
   fxClip = false,
+  fxLoop = false,
+  hitKit = null,
   fxView = "",
   onFramed = null,
   onFxNote = null,
@@ -2455,7 +2461,7 @@ async function draw({
   shelf = "",
 }) {
   const job = { kind, render, files, name, sheets, hallCover, hint, onGallery, onStaged };
-  Object.assign(job, { fxFrames, fxClip, fxView, onFramed, onFxNote, radar, radarStrict, radarZoom, radarAuthor, palette, hudColours: sheetColours, state, spot, exact });
+  Object.assign(job, { fxFrames, fxClip, fxLoop, hitKit, fxView, onFramed, onFxNote, radar, radarStrict, radarZoom, radarAuthor, palette, hudColours: sheetColours, state, spot, exact });
   if (shelf) job.shelf = String(shelf);
   for (const route of ROUTES) {
     const outcome = route.applies(job) ? await route.handle(job) : NEXT;

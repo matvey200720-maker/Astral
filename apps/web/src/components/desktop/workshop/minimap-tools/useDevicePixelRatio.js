@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { realViewRatio } from "./real-size.js";
 
 /*
- * Масштаб экрана ОС (`window.devicePixelRatio`) — для вида «1:1 в игре»: сколько физических пикселей в одном CSS-пикселе окна.
+ * Масштаб экрана ОС (`window.devicePixelRatio`) — для «×N к игре» в кадре «Крупно» (`useLargeZoom`): сколько физических пикселей в одном CSS-пикселе окна.
  * Меняется, когда окно перенесли на другой монитор или поменяли масштаб страницы; оба случая стреляют `resize`.
  */
 const read = () =>

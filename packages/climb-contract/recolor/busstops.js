@@ -53,6 +53,7 @@ import { GIF_SURFACE_PROFILES, gifSurfaceBudget } from "./gif-surface.js";
 import BUSSTOP_PLATES from "./inventory/busstop-plates.js";
 import BUSSTOPS_INVENTORY from "./inventory/busstops.js";
 import { placeModelIntoFirstCell } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { BUSSTOPS_INVENTORY };
 
@@ -144,6 +145,9 @@ function normalizeLook(input) {
 }
 
 export function normalizeBusStopsProject(input) {
+  return remembered(normalizeBusStopsProject, input, "", () => normalizeBusStopsProjectRaw(input));
+}
+function normalizeBusStopsProjectRaw(input) {
   const source = plain(input);
   const types = plain(source.types);
   return {

@@ -18,7 +18,7 @@
  * «открой». Порядок в списке ничего не решает: слот выбирает редактор явно.
  */
 
-import React, { startTransition, useCallback, useEffect, useMemo } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useState } from "react";
 
 import { remember, useRememberedState } from "../../section-memory.js";
 import { confirmEditorReturn } from "../catalog/editor-return.js";
@@ -26,6 +26,7 @@ import { prefetchPtfxBase } from "../../components/desktop/workshop/ptfx/ptfx-ba
 import { tr, useTr } from "../../locales/ui.js";
 import { readyLoader } from "../../components/ui/ready-loader.js";
 import { Skeleton, skeletonDelay } from "../../components/ui/Skeleton.jsx";
+import EditorSkeleton from "../../components/ui/EditorSkeleton.jsx";
 import { isServerInteriorsSlotOff } from "./server-interiors/enabled.js";
 import { closedEditorNote, isWorkshopEditorClosed } from "./hidden-editors.js";
 import { WORKSHOP_OPEN_EDITOR_EVENT, rememberEditorFocus } from "./editor-links.js";
@@ -909,6 +910,12 @@ function rememberSlotTool(slotId) {
   if (memory) remember(memory[0], memory[1]);
 }
 
+/* Каркас редактора на время захода (11.12): рамка, шапка с названием и серые плиты места — те же, что у каркаса загрузки куска и
+   у занавеса настоящей оболочки, поэтому смена каркаса на редактор не мигает. Лишние свойства страницы (`onNotice` и прочие) не нужны. */
+function OpeningFrame({ title }) {
+  return <EditorSkeleton title={title} />;
+}
+
 export function WorkshopStudioFallback() {
   useTr();
   return (
@@ -965,6 +972,8 @@ export function useWorkshopEditors({
   const weaponsShelf = weaponsOpen || workshopShelf === "gunpacks";
   const zonesShelf = workshopShelf === "redux";
   const [open, setOpen] = useRememberedState(memoryKey, null);
+  /* Заход начат, а редактор ещё собирается: на экране каркас с названием (11.12, «нажал — открылось»). */
+  const [opening, setOpening] = useState(null);
   /* Страница, с которой редактор открыли («Редактировать» на странице
      мода): выход из него ведёт туда, а не на полку. */
   const [returnPage, setReturnPage] = useRememberedState(
@@ -996,11 +1005,13 @@ export function useWorkshopEditors({
       remember(`${memoryKey}:return`, "");
       setReturnPage("");
       setOpen(null);
+      setOpening(null);
       /* «Назад»: запись возврата (прокрутка, выбранное на странице) разрешена на несколько секунд — только это нажатие, а не любой заход на ту же карточку позже. */
       confirmEditorReturn();
       onReturn(returnPage);
       return;
     }
+    setOpening(null);
     setOpen((current) => current?.returnTo || null);
   }, [open, returnPage, onReturn, memoryKey, setOpen, setReturnPage]);
   /* Уход из редакторов совсем — на полку, мимо `returnTo`: так закрывают
@@ -1008,6 +1019,7 @@ export function useWorkshopEditors({
      полка или «Мои работы», а не редактор, из которого пришли. */
   const leave = useCallback(() => {
     setReturnPage("");
+    setOpening(null);
     setOpen(null);
   }, [setOpen, setReturnPage]);
 
@@ -1091,6 +1103,7 @@ export function useWorkshopEditors({
       /* Загрузка начинается раньше отрисовки: иначе человек секунду смотрит на
          заглушку, хотя нажал уже давно. База эффектов едет вместе с кодом
          редактора, а не после его появления. */
+      const cold = !EDITORS[resolved.editor].load.ready?.();
       warmEditor(resolved);
       prefetchEditorBase(resolved);
       rememberSlotTool(query.slotId);
@@ -1099,13 +1112,20 @@ export function useWorkshopEditors({
          полсекунды без единого кадра): окно рисует нажатие сразу, а
          редактор встаёт, как только готов. Кусок ещё едет — полка стоит,
          пока он не приедет, без каркаса и его задержки. */
+      /* Щелчок виден сразу (11.12): каркас редактора с его названием встаёт в этом же такте, а сам редактор собирается следом
+         переходом и подменяет каркас, когда готов. Раньше полка стояла, пока кусок ехал и редактор строился, — человек нажимал
+         и секунду видел то же, что было. */
+      const slotId = String(query?.slotId || "");
+      /* Каркас — только если куску ещё ехать: у загруженного редактор встаёт одной сборкой, без лишнего коммита каркаса (он стоил
+         лёгким редакторам 50–100 мс до готовности, замер p47); тяжёлый кусок без каркаса ничего не рисует секунды. */
+      if (cold) setOpening({ slotId, title: String(query?.title || ""), key: `opening:${slotId}:${editorSession + 1}` });
       startTransition(() => {
         /* Редактор с полки — свой заход: выход из него ведёт на полку. */
         if (!returnTo) setReturnPage("");
         /* Номер захода: у мастерской одежды слот в ключе не стоит (см. `surface`), и новый заход — «Редактировать» со страницы мода, переход из другого редактора — обязан собрать студию заново. */
         editorSession += 1;
         /* Слот, с которого открыт редактор: по нему «⋯» находит, что из его работ стоит в игре (`editor-removal-context.js`). */
-        const slotId = String(query?.slotId || "");
+        setOpening(null);
         setOpen(returnTo ? { ...resolved, slotId, returnTo, session: editorSession } : { ...resolved, slotId, session: editorSession });
       });
       return true;
@@ -1202,11 +1222,18 @@ export function useWorkshopEditors({
   /* Полка, с которой открыли редактор, остаётся под ним спрятанной (`kept-shelf.jsx`): страница отдаёт полку через `over`, редактор — через `under`. */
   const { over, under } = useKeptShelf();
 
+  /* Идёт заход: на экране каркас с названием, пока редактор собирается переходом (см. `request`). Каркас стоит и поверх прежнего
+     редактора, когда из одного открывают другой (мини-карта → большая карта). */
+  const openingSurface = useMemo(
+    () => (opening ? { slotId: opening.slotId, Component: OpeningFrame, key: opening.key, props: { title: opening.title } } : null),
+    [opening],
+  );
+
   return {
-    open: surface,
+    open: openingSurface || surface,
     over,
     under,
-    isOpen: Boolean(open),
+    isOpen: Boolean(open || opening),
     /* Куда ведёт «назад» открытого редактора: страница (`detail`…) или
        пусто — полка. */
     returnPage: open ? returnPage : "",

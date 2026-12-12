@@ -23,10 +23,11 @@ import {
 import { zoneShowcase } from "@modovik/clothing/tattoo-body";
 import { ITEM_SHOT_VERSION, shotRequestOf } from "@modovik/clothing/shot-request";
 import { zoneBody } from "@modovik/clothing/tattoo-zones";
+import { bareLegSkin } from "@modovik/clothing/body-ink";
 import { inflateRawNode } from "@modovik/rpf7/node";
 import { FEMALE_VARIANT } from "@modovik/clothing/gender";
 import { pedChoice, pedGender } from "@modovik/clothing/ped-styles";
-import { TATTOO_BODY_PARTS, tattooBodyPartsFor } from "./clothing-character.js";
+import { CHARACTER_PARTS, TATTOO_BODY_PARTS, characterPartsFor, inkParts, onModelTattooParts, tattooBodyPartsFor } from "./clothing-character.js";
 import {
   atomicWrite,
   clothingArchiveTools,
@@ -54,9 +55,34 @@ export const listTattooBody = (input) => ({
 /** Имя материала части — имя её текстуры кожи без `.ytd`. */
 export const bodyPartName = (piece) => piece.texture.replace(/\.ytd$/i, "");
 
+/**
+ * Что красится на теле для тату (12.12.2026, слово владельца: «рисуется ровно на теле: не уходит никуда, не дублируется, трусы — барьер»).
+ *
+ * У трусов игры (`lowr_001_r`) своя вторая развёртка: их резинка и зад лежат в зоне торса на тех же местах листа, что и кожа живота над поясом
+ * (34 535 из 35 939 клеток листа общие, замер `scripts/probe-tattoo-barrier.mjs`), а лист зоны один — мазок на животе ложился и на трусы. В рисунок
+ * идёт только голая кожа, тот же сбор, что у «Тела» на модельке (`inkParts`): у трусов нет зоны торса, у ног остаются треугольники кожи (подол — ткань —
+ * не красится), ткань верха купальника зоны торса не имеет, стопы босые (у шлёпанцев ремешок лежит в листе на ступне). Подложка — все части как есть:
+ * ткань видна, но кисть в неё не целится.
+ *
+ * `parts`: `[{ name, model, drawable, picture }]`; `reference` — голая нога по трусам и шортам (`bareLegSkin`) или `null` (тогда у трусов только зона торса снята).
+ */
+export function bodyPartsOf(parts, reference = null) {
+  return inkParts(parts, { reference }).map((part) =>
+    /^jbib_/i.test(part.name) ? { ...part, noZones: [...new Set([...(part.noZones || []), "torso"])] } : part,
+  );
+}
+
+/** Части редактора тату своего пола: голова, торс с руками, бельё, босые стопы (как у «Тела» на модельке) и шорты — по ним у трусов находят голую ногу. */
+export function editorBodyPieces(gender) {
+  const style = gender === "female" ? { gender, ...pedChoice(gender, {}) } : null;
+  const table = style ? characterPartsFor(style) : CHARACTER_PARTS;
+  return { body: onModelTattooParts([], style), shorts: table.shorts };
+}
+
 /* b3 — подложка из частей тела и рисунок по зонам тату (у b1 материалы были
-   кожей частей, у b2 кожа переносилась в плоскости зон). */
-const BODY_BUILD = "b3";
+   кожей частей, у b2 кожа переносилась в плоскости зон). b4 (12.12.2026, кадр владельца: мазок на животе повторился на трусах) — рисунок
+   только по голой коже: у трусов нет зоны торса, у ног — только кожа под подолом, ступни босые; см. `bodyPartsOf`. */
+const BODY_BUILD = "b4";
 const MAX_BODY_BYTES = 96 * 1024 * 1024;
 
 const asArrayBuffer = (bytes) =>
@@ -147,15 +173,18 @@ export async function readTattooBody(input, context, deps) {
   );
   let bytes = await fs.readFile(cached).catch(() => null);
   if (!bytes) {
-    const parts = gender === "female" ? tattooBodyPartsFor({ gender, ...pedChoice(gender, {}) }) : TATTOO_BODY_PARTS;
-    const pieces = await readPieces(gameRoot, context, deps, parts);
-    const body = zoneBody(
-      pieces.map(({ piece, model, texture }) => ({
-        name: bodyPartName(piece),
-        drawable: clothingDrawable(model, { inflateRaw: inflateRawNode }),
-        picture: colourPicture(texture, { inflateRaw: inflateRawNode }),
-      })),
-    );
+    const { body: wanted, shorts } = editorBodyPieces(gender);
+    const pieces = await readPieces(gameRoot, context, deps, [...wanted, shorts]);
+    const shortsRead = pieces.pop();
+    const parts = pieces.map(({ piece, model, texture }) => ({
+      name: bodyPartName(piece),
+      model: piece.model,
+      drawable: clothingDrawable(model, { inflateRaw: inflateRawNode }),
+      picture: colourPicture(texture, { inflateRaw: inflateRawNode }),
+    }));
+    const underwear = parts.find((part) => /^lowr_/i.test(part.model));
+    const reference = underwear ? bareLegSkin(underwear.drawable, clothingDrawable(shortsRead.model, { inflateRaw: inflateRawNode })) : null;
+    const body = zoneBody(bodyPartsOf(parts, reference));
     if (!body.meshes.some((mesh) => mesh.material?.extras?.astralTattooZone))
       throw refusal(
         "TATTOO_BODY",

@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { flyClaims } from "../../utils/fly-claim.js";
 import { hotkey, isTextEntry } from "../../utils/hotkeys.js";
 import { CaretDoubleLeft } from "./icons.jsx";
 import Kbd from "./Kbd.jsx";
@@ -202,6 +203,8 @@ function EditorToolRail({
         return;
       if (isTextEntry(event.target)) return;
       if (event.target?.tagName === "SELECT") return;
+      /* Над кадром W A S D Q E — полёт камеры, а не выбор инструмента, и в тот миг, когда клавиша поднимает в полёт, тоже. */
+      if (flyClaims(event)) return;
       /* Инструкция редактора (`data-ui-tour`) не модальна: горячие клавиши инструментов при ней живы. */
       if (document.querySelector("[role='dialog']:not([data-ui-tour])")) return;
       const key = hotkey(event);

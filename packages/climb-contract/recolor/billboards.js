@@ -52,6 +52,7 @@ import { GIF_SURFACE_PROFILES, gifSurfaceBudget, gifSurfaceFrame } from "./gif-s
 import BILLBOARD_PLATES from "./inventory/billboard-plates.js";
 import BILLBOARDS_INVENTORY from "./inventory/billboards.js";
 import { normalizePlaceModelAnimation, placeModelSurfaceRotation } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { BILLBOARDS_INVENTORY };
 export * from "./billboard-drawing.js";
@@ -315,6 +316,9 @@ function inherits(id) {
 const STOCK_LOOK = Object.freeze(normalizeBillboardLook({}));
 
 export function normalizeBillboardsProject(input) {
+  return remembered(normalizeBillboardsProject, input, "", () => normalizeBillboardsProjectRaw(input));
+}
+function normalizeBillboardsProjectRaw(input) {
   const source = plain(input);
   const boards = plain(source.boards);
   const own = {};

@@ -275,7 +275,9 @@ export default function VegetationStudio({ onExit, onNotice }) {
   /* Подсказки камеры — у 3D-кадров: дуб и куст; у травы, луга и карты своей камеры нет. */
   const spatial = vegetationTab === "trees" || vegetationTab === "bushes";
   const actionProps = treeFxActionProps({ editor, trees, treeFx });
-  const apply = treeFxApply({ editor, trees, treeFx, vegetationState: RECOLOR_PROJECTS.vegetation.serialize(project) });
+  /* Снимок работы для «Применить» собирается один раз на работу, а не при каждой перерисовке в ходе жеста палитры. */
+  const vegetationState = useMemo(() => RECOLOR_PROJECTS.vegetation.serialize(project), [project]);
+  const apply = treeFxApply({ editor, trees, treeFx, vegetationState });
 
   /* Новый вид мастерской (V1, только альфа): слева слои, справа кадр; шаблоны — плитками в строках, гирлянды и листопад —
      строками «Деревьев». Открытая строка выбирает прежний инструмент — кадр ставит своё. Растительность — вид целиком: кадр

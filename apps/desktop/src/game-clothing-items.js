@@ -34,7 +34,7 @@ function shapedRows(rows, shapes) {
     const shape = shapes.get(shapeKeyOf(row));
     if (!shape) return row;
     if (row.gender === "male") return { ...row, shape };
-    return Number.isFinite(shape.hides) ? { ...row, shape: { hides: shape.hides, ...(shape.guess ? { guess: true } : {}) } } : row;
+    return Number.isFinite(shape.hides) ? { ...row, shape: { hides: shape.hides, ...(Number.isFinite(shape.trunk) ? { trunk: shape.trunk } : {}), ...(shape.guess ? { guess: true } : {}) } } : row;
   });
 }
 

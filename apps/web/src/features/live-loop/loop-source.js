@@ -56,23 +56,44 @@ function depthFrameOf({ width, height, far, frames }, index) {
 }
 
 /**
- * Разбор плит: в потоке, а нет потока (тесты, старая среда) — на главном.
+ * Разбор плит: в потоке, а нет потока (тесты, старая среда) — на главном. `threads: false` — на главном потоке и при наличии `Worker`: окно-съёмщик печи собрано
+ * одним файлом, поток из `import.meta.url` в нём не открыть.
  *   `video(bytes)` → `{ frameCount, width, height, frame(index): Promise<ImageBitmap>, close() }`
  *   `depth(bytes)` → `{ width, height, far, frameCount, frame(index): { width, height, data: Float32Array } }`
  */
-export function createPlateDecoder() {
+export function createPlateDecoder({ threads = typeof Worker !== "undefined" } = {}) {
   let worker = null;
   let counter = 0;
+  /* Номер жизни потока: упал и пересоздан — плиты, открытые в прежнем, в новом не лежат. */
+  let generation = 0;
   const waiting = new Map();
+  /* Поток упал (нехватка памяти, сбой декодера, непрочитанный ответ): все ждущие получают ошибку, а не висят вечно, и петля идёт дальше (`loop-player.js`). */
+  const crash = (reason) => {
+    const dead = worker;
+    worker = null;
+    generation += 1;
+    dead?.terminate();
+    const error = restartError(reason);
+    for (const job of waiting.values()) job.reject(error);
+    waiting.clear();
+  };
   const start = () => {
-    if (worker || typeof Worker === "undefined") return worker;
+    if (worker || !threads) return worker;
     worker = new Worker(new URL("./loop-decode-worker.js", import.meta.url), { type: "module" });
+    const mine = worker;
     worker.onmessage = (event) => {
       const { id, error, ...result } = event.data;
       const job = waiting.get(id);
       waiting.delete(id);
       if (error) job?.reject(new Error(error));
       else job?.resolve(result);
+    };
+    worker.onerror = (event) => {
+      event?.preventDefault?.();
+      if (worker === mine) crash(`поток разбора упал: ${event?.message || "без сообщения"}`);
+    };
+    worker.onmessageerror = () => {
+      if (worker === mine) crash("поток разбора: ответ не прочитан");
     };
     return worker;
   };
@@ -88,7 +109,7 @@ export function createPlateDecoder() {
   const local = new Set();
   return {
     async video(bytes) {
-      if (typeof Worker === "undefined") {
+      if (!threads) {
         const stream = await openPlateStream(new Uint8Array(bytes));
         local.add(stream);
         return { frameCount: stream.frameCount, width: stream.width, height: stream.height, frame: (index) => stream.frame(index), close: () => (local.delete(stream), stream.close()) };
@@ -96,17 +117,23 @@ export function createPlateDecoder() {
       keys += 1;
       const key = keys;
       const info = await send({ kind: "open", key, bytes }, [bytes]);
+      const opened = generation;
+      /* Поток после открытия пересоздан: плиты в нём нет, просить кадр бесполезно — источник откроет плиту заново. */
+      const alive = () => opened === generation;
       return {
         frameCount: info.frameCount,
         width: info.width,
         height: info.height,
-        frame: async (index) => (await send({ kind: "frame", key, index })).bitmap,
-        close: () => send({ kind: "close", key }).catch(() => {}),
+        frame: async (index) => {
+          if (!alive()) throw restartError("поток разбора перезапущен");
+          return (await send({ kind: "frame", key, index })).bitmap;
+        },
+        close: () => (alive() ? send({ kind: "close", key }).catch(() => {}) : Promise.resolve()),
       };
     },
     async depth(bytes) {
       const depth =
-        typeof Worker === "undefined"
+        !threads
           ? (() => {
               const decoded = decodeDepthBin(new Uint8Array(bytes));
               return { width: decoded.width, height: decoded.height, far: decoded.far, frameCount: decoded.frameCount, frames: decoded.frames };
@@ -124,6 +151,9 @@ export function createPlateDecoder() {
     },
   };
 }
+
+/** Ошибка «плиту надо открыть заново»: поток разбора упал или пересоздан, байты плиты в нём пропали. */
+const restartError = (message) => Object.assign(new Error(message), { restart: true });
 
 /** Файл целиком с ходом загрузки: `onBytes(получено)` на каждый кусок, если ответ отдаёт поток. */
 async function readAll(response, onBytes, timeout, what) {
@@ -264,7 +294,7 @@ export function createLoopSource({ fetchImpl = (...args) => fetch(...args), deco
           }
           return stream;
         });
-        task.catch(() => streams.delete(size));
+        task.catch(() => streams.get(size) === task && streams.delete(size));
         streams.set(size, task);
       }
       return streams.get(size);
@@ -299,13 +329,25 @@ export function createLoopSource({ fetchImpl = (...args) => fetch(...args), deco
       },
       /** Кадр `index` размера `size`: `{ color: ImageBitmap, depth: { width, height, data } | undefined }`. */
       async decode(index, size, { depth = true } = {}) {
-        const [stream, store] = await Promise.all([streamOf(size), depth ? depthOf() : null]);
-        const color = await stream.frame(index);
-        if (cancelled) {
-          color.close?.();
-          throw new Error("петля закрыта");
+        for (let attempt = 0; ; attempt += 1) {
+          const task = streamOf(size);
+          const [stream, store] = await Promise.all([task, depth ? depthOf() : null]);
+          let color;
+          try {
+            color = await stream.frame(index);
+          } catch (error) {
+            /* Поток разбора упал вместе с плитой: качаем и открываем её заново, один раз на кадр; другой сбой — выше, в проигрыватель. */
+            if (!error?.restart || attempt > 0 || cancelled) throw error;
+            if (streams.get(size) === task) streams.delete(size);
+            stream.close?.();
+            continue;
+          }
+          if (cancelled) {
+            color.close?.();
+            throw new Error("петля закрыта");
+          }
+          return { color, depth: store ? store.frame(index) : undefined };
         }
-        return { color, depth: store ? store.frame(index) : undefined };
       },
       release(_index, _size, frame) {
         frame?.color?.close?.();

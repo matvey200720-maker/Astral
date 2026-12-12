@@ -1,37 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Airplane,
-  Buildings,
-  Bus,
-  Cat,
-  Clock,
-  Cloud,
-  Crosshair,
-  Drop,
-  Factory,
-  Fire,
-  Flag,
-  Hexagon,
-  Lamp,
-  Leaf,
-  Lightning,
-  MapPin,
-  MapTrifold,
   MagnifyingGlass,
-  Mountains,
   PencilSimple,
-  Presentation,
-  ShieldCheck,
-  Signpost,
-  SpeakerHigh,
-  Sparkle,
-  Star,
-  Storefront,
-  Sun,
-  TextAa,
-  Warehouse,
-  Waves,
-  Heartbeat,
 } from "../../../components/ui/icons.jsx";
 import { tr, useTr } from "../../../locales/ui.js";
 import { groupSummaryText } from "./poster-copy.js";
@@ -40,6 +10,7 @@ import {
   groupPosterEntries,
   posterChipsOf,
 } from "./poster-groups.js";
+import { glyphOf } from "./slot-glyphs.js";
 import "./poster.css";
 
 /*
@@ -49,55 +20,6 @@ import "./poster.css";
  * мастерской (`CatalogPages.jsx`, `renderWorkshopSlotCard`), здесь только вид. Обложки — те же штатные кадры редакторов, что были на
  * полке; редактор без своего кадра рисуется знаком. В группе новый редактор переносится на следующий ряд: листания вбок нет.
  */
-
-const GLYPHS = {
-  minimap: MapTrifold,
-  "large-map": MapTrifold,
-  crosshair: Crosshair,
-  "target-hp": Heartbeat,
-  "group-markers": MapPin,
-  fonts: TextAa,
-  "hit-effects": Drop,
-  tracers: Lightning,
-  "kill-effects": Lightning,
-  "fire-explosions": Fire,
-  "wheel-smoke": Cloud,
-  timecycle: Sun,
-  lights: Lamp,
-  water: Waves,
-  vegetation: Leaf,
-  roads: Signpost,
-  animals: Cat,
-  arenas: Hexagon,
-  "mega-mall": Buildings,
-  ashan: Buildings,
-  shops: Storefront,
-  "project-interiors": Storefront,
-  "majestic-interiors": Storefront,
-  "server-interiors-majestic": Buildings,
-  "server-interiors-gta5rp": Buildings,
-  "server-interiors-novarp": Buildings,
-  factory: Factory,
-  hangar: Warehouse,
-  mapping: MapPin,
-  vinewood: Mountains,
-  busstops: Bus,
-  billboards: Presentation,
-  banners: Presentation,
-  schedule: Clock,
-  flags: Flag,
-  atms: Storefront,
-  "float-logo": Star,
-  airships: Airplane,
-  climbing: Mountains,
-  wallbang: ShieldCheck,
-  "forbidden-zones": Hexagon,
-  "capt-zones": Hexagon,
-  "msl-zones": Hexagon,
-  sounds: SpeakerHigh,
-};
-
-const glyphOf = (slotId) => GLYPHS[slotId] || Sparkle;
 
 /* Экскурсии редакторов — данные на несколько килобайт: приезжают отдельным куском, когда полка уже стоит; плитка без них просто без строки «что можно менять». */
 function useEditorTours() {

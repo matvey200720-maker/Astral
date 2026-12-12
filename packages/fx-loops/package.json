@@ -14,6 +14,7 @@
     "./timeline.js": "./timeline.js",
     "./ivf.js": "./ivf.js",
     "./depth-codec.js": "./depth-codec.js",
-    "./synthetic.js": "./synthetic.js"
+    "./synthetic.js": "./synthetic.js",
+    "./hit-kit.js": "./hit-kit.js"
   }
 }

@@ -260,6 +260,10 @@ export default function WearOutfitDialog({ rows, tattoos = null, gameRoot = "", 
             /* Прежний пакет этой же вещи окно выбора не считает чужой заменёнкой на её же месте (как у одиночного «Применить»: `own`). */
             own: open.installed?.own || [],
             tattoo: false,
+            /* «Вариант 1» (`guard`): вещь можно поставить на любое место тела — разделы в окне, слово владельца 11.12.2026. */
+            anyPlace: guard,
+            /* Модель вещи каталога: по ней окно считает рукав и помечает места, где у верха пропадут предплечья. */
+            model: guard ? (mods || []).find((mod) => String(mod.id) === String(open.itemId))?.model || "" : "",
             selection: selections[keyOf(open)] || null,
             onSelection: (next) => setSelections((current) => ({ ...current, [keyOf(open)]: next })),
           }}

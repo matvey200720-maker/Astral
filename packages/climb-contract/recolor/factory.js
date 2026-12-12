@@ -47,6 +47,7 @@ import { flatTexturePayload } from "./flat.js";
 import FACTORY_INVENTORY from "./inventory/factory.js";
 import { normalizePlaceItems, placeItemsSignature } from "./place-item-looks.js";
 import { hasPlaceModels, joinLostInCode, normalizePlaceModels, placeModelsLostInCode, placeModelsSignatureField } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { FACTORY_INVENTORY };
 
@@ -442,6 +443,9 @@ export function createFactoryStartProject() {
 
 /** Приводит работу в порядок; лишние поля отбрасываются молча. */
 export function normalizeFactoryProject(input) {
+  return remembered(normalizeFactoryProject, input, "", () => normalizeFactoryProjectRaw(input));
+}
+function normalizeFactoryProjectRaw(input) {
   const source = plain(input);
   const project = {
     schema: FACTORY_PROJECT_SCHEMA,

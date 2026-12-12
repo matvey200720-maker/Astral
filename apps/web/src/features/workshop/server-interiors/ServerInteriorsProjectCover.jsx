@@ -4,10 +4,8 @@
  * (`server-interiors-ready.js`, `server-interiors-covers.js`); нет ни одной — обложки нет и плитка остаётся с значком. Под каждой картинкой плита скелета: полка мастерской ждёт и их.
  */
 
-import {
-  PhotoSkeleton,
-  skeletonDelay,
-} from "../../../components/ui/Skeleton.jsx";
+import { skeletonDelay } from "../../../components/ui/Skeleton.jsx";
+import CoverPicture from "../covers/CoverPicture.jsx";
 import { SERVER_INTERIOR_PROJECTS } from "@modovik/climb-contract/recolor/server-interiors/registry";
 import { coverOf } from "./server-interiors-covers.js";
 import { isReadyInterior } from "./server-interiors-ready.js";
@@ -50,8 +48,13 @@ function ServerInteriorsCollage({ covers }) {
     >
       {covers.slice(0, shown).map((src, index) => (
         <span key={src} className="server-interiors-collage-cell">
-          <PhotoSkeleton delay={skeletonDelay(index)} />
-          <img src={src} alt="" data-photo="" loading="lazy" decoding="async" />
+          <CoverPicture
+            src={src}
+            kind="интерьеры серверов"
+            slotId="server-interiors-majestic"
+            delay={skeletonDelay(index)}
+            loading="lazy"
+          />
         </span>
       ))}
     </span>

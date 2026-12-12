@@ -98,6 +98,7 @@ import "../../../components/desktop/workshop/arena/arena-studio.css";
 import { trFill } from "../../../locales/tr-fill.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { workshopV1Enabled } from "../workshop-v1/enabled.js";
+import { flyClaims } from "../../../utils/fly-claim.js";
 import ArenaLayersV1 from "./ArenaLayersV1.jsx";
 import { arenaV1RowOfRoute, arenaV1Selection } from "./arena-layers-v1-rows.js";
 
@@ -639,6 +640,8 @@ export default function ArenaStudio({ onExit, onNotice }) {
     if (escapeIdle) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || isTextEntry(event.target)) return;
+      /* Esc в полёте — выход из полёта, а не «уровнем вверх»: выбранное остаётся (порядок слушателей окна не важен). */
+      if (flyClaims(event)) return;
       if (document.querySelector("[role='dialog']:not([data-ui-tour])")) return;
       const { item, piece, material, structure, several, element: picked } = selectionNow.current;
       const inside = item !== null && item !== undefined && !several && (piece !== null || (Boolean(material) && !structure));

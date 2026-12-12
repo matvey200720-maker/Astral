@@ -43,7 +43,7 @@ import { gloveTiles } from "@modovik/clothing/glove-forms";
 import { gloveFitFor, placesOfTile } from "./glove-pairs.js";
 import { lookTiles, namedTiles } from "@modovik/clothing/game-looks";
 import { shapeFit, shapeRefusal } from "@modovik/clothing/garment-shape";
-import { torsoFit } from "@modovik/clothing/torso-fit";
+import { bodyCut, torsoFit } from "@modovik/clothing/torso-fit";
 import { GTA_TAB, TARGET_TABS, tabById, tabOfServer, tabServer } from "@modovik/clothing/target-tabs";
 import { useRememberedState } from "../../section-memory.js";
 import { tr } from "../../locales/ui.js";
@@ -188,6 +188,9 @@ export function useClothingTargets({
   /* Размах рукава вещи каталога по полу — `{ male, female }` в метрах (`model-reach.js`, GLB витрины): сравнивается с торсом игры под вещью-целью (`torso-fit.js`);
      `null` — размаха нет, вещь проверяется по названию и крою. */
   reaches = null,
+  /* Любое место (11.12.2026, владелец: «никакие части тела не пропадают»): места с торсом, закрывающим руки глубже рукава вещи, не прячутся, а помечаются (`armsCutOf`) — вещь можно
+     поставить и туда, но окно честно предупреждает до установки. Без слова — как раньше: такие места спрятаны (каталог, вещь на своём виде). */
+  armsWarn = false,
   /* Занятые вещи: слот → `{ modId, title }` (`clothing-occupied.js`). */
   occupied = null,
   /* Что на Majestic можно заменить файлами игры (`majesticLocalSet`): у
@@ -253,6 +256,8 @@ export function useClothingTargets({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [shapeKey],
   );
+  /* Крой для проверки «вещь другого кроя»: с `armsWarn` размах рукава в неё не входит — торс игры места не прячет, а только помечает (`armsCutOf`). */
+  const fitSourceOf = useCallback((item) => (armsWarn ? shape : sourceOf(item)), [armsWarn, sourceOf]); // eslint-disable-line react-hooks/exhaustive-deps -- `shape` — через `sourceOf` (его ключ — `shapeKey`)
   const fitOf = useMemo(() => {
     const verdicts = new Map();
     return (item) => {
@@ -260,11 +265,31 @@ export function useClothingTargets({
       if (!verdicts.has(item.key))
         verdicts.set(
           item.key,
-          combinedFit(garmentFit(component, kind, assortmentKind(item)), shapeFit(sourceOf(item), item.shape)),
+          combinedFit(garmentFit(component, kind, assortmentKind(item)), shapeFit(fitSourceOf(item), item.shape)),
         );
       return verdicts.get(item.key);
     };
-  }, [component, kind, sourceOf]);
+  }, [component, kind, fitSourceOf]);
+  /* Место, под которым игра ставит торс с закрытыми руками, а рукав вещи короче: на руке останется голая полоса. Только с `armsWarn` и только у верха. */
+  const armsCutOf = useCallback(
+    (item) =>
+      Boolean(
+        armsWarn &&
+          component === "jbib" &&
+          item &&
+          ((reaches && torsoFit(sourceOf(item), item.shape) === "no") || bodyCut(sourceOf(item), item.shape)),
+      ),
+    [armsWarn, reaches, component, sourceOf],
+  );
+  /* Хуже: у вещи нет тела выше пояса, а торс места прячет туловище и руки — пропадут торс и руки целиком, не одни предплечья (заход 12.12.2026, `torso-fit.js`, `bodyCut`). Мерка рукава такую вещь не ловит. */
+  const bodyCutOf = useCallback(
+    (item) => Boolean(armsWarn && component === "jbib" && item && bodyCut(sourceOf(item), item.shape)),
+    [armsWarn, component, sourceOf],
+  );
+  const bodyCuts = useMemo(
+    () => (armsWarn && component === "jbib" ? all_.reduce((count, item) => count + (bodyCut(sourceOf(item), item.shape) ? 1 : 0), 0) : 0),
+    [armsWarn, component, all_, sourceOf],
+  );
   /* Руки под вещью: сколько мест спрятано из-за торса игры и у скольких торс неизвестен (магазинной меты у вещи нет — её проверить нечем). `null` — размаха у вещи нет. */
   const torso = useMemo(() => {
     if (!reaches || component !== "jbib") return null;
@@ -503,6 +528,10 @@ export function useClothingTargets({
     otherCut,
     torso,
     torsoUnsure,
+    armsWarn,
+    armsCutOf,
+    bodyCutOf,
+    bodyCuts,
     noForms,
     serverOnly,
     refusalOf: (item) =>

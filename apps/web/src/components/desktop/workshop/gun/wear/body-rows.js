@@ -13,6 +13,7 @@
 
 import { TATTOO_ZONES, zoneOfMaterial } from "@modovik/clothing/tattoo-zones";
 import { tr } from "../../../../../locales/ui.js";
+import { fill } from "../gun-copy.js";
 
 const zoneLabel = (material) =>
   tr(TATTOO_ZONES[zoneOfMaterial(material)]?.label || "Тело");
@@ -21,6 +22,14 @@ const zoneLabel = (material) =>
 const shownName = (name, fallback) => tr(String(name || "").trim() || fallback);
 
 const join = (zones) => [...new Set(zones)].join(", ");
+
+/* «Своя тату 3» — имя по умолчанию с номером: если слой заведён при русском окне, в другом языке строка переводится, а своё имя остаётся как есть. */
+const ownName = (name) => {
+  const number = /^Своя тату (\d+)$/.exec(String(name || "").trim())?.[1];
+  return number
+    ? fill(tr("Своя тату {n}"), { n: number })
+    : shownName(name, "Своя тату");
+};
 
 /**
  * Строки тела по проекту: `[{ key, kind, title, zone, visible, layers: [{ material, id }], stickers: [id], tattoo, own, over }]`.
@@ -81,7 +90,7 @@ export function bodyRowsOf(project) {
           key: `own:${layer.own}`,
           kind: "own",
           own: layer.own,
-          title: shownName(layer.name, "Своя тату"),
+          title: ownName(layer.name),
           zones: [],
           layers: [],
           stickers: [],

@@ -11,12 +11,13 @@
  * страниц, `lazy-page.jsx`).
  *
  * Возвращает функцию загрузки: её же можно звать заранее (`load()`), у ответа
- * есть `then` и `catch`.
+ * есть `then` и `catch`. `load.ready()` — модуль уже на месте (11.12.2026: открытие
+ * редактора ставит каркас только тогда, когда кусок ещё ехать, а загруженный рисует сразу).
  */
 export function readyLoader(load) {
   let module = null;
   let pending = null;
-  return () => {
+  const loader = () => {
     if (module)
       return {
         then: (resolve) => Promise.resolve(resolve ? resolve(module) : module),
@@ -34,4 +35,6 @@ export function readyLoader(load) {
     );
     return pending;
   };
+  loader.ready = () => module !== null;
+  return loader;
 }

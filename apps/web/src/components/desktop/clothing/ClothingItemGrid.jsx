@@ -22,7 +22,7 @@
 
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COMPONENTS, GENDER_LABELS } from "@modovik/clothing/taxonomy";
-import { CaretLeft, Check, HandPalm, HandbagSimple, Info, MagnifyingGlass, Sparkle, X } from "../../ui/icons.jsx";
+import { CaretLeft, Check, HandPalm, HandbagSimple, Info, MagnifyingGlass, Sparkle, Warning, X } from "../../ui/icons.jsx";
 import Select from "../../ui/Select.jsx";
 import SegmentedControl from "../../ui/SegmentedControl.jsx";
 import TextField from "../../ui/TextField.jsx";
@@ -239,8 +239,14 @@ function LazyPicture({ item: thing, src, cover = "", colour = null, firstReal = 
 export const colourCountOf = (item, majesticImages) => itemColourCount(item, majesticImages, { gameShots: itemShotsAvailable() });
 
 /** Плитка вещи: картинка, имя, отметка выбора. `memo`: порция растёт кусками, и перерисовывать уже стоящие плитки на каждый кусок незачем. */
-export const ItemTile = memo(function ItemTile({ item, picture, cover = "", chosen, taken, advised, otherServer, gender = null, colour = null, showCount = true, pick = false, suggested = false, onPick, onWarm = null }) {
+export const ItemTile = memo(function ItemTile({ item, picture, cover = "", chosen, taken, advised, otherServer, gender = null, colour = null, showCount = true, pick = false, suggested = false, armsCut = false, bodyCut = false, onPick, onWarm = null }) {
   useTr();
+  /* Место с торсом, закрывающим руки, а рукав вещи короче (любое место, 11.12.2026): не спрятано, но помечено — на руке останется голая полоса. */
+  const armsLabel = armsCut
+    ? bodyCut
+      ? tr("Торс и руки пропадут: под этим местом игра ставит торс, который прячет тело, а у вашей вещи своего тела нет")
+      : tr("Предплечья пропадут: под этим местом игра ставит торс с закрытыми руками, а у вашей вещи рукав короче")
+    : "";
   /* На вещи уже стоит заменёнка (любая, из любого мода): галочка, а при наведении — какая. */
   const takenLabel = taken
     ? typeof taken === "object" && taken.title
@@ -304,7 +310,7 @@ export const ItemTile = memo(function ItemTile({ item, picture, cover = "", chos
         </span>
         <span className="clothing-item-frame">
           <LazyPicture item={item} src={picture} cover={cover} colour={byColour ? colour : null} firstReal={byColour ? 0 : firstReal} />
-          {(taken || gender || suggested || advised) && (
+          {(taken || gender || suggested || advised || armsCut) && (
             <span className="clothing-item-flags">
               {suggested ? (
                 <i className="is-suggested" title={tr("Штатная вещь, которую предлагает Astral: можно выбрать другую")}>
@@ -323,6 +329,12 @@ export const ItemTile = memo(function ItemTile({ item, picture, cover = "", chos
                 <i className="is-taken" role="img" aria-label={takenLabel} title={takenLabel}>
                   <Check weight="bold" aria-hidden="true" />
                   <em>{tr("Занято")}</em>
+                </i>
+              )}
+              {armsCut && (
+                <i className="is-arms" role="img" aria-label={armsLabel} title={armsLabel}>
+                  <Warning aria-hidden="true" />
+                  <em>{tr("Руки")}</em>
                 </i>
               )}
               {gender && <i className="is-gender">{tr(GENDER_LABELS[gender] || "")}</i>}
@@ -772,7 +784,7 @@ export default function ClothingItemGrid({
         <div className="clothing-pick-top">
           <SegmentedControl label={tr("Откуда вещи")} options={PICK_TABS} value={server} onChange={onServer} size="sm" />
           <PickSearch state={state} />
-          {sections.length > 0 && onSection && <SectionChips sections={rowSections} activeKey={activeKey} onPick={pickEntry} note={bodyPartsLine ? tr("Причёски и руки — части тела: чужая вещь на их место не ставится") : ""} />}
+          {sections.length > 0 && onSection && <SectionChips sections={rowSections} activeKey={activeKey} onPick={pickEntry} note={bodyPartsLine ? (sections.some((entry) => String(entry.id).startsWith("p_")) ? tr("Причёски и руки — части тела: чужая вещь на их место не ставится") : tr("Причёски и руки — части тела, а шапки, очки, уши и часы крепятся к кости: одежда на эти места не встаёт")) : ""} />}
         </div>
         <div className="clothing-pick-bar">
           <span className="clothing-pick-count">{barText}</span>
@@ -814,6 +826,8 @@ export default function ClothingItemGrid({
                   cover={itemCoverUrl(tile.item)}
                   chosen={!tile.otherServer && state.isChosen(tile.item.key) && (tile.colour === undefined || (state.many ? armorColoursOf(tile.item.key).includes(tile.colour) : (colour ?? 0) === tile.colour))}
                   taken={state.takenOf?.(tile.item) || null}
+                  armsCut={!tile.otherServer && Boolean(state.armsCutOf?.(tile.item))}
+                  bodyCut={!tile.otherServer && Boolean(state.bodyCutOf?.(tile.item))}
                   otherServer={tile.otherServer}
                   onPick={pickItem}
                   onWarm={onColour ? warmColours : null}
@@ -922,6 +936,8 @@ export default function ClothingItemGrid({
               cover={itemCoverUrl(tile.item)}
               chosen={!tile.otherServer && state.isChosen(tile.item.key) && (tile.colour === undefined || (state.many ? armorColoursOf(tile.item.key).includes(tile.colour) : (colour ?? 0) === tile.colour))}
               taken={state.takenOf?.(tile.item) || null}
+              armsCut={!tile.otherServer && Boolean(state.armsCutOf?.(tile.item))}
+                  bodyCut={!tile.otherServer && Boolean(state.bodyCutOf?.(tile.item))}
               advised={tile.advised}
               otherServer={tile.otherServer}
               gender={genderMarked ? tile.item.gender : null}

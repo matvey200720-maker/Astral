@@ -45,6 +45,7 @@ import { hexBytes, normalizeRecolourHex } from "./colour.js";
 import { colourEffectAt, colourEffectProjection, colourEffectStrip, normalizeColourEffect } from "./colour-effects.js";
 import { flatTexturePayload } from "./flat.js";
 import ZONES_INVENTORY from "./inventory/zones.js";
+import { remembered } from "./memo-input.js";
 
 export { ZONES_INVENTORY };
 
@@ -249,6 +250,9 @@ export function createZonesProject() {
 
 /** Приводит работу в порядок; лишние поля отбрасываются молча. Работа схемы 1 (один цвет и прозрачность) — облик запретных зон. */
 export function normalizeZonesProject(input) {
+  return remembered(normalizeZonesProject, input, "", () => normalizeZonesProjectRaw(input));
+}
+function normalizeZonesProjectRaw(input) {
   const source = plain(input);
   const legacy = !source.forbidden && ("colour" in source || "opacity" in source) ? source : null;
   return {

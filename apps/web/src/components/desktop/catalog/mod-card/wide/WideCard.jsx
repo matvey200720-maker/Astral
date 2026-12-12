@@ -42,6 +42,7 @@ import { usePreviewPoster } from "../../../../../features/live-loop/loop-poster.
 import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
 import { packContentsCopy } from "../../../../../features/catalog/pack-contents-copy.js";
 import { soundWeaponRows } from "../../../../../features/catalog/sound-rows.js";
+import { referenceRank } from "../../../../../features/catalog/sound-pack-profile.js";
 import { humanFailure } from "../../../../../utils/installFailure.js";
 import {
   PLACED_ART_PX,
@@ -78,6 +79,8 @@ import {
   gunScene,
   gunSelection,
   liveTargetOf,
+  loopFirstScene,
+  loopFrameKey,
   posterOf,
   previewTargetOf,
   serverVariants,
@@ -238,55 +241,62 @@ function ComponentsFallback() {
 /* ---------- кадры сцены ---------- */
 
 // Кадры, которые рисует галерея: свои, а у таймцикла без ролика — лист суток.
-function useSceneItems({ kind, page }) {
+function useSceneItems({ kind, page, loopPart }) {
   return useMemo(() => {
-    const own =
-      kind === WIDE_GUN
-        ? gunScene({
-            shelf: page.shelf,
-            stageItems: page.stageItems,
-            cover: page.headCover,
-          })
-        : page.stageItems;
-    const clipFirst = own.find((entry) => entry.item.type === "clip");
-    /* Таймцикл и эффекты: сразу ролик, кадров-скриншотов рядом нет (владелец, 15.11.2026). */
-    const shots = page.motionOnly && clipFirst ? [clipFirst] : own;
-    if (shots.length > 0) return shots;
-    if (page.sky)
-      return [
-        {
-          key: `sky:${page.sky.url}`,
-          item: { type: "sky", src: page.sky.url, cycle: page.sky },
-          name: "",
-          model: "",
-        },
-      ];
-    // Без кадров в галерее стоит обложка.
-    if (page.headCover)
-      return [
-        {
-          key: `cover:${page.headCover}`,
-          item: { type: "image", src: page.headCover },
-          name: "",
-          model: "",
-        },
-      ];
-    return [];
-  }, [kind, page]);
+    const scene = sceneOfPage({ kind, page });
+    /* Одиночный трассер, попадания и килл-эффект с записанной петлёй: первым кадром сразу ролик, фото-обложек в ленте нет. */
+    return loopPart ? loopFirstScene({ scene, part: loopPart, cover: page.headCover }) : scene;
+  }, [kind, page, loopPart]);
+}
+
+function sceneOfPage({ kind, page }) {
+  const own =
+    kind === WIDE_GUN
+      ? gunScene({
+          shelf: page.shelf,
+          stageItems: page.stageItems,
+          cover: page.headCover,
+        })
+      : page.stageItems;
+  const clipFirst = own.find((entry) => entry.item.type === "clip");
+  /* Таймцикл и эффекты: сразу ролик, кадров-скриншотов рядом нет (владелец, 15.11.2026). */
+  const shots = page.motionOnly && clipFirst ? [clipFirst] : own;
+  if (shots.length > 0) return shots;
+  if (page.sky)
+    return [
+      {
+        key: `sky:${page.sky.url}`,
+        item: { type: "sky", src: page.sky.url, cycle: page.sky },
+        name: "",
+        model: "",
+      },
+    ];
+  // Без кадров в галерее стоит обложка.
+  if (page.headCover)
+    return [
+      {
+        key: `cover:${page.headCover}`,
+        item: { type: "image", src: page.headCover },
+        name: "",
+        model: "",
+      },
+    ];
+  return [];
 }
 
 const PLAYED = new Set(["clip", "youtube", "video", "sky"]);
 
-// Звук большого кадра звукового мода: свой первый звук мода, иначе первый звук строк пака; не звуковой мод или звука нет — ничего.
+// Звук большого кадра звукового мода: у пака — звук строки того же ствола, что слушают на плитке (`referenceRank`; нет такого — первой строки), иначе свой первый звук мода; не звуковой мод или звука нет — ничего.
 function stageSoundOf({ view, kind, soundEntries, scope }) {
   if (!view.isSound && kind !== WIDE_SOUND) return null;
+  const heard = soundEntries.filter((entry) => entry.facts.url);
+  const rank = (entry) => referenceRank(entry.item.weapon ? [entry.item.weapon.id] : []);
+  const row = heard.reduce((best, entry) => (best && rank(best) <= rank(entry) ? best : entry), null);
+  if (row) return { url: row.facts.url, label: row.facts.name, scope, burst: row.facts.burst };
   const own = (Array.isArray(view.mod.audio) ? view.mod.audio : []).find((one) => typeof one?.url === "string" && one.url !== "");
-  if (own) {
-    const label = own.title || own.name || view.mod.name;
-    return { url: own.url, label, scope, burst: soundBurst({ title: label, weaponIds: view.mod.domain?.sound?.weapons }) };
-  }
-  const row = soundEntries.find((entry) => entry.facts.url);
-  return row ? { url: row.facts.url, label: row.facts.name, scope, burst: row.facts.burst } : null;
+  if (!own) return null;
+  const label = own.title || own.name || view.mod.name;
+  return { url: own.url, label, scope, burst: soundBurst({ title: label, weaponIds: view.mod.domain?.sound?.weapons }) };
 }
 
 // Подпись ролика — та же, что у него в предпросмотре: сутки таймцикла, очередь карабина или ролик со звуком.
@@ -456,7 +466,9 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
      только если у мода или его частей есть вид с петлёй. */
   useLoopAvailability(modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]));
   const copy = cardWideCopy(view.language);
-  const scene = useSceneItems({ kind, page });
+  /* Режим петли у самого мода: у одиночной части-эффекта (не у сборки) с записанной петлёй — или пока манифест не ответил: тогда на кадре ждут постер ролика, а не фото. */
+  const loopPart = kind === WIDE_PLAIN && loopCardModeOfPart(view.mod) ? view.mod : null;
+  const scene = useSceneItems({ kind, page, loopPart });
   /* После «назад» из редактора выбранный ствол тот же, а не первый кадр (`editor-return.js`: выбор запоминается вместе с прокруткой). */
   const [active, setActive] = useState(() =>
     Math.max(
@@ -555,6 +567,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   };
   /* Живая петля на кадре части-эффекта (трассер, попадания, килл-эффект): часть кадра и режим, у которого есть записанная петля; иначе кадр остаётся картинкой. */
   const liveOf = (entry) => {
+    if (loopPart && entry?.key === loopFrameKey(loopPart)) return loopPart;
     if (kind !== WIDE_REDUX || !entry?.key?.startsWith("part:")) return null;
     const own = page.contents.find((tile) => tile?.mod && `part:${tile.mod.id}` === entry.key);
     return own && loopCardModeOfPart(own.mod) ? own.mod : null;

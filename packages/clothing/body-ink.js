@@ -226,3 +226,131 @@ export function skinTriangles(drawable, skin) {
   }
   return meshes.length ? { ...drawable, meshes } : null;
 }
+
+/*
+ * Ткань перчатки не красится (12.12.2026, заход в игру: шерстяные, полуперчатки и хирургические перчатки с торсом остались чёрными и голубыми, красный рисунок
+ * руки кончался по манжету; в окне красный закрывал перчатку целиком). Перчатки с торсом игры (`uppr_032_r` и др.) — одна сетка и один шейдер `ped`: все вершины в зонах
+ * тату (вторая развёртка), цвет вершин и альфа картинки одни, вершины ткани лежат на тех же местах, что кожа тела. Различает их только картинка перчатки: кожа
+ * на ней — тот же телесный цвет, что на картинке голого торса, ткань — свой (чёрный, голубой, белый). Поэтому кожа перчатки — треугольники, у которых все три вершины
+ * по первой развёртке стоят на пикселях телесного цвета.
+ *
+ * Цвет кожи — медиана каналов по сетке пикселей картинки голого торса (`skinColourOf`): медиана, а не среднее, чтобы волосы и соски на листе её не сдвигали. «Телесный» —
+ * ближе `skinReach` к нему: допуск растёт с яркостью кожи (у тёмной кожи чёрная ткань ближе, чем у светлой). Предохранители от ошибки эвристики (тон картинок не сошёлся, «кожей» назвали ткань) — у `skinByPicture`: перчатка целиком, как было, лучше руки без рисунка.
+ */
+
+/** Цвет кожи по картинке тела `{ width, height, rgba }`: медиана каналов `[r, g, b]` по сетке с шагом `step` или `null`. */
+export function skinColourOf(picture, step = 8) {
+  if (!picture?.rgba || !(picture.width > 0) || !(picture.height > 0)) return null;
+  const channels = [[], [], []];
+  for (let y = 0; y < picture.height; y += step)
+    for (let x = 0; x < picture.width; x += step) {
+      const at = (y * picture.width + x) * 4;
+      if (picture.rgba[at + 3] < 128) continue;
+      for (let channel = 0; channel < 3; channel += 1) channels[channel].push(picture.rgba[at + channel]);
+    }
+  if (channels[0].length < 16) return null;
+  return channels.map((values) => values.sort((left, right) => left - right)[Math.floor(values.length / 2)]);
+}
+
+/** Насколько цвет может отстоять от цвета кожи и всё ещё считаться кожей (расстояние в RGB). */
+export const skinReach = (skin) => Math.min(80, Math.max(45, 0.45 * Math.hypot(skin[0], skin[1], skin[2])));
+
+/** Телесных вершин меньше этого — кожи на перчатке не нашлось, резать нечего. */
+const MIN_SKIN_VERTICES = 12;
+/** Телесные вершины в среднем не дальше этой доли допуска от кожи (у настоящих перчаток игры — 0,3–0,6 допуска: кожа кисти темнее кожи торса). */
+const MAX_MEAN_REACH = 0.75;
+/** Торс и рука выше этой доли зоны у перчаток с торсом — кожа точно, по ней проверяется эталон. */
+const ANCHOR_V = 0.3;
+const ANCHOR_SHARE = 0.7;
+const MIN_ANCHORS = 8;
+/** Кусок ткани меньше этого — пятно на коже (сосок, родинка на листе тела), а не перчатка; кусочки в 5–30 треугольников у пальцев полуперчаток — ткань. */
+const MIN_CLOTH_TRIANGLES = 4;
+
+/**
+ * Только кожа вещи `drawable` с картинкой расцветки `picture`: треугольники, у которых все три вершины стоят на пикселях телесного цвета `skin` (`skinColourOf`).
+ * Сетка без первой развёртки остаётся как есть; индексы — новые, вершины и веса те же. Нет картинки, цвета или кожи на перчатке — вещь как была.
+ *
+ * Отсев — эвристика по цвету, поэтому у него три предохранителя; любой из них возвращает перчатку целиком, как до отсева (красная ткань лучше руки без рисунка):
+ *  1. телесных вершин меньше `MIN_SKIN_VERTICES` — кожи на перчатке не нашлось (или тон картинок не сошёлся);
+ *  2. телесные вершины в среднем дальше `MAX_MEAN_REACH` допуска от кожи — «кожей» назвали ткань, которая лишь близка к ней по цвету;
+ *  3. вершины, где у перчатки с торсом точно кожа (торс и рука выше `ANCHOR_V`), телесные меньше чем на `ANCHOR_SHARE` — эталон не тот, что кожа этой перчатки
+ *     (чужой тон тела): иначе ткань, совпавшая с эталоном, получила бы рисунок, а настоящая рука — нет. У перчаток без торса и плеча (одна кисть) этой проверки нет: рука
+ *     выше кисти красится по сетке тела, у перчатки красится только её кожа (пальцы без ткани).
+ * Ткань, которую отсев нашёл, но которая меньше `MIN_CLOTH_TRIANGLES` треугольников (сосок или родинка на листе тела), остаётся в рисунке: это пятно на коже, а не перчатка.
+ */
+export function skinByPicture(drawable, picture, skin) {
+  if (!drawable?.meshes?.length || !picture?.rgba || !skin) return drawable;
+  const reach = skinReach(skin);
+  const pixelAt = (u, v) => {
+    const x = Math.min(picture.width - 1, Math.max(0, Math.floor((((u % 1) + 1) % 1) * picture.width)));
+    const y = Math.min(picture.height - 1, Math.max(0, Math.floor((((v % 1) + 1) % 1) * picture.height)));
+    return (y * picture.width + x) * 4;
+  };
+  let skinVertices = 0;
+  let allVertices = 0;
+  let distanceSum = 0;
+  let anchors = 0;
+  let anchorsOnSkin = 0;
+  const marks = drawable.meshes.map((mesh) => {
+    if (!mesh.positions || !mesh.indices || !mesh.uvs) return null;
+    const vertices = mesh.positions.length / 3;
+    const onSkin = new Uint8Array(vertices);
+    for (let vertex = 0; vertex < vertices; vertex += 1) {
+      const at = pixelAt(mesh.uvs[vertex * 2], mesh.uvs[vertex * 2 + 1]);
+      const distance = Math.hypot(picture.rgba[at] - skin[0], picture.rgba[at + 1] - skin[1], picture.rgba[at + 2] - skin[2]);
+      if (distance <= reach) {
+        onSkin[vertex] = 1;
+        skinVertices += 1;
+        distanceSum += distance;
+      }
+      const place = mesh.uvs1 ? zoneUv(mesh.uvs1[vertex * 2], mesh.uvs1[vertex * 2 + 1]) : null;
+      if (place && (TATTOO_ZONES[place.zone].key === "torso" || (/-arm$/.test(TATTOO_ZONES[place.zone].key) && place.v < ANCHOR_V))) {
+        anchors += 1;
+        anchorsOnSkin += onSkin[vertex];
+      }
+    }
+    allVertices += vertices;
+    return onSkin;
+  });
+  if (!allVertices || skinVertices < MIN_SKIN_VERTICES) return drawable;
+  if (distanceSum / skinVertices > MAX_MEAN_REACH * reach) return drawable;
+  if (anchors >= MIN_ANCHORS && anchorsOnSkin < anchors * ANCHOR_SHARE) return drawable;
+  const meshes = [];
+  drawable.meshes.forEach((mesh, at) => {
+    const onSkin = marks[at];
+    if (!onSkin) {
+      meshes.push(mesh);
+      return;
+    }
+    /* Кусок ткани — связная по местам вершин группа треугольников без кожи: вершины в одном месте (швы развёртки) считаются одной. */
+    const place = (vertex) => `${Math.round(mesh.positions[vertex * 3] * 1e4)},${Math.round(mesh.positions[vertex * 3 + 1] * 1e4)},${Math.round(mesh.positions[vertex * 3 + 2] * 1e4)}`;
+    const parent = new Map();
+    const find = (key) => {
+      let root = key;
+      while (parent.get(root) !== root) root = parent.get(root);
+      for (let step = key; step !== root; ) {
+        const next = parent.get(step);
+        parent.set(step, root);
+        step = next;
+      }
+      return root;
+    };
+    const { indices } = mesh;
+    const clothTriangles = [];
+    for (let corner = 0; corner + 2 < indices.length; corner += 3) {
+      if (onSkin[indices[corner]] && onSkin[indices[corner + 1]] && onSkin[indices[corner + 2]]) continue;
+      clothTriangles.push(corner);
+      const keys = [place(indices[corner]), place(indices[corner + 1]), place(indices[corner + 2])];
+      for (const key of keys) if (!parent.has(key)) parent.set(key, key);
+      for (let k = 1; k < 3; k += 1) parent.set(find(keys[k]), find(keys[0]));
+    }
+    const sizes = new Map();
+    for (const corner of clothTriangles) sizes.set(find(place(indices[corner])), (sizes.get(find(place(indices[corner]))) || 0) + 1);
+    const isCloth = new Set(clothTriangles.filter((corner) => sizes.get(find(place(indices[corner]))) >= MIN_CLOTH_TRIANGLES));
+    const kept = [];
+    for (let corner = 0; corner + 2 < indices.length; corner += 3)
+      if (!isCloth.has(corner)) kept.push(indices[corner], indices[corner + 1], indices[corner + 2]);
+    if (kept.length) meshes.push({ ...mesh, indices: new indices.constructor(kept) });
+  });
+  return meshes.length ? { ...drawable, meshes } : drawable;
+}

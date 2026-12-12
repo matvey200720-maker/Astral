@@ -146,12 +146,22 @@ export function V1ResetBar({ changed = 0, onResetAll, idleText }) {
   );
 }
 
-/** Строка «+ Добавить…» пунктиром в конце списка или группы. */
-export function V1AddRow({ label, onClick, icon = null, disabled = false }) {
+/**
+ * Строка «+ Добавить…» пунктиром в конце списка или группы. Если она раскрывает лоток под собой
+ * (и закрывает его повторным щелчком), хозяин передаёт `expanded` — тогда у кнопки `aria-expanded`.
+ */
+export function V1AddRow({
+  label,
+  onClick,
+  icon = null,
+  disabled = false,
+  expanded,
+}) {
   return (
     <button
       type="button"
       className="ui-v1-add-row"
+      aria-expanded={expanded}
       onClick={onClick}
       disabled={disabled}
       title={typeof label === "string" ? label : undefined}

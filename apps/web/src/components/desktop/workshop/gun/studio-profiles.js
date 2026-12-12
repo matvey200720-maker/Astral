@@ -88,6 +88,12 @@ function compile(table, input, context) {
   return out;
 }
 
+/** Хотя бы одна вещь-цель — другого вида (`component`), чем сама вещь: окно «Сделать заменёнку» выбрало ей другое место тела. */
+const crossPlace = ({ target, destinations }) => {
+  const own = target?.wear?.component;
+  return Boolean(own) && (destinations || []).some((item) => item?.component && item.component !== own);
+};
+
 const nonEmptyList = (value) => Array.isArray(value) && value.length > 0;
 const hasOwnKeys = (value) =>
   Boolean(value) && typeof value === "object" && Object.keys(value).length > 0;
@@ -682,6 +688,8 @@ const WORN_PAINT = [
   /* Сервер проекта: у Majestic покраска идёт в пак игры (Astral Clothing DLC клиент не монтирует). */
   field("server", undefined, (value) => typeof value === "string" && value !== ""),
   field("asIs", () => false),
+  /* Любое место (11.12.2026): вещь встаёт на вещь другого вида, чем она сама — слово `cross` пускает это в Desktop; на её же вид поля в запросе нет. */
+  ["cross", crossPlace, (value) => value === true],
   ["cover", (_input, { cover }) => cover],
   field("state"),
   field("report"),

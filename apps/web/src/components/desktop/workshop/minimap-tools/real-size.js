@@ -1,13 +1,12 @@
 import { MINIMAP_REFERENCE_RESOLUTIONS } from "@modovik/minimap-contract/game-pixels";
 
 /*
- * Вид «1:1 в игре» (09.12.2026, 1.0.30): радар, значки и цифры в настоящих пикселях экрана игры.
+ * «Экран игры» (09.12.2026 как «1:1 в игре»; с 12.12.2026 — весь экран): разрешение экрана игры и числа к нему.
  *
- * Кадр мастерской вписывает экран игры в окно: 2560 × 1440 сжимается примерно втрое, а радар-вкладки растягивают радар на всю
- * сцену, и значок, который в игре 15 px, в окне выглядит крупным. Доли везде одни и те же, поэтому окно не врёт, но глазу нужен
- * тот же размер, что у игрока. Этот вид кладёт экран игры в окно без сжатия: один пиксель игры — один пиксель экрана
- * (на экране с масштабом ОС, 125 % например, — столько CSS-пикселей, сколько нужно, чтобы физический пиксель остался один).
- * Чему равен пиксель на мониторе в сантиметрах, окно не знает и не говорит: размер на глаз зависит от самого монитора.
+ * GTA ставит мини-карту, полосы, цифры и значки долями экрана (`gameEntryRect`: frontend.xml и безопасная зона) и растягивает фильм карты
+ * на эту рамку. Поэтому на одной форме экрана картинка на 1080p, 1440p и 4K одна и та же, а пикселей в ней больше — кадр мастерской
+ * показывает весь экран, вписанный в окно, и называет эти пиксели числом (`screenMapPixels`). Показывать экран пиксель в пиксель
+ * и прокручивать к карте больше нечего: человеку нужен весь экран, с прицелом на месте (владелец, 12.12.2026).
  */
 
 /** Разрешения, которые предлагает вид: те же, по которым считается таблица «как это выглядит у игрока». */
@@ -22,14 +21,6 @@ export const REAL_VIEW_RESOLUTIONS = Object.freeze(
   ),
 );
 
-/** Поля вокруг экрана в прокручиваемой области (CSS px): сверху — под органы кадра. */
-export const REAL_VIEW_PAD = Object.freeze({
-  left: 24,
-  top: 64,
-  right: 24,
-  bottom: 24,
-});
-
 const finite = (value, fallback) => {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
@@ -42,40 +33,18 @@ export function realViewRatio(ratio) {
 }
 
 /**
- * Размер экрана игры в окне, CSS px: ширина и высота разрешения, поделённые на масштаб ОС.
+ * Кадр мини-карты в пикселях игры и его доля ширины экрана. `rect` — кадр на холсте `design` (так он нарисован), доли экрана
+ * те же на любом разрешении; пиксели — доли, умноженные на разрешение. Расчёт тот же, что у `minimapGameScale`.
  *
- * @param {{width:number,height:number}} resolution разрешение экрана игры
- * @param {number} [ratio] `window.devicePixelRatio`
+ * @param {{rect:{width:number,height:number}, design:{width:number,height:number}, resolution:{width:number,height:number}}} sizes
+ * @returns {{width:number,height:number,percent:number}}
  */
-export function realScreenBox(resolution, ratio = 1) {
-  const scale = realViewRatio(ratio);
-  const width = Math.max(1, finite(resolution?.width, 1920));
-  const height = Math.max(1, finite(resolution?.height, 1080));
-  return { width: width / scale, height: height / scale, scale };
-}
-
-/**
- * Куда прокрутить область, чтобы кадр мини-карты встал в её середину: `frame` — доли экрана, `box` — размер экрана в окне,
- * `viewport` — размер видимой области. Не выходит за край содержимого.
- */
-export function realScrollTarget({
-  frame,
-  box,
-  viewport,
-  pad = REAL_VIEW_PAD,
-}) {
-  const contentWidth = pad.left + box.width + pad.right;
-  const contentHeight = pad.top + box.height + pad.bottom;
-  const centerX = pad.left + (frame.left + frame.width / 2) * box.width;
-  const centerY = pad.top + (frame.top + frame.height / 2) * box.height;
-  const clamp = (value, max) => Math.min(Math.max(0, value), Math.max(0, max));
+export function screenMapPixels({ rect, design, resolution }) {
+  const share = rect.width / design.width;
   return {
-    left: Math.round(
-      clamp(centerX - viewport.width / 2, contentWidth - viewport.width),
-    ),
-    top: Math.round(
-      clamp(centerY - viewport.height / 2, contentHeight - viewport.height),
-    ),
+    width: Math.round(share * resolution.width),
+    height: Math.round((rect.height / design.height) * resolution.height),
+    percent: Math.round(share * 100),
   };
 }
 
@@ -84,15 +53,15 @@ export const realViewSizeText = (resolution) =>
   `${resolution.width}×${resolution.height}`;
 
 /**
- * Вид по умолчанию, пока человек не выбирал (ведущая, 10.12.2026): «1:1», когда разрешение игры известно — прочитано из settings.xml
- * или указано в проекте («Разрешение игры»); иначе «Крупно»: экран 1920 × 1080 наугад в настоящих пикселях ничего не доказывает.
+ * Вид по умолчанию, пока человек не выбирал (ведущая, 10.12.2026): «Экран игры», когда разрешение игры известно — прочитано из
+ * settings.xml или указано в проекте («Разрешение игры»); иначе «Крупно»: экран 1920 × 1080 наугад ничего не доказывает.
  *
  * @param {{width?:number|null,height?:number|null}|null} screenInfo экран игры для окна (`projectScreenInfo`)
  */
 export const realViewByDefault = (screenInfo) =>
   Number(screenInfo?.width) > 0 && Number(screenInfo?.height) > 0;
 
-/** Вид «1:1» к инструменту применим, когда радар показан малым видом и инструмент не рисует на нём мышью (тексты) и не про GPS. */
+/** «Экран игры» к инструменту применим, когда радар показан малым видом и инструмент не рисует на нём мышью (тексты) и не про GPS. */
 export function realViewAvailable({ tool, bigView = false, placing = false }) {
   if (bigView || placing) return false;
   return tool !== "text" && tool !== "gps";

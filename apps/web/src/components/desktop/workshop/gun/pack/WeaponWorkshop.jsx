@@ -11,7 +11,7 @@ import { useRailGroups } from "../../../../ui/useRailGroups.jsx";
 import { lastWeaponSlot } from "../../../../../features/workshop/last-weapon-slot.js";
 import { remember } from "../../../../../section-memory.js";
 import GunStudio, { GUN_GROUPS, PAINTING, gunTools, packTool } from "../GunStudio.jsx";
-import { clearGunDraft, readGunDraft } from "../gun-drafts.js";
+import { clearGunDraft, gunDraftReader, readGunDraft } from "../gun-drafts.js";
 import { installGunSkinHeadless } from "../gun-skin-host.js";
 import { joinSkipped } from "../seed-take.js";
 import { studioProfile } from "../studio-profiles.js";
@@ -30,6 +30,10 @@ import { usePackGunEdit } from "./usePackGunEdit.js";
 import { tr, useTr } from "../../../../../locales/ui.js";
 
 const known = (slot) => Boolean(slotInfo(slot));
+const NO_ITEMS = Object.freeze([]);
+/* Тот же список — тот же массив: от него зависит, не пора ли пересобрать плитки моделей (`pack-models.js`). */
+const sameList = (a, b) => a.length === b.length && a.every((item, at) => item === b[at]);
+const sameResets = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /* Скрытая установка ствола с донором ждёт ещё и скачивание его файлов в «Мои паки» (на медленной сети дольше обычных 90 с). */
 const TAKE_TIMEOUT_MS = 240000;
 /* Подлёт крупного плана ~0,9 с; ствол ещё собирается — кадр ждёт его, но фоновые снимки дольше этого не держим. */
@@ -70,7 +74,7 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
           resolveModelUrl: (entry) => libraryRef.current.resolveModelUrl(entry),
           resolveAttachedModel: (entry) => libraryRef.current.resolveAttachedModel(entry),
         },
-        catalogOf: (slot) => catalogRef.current?.(slot) || [],
+        catalogOf: (slot) => catalogRef.current?.(slot) || NO_ITEMS,
       }),
     [],
   );
@@ -118,12 +122,21 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   useEffect(() => () => scene?.dispose(), [scene]);
   useEffect(() => () => clearTimeout(focusTimer.current), []);
 
-  /* Сцена следует за списком; модели и покраска — только у тех, чья подпись сменилась. */
+  /*
+   * Сцена следует за списком; модели и покраска — только у тех, чья подпись сменилась. Со входа на экран (и со сцены) читаются все стволы: черновики
+   * могли поправить в редакторе. Добавка и корзина трогают только своего: у остальных подпись уже стоит в `shownStamps`, а черновик они не переписывали
+   * (замер 12.12: проход по всем стволам читал таблицу черновиков и собирал задание шестнадцать раз на каждый щелчок).
+   */
+  const passed = useRef({ scene: null, packOpen: false });
   useEffect(() => {
+    const entering = passed.current.scene !== scene || passed.current.packOpen !== packOpen;
+    passed.current = { scene, packOpen };
     if (!scene || !packOpen) return;
     scene.setSlots(slots.map((slot) => ({ slot, family: slotInfo(slot)?.family || "" })));
+    const read = gunDraftReader();
     for (const slot of slots) {
-      const job = models.jobOf(slot);
+      if (!entering && shownStamps.current.has(slot)) continue;
+      const job = models.jobOf(slot, read(slot));
       if (!job) {
         setStatuses((current) => new Map(current).set(slot, { state: "failed", message: tr("Модели этого ствола в поставке нет") }));
         continue;
@@ -139,7 +152,11 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
     for (const [slot, status] of statuses) if (status.state === "failed") shownStamps.current.delete(slot);
   }, [statuses]);
 
+  /* Обработчики добавки и корзины не пересоздаются со списком: плитки сетки и строки доски на них не перерисовываются. */
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
   const changeSlots = useCallback((next) => {
+    slotsRef.current = next;
     setSlots(next);
     writePackSlots(next);
   }, []);
@@ -192,12 +209,13 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   /* Добавленный ствол — стандартный. Черновик без покраски только помнит, какой скин был открыт в прошлый раз: он уходит. Покраска человека остаётся, стирает её корзина. */
   const addSlot = useCallback(
     (slot) => {
-      if (slots.includes(slot)) return;
+      const current = slotsRef.current;
+      if (current.includes(slot)) return;
       const draft = readGunDraft(slot);
       if (draft && !editedPackSlots([slot], () => draft).length) clearGunDraft(slot);
-      changeSlots([...slots, slot]);
+      changeSlots([...current, slot]);
     },
-    [slots, changeSlots],
+    [changeSlots],
   );
   /* Запись кадров покраски идёт по одной: две подряд для одного ствола перемешали бы файлы и опись. */
   const paintQueue = useRef(Promise.resolve());
@@ -210,10 +228,14 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   const stickerSaved = useRef(new Map());
 
   /* Корзина убирает ствол целиком: снова добавленный будет стандартным, а не с прежней покраской. */
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
   const removeSlot = useCallback(
     (slot) => {
-      if (slot === picked) release();
-      changeSlots(slots.filter((item) => item !== slot));
+      if (slot === pickedRef.current) releaseRef.current();
+      changeSlots(slotsRef.current.filter((item) => item !== slot));
       clearGunDraft(slot);
       clearPackReset(slot);
       shownStamps.current.delete(slot);
@@ -223,7 +245,7 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
       queuePaint(() => forgetPackPaint(slot));
       queuePaint(() => forgetPackStickers(slot));
     },
-    [slots, changeSlots, models, queuePaint, picked, release],
+    [changeSlots, models, queuePaint],
   );
 
   /* Кадр покраски — экрану, копия — в хранилище, чтобы и после перезапуска наклейки были на месте. Студия отдаёт его при уходе из ствола и сама, пока в нём правят (тихо, когда правки остановились): правка уходит в ганпак без «Применить» и «Сохранить». */
@@ -259,11 +281,19 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
   );
 
   /* Стволы с правками и откатанные со скином в игре: читаются при входе на экран и при смене списка. */
+  const refreshTouched = useCallback(() => {
+    const next = editedPackSlots(slotsRef.current, gunDraftReader());
+    setTouched((current) => (sameList(current, next) ? current : next));
+  }, []);
+  const refreshResets = useCallback(() => {
+    const next = resetsInGame(readPackResets(), profile);
+    setResets((current) => (sameResets(current, next) ? current : next));
+  }, [profile]);
   useEffect(() => {
     if (!packOpen) return;
-    setTouched(editedPackSlots(slots));
-    setResets(resetsInGame(readPackResets(), profile));
-  }, [packOpen, slots, profile]);
+    refreshTouched();
+    refreshResets();
+  }, [packOpen, slots, refreshTouched, refreshResets]);
 
   /* Откатанные стволы под снятие: правка гасит метку, и ствол с правками снова ставится, а не снимается. */
   const removals = useMemo(() => Object.keys(resets).filter((slot) => !touched.includes(slot)), [resets, touched]);
@@ -345,11 +375,12 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
     enabled: v1,
     slot: picked,
     slots,
+    active: packOpen,
     scene,
     models,
     donorCatalog,
     shownStamps,
-    onEdited: () => setTouched(editedPackSlots(slots)),
+    onEdited: refreshTouched,
     onNotice,
   });
   /*
@@ -385,9 +416,9 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
       shownStamps.current.set(slot, job.stamp);
       scene?.showModel(slot, job);
     }
-    setTouched(editedPackSlots(slots));
-    setResets(resetsInGame(readPackResets(), profile));
-  }, [picked, release, dropEdits, slots, models, profile, queuePaint, scene]);
+    refreshTouched();
+    refreshResets();
+  }, [picked, release, dropEdits, slots, models, profile, queuePaint, scene, refreshTouched, refreshResets]);
   /* Стволы пака для столбика карточки «Ствол»: открытый со страницы мода уже в паке (эффект выше), но в первом кадре его ещё нет. */
   const packSlots = useMemo(
     () => (initialSlot && known(initialSlot) && !slots.includes(initialSlot) ? [...slots, initialSlot] : slots),

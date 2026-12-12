@@ -8,6 +8,7 @@ import {
   bakedStored,
   recentlyProvisional,
 } from "./cover-bake.js";
+import CoverPicture, { CoverSpare } from "./CoverPicture.jsx";
 import { queueDraw } from "./drawn-queue.js";
 import {
   NOTHING_TO_TINT,
@@ -60,6 +61,14 @@ export const ovenDrawsKind = (kind) =>
 
 /* Сколько плитка показывает плашку, прежде чем поставить штатную картинку на время рисунка. */
 const STOCK_AFTER_MS = 3000;
+/* Рисунок не вышел (поток упал, долго, печь занята) — ещё одна попытка через эту паузу, штатная картинка пока стоит. */
+const DRAW_RETRY_MS = 4000;
+
+function noteDraw(kind, stage, why) {
+  import("./cover-journal.js")
+    .then(({ noteCoverFailure }) => noteCoverFailure({ kind, stage, why }))
+    .catch(() => {});
+}
 
 function whenNearScreen(element, callback) {
   if (typeof IntersectionObserver !== "function") return () => {};
@@ -108,6 +117,7 @@ function nothingToWait(plan) {
 
 export default function DrawnCover({
   kind,
+  slotId = "",
   projectId = "",
   state = null,
   stockUrl = null,
@@ -135,6 +145,7 @@ export default function DrawnCover({
     let patience = 0;
     let unqueue = () => {};
     let oven = null;
+    let again = 0;
     const finish = (url) => {
       if (!alive) return;
       if (url) setPicture({ url, drawn });
@@ -154,29 +165,46 @@ export default function DrawnCover({
         finish(stored === NOTHING_TO_TINT ? null : stored);
         return;
       }
+      const draw = async () => {
+        if (plan.tint) return tintedCover(kind, state, stockUrl);
+        oven = await import("./cover-oven.jsx");
+        if (!alive) return null;
+        return oven.bakeCover(plan.oven, plan.spec, DRAWN_SIZE, {
+          priority: 1,
+        });
+      };
       /* Рисунок — в общей очереди: по одному, в простое окна. */
-      unqueue = queueDraw(async () => {
-        if (!alive) return;
-        if (plan.tint) {
-          finish(await tintedCover(kind, state, stockUrl));
-          return;
-        }
-        try {
-          oven = await import("./cover-oven.jsx");
+      const attempt = (retries) => {
+        unqueue = queueDraw(async () => {
           if (!alive) return;
-          finish(
-            await oven.bakeCover(plan.oven, plan.spec, DRAWN_SIZE, {
-              priority: 1,
-            }),
+          let url = null;
+          let why = "рисунок не вышел";
+          try {
+            url = await draw();
+          } catch (error) {
+            why = String(error?.message || error).slice(0, 200);
+          }
+          if (!alive) return;
+          finish(url);
+          /* «Красить нечего» и отказ печи — ответ, а не сбой: повторять нечего. */
+          if (url || nothingToWait(plan)) return;
+          noteDraw(
+            kind,
+            retries
+              ? "рисунок не вышел, повтор"
+              : "рисунок не вышел, стоит штатная картинка",
+            why,
           );
-        } catch {
-          finish(null);
-        }
-      });
+          if (retries)
+            again = setTimeout(() => attempt(retries - 1), DRAW_RETRY_MS);
+        });
+      };
+      attempt(1);
     });
     return () => {
       alive = false;
       clearTimeout(patience);
+      clearTimeout(again);
       stop();
       unqueue();
       /* Плитка ушла, а рисунок печи ещё в её очереди: он больше не нужен. Начатый допекается и ляжет в хранилище. */
@@ -204,19 +232,27 @@ export default function DrawnCover({
           alt=""
           draggable="false"
           decoding="async"
+          /* Нарисованное не разобралось (битая запись хранилища) — штатная картинка, а не значок битой картинки. */
+          onError={() => {
+            noteDraw(
+              kind,
+              "нарисованная обложка не разобралась, стоит штатная",
+              "data-адрес не открылся",
+            );
+            setPicture({ url: null, drawn: "" });
+            setSettled(true);
+          }}
         />
       ) : settled && stockUrl ? (
-        <>
-          <PhotoSkeleton delay={delay} />
-          <img
-            className="workshop-cover-image workshop-cover-stock"
-            data-photo=""
-            src={stockUrl}
-            alt=""
-            draggable="false"
-            decoding="async"
-          />
-        </>
+        <CoverPicture
+          className="workshop-cover-image workshop-cover-stock"
+          src={stockUrl}
+          kind={kind}
+          slotId={slotId}
+          delay={delay}
+        />
+      ) : settled ? (
+        <CoverSpare slotId={slotId} />
       ) : null}
     </span>
   );

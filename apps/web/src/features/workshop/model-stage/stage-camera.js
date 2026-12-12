@@ -40,15 +40,21 @@
  * осью Z вверх, а в кадр отдаёт в его осях (`up: "y"` переставляет оси).
  *
  * Полёт — вылазка (13.10.2026): вид, с которого взлетели, за полёт не
- * меняется, а выход из полёта плавно возвращает камеру на него
- * (`camera-return.js`). Бросать камеру там, где долетели, нельзя — владелец:
- * «выхожу из полёта, а камера не возвращается на стандартную позицию».
+ * меняется. Выход из полёта (Esc, ПКМ, кнопка на кадре) камеру не бросает на
+ * вид рамки (владелец 31.10: «два щелчка правой — и в центр зала, бесит»), а
+ * оставляет «припаркованной» там, где она стоит; первый же жест рукой над
+ * видом — протяжка, колесо, стрелки — плавно ставит её на стандартное место
+ * (владелец 11.12: «Escape, останавливаюсь и хочу покрутить левой — камера
+ * должна встать в стандартное место, где она и была»). Правило одно на все
+ * кадры — `camera-park.js`; им же пользуется окно предпросмотра.
  */
 
 import * as THREE from "three";
 import { tr } from "../../../locales/ui.js";
 import { motionEnabled } from "../../../motion-preference.js";
 import { createReturnTrip, returnSeconds, smooth, turnTo } from "./camera-return.js";
+import { createParkedReturn } from "./camera-park.js";
+import { registerFlyClaim } from "../../../utils/fly-claim.js";
 import { FLY_MOVE_CODES, flyKeyAction, heldName, isTypingTarget } from "./fly-keys.js";
 import { peekStageView, trackStageView } from "../../hibernation/stage-views.js";
 import { markWheel } from "../../../components/ui/wheel-mark.js";
@@ -248,6 +254,14 @@ export function createStageCamera({
   function pose() {
     if (homeward)
       return { eye: homeward.eye.clone(), look: lookDirection(homeward.yaw, homeward.pitch), fov: homeward.fov };
+    /* После полёта: камера стоит там, где её оставили, или идёт домой (`camera-park.js`). */
+    const held = park.current(performance.now());
+    if (held) return { eye: held.eye.clone(), look: lookDirection(held.yaw, held.pitch), fov: held.fov };
+    return homePose();
+  }
+
+  /* Где камера стоит сама по режиму — без перелётов и парковки: стандартное место, куда её ведёт `park`. */
+  function homePose() {
     if (mode === "inside" && inside)
       return { eye: inside.eye.clone(), look: lookDirection(inside.yaw, inside.pitch), fov: inside.fov };
     if (mode === "fly")
@@ -284,11 +298,16 @@ export function createStageCamera({
   /** Нужен ли кадру цикл: летим, крутимся, перелёт, инерция. */
   function moving() {
     if (!interactive) return Boolean(flight);
-    if (flight || homeward) return true;
+    if (flight || homeward || park.returning || settlingFov()) return true;
     if (mode === "fly") return keys.size > 0;
     if (mode === "inside") return false;
-    return Math.abs(spinVelocity) > 1e-4 || Math.abs(pitchVelocity) > 1e-4 || zoomGoal !== null || (autoRotate && idle());
+    /* Припаркованная камера не крутит вид сама: «дом» под ней не должен уйти, пока она стоит. */
+    return Math.abs(spinVelocity) > 1e-4 || Math.abs(pitchVelocity) > 1e-4 || zoomGoal !== null || (autoRotate && idle() && !park.active);
   }
+
+  /* Объектив припаркованной камеры ещё идёт от полётного (60°) к объективу сцены. */
+  const homeFov = () => (mode === "inside" && inside ? inside.fov : baseFov);
+  const settlingFov = () => Boolean(park.parked) && park.parked.fov !== homeFov();
 
   /* Рука человека: вращение встаёт, через паузу — снова само. */
   let resumeTimer = 0;
@@ -353,6 +372,13 @@ export function createStageCamera({
     const now = performance.now();
     stepFlight(now);
     stepHomeward(now);
+    /* Конец перелёта домой после полёта снимает его с часов (`current`), припаркованной камере объектив доходит до сцены. */
+    park.current(now);
+    const held = park.parked;
+    if (held) {
+      const goal = homeFov();
+      if (held.fov !== goal) held.fov += Math.sign(goal - held.fov) * Math.min(Math.abs(goal - held.fov), FLY_FOV_RATE * dt);
+    }
     if (mode === "orbit") {
       if (zoomGoal !== null) {
         const rest = zoomGoal - view.zoom;
@@ -373,7 +399,7 @@ export function createStageCamera({
         view = { ...view, yaw: view.yaw + spinVelocity * dt };
         spinVelocity *= Math.exp(-dt * SPIN_DECAY);
         if (Math.abs(spinVelocity) < 1e-4) spinVelocity = 0;
-      } else if (autoRotate && idle()) view = { ...view, yaw: view.yaw + AUTO_SPEED * dt };
+      } else if (autoRotate && idle() && !park.active) view = { ...view, yaw: view.yaw + AUTO_SPEED * dt };
       return;
     }
     if (mode !== "fly" || !keys.size) return;
@@ -414,6 +440,7 @@ export function createStageCamera({
     flight = null;
     homeward = null;
     homeTrip.cancel();
+    park.cancel();
     mode = "fly";
     announce();
   }
@@ -426,6 +453,34 @@ export function createStageCamera({
     fov,
   });
   const flyState = () => ({ eye: fly.position.clone(), yaw: fly.yaw, pitch: fly.pitch, fov: fly.fov });
+
+  /*
+   * Камера после полёта (`camera-park.js`): выход из полёта её паркует, первый жест рукой ведёт домой. «Дом» — поза режима
+   * (`homePose`), который не менялся за полёт: орбита вокруг своей цели с видом `view` или глаз `inside`. Он живой: жест, что
+   * сдвинул вид (протяжка, колесо), двигает и точку, куда камера долетает.
+   */
+  const park = createParkedReturn({
+    home: () => stateOf(homePose()),
+    blend: (from, to, share) => {
+      const yaw = turnTo(from.yaw, to.yaw);
+      return {
+        eye: from.eye.clone().lerp(to.eye, share),
+        yaw: from.yaw + (yaw - from.yaw) * share,
+        pitch: from.pitch + (to.pitch - from.pitch) * share,
+        fov: from.fov + (to.fov - from.fov) * share,
+      };
+    },
+    travel: (from, to) =>
+      from.eye.distanceTo(to.eye) +
+      radius * 0.25 * (Math.abs(turnTo(from.yaw, to.yaw) - from.yaw) + Math.abs(to.pitch - from.pitch)) +
+      radius * 0.01 * Math.abs(to.fov - from.fov),
+    reach: () => radius * 1.5,
+  });
+
+  /* Рука легла на вид (протяжка, колесо, стрелки): припаркованная камера идёт домой, а жест уже двигает сам вид. */
+  function takeHome() {
+    if (park.release(performance.now())) onKick();
+  }
 
   /* Перелёт домой: из позы `from` — на вид, в котором камера стоит теперь. */
   function flyHome(from) {
@@ -444,64 +499,30 @@ export function createStageCamera({
   }
 
   /*
-   * Орбита вокруг точки, куда смотрит глаз `state`: цель — на луче взгляда на прежнем удалении от цели (не ближе пятой
-   * части сцены), наклон и удаление — в пределах рамки. Камера почти не сдвигается: остаток пределов доводит `flyHome`.
-   */
-  function orbitAround(state) {
-    const look = lookDirection(state.yaw, state.pitch);
-    const ahead = target.clone().sub(state.eye).dot(look);
-    const distance = clamp(ahead > 0 ? ahead : radius, [radius * 0.2, radius * 6]);
-    target = state.eye.clone().addScaledVector(look, distance);
-    const pitch = clamp(-state.pitch, pitchRange);
-    const yaw = Math.atan2(-look.x, look.y);
-    /* Удаление орбиты — функция зума; подбираем зум, при котором оно равно `distance`. */
-    const at = (zoom) => {
-      view = { ...view, yaw, pitch, zoom };
-      return orbitDistance();
-    };
-    const base = at(1);
-    let zoom = base > 0 ? distance / base : 1;
-    if (distanceOf) {
-      let [low, high] = zoomRange;
-      for (let step = 0; step < 24; step += 1) {
-        const middle = (low + high) / 2;
-        if (at(middle) < distance) low = middle;
-        else high = middle;
-      }
-      zoom = (low + high) / 2;
-    }
-    view = { ...view, yaw, pitch, zoom: clamp(zoom, zoomRange) };
-  }
-
-  /*
-   * Выход из полёта (правой кнопкой ещё раз или Esc): камера остаётся там, где летела (владелец 31.10.2026: «два щелчка
-   * правой — и в центр зала, бесит»). Изнутри — глаз на месте, снаружи — орбита вокруг точки, куда смотрели. Вид рамки
-   * («дом») возвращают только «Вернуть камеру» и двойной щелчок по пустому месту (`reset`).
+   * Выход из полёта (правой кнопкой ещё раз, Esc или кнопкой на кадре): камера остаётся там, где летела — «припаркована»
+   * (владелец 31.10.2026: «два щелчка правой — и в центр зала, бесит»). Режим возвращается тот, что был до взлёта (изнутри или
+   * вокруг модели), и его вид `inside` / `view` / `target` за полёт не менялся: он и есть стандартное место. Первый жест рукой
+   * над видом (протяжка, колесо, стрелки — `takeHome`) ведёт камеру туда плавно (владелец 11.12: «Escape, останавливаюсь и
+   * хочу покрутить левой — камера должна встать в стандартное место, где она и была»). Вращать вокруг точки в воздухе, где
+   * остановились, нельзя: от этого и ломалась перспектива. Объектив полёта доходит до объектива сцены сам (`step`).
    */
   function leaveFly() {
     if (mode !== "fly") return;
     keys.clear();
     const from = flyState();
-    if (inside) {
-      inside.eye.copy(from.eye);
-      inside.yaw = from.yaw;
-      inside.pitch = clamp(from.pitch, LOOK_PITCH);
-      mode = "inside";
-    } else {
-      orbitAround(from);
-      mode = "orbit";
-    }
+    from.pitch = clamp(from.pitch, LOOK_PITCH);
+    mode = inside ? "inside" : "orbit";
     spinVelocity = 0;
     pitchVelocity = 0;
     zoomGoal = null;
+    /* Без анимаций объектив встаёт на место сразу. */
+    if (!motionEnabled()) from.fov = homeFov();
+    park.park(from);
     announce();
-    /* Остаток — объектив полёта к своему и пределы наклона орбиты — коротким ходом, без рывка. */
-    flyHome(from);
   }
 
-  /* Руку положили на камеру посреди перелёта домой: перелёт кончается сразу —
-     камера уже дома и слушается руки. Подхватывать её на лету нельзя: орбита
-     крутится вокруг модели, а не вокруг точки в воздухе. */
+  /* Руку положили на камеру посреди перелёта к рамке (`reset`, подлёт, выбор части): перелёт кончается сразу — камера уже
+     дома и слушается руки. Перелёт после полёта (`park`) руку не боится: он живой и долетает туда, куда рука сдвинула вид. */
   function settleHome() {
     if (!homeward) return;
     homeward = null;
@@ -524,7 +545,13 @@ export function createStageCamera({
     flight = null;
     settleHome();
     if (mode === "fly") fly.position.copy(at);
-    else inside.eye.copy(at);
+    /* Припаркованная камера после полёта стоит в стене — выводим её, дом (`inside`) не трогаем. */
+    else if (park.parked) park.parked.eye.copy(at);
+    else {
+      /* Перелёт домой после полёта обрывается: глаз встаёт сразу, и дом — там, где вывели. */
+      park.cancel();
+      inside.eye.copy(at);
+    }
     onChange();
     return true;
   }
@@ -540,6 +567,7 @@ export function createStageCamera({
   };
 
   function rotate(dx, dy) {
+    takeHome();
     settleHome();
     if (mode === "fly") {
       fly.yaw += dx * 0.0035 * TURN_GAIN;
@@ -556,6 +584,8 @@ export function createStageCamera({
 
   /* Замок вида (ТЗ 20.10.2026, «Групповые метки»): камеру нельзя ни повернуть, ни приблизить, ни послать в полёт — стоит как поставили. */
   let locked = false;
+  /* Отписка «эти клавиши — полёта» (`fly-claim.js`). */
+  let forgetFlyClaim = null;
   const onPointerDown = (event) => {
     if (locked) return;
     /* Колесо (средняя кнопка) — выбрать то, что под курсором; без автопрокрутки окна. */
@@ -673,6 +703,7 @@ export function createStageCamera({
       placing.onAdjust({ kind: "size", factor: out ? 1 / 1.08 : 1.08 });
       return;
     }
+    takeHome();
     settleHome();
     if (mode === "fly")
       moveFly(lookDirection(fly.yaw, fly.pitch).multiplyScalar((out ? -1 : 1) * Math.max(1.5, radius * 0.06) * speed));
@@ -811,6 +842,7 @@ export function createStageCamera({
     if (!move) return;
     event.preventDefault();
     touched();
+    takeHome();
     settleHome();
     move();
     onChange();
@@ -865,6 +897,13 @@ export function createStageCamera({
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onBlur);
     }
+    /* Клавиши полёта (и Esc в полёте) — камеры, и больше ничьи: слушатели вещей и инструментов рядом с кадром (`flyClaims`) молчат. */
+    forgetFlyClaim = registerFlyClaim((event) => {
+      if (locked || isTypingTarget(event.target) || (!hovered && !focused())) return false;
+      const action = flyKeyAction(event, { flying: mode === "fly", adjusting: Boolean(placing?.onAdjust) });
+      if (action === "start") return hovered && flyAllowed;
+      return action === "move" || action === "faster" || action === "slower" || action === "leave" || action === "guard";
+    });
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
   }
 
@@ -954,6 +993,7 @@ export function createStageCamera({
     flight = null;
     homeward = null;
     homeTrip.cancel();
+    park.cancel();
     spinVelocity = 0;
     pitchVelocity = 0;
     zoomGoal = null;
@@ -963,11 +1003,12 @@ export function createStageCamera({
 
   /** Вид по умолчанию: из полёта и с орбиты вокруг другой точки — домой, плавным перелётом. */
   function reset() {
-    const from = mode === "fly" ? flyState() : !target.equals(homeTarget) ? stateOf(pose()) : null;
+    const from = mode === "fly" ? flyState() : park.active || !target.equals(homeTarget) ? stateOf(pose()) : null;
     keys.clear();
     flight = null;
     homeward = null;
     homeTrip.cancel();
+    park.cancel();
     if (insideHome) {
       inside = { ...inside, eye: insideHome.eye.clone(), yaw: insideHome.yaw, pitch: insideHome.pitch, fov: insideHome.fov };
       mode = "inside";
@@ -998,8 +1039,8 @@ export function createStageCamera({
       inside.pitch = clamp(fly.pitch, LOOK_PITCH);
       mode = "inside";
       announce();
-    } else if (homeward) {
-      /* Посреди перелёта домой — от того места, где камера видна сейчас. */
+    } else if (homeward || park.active) {
+      /* Посреди перелёта домой и с парковки после полёта — от того места, где камера видна сейчас. */
       const seen = stateOf(pose());
       inside.eye.copy(seen.eye);
       inside.yaw = seen.yaw;
@@ -1008,6 +1049,7 @@ export function createStageCamera({
     }
     homeward = null;
     homeTrip.cancel();
+    park.cancel();
     const to = next
       ? {
           eye: fromScene(new THREE.Vector3(...next.eye)),
@@ -1113,6 +1155,8 @@ export function createStageCamera({
 
   function dispose() {
     forgetView?.();
+    forgetFlyClaim?.();
+    forgetFlyClaim = null;
     if (resumeTimer) clearTimeout(resumeTimer);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
@@ -1148,7 +1192,7 @@ export function createStageCamera({
      * обложки (`cover-views.js`), если редактор смотрит снаружи. Ответ — как вернуть камеру ровно туда, где она стояла.
      */
     holdHome(orbit = null) {
-      const saved = { mode, inside, target, view, homeward };
+      const saved = { mode, inside, target, view, homeward, parking: park.suspend() };
       homeward = null;
       if (insideHome) {
         inside = { ...inside, eye: insideHome.eye.clone(), yaw: insideHome.yaw, pitch: insideHome.pitch, fov: insideHome.fov };
@@ -1162,6 +1206,7 @@ export function createStageCamera({
         target = saved.target;
         view = saved.view;
         homeward = saved.homeward;
+        park.resume(saved.parking);
       };
     },
     toggleFly,
@@ -1190,11 +1235,15 @@ export function createStageCamera({
     },
     /* Камера в пути (перелёт, возврат, полёт с зажатой клавишей), а не просто крутится сама: под курсором всё меняется каждый кадр. */
     get travelling() {
-      return Boolean(flight || homeward || (mode === "fly" && keys.size > 0));
+      return Boolean(flight || homeward || park.returning || (mode === "fly" && keys.size > 0));
     },
     /* Камера летит домой после полёта: кадру не до тридцати кадров в секунду. */
     get returning() {
-      return Boolean(homeward);
+      return Boolean(homeward || park.returning);
+    },
+    /* Камера после полёта стоит там, где её оставили, и ждёт жеста рукой (`camera-park.js`). */
+    get parked() {
+      return Boolean(park.parked);
     },
     get view() {
       return { ...view };
@@ -1216,7 +1265,12 @@ export function createStageCamera({
         view: { ...view },
         inside: inside ? { eye: inside.eye.toArray(), yaw: inside.yaw, pitch: inside.pitch, fov: inside.fov } : null,
         target: target.toArray(),
-        fly: mode === "fly" ? { eye: fly.position.toArray(), yaw: fly.yaw, pitch: fly.pitch, fov: fly.fov } : null,
+        fly:
+          mode === "fly"
+            ? { eye: fly.position.toArray(), yaw: fly.yaw, pitch: fly.pitch, fov: fly.fov }
+            : park.parked
+              ? { eye: park.parked.eye.toArray(), yaw: park.parked.yaw, pitch: park.parked.pitch, fov: park.parked.fov }
+              : null,
       };
     },
     /*
@@ -1226,7 +1280,7 @@ export function createStageCamera({
      */
     aimAt(next) {
       if (!next || !Number.isFinite(next.yaw) || !Number.isFinite(next.pitch)) return false;
-      const look = mode === "fly" ? fly : mode === "inside" ? inside : null;
+      const look = mode === "fly" ? fly : park.parked ? park.parked : mode === "inside" ? inside : null;
       if (!look) return false;
       if (homeward && !flight) {
         homeward = null;
@@ -1255,17 +1309,14 @@ export function createStageCamera({
         inside.pitch = clamp(next.inside.pitch, LOOK_PITCH);
         inside.fov = next.inside.fov;
       }
-      /* Камера, что летела, — здесь стоит на том же месте: изнутри глаз на нём, снаружи орбита вокруг точки, куда смотрели (как выход из полёта). */
-      if (next.fly && Array.isArray(next.fly.eye)) {
-        const flown = { eye: new THREE.Vector3().fromArray(next.fly.eye), yaw: next.fly.yaw, pitch: next.fly.pitch, fov: next.fly.fov };
-        if (mode === "inside" && inside) {
-          inside.eye.copy(flown.eye);
-          inside.yaw = flown.yaw;
-          inside.pitch = clamp(flown.pitch, LOOK_PITCH);
-          inside.fov = flown.fov;
-        } else if (mode === "orbit") {
-          orbitAround(flown);
-        }
+      /* Камера, что летела, — здесь стоит на том же месте: припаркована, как после выхода из полёта (дом — вид выше). */
+      if (next.fly && Array.isArray(next.fly.eye) && (mode === "orbit" || (mode === "inside" && inside))) {
+        park.park({
+          eye: new THREE.Vector3().fromArray(next.fly.eye),
+          yaw: next.fly.yaw,
+          pitch: clamp(next.fly.pitch, LOOK_PITCH),
+          fov: next.fly.fov,
+        });
       }
       onChange();
     },

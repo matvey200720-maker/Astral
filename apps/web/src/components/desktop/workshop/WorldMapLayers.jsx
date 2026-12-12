@@ -115,6 +115,8 @@ function showCategory(config, row, visible) {
   );
 }
 
+const EMPTY_KEYS = [];
+
 // ---- виды строк: одна таблица вместо цепочек по типу ----
 
 const FOLDING = {
@@ -153,8 +155,11 @@ const KINDS = {
     draggable: true,
     lockable: (row) => !row.user,
     renamable: (row) => row.user,
+    // щелчок по взятой группе сворачивает и раскрывает её; по чужой — берёт её
     press: (env, row, additive) =>
-      env.onPickGroup ? env.onPickGroup(row, { additive }) : env.fold(row.key),
+      env.onPickGroup && (additive || !row.selected)
+        ? env.onPickGroup(row, { additive })
+        : env.fold(row.key),
     double: (env, row) => (row.user ? env.startRename(row.key) : env.fold(row.key)),
     show: (config, row, visible) => setMapGroupVisible(config, row.section, row.group, visible),
     label: (config, row) => patchMapGroup(config, row.section, row.group, { label: !row.labelOn }),
@@ -780,16 +785,27 @@ export default function WorldMapLayers({
 
   const open = panel ? true : dock.expanded;
   const toggled = useMemo(() => new Set(toggledKeys), [toggledKeys]);
-  const { rows, total, shown } = useMemo(
+  // Строки, закрытые человеком, хотя их раскрыл поиск, кадр или выделение; новый запрос и новое выделение сбрасывают слово.
+  const shutAt = [
+    query,
+    inFrame,
+    selection ? `${selection.kind}:${selection.id}` : "",
+    picked.map((target) => `${target.kind}:${target.id}`).join(","),
+  ].join("|");
+  const [shutState, setShutState] = useState({ at: shutAt, keys: [] });
+  const shutKeys = shutState.at === shutAt ? shutState.keys : EMPTY_KEYS;
+  const shut = useMemo(() => new Set(shutKeys), [shutKeys]);
+  const { rows, total, shown, forced } = useMemo(
     () =>
       buildLayerRows(config, {
         toggled,
+        shut,
         query,
         frame: inFrame ? frame : null,
         selection,
         picked,
       }),
-    [config, toggled, query, inFrame, frame, selection, picked],
+    [config, toggled, shut, query, inFrame, frame, selection, picked],
   );
   const filtering = query.trim() !== "" || inFrame;
   const firstSelected = useMemo(() => rows.findIndex((r) => r.selected), [rows]);
@@ -819,8 +835,19 @@ export default function WorldMapLayers({
     return () => clearTimeout(timer);
   }, [findRequest, setExpanded]);
 
-  const fold = (key) =>
+  const fold = (key) => {
+    const row = rows.find((one) => one.key === key);
+    // раскрытую самой строку закрывает слово «закрыто», закрытую им — снова открывает; остальные переворачивают умолчание
+    if (row && row.open && forced(key)) {
+      setShutState({ at: shutAt, keys: [...shutKeys, key] });
+      return;
+    }
+    if (shut.has(key)) {
+      setShutState({ at: shutAt, keys: shutKeys.filter((one) => one !== key) });
+      return;
+    }
     setToggledKeys((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
+  };
 
   const finishRename = (row, raw) => {
     setRenameKey(null);

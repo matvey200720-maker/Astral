@@ -132,11 +132,11 @@ export const zoneHudV1Minimap1210 = {
       "Der Rahmen wird im Bild nicht gezeichnet und geht leer ins Spiel, wenn die Karte mit dem Regler „Karte“ = 0 % ausgeblendet ist — „Kartenposition“.",
       "Ramka nie jest rysowana w kadrze i trafi do gry pusta, jeśli mapa jest ukryta suwakiem „Mapa” = 0 % — „Pozycja mapy”.",
     ],
-  "Ореол виден только в «1:1 в игре», в крупном кадре его нет.": [
-    "Ореол видно лише в «1:1 у грі», у великому кадрі його немає.",
-    "The halo is visible only in “1:1 in game”; it is not in the large frame.",
-    "Der Halo ist nur in „1:1 im Spiel“ sichtbar, im großen Bild nicht.",
-    "Halo widać tylko w „1:1 w grze”, w dużym kadrze go nie ma.",
+  "Ореол виден только в «Экране игры», в крупном кадре его нет.": [
+    "Ореол видно лише на «Екрані гри», у великому кадрі його немає.",
+    "The halo is visible only on the “Game screen”; it is not in the large frame.",
+    "Der Halo ist nur auf dem „Spielbildschirm“ sichtbar, im großen Bild nicht.",
+    "Halo widać tylko na „Ekranie gry”, w dużym kadrze go nie ma.",
   ],
   "Добавить: {0}": ["Додати: {0}", "Add: {0}", "Hinzufügen: {0}", "Dodaj: {0}"],
   "{0}: скрыто": [

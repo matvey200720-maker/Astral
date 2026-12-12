@@ -10,7 +10,7 @@
  * Лениво, своим куском: release его не грузит, лист V1 вместе с ним.
  */
 
-import { useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { PencilSimple, Plus, Trash } from "../../../../ui/icons.jsx";
 import Button from "../../../../ui/Button.jsx";
 import Slider from "../../../../ui/Slider.jsx";
@@ -32,6 +32,36 @@ import { tr, useTr } from "../../../../../locales/ui.js";
    получает настоящее тело в том же проходе. */
 const CLOSED_ROW = <></>;
 
+/*
+ * Кнопки строки — своим узлом с обработчиками, что не меняются от показа к показу: строка сравнивает `tools` по пропсам (`row-same.js`), и кнопки
+ * с новым замыканием на каждый показ перерисовывали все строки пака разом (замер 12.12: корзина одного ствола — перерисовка всех шестнадцати строк, ×4).
+ */
+const RowTools = memo(function RowTools({ id, title, onEdit, onRemove }) {
+  useTr();
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="gun-pack-tool"
+        icon={<PencilSimple aria-hidden="true" />}
+        ariaLabel={tr("Редактировать: {0}").replace("{0}", String(title))}
+        title={tr("Покраска, украшения, наклейки и надписи")}
+        onClick={() => onEdit(id)}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        className="gun-pack-tool is-danger"
+        icon={<Trash aria-hidden="true" />}
+        ariaLabel={tr("Убрать из ганпака: {0}").replace("{0}", String(title))}
+        title={tr("Убрать из ганпака")}
+        onClick={() => onRemove(id)}
+      />
+    </>
+  );
+});
+
 export default function PackBoardV1({
   items,
   touched,
@@ -46,6 +76,11 @@ export default function PackBoardV1({
   onResetAll = null,
 }) {
   useTr();
+  /* Обработчики строк берут свежие действия из последнего показа и сами не меняются. */
+  const latest = useRef(null);
+  latest.current = { onEditGun, onRemove };
+  const editRow = useCallback((id) => latest.current.onEditGun(id), []);
+  const removeRow = useCallback((id) => latest.current.onRemove(id), []);
   const all = edit.all;
   const allPercent = Math.round(all.scale * 100);
   /* «Всё сразу» раскрыт — на доске весь пак: размер виден на всех стволах. */
@@ -194,32 +229,12 @@ export default function PackBoardV1({
             tooltip={item.tooltip || undefined}
             changed={touched.includes(item.id)}
             tools={
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="gun-pack-tool"
-                  icon={<PencilSimple aria-hidden="true" />}
-                  ariaLabel={tr("Редактировать: {0}").replace(
-                    "{0}",
-                    String(item.title),
-                  )}
-                  title={tr("Покраска, украшения, наклейки и надписи")}
-                  onClick={() => onEditGun(item.id)}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="gun-pack-tool is-danger"
-                  icon={<Trash aria-hidden="true" />}
-                  ariaLabel={tr("Убрать из ганпака: {0}").replace(
-                    "{0}",
-                    String(item.title),
-                  )}
-                  title={tr("Убрать из ганпака")}
-                  onClick={() => onRemove(item.id)}
-                />
-              </>
+              <RowTools
+                id={item.id}
+                title={item.title}
+                onEdit={editRow}
+                onRemove={removeRow}
+              />
             }
           >
             {open ? (

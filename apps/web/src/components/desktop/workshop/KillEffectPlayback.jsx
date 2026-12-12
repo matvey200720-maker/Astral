@@ -331,7 +331,7 @@ const fieldAttrs = (label, hint) => ({
 // в фокусе оно не бежит за повтором, Enter и уход ставят кадр на набранный момент.
 // Оба поля неуправляемые (React не пишет в них после монтирования), у текстового
 // нет aria-live: иначе диктор читал бы счётчик миллисекунд.
-export function KillScrub({ onScrub, max, playhead }) {
+export function KillScrub({ onScrub, onRelease = null, max, playhead }) {
   const say = useTr();
   const sinkRef = useLatest(onScrub);
   const [pad] = useState(() => makePad(sinkRef));
@@ -344,8 +344,16 @@ export function KillScrub({ onScrub, max, playhead }) {
     pad.gate[route](Number(e.target.value));
   };
 
+  /* Отпустили бегунок (мышью — по отпусканию, с клавиатуры — уходом с него): показ идёт дальше, а не стоит на выбранном миге навсегда. Отдача, что ещё
+     ждала кадра, отменяется — иначе она снова поставила бы паузу. */
+  const release = onRelease
+    ? () => {
+        pad.gate.drop();
+        onRelease();
+      }
+    : undefined;
   const slider = (
-    <input {...rangeAttrs(max, say("Время после килла"))} ref={pad.pinSlider} onChange={slide} />
+    <input {...rangeAttrs(max, say("Время после килла"))} ref={pad.pinSlider} onChange={slide} onPointerUp={release} onPointerCancel={release} onBlur={release} />
   );
   const field = (
     <input

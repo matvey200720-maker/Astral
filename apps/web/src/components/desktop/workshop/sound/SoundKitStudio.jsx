@@ -35,7 +35,16 @@
  * выстрелы и попадания — одна работа, свои файлы в код не уходят.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowCounterClockwise,
   Crosshair,
@@ -291,6 +300,18 @@ function settleWeaponDesign(design) {
   return normal;
 }
 
+/*
+ * Образцовый ствол «Всё сразу» (11.12.2026, слово владельца): шаблон, выбранный всем стволам, сразу звучит один раз на карабине —
+ * стволе студии по умолчанию. Замысел — тот же, что шаблон кладёт карабину; `undefined` — пробовать нечего (тишина, шаблона у
+ * группы нет).
+ */
+const SAMPLE_WEAPON = WEAPON_SOUND_MAP[DEFAULT_WEAPON_SOUND];
+function sampleDesign(key) {
+  if (key === "original") return null;
+  const preset = weaponTemplate(SAMPLE_WEAPON.group, key);
+  return preset ? settleWeaponDesign(designFromPreset(preset)) : undefined;
+}
+
 /* Выбрана ли плитка: готовый звук стоит как есть, ручки не тронуты. */
 function presetSelected(design, presets) {
   if (!design?.preset) return "";
@@ -527,7 +548,7 @@ export default function SoundKitStudio({
   /* --- Звук в окне --- */
 
   const audio = useSoundKitAudio({ host, gameRoot, onNotice });
-  const { setWeapon, prepare, prepareHits, setHits, stop, shoot, hit, toggleFire, toggleSeries } =
+  const { setWeapon, prepare, prepareHits, setHits, stop, shoot, warmWeapon, hit, toggleFire, toggleSeries } =
     audio;
 
   /* Проигрыватель всегда знает, что звучит сейчас: стрельба и серия берут
@@ -851,21 +872,40 @@ export default function SoundKitStudio({
   const onWeaponTemplateAll = useCallback(
     (key) => {
       stop();
-      history.commit((current) => {
-        const weapons = { ...current.weapons };
-        for (const item of WEAPON_SOUNDS) {
-          if (weapons[item.id]?.source?.kind === "file") continue;
-          if (key === "original") delete weapons[item.id];
-          else if (key === "silent") weapons[item.id] = SILENT_DESIGN;
-          else if (item.voice.length > 0) {
-            const preset = weaponTemplate(item.group, key);
-            if (preset) weapons[item.id] = designFromPreset(preset);
+      /* Шаблон на все стволы меняет до 63 строк: перерисовка идёт переходом, кусками, а не одной задачей (замер ×4: самая долгая
+         задача на щелчок 130–290 мс; «Не отвечает» у владельца на 63 изменённых стволах). Звук ниже — срочный, ждать её не должен. */
+      startTransition(() => {
+        history.commit((current) => {
+          const weapons = { ...current.weapons };
+          for (const item of WEAPON_SOUNDS) {
+            if (weapons[item.id]?.source?.kind === "file") continue;
+            if (key === "original") delete weapons[item.id];
+            else if (key === "silent") weapons[item.id] = SILENT_DESIGN;
+            else if (item.voice.length > 0) {
+              const preset = weaponTemplate(item.group, key);
+              if (preset) weapons[item.id] = designFromPreset(preset);
+            }
           }
-        }
-        return { ...current, weapons };
-      }, `template:all:${key}`);
+          return { ...current, weapons };
+        }, `template:all:${key}`);
+      });
+      /* Выбранный шаблон сразу звучит один раз на образцовом стволе — громкостью «▶»; голос игры — только с подключённой игрой. */
+      const design = sampleDesign(key);
+      if (design === undefined || designIsSilent(design)) return;
+      if (!design && !(host?.readSoundStream && gameRoot)) return;
+      void shoot({ weapon: SAMPLE_WEAPON, design, audition: true, once: true });
     },
-    [history, stop],
+    [history, stop, shoot, host, gameRoot],
+  );
+  /* Мышь на шаблоне «Всё сразу» — его звук на образцовом стволе собирается заранее. */
+  const onWeaponTemplateAllWarm = useCallback(
+    (key) => {
+      const design = sampleDesign(key);
+      if (design === undefined || designIsSilent(design)) return;
+      if (!design && !(host?.readSoundStream && gameRoot)) return;
+      warmWeapon(SAMPLE_WEAPON, design);
+    },
+    [warmWeapon, host, gameRoot],
   );
 
   const firstHitPreset = useCallback(
@@ -1296,14 +1336,36 @@ export default function SoundKitStudio({
     queuedFiles.current = null;
     void importFiles(queued.files);
   }, [target, importFiles]);
+  /* Шаблон у ствола звучит один раз на нём же, громкостью «▶» (слово владельца 11.12): не очередь пробы прежнего вида. */
   const v1ChooseWeapon = (choice, preset) => {
     if (choice === "silent") onWeaponMute(true);
-    else if (preset) onWeaponPreset(preset);
-    else if (choice === "original") {
+    else if (preset) {
+      const design = designFromPreset(preset);
+      setWeaponDesign(weapon.id, design);
+      void shoot({
+        weapon,
+        design: settleWeaponDesign(design),
+        audition: true,
+        once: true,
+      });
+    } else if (choice === "original") {
       /* «Голос игры» — голос как в игре, без обработки: ручки потом кладутся поверх него. */
       if (weaponDesign) setWeaponDesign(weapon.id, null);
-      if (canHearGame && voiced) auditionWeapon(null);
+      if (canHearGame && voiced)
+        void shoot({ weapon, design: null, audition: true, once: true });
     }
+  };
+  /* Мышь на плитке звука ствола — звук собирается заранее, щелчок звучит сразу. */
+  const v1WarmWeapon = (choice) => {
+    if (choice === "original") {
+      if (canHearGame && voiced) warmWeapon(weapon, null);
+      return;
+    }
+    const preset = (WEAPON_TEMPLATES[weapon.group] || []).find(
+      (item) => item.id === choice,
+    );
+    if (preset)
+      warmWeapon(weapon, settleWeaponDesign(designFromPreset(preset)));
   };
   const v1ChooseHit = (choice, preset) => {
     if (choice === "off") onHitRevert(part);
@@ -1314,6 +1376,7 @@ export default function SoundKitStudio({
     listen: v1ListenWeapon,
     files: v1Files,
     choose: v1ChooseWeapon,
+    warm: v1WarmWeapon,
     trim: onWeaponTrim,
     fit: openFit,
     fx: onWeaponFx,
@@ -1322,6 +1385,7 @@ export default function SoundKitStudio({
     remove: (id) => void queueWeaponRemoval({ host, weaponId: id, notify: onNotice }),
     muteAll: onWeaponMuteAll,
     templateAll: onWeaponTemplateAll,
+    warmAll: onWeaponTemplateAllWarm,
     resetAll: () => history.commit((current) => ({ ...current, weapons: {} }), null),
   };
   const v1Hits = {

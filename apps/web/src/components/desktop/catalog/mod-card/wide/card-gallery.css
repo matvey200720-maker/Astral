@@ -230,6 +230,167 @@
     height: auto;
   }
 
+  /* Что меняет оптимизация (12.12.2026): слева метка и прирост, справа плитки строк; на слайде со своей картинкой — лента снизу. Размеры — от ширины кадра. */
+  .desktop-app .mod-wide .xw-slide-sign:has(.xw-opt) {
+    container-type: inline-size;
+    padding: 0 6cqw;
+  }
+
+  .desktop-app .mod-wide .xw-opt {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr);
+    gap: 4cqw;
+    align-items: center;
+    width: min(100%, 760px);
+    padding: 4cqw 4.4cqw;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-surface-raised);
+    color: var(--astral-ink);
+    text-align: left;
+  }
+
+  .desktop-app .mod-wide .xw-opt-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2cqw;
+    min-width: 0;
+  }
+
+  .desktop-app .mod-wide .xw-opt-mark {
+    display: grid;
+    place-items: center;
+    width: 11cqw;
+    min-width: 48px;
+    aspect-ratio: 1;
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-strong);
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .mod-wide .xw-opt-mark > svg {
+    width: 62%;
+    height: auto;
+  }
+
+  .desktop-app .mod-wide .xw-opt-title {
+    font-size: var(--astral-text-page);
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .desktop-app .mod-wide .xw-opt-fps {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--astral-accent-soft);
+    color: var(--astral-accent);
+    font-size: var(--astral-text-small);
+    font-weight: 700;
+  }
+
+  .desktop-app .mod-wide .xw-opt-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.6cqw;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .desktop-app .mod-wide .xw-opt-point {
+    display: flex;
+    align-items: flex-start;
+    gap: 2cqw;
+    min-width: 0;
+    padding: 2cqw 2.4cqw;
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-strong);
+  }
+
+  .desktop-app .mod-wide .xw-opt-tick {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 3.2cqw;
+    min-width: 20px;
+    aspect-ratio: 1;
+    margin-top: 1px;
+    border-radius: 999px;
+    background: var(--astral-accent-soft);
+    color: var(--astral-accent);
+  }
+
+  .desktop-app .mod-wide .xw-opt-tick > svg {
+    width: 62%;
+    height: auto;
+  }
+
+  .desktop-app .mod-wide .xw-opt-text {
+    min-width: 0;
+    font-size: var(--astral-text-section);
+    font-weight: 500;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .desktop-app .mod-wide .xw-opt-more {
+    padding-left: calc(3.2cqw + 2cqw);
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+  }
+
+  /* Со своей картинкой: картинка остаётся, список — лентой снизу, без заголовка. */
+  .desktop-app .mod-wide .xw-slide .xw-opt.is-band {
+    position: absolute;
+    inset: auto 0 0 0;
+    display: block;
+    width: auto;
+    padding: 56px 14px 14px;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(to top, color-mix(in srgb, var(--astral-void) 88%, transparent), transparent);
+    pointer-events: none;
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-head {
+    position: absolute;
+    inset: 14px 14px auto auto;
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-mark,
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-title {
+    display: none;
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-list {
+    flex-flow: row wrap;
+    gap: 6px;
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-point {
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px 4px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-tick {
+    width: 18px;
+    min-width: 18px;
+    margin: 0;
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-text {
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .mod-wide .xw-opt.is-band .xw-opt-more {
+    display: none;
+  }
+
   .desktop-app .mod-wide .xw-slide-empty {
     position: absolute;
     inset: 0;

@@ -24,6 +24,7 @@ import { trFill } from "../../../locales/tr-fill.js";
 import ItemsPanel, { ScopeSwitch } from "./ItemsPanel.jsx";
 import { isTextEntry } from "../../../utils/hotkeys.js";
 import { entityBounds } from "./items-frame.js";
+import { flyClaims } from "../../../utils/fly-claim.js";
 
 /* Что стоит на элементе — подписью строки «Из чего»: своя картинка (имя файла) или свой цвет; как в игре — без подписи. */
 const elementNote = (element) => (element?.picture ? element.picture.name || tr("Своя картинка") : element?.colour ? element.colour.toUpperCase() : null);
@@ -90,6 +91,8 @@ export default function SceneItemsSection({
     if (!onUp) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || isTextEntry(event.target)) return;
+      /* Esc в полёте — выход из полёта: уровнем вверх он идёт со следующего нажатия. */
+      if (flyClaims(event)) return;
       if (document.querySelector("[role='dialog']:not([data-ui-tour])")) return;
       up.current?.();
     };

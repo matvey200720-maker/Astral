@@ -273,7 +273,7 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
   /* Работа мастерской вместо мода каталога: что красили (`work.wear`, `work.base`), названия и крой по модели; раскрасок у неё нет. Поля — по одному, а не `work`
      целиком: объект собирается заново на каждый кадр мастерской, а выбор вещей считается только на смену самой вещи. */
   const isWork = Boolean(work);
-  const { wear: workWear = null, base: workBase = null, names: workNames = NO_NAMES, shape: workShape = null, own: workOwn = NO_NAMES, selection: workSelection = null } = work || {};
+  const { wear: workWear = null, base: workBase = null, names: workNames = NO_NAMES, shape: workShape = null, own: workOwn = NO_NAMES, selection: workSelection = null, model: workModel = "" } = work || {};
   const block = isWork ? null : clothingOf(mod);
   const tattoo = isWork ? Boolean(work.tattoo) : block?.category === "tattoos";
   const gloves = !isWork && clothingInstallKind(mod) === "gloves";
@@ -298,8 +298,11 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
   const project = tabServer(server) ?? "";
   /* Раздел вещей сервера (25.10.2026, «любая вещь на любую»): по умолчанию — вид самого мода, остальные пускает движок (`crossFit`);
      данные, советы и крой считаются по разделу, а выбранная вещь уходит в установку со своим видом — имена файлов движок берёт по ней.
-     У работы мастерской разделов нет: покраска запекается в развёртку красимой вещи, на вещь другого вида она легла бы криво. */
-  const sections = useMemo(() => (isWork ? [] : crossSections(wear, { withBlocked: true })), [isWork, wear]);
+     У работы мастерской разделов нет, пока она сама не попросит (`work.anyPlace`): покраска запекается в развёртку красимой вещи, а Desktop кладёт
+     такую модель на другое место, только если ему сказали об этом (`cross`). Мастерская одежды V1 просит: «на что мне кайф, на то и ставлю»
+     (слово владельца 11.12.2026) — любое место, которое пускает движок, а не только место самой вещи. */
+  const anyPlace = isWork && work.anyPlace === true;
+  const sections = useMemo(() => (isWork && !anyPlace ? [] : crossSections(wear, { withBlocked: true })), [isWork, anyPlace, wear]);
   const [section, setSection] = useState(wear?.component || "");
   const own = !wear || section === wear.component;
   const sectionWear = useMemo(() => wearForSection(wear, section), [wear, section]);
@@ -342,7 +345,7 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
     [twinWear, sectionWear, twinGender],
   );
   /* Разделы ряда по правилу М2 (16.11.2026, `section-presence.js`): раздел без целей на всех трёх вкладках не показывается, пустой только здесь — приглушён, свой — всегда. Числа «GTA» — по оглавлению игры. */
-  const gameRead = useGameRows(!isWork);
+  const gameRead = useGameRows(!isWork || anyPlace);
   const shownSections = useMemo(
     () => visibleSections({ sections, tab: server, gender: twinOn ? [sectionWear?.gender, twinGender] : sectionWear?.gender, game: gameRead, selected: section }),
     [sections, server, twinOn, sectionWear?.gender, twinGender, gameRead, section],
@@ -365,8 +368,10 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
   const keptSelection = workSelection?.server === server ? workSelection : BLANK_SELECTION;
   /* Перчатка: формы мода — какая модель на какой номер выбранной перчатки (по крою торса). Номер формы и размер блока — по игре игрока (`glove` у вещей игры), нет игры — по порядку номеров. */
   /* Размах рукава вещи по её модели (верх): окно прячет вещи, под которыми игра ставит торс с закрытыми руками, если рукав короче — иначе в игре пропадают предплечья (09.12.2026). Свой пол — по мод-карточке, пара другого пола — по её модели. */
-  const ownReach = useModelReach(!isWork && wear?.component === "jbib" ? mod?.model : "");
-  const twinReach = useModelReach(!isWork && twinOn && wear?.component === "jbib" ? twin?.model : "");
+  /* Верх — любое место, куда ставят: своё (рубашка на рубашку) или чужого вида (патронташ на куртку). Модель вещи — у карточки мода (`mod.model`) или у работы мастерской (`work.model`, GLB вещи каталога). */
+  const topSection = sectionWear?.component === "jbib";
+  const ownReach = useModelReach(topSection ? (isWork ? workModel : mod?.model) : "");
+  const twinReach = useModelReach(!isWork && twinOn && topSection ? twin?.model : "");
   const reaches = useMemo(() => {
     const found = {};
     if (modGender && Number.isFinite(ownReach)) found[modGender] = ownReach;
@@ -386,7 +391,9 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
     author: bothAuthor,
     extra: bothExtra,
     kind: own ? kind : null,
-    reaches: own ? reaches : null,
+    reaches: topSection ? reaches : null,
+    /* Место с торсом, закрывающим руки, у чужого вида и у работы мастерской — с предупреждением, не спрятано: «никакие части тела не пропадают» без запрета ставить, куда человеку хочется. */
+    armsWarn: isWork || !own,
     occupied,
     majesticLocal,
     /* Одна заменёнка на несколько бронежилетов (владелец, 01.11.2026); у остальных вещей выбор один. */
@@ -631,6 +638,14 @@ function ServerPickerDialog({ mod, mods, work = null, preset = null, confirmLabe
         {tr("Встанет на")} <b>{quoteName(tileLabel(first, tr), language)}</b>
         {tabLabel ? ` · ${tabLabel}` : ""}
         {landing.length > 1 ? ` · ${places(landing.length)}` : ""}
+        {state.armsCutOf?.(first) ? (
+          <span className="clothing-target-warning">
+            <Warning aria-hidden="true" />
+            {state.bodyCutOf?.(first)
+              ? tr("На этом месте пропадут торс и руки: под ним игра ставит торс, который прячет тело, а у вашей вещи своего тела нет. Лучше выбрать другое место")
+              : tr("На этом месте пропадут предплечья: под ним игра ставит торс с закрытыми руками, а у вашей вещи рукав короче. Лучше выбрать другое место")}
+          </span>
+        ) : null}
         {gloveFit && (gloveFit.notExact > 0 || gloveFit.unused > 0) ? (
           <span className="clothing-target-warning">
             <Warning aria-hidden="true" />

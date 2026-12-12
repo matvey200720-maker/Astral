@@ -90,10 +90,12 @@
 @import "../components/desktop/clothing/clothing-tattoo-grid.css" layer(overrides);
 @import "../components/desktop/clothing/colour-rule.css" layer(overrides);
 @import "../components/desktop/catalog/mod-model-preview.css" layer(overrides);
+@import "../components/desktop/catalog/mod-card/hud-colour-face.css" layer(overrides);
 /* Полоска голоса — единственный вид звука (05.12.2026): страница мода, карточки, подборки, входящие, мастерская звука. Раньше листов,
    что её раскладывают по месту (`mod-sounds.css` и др.): при равной точности правило места идёт позже и побеждает. */
 @import "../components/ui/voice-strip/voice-strip.css" layer(overrides);
 @import "../components/desktop/catalog/mod-sounds.css" layer(overrides);
+@import "../components/desktop/catalog/sound-face.css" layer(overrides);
 @import "../closed-part/part-13.css" layer(overrides);
 /* Страница мода (`mod-card/mod-card.css`) — ленивым листом с самой
    страницей (16.10); «Что внутри» — здесь, после листов каталога. */

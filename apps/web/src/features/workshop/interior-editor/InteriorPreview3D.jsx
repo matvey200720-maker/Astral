@@ -60,6 +60,7 @@ import {
   createInteriorScene,
   stockInteriorSelection,
 } from "./interior-scene.js";
+import { flyClaims } from "../../../utils/fly-claim.js";
 import { tr, useTr } from "../../../locales/ui.js";
 
 /*
@@ -290,13 +291,17 @@ export default function InteriorPreview3D({
   useEffect(() => {
     if (!armedPropId || !onCancelArmed) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape") onCancelArmed();
+      /* В полёте первый Esc выводит из полёта, предмет остаётся в руке. */
+      if (event.key === "Escape" && !flyClaims(event)) onCancelArmed();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [armedPropId, onCancelArmed]);
 
+  /* Ракурс, с которого взлетели: Esc в полёте возвращает чип туда же, а не бросает его на «Изнутри». */
+  const groundView = useRef("inside");
   const pickView = useCallback((next) => {
+    if (next !== "fly") groundView.current = next;
     setView(next);
   }, []);
 
@@ -473,6 +478,11 @@ export default function InteriorPreview3D({
           weather={PREVIEW_WEATHER}
           quality="auto"
           camera={view === "fly" ? "fly" : "orbit"}
+          onCameraMode={(mode) =>
+            setView((current) =>
+              mode === "fly" ? "fly" : current === "fly" ? groundView.current : current,
+            )
+          }
           loading={loading}
         >
           {hud}

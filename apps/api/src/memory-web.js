@@ -63,26 +63,43 @@ function planReply(rangeHeader, size) {
   };
 }
 
+// Файл набора на диске держат антивирус или медленный диск — это проходит само; повтор через паузу, а не сразу отказ («не прогружаются фотки», 12.12.2026).
+const PASSING_CODES = new Set(["EAGAIN", "EBUSY", "EIO", "EMFILE", "ENFILE", "EPERM", "EACCES", "UNKNOWN"]);
+const READ_PAUSES_MS = [60, 250];
+
+async function patient(read) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= READ_PAUSES_MS.length || !PASSING_CODES.has(error?.code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, READ_PAUSES_MS[attempt]));
+    }
+  }
+}
+
 // Источник тела: байты в памяти либо чтение по требованию.
 function bodyReader(entry) {
   return entry.data
     ? { whole: () => entry.data, part: (from, to) => entry.data.subarray(from, to + 1) }
-    : { whole: () => entry.load(), part: (from, to) => entry.read(from, to) };
+    : { whole: () => patient(() => entry.load()), part: (from, to) => patient(() => entry.read(from, to)) };
 }
 
 const isThenable = (value) => typeof value?.then === "function";
 
-function reportBroken(response) {
+function reportBroken(response, error) {
   if (response.headersSent) {
     response.destroy();
     return;
   }
   ["Content-Length", "Content-Range", "Accept-Ranges"].forEach((name) => response.removeHeader(name));
-  response.status(500).json({ error: "Интерфейс повреждён." });
+  /* Код ошибки чтения (не путь и не текст) окно кладёт в журнал приложения рядом с тем, что не доехало. */
+  const code = typeof error?.code === "string" ? error.code.slice(0, 40) : "";
+  response.status(500).json({ error: "Интерфейс повреждён.", ...(code ? { code } : {}) });
 }
 
 const endWith = (response, body) =>
-  isThenable(body) ? body.then((bytes) => response.end(bytes), () => reportBroken(response)) : response.end(body);
+  isThenable(body) ? body.then((bytes) => response.end(bytes), (error) => reportBroken(response, error)) : response.end(body);
 
 function respond(request, response, entry) {
   const size = entry.data ? entry.data.length : entry.size;

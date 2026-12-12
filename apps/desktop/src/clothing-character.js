@@ -72,7 +72,7 @@ import { variantGender } from "@modovik/clothing/gender";
 import { hasSkinZones, zoneBody } from "@modovik/clothing/tattoo-zones";
 import { lacksSkin, withBodySkin, withHandMarks, withoutCoveredSkin } from "@modovik/clothing/body-fit";
 import { cutoutBacking } from "@modovik/clothing/cutout-bleed";
-import { bareLegSkin, skinTriangles } from "@modovik/clothing/body-ink";
+import { bareLegSkin, skinByPicture, skinColourOf, skinTriangles } from "@modovik/clothing/body-ink";
 import {
   FREEMODE,
   atomicWrite,
@@ -452,8 +452,9 @@ export function outfitAnswer(others, worn, covered) {
  * c16 (09.12.2026): лист с прозрачным фоном больше не шахматка (`looksLikeChecker`) — персонажи с белой расцветкой, собранной на соседней тёмной, лежат в кэше под c15.
  * c15 (01.12.2026): вещь каталога слота тату с головой в пакете стоит вместо головы на теле в белье (`TATTOO_ITEM_PARTS`), у пакета с обеими фигурами — модель пола фигуры; прежние такие персонажи были без туловища.
  * c17 (11.12.2026): без обуви персонаж босой (`bareFeet`), а не в штатных шлёпанцах — у прежних в кэше шлёпанцы.
+ * c18 (12.12.2026): ткань перчатки не красится тату (`skinByPicture`) — у персонажей с рисунком на теле и перчатками в кэше чернила лежали на всей перчатке (живое окно 12.12 показало красную ткань из кэша старой сборки).
  */
-const CHARACTER_BUILD = "c17";
+const CHARACTER_BUILD = "c18";
 const MAX_CHARACTER_BYTES = 96 * 1024 * 1024;
 
 /*
@@ -602,7 +603,7 @@ const onHead = (drawable, stance) => {
  * Ноги. Трусы и штаны — `lowr_*`, у ткани зона та же, что у ноги под ней, поэтому чернила ложились бы на ткань. Красится только кожа (`body-ink.js`): у трусов и штанов остаются треугольники, все вершины которых лежат на поверхности голой ноги, а у ткани зон ног нет (05.11.2026: подола и тона текстуры больше нет).
  * Резинка и зад (зона торса) — по-прежнему не в рисунке. Нет голой ноги для сверки (`reference`) — прежняя сборка: зоны ног с самих трусов.
  *
- * `parts` — `[{ name, model, drawable, picture }]` части тела (`model` — файл части: так узнаётся нижняя одежда); `gloves` — сетки надетых перчаток, `pants` — `[{ drawable, picture }]` надетых штанов в той же стойке.
+ * `parts` — `[{ name, model, drawable, picture }]` части тела (`model` — файл части: так узнаётся нижняя одежда); `gloves` — надетые перчатки: сетка или `{ drawable, picture }` (с картинкой в чернила идёт только кожа перчатки, `skinByPicture`) — сетки надетых перчаток, `pants` — `[{ drawable, picture }]` надетых штанов в той же стойке.
  */
 export function inkParts(parts, { gloves = [], pants = [], reference = null } = {}) {
   const out = [];
@@ -619,9 +620,15 @@ export function inkParts(parts, { gloves = [], pants = [], reference = null } = 
   }
   pants.forEach((pair, index) => skinOf(`outfit_pants_skin_${index}`, pair.drawable));
   /* У перчаток своя кожаная рука, и кожа тела под ней снята: рисунок должен лежать и на ней, иначе рукав обрывается там, где она начинается (02.11.2026). */
-  gloves.forEach((glove, index) => {
+  /* Ткань перчатки игра тату не красит (заход 12.12.2026): с картинкой перчатки (`{ drawable, picture }`) в рисунок идёт только её кожа — телесный цвет как у голого торса. */
+  const skinColour = skinColourOf(parts.find((part) => /^uppr_/i.test(part.model || ""))?.picture);
+  gloves.forEach((entry, index) => {
+    const glove = entry?.meshes ? entry : entry?.drawable;
     const meshes = (glove?.meshes || []).filter(hasSkinZones);
-    if (meshes.length) out.push({ name: `outfit_gloves_skin_${index}`, drawable: { ...glove, meshes }, picture: null, zonesOnly: true });
+    if (!meshes.length) return;
+    const solid = { ...glove, meshes };
+    const skin = entry?.meshes ? solid : skinByPicture(solid, entry.picture, skinColour);
+    out.push({ name: `outfit_gloves_skin_${index}`, drawable: skin, picture: null, zonesOnly: true });
   });
   return out;
 }
@@ -1165,7 +1172,7 @@ export async function readClothingCharacter(input, context, deps) {
           const solid = { ...piece.drawable, meshes };
           const drawable = isHeadProp(piece.component) ? onHead(solid, stance) : inStance(COVERS_SKIN.has(other.slot) ? withHandMarks(solid) : solid, stance);
           if (COVERS_SKIN.has(other.slot)) covers.push(drawable);
-          if (other.slot === "gloves") gloves.push(drawable);
+          if (other.slot === "gloves") gloves.push({ drawable, picture: piece.picture });
           if (other.slot === "pants") pants.push({ drawable, picture: piece.picture });
           extra.push({
             name: `outfit_${other.slot}`,
@@ -1204,7 +1211,7 @@ export async function readClothingCharacter(input, context, deps) {
       const body = await phase(resolved, "body", () => Promise.all(outfit.map((piece) => readBodyPart(gameRoot, piece, stance, resolved, context, bodyFolder, covers))));
       if (tattoos) {
         /* Перчатки и штаны самого открытого раздела — тоже кожа под чернила, как и надетые вещи комплекта. */
-        if (!bare && slot === "gloves") gloves.push(worn);
+        if (!bare && slot === "gloves") gloves.push({ drawable: worn, picture: item.picture });
         if (!bare && slot === "pants") pants.push({ drawable: worn, picture: item.picture });
         const reference = await legReference(gameRoot, style, stance, resolved, context, bodyFolder);
         const zones = zoneBody(

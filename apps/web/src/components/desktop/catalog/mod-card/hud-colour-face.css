@@ -1,0 +1,70 @@
+/*
+ * Плитка «Цвета интерфейса» (12.12.2026, `HudColourFace.jsx`): цвета пака словами игрока, крупно. Рисунок лежит во всю плитку, имя — снизу на подложке,
+ * поэтому лицо оставляет нижнюю часть свободной. Размеры в долях ширины плитки (`cqw`): плитка в сетке то уже, то шире.
+ */
+.desktop-app .ui-media-card-frame.is-hud-face {
+  display: block;
+  container-type: inline-size;
+  padding: 6cqw 7cqw 24cqw;
+  overflow: hidden;
+  color: var(--astral-ink);
+  background: var(--astral-surface-sunken);
+}
+
+.desktop-app .hud-face :is(ul, li) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.desktop-app .hud-rows {
+  display: grid;
+  gap: 2.6cqw;
+}
+
+.desktop-app .hud-row {
+  display: flex;
+  align-items: center;
+  gap: 3.4cqw;
+  min-width: 0;
+}
+
+.desktop-app .hud-chip {
+  flex: none;
+  width: 9.4cqw;
+  height: 9.4cqw;
+  border: 1px solid var(--astral-line-strong);
+  border-radius: var(--astral-radius-xs);
+}
+
+.desktop-app .hud-row-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: max(13px, 4.6cqw);
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-app .hud-row.is-rest {
+  padding-left: 12.8cqw;
+  color: var(--astral-ink-muted);
+  font-size: max(12px, 4cqw);
+}
+
+/* Один-два цвета: крупнее, чтобы плитка не выглядела пустой. */
+.desktop-app .hud-face.is-few .hud-rows {
+  gap: 4cqw;
+  padding-top: 3cqw;
+}
+
+.desktop-app .hud-face.is-few .hud-chip {
+  width: 15cqw;
+  height: 15cqw;
+  border-radius: var(--astral-radius-sm);
+}
+
+.desktop-app .hud-face.is-few .hud-row-name {
+  font-size: max(15px, 6cqw);
+}

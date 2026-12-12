@@ -232,6 +232,8 @@ export function bloodSheetFrame(sheet, index, tint = null) {
   return canvas;
 }
 
+const thumbnailUrls = new WeakMap();
+
 /*
  * Кадр для плитки выбора листа: у нарисованных брызг — середина всплеска, у
  * значка — первый кадр. `null`, пока лист грузится: плитка останется с
@@ -243,5 +245,12 @@ export function bloodSheetThumbnail(style, colour = null, upload = null) {
   const sheet = bloodSheet(style, upload);
   if (!sheet) return null;
   const frame = bloodSheetFrame(sheet, item.animated ? 6 : 0, colour);
-  return frame ? frame.toDataURL("image/png") : null;
+  if (!frame) return null;
+  /* PNG холста — один раз: плиток полтора десятка, а перерисовывается раздел на каждую правку. */
+  let url = thumbnailUrls.get(frame);
+  if (!url) {
+    url = frame.toDataURL("image/png");
+    thumbnailUrls.set(frame, url);
+  }
+  return url;
 }

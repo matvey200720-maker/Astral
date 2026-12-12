@@ -75,6 +75,7 @@ import { MEGA_MALL_INSTALL_KEY } from "../../../workshop-library.js";
 import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 import { megaMallCopyFor } from "./mega-mall-lang.js";
 import ColorInput from "../../ui/ColorInput.jsx";
+import { colorGestureId } from "../../ui/color-gesture.js";
 
 const STORAGE_KEY = "astral-mega-mall-projects-v1";
 const QUARANTINE_KEY = "astral-mega-mall-quarantine-v1";
@@ -239,10 +240,13 @@ function persistDesign(design) {
 
 function historyReducer(state, action) {
   if (action.type === "commit") {
+    // жест палитры — один шаг отмены: его следующие правки ложатся в уже созданный
+    if (action.gesture && state.gesture === action.gesture) return { ...state, present: action.design, future: [] };
     return {
       past: [...state.past, state.present].slice(-HISTORY_LIMIT),
       present: action.design,
       future: [],
+      gesture: action.gesture,
     };
   }
   if (action.type === "undo" && state.past.length) {
@@ -557,7 +561,7 @@ export default function MegaMallCustomizer({
     recipe(draft);
     draft.revision += 1;
     draft.updatedAt = new Date().toISOString();
-    dispatch({ type: "commit", design: normalizeMegaMallDesign(draft) });
+    dispatch({ type: "commit", design: normalizeMegaMallDesign(draft), gesture: colorGestureId() });
   };
 
   useEffect(() => {

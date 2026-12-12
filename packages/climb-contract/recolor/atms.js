@@ -46,6 +46,7 @@ import { hexBytes, bytesHex, hslToRgb, normalizeRecolourHex, rgbToHsl } from "./
 import { finishImageAssets, finishSignature, normalizeFinishFields, normalizeFinishImage } from "./finish.js";
 import { normalizeSlotTransform } from "./arena-slots.js";
 import ATMS_INVENTORY from "./inventory/atms.js";
+import { remembered } from "./memo-input.js";
 
 export { ATMS_INVENTORY };
 
@@ -186,6 +187,9 @@ function normalizeLook(input) {
 }
 
 export function normalizeAtmsProject(input) {
+  return remembered(normalizeAtmsProject, input, "", () => normalizeAtmsProjectRaw(input));
+}
+function normalizeAtmsProjectRaw(input) {
   const source = plain(input);
   const types = plain(source.types);
   return {

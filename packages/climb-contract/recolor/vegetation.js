@@ -66,6 +66,7 @@ export {
   recolourGrass,
   sandWeight,
 } from "./grass-colour.js";
+import { remembered } from "./memo-input.js";
 
 export const VEGETATION_PROJECT_SCHEMA = 4;
 const NAME_LIMIT = 60;
@@ -280,6 +281,9 @@ export const grassZoneSettings = (sandy, zone) => (sandy.both?.enabled ? { ...sa
 const grassActive = (project) => project.sandy.enabled && GRASS_ZONE_IDS.some((id) => grassZoneSettings(project.sandy, id).enabled);
 
 export function normalizeVegetationProject(input) {
+  return remembered(normalizeVegetationProject, input, "", () => normalizeVegetationProjectRaw(input));
+}
+function normalizeVegetationProjectRaw(input) {
   const source = plain(input);
   const trees = plain(source.trees);
   const improved = plain(source.improved);

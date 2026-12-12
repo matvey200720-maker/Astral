@@ -6,6 +6,7 @@
 import {
   Suspense,
   lazy,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -43,8 +44,10 @@ import "./gun-pack.css";
 export { slotInfo };
 
 /* Вариант 1 (только альфа) — своим куском: release его не грузит. */
-const PackBoardV1 = lazy(() => import("./PackBoardV1.jsx"));
-const PackAddGrid = lazy(() => import("./PackAddGrid.jsx"));
+const loadPackBoardV1 = () => import("./PackBoardV1.jsx");
+const loadPackAddGrid = () => import("./PackAddGrid.jsx");
+const PackBoardV1 = lazy(loadPackBoardV1);
+const PackAddGrid = lazy(loadPackAddGrid);
 
 /* Вариант 1: значки разделов колонки — по семейству ствола, в порядке оружейного колеса (`WEAPON_GROUPS`). */
 const GROUP_ICONS = {
@@ -120,6 +123,18 @@ export default function GunPackBoard({
     [v1, groups, language],
   );
   const startAdding = () => (v1 ? setTab("all") : setAdding(true));
+
+  /* Сетка «Все стволы» — отдельным куском: он подгружается, пока человек смотрит на пак, а не в первый щелчок по «Все стволы» (там же ~100 плиток). */
+  const withV1 = Boolean(v1);
+  useEffect(() => {
+    if (!withV1) return undefined;
+    const idle = globalThis.requestIdleCallback;
+    const handle = idle
+      ? idle(() => void loadPackAddGrid(), { timeout: 3000 })
+      : setTimeout(() => void loadPackAddGrid(), 1500);
+    return () =>
+      idle ? globalThis.cancelIdleCallback?.(handle) : clearTimeout(handle);
+  }, [withV1]);
 
   useLayoutEffect(() => {
     if (!scene || !hostRef.current) return undefined;

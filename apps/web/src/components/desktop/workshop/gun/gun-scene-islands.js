@@ -5,6 +5,7 @@ import { partUvTriangles } from "./gun-uv-mesh.js";
 import { islandTriangles, repeatsAt, uvRepeat } from "./gun-uv.js";
 import { materialName } from "./gun-scene-pure.js";
 import { areaOf, partKey as keyOfPart } from "./item-mask.js";
+import { isInkMaterial } from "./ink-order.js";
 import * as THREE from "three";
 
 const scratch = new THREE.Vector2();
@@ -74,15 +75,36 @@ const entryOfHit = (ctx, hit) => {
   return entryNamed(ctx, materialName(materialOfHit(hit), 0));
 };
 
+// Надетая вещь комплекта (штаны, верх, перчатки, броня): служебная сетка с `astralOutfit` у материала. Рисунок тату комплекта (`tattoos`) вещью не считается.
+const isWornCloth = (hit) => {
+  const slot = materialOfHit(hit)?.userData?.astralOutfit;
+  return Boolean(slot) && slot !== "tattoos";
+};
+
+// Чернила тату лежат на коже, и вещь поверх кожи — барьер для кисти (12.12.2026, «красить только то, во что попал»): луч, что прошёл сквозь штанину или футболку, красил бы кожу за ней — спину
+// сквозь грудь, ногу сквозь штанину. Вещь стоит перед кожей в нескольких миллиметрах (мод — в трёх), а рука перчатки несёт чернила на самой себе, то есть вровень с вещью: меньше `COVER_GAP` — тот же слой.
+const COVER_GAP = 0.002;
+
+const coverGap = (ctx, near, far) => {
+  const gap = ctx.root.worldToLocal(near.point.clone()).distanceTo(ctx.root.worldToLocal(far.point.clone()));
+  return Number.isFinite(gap) ? gap : 0;
+};
+
 // Первое подходящее попадание из списка (по возрастанию расстояния) или null:
 // за предел дальности не заглядываем. Кожа из модели вещи (`astralSkinPart`, голова под бородой и причёской) закрывает всё за собой:
 // луч, попавший в неё первой, мазка, наклейки, текста и картинки не даёт; у прочих служебных сеток (подложка тела, призрак) луч идёт дальше, как было.
+// Исключение — чернила тату на теле: перед ними надетая вещь закрывает кожу (`isWornCloth`, `COVER_GAP`), и мазок не ложится.
 const describeHit = (ctx, hits, eye, maxDistance) => {
+  let cloth = null;
   for (const hit of hits) {
     if (hit.distance > maxDistance) return null;
     if (hit.object.userData.astralSkinPart) return null;
     const entry = entryOfHit(ctx, hit);
-    if (entry) return describeEntryHit(ctx, hit, entry, eye);
+    if (entry) {
+      if (cloth && isInkMaterial(materialOfHit(hit)) && coverGap(ctx, cloth, hit) > COVER_GAP) return null;
+      return describeEntryHit(ctx, hit, entry, eye);
+    }
+    if (!cloth && isWornCloth(hit)) cloth = hit;
   }
   return null;
 };

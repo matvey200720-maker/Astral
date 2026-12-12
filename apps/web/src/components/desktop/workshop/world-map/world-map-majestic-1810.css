@@ -53,6 +53,10 @@
     min-width: 0;
   }
 
+  .wmc-majestic-list > li.is-on .wmc-majestic-copy {
+    cursor: pointer;
+  }
+
   .wmc-majestic-copy > b {
     font-size: var(--astral-text-body);
     overflow: hidden;

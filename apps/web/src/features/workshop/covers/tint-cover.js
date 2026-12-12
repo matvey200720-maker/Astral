@@ -49,9 +49,24 @@ const SPAWN = Object.freeze({
     }),
 });
 
-/* Живой поток: { group, thread }. Поток, упавший с ошибкой, в этом окне больше не запускается. */
+/* Живой поток: { group, thread }. Упавший поток запускается ещё раз, второе падение — в этом окне его больше нет (плитки берут штатную). */
 let live = null;
-const broken = new Set();
+const CRASH_LIMIT = 2;
+const crashes = new Map();
+const crashed = (group) => (crashes.get(group) || 0) >= CRASH_LIMIT;
+
+function noteCrash(group, why) {
+  crashes.set(group, (crashes.get(group) || 0) + 1);
+  import("./cover-journal.js")
+    .then(({ noteCoverFailure }) =>
+      noteCoverFailure({
+        kind: group,
+        stage: "поток подкраски упал",
+        why: String(why || "без слов").slice(0, 200),
+      }),
+    )
+    .catch(() => {});
+}
 let jobId = 0;
 let idleTimer = 0;
 const waiting = new Map();
@@ -80,28 +95,33 @@ const threadsAvailable = () =>
 
 function tintWorker(kind) {
   const group = TINT_WORKERS[String(kind || "")];
-  if (!group || !SPAWN[group] || broken.has(group) || !threadsAvailable())
+  if (!group || !SPAWN[group] || crashed(group) || !threadsAvailable())
     return null;
   if (live?.group === group) return live.thread;
   closeWorker();
   try {
     const thread = SPAWN[group]();
     thread.onmessage = (event) => {
-      const { id, url } = event.data || {};
+      const { id, url, error } = event.data || {};
+      /* Сбой счёта в потоке — не «красить нечего»: ни в память, ни в хранилище он не ложится (иначе штатная картинка осталась бы у работы навсегда). */
       waiting.get(id)?.(
-        typeof url === "string" && url.startsWith("data:image/") ? url : null,
+        error
+          ? undefined
+          : typeof url === "string" && url.startsWith("data:image/")
+            ? url
+            : null,
       );
       waiting.delete(id);
       if (!waiting.size) restLater();
     };
-    thread.onerror = () => {
-      broken.add(group);
+    thread.onerror = (event) => {
+      noteCrash(group, event?.message);
       closeWorker();
     };
     live = { group, thread };
     return thread;
-  } catch {
-    broken.add(group);
+  } catch (error) {
+    noteCrash(group, error?.message);
     return null;
   }
 }
@@ -200,5 +220,5 @@ export function forgetTintedCovers() {
   memory.clear();
   running.clear();
   closeWorker();
-  broken.clear();
+  crashes.clear();
 }

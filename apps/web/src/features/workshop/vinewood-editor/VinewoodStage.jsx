@@ -87,8 +87,10 @@ export default function VinewoodStage({
   const stageRef = modelsStageRef || ownStageRef;
   const [asset, setAsset] = useState(null);
   const scene = VINEWOOD_INVENTORY.scenes?.[0] || null;
-  const drawn = useVinewoodObjects({ asset, project, logo: logo?.pixels || null });
-  const mode = normalizeVinewoodProject(project).mode;
+  /* Перекрасили на месте — кадр перерисовывается без новой расстановки объектов. */
+  const drawn = useVinewoodObjects({ asset, project, logo: logo?.pixels || null, onPaint: () => stageRef.current?.repaint?.() });
+  const normal = normalizeVinewoodProject(project);
+  const mode = normal.mode;
   const box = vinewoodLogoBox(project, logo?.pixels || null);
   const frameKey = vinewoodFrameKey(asset, box);
   /* Рамку кадр спрашивает только при новом ключе — свежей функцией с нынешней коробкой. */
@@ -118,7 +120,10 @@ export default function VinewoodStage({
   );
   const onHit = useCallback((hit) => onAim?.(canAim ? vinewoodAimTarget({ mode }, hit) : null, hit), [onAim, canAim, mode]);
   const highlight = useMemo(() => outline || (canAim && selected?.kind === "sign" && mode === "standard" ? vinewoodSignSpec() : null), [outline, canAim, selected, mode]);
-  const look = useCallback((index, info) => vinewoodFrameLook(project, info), [project]);
+  /* Штатные сетки кадра прячутся по режиму и подсветке, цвет на это не влияет: новый `look` переодевал бы всю сцену. */
+  const lookKey = `${mode}|${normal.lights}|${vinewoodProjectIsStock(normal)}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const look = useCallback((index, info) => vinewoodFrameLook(project, info), [lookKey]);
   const lost = normalizeVinewoodProject(project).mode === "logo" && logo?.status === "missing";
   const label = tr("Надпись на холме в облике работы. Стрелки — повернуть, плюс и минус — приблизить, правая кнопка — полёт.");
   return (

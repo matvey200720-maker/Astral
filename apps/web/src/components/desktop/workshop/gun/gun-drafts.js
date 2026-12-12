@@ -62,6 +62,29 @@ function readGunDraft(slot, storage = globalThis.localStorage, key = GUN_DRAFTS_
   }, null);
 }
 
+/*
+ * Читатель черновиков списком стволов: таблица разбирается один раз, а не на каждый ствол (`readGunDraft` читает и разбирает её
+ * целиком при каждом вызове — у пака в 16 стволов это шестнадцать разборов подряд на каждую добавку и каждую корзину).
+ * Прежний единственный черновик ещё лежит в хранилище — тогда каждый ствол читается как раньше, по одному (переезд идёт по пути
+ * `readGunDraft`). Снимок нужен только на один проход: после записи читатель берут заново.
+ *
+ * Таблица разбирается при первом вопросе, а не при создании читателя: проход, которому спрашивать не о ком (корзина — у остальных стволов
+ * подпись уже стоит), её не читает вовсе (у стволов с наклейками-картинками таблица весит мегабайты).
+ */
+function gunDraftReader(storage = globalThis.localStorage) {
+  let table = null;
+  let legacy = false;
+  const open = () => {
+    if (table) return;
+    legacy = Boolean(attempt(() => storage.getItem(LEGACY_KEY), null));
+    table = legacy ? {} : attempt(() => readGunDraftEntries(storage), {});
+  };
+  return (slot) => {
+    open();
+    return legacy ? readGunDraft(slot, storage) : attempt(() => projectOf(table[slot]), null);
+  };
+}
+
 function writeGunDraft(slot, project, storage = globalThis.localStorage, key = GUN_DRAFTS_KEY) {
   return slot ? putGunDraftEntry(slot, JSON.parse(serializeGunProject(project)), storage, key) : false;
 }
@@ -87,4 +110,4 @@ function listGunDrafts(storage = globalThis.localStorage) {
 }
 
 export { CLOTHING_DRAFTS_KEY, GUN_DRAFTS_KEY } from "../../../../features/workshop/works/gun-draft-store.js";
-export { clearGunDraft, listGunDrafts, readGunDraft, writeGunDraft };
+export { clearGunDraft, gunDraftReader, listGunDrafts, readGunDraft, writeGunDraft };

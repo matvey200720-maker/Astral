@@ -97,6 +97,7 @@ const NEIGHBOURS = {
   killPainter: () => import("../../../components/desktop/workshop/kill-effect-painter.js"),
   fxFrames: () => import("./fx-frame-cover.js"),
   fxClips: () => import("./fx-clip.js"),
+  fxLoops: () => import("./fx-loop-cover.js"),
   coreCover: () => import("./core-cover.js"),
   seaBridge: () => import("./sea-kit-bridge.js"),
   seaCapture: () => import("../../workshop/water-editor/water-sea-capture.js"),
@@ -668,6 +669,18 @@ const guardedLoop = (cover, env) =>
 const killFrameShot = killShot(KILL_VARIANT.frame);
 const hitFrameShot = hitShot(HIT_VARIANT.frame);
 
+/* Плитки из живой петли набора (`--fx-loops`, `fx-loop-cover.js`): тот же предпросмотр, что в карточке, а не сцена v1. */
+const killLoopShot = (cover) =>
+  gather("killEffects", "killPainter", "fxLoops").then((m) => {
+    const effect = m.killEffects.createKillEffectProject(JSON.parse(cover.state));
+    const paint = killPaint(m.killPainter, () => m.killPainter.killEffectPeakFrame(effect), KILL_GRAIN_SEED);
+    return m.fxLoops.fxLoopKillCover({ paint, duration: m.killEffects.killEffectEnvelope(effect).duration });
+  });
+const hitLoopShot = (cover, env) =>
+  gather("impact", "fxLoops").then((m) =>
+    m.fxLoops.fxLoopHitCover({ zone: m.impact.coverBodyZone(cover.state), head: m.impact.coverHeadZone(cover.state), bodyOwn: m.impact.coverBodyIsOwn(cover.state), kit: env.hitKit }),
+  );
+
 // «МСЛ-зоны» редукса: готовая картинка зон из мастерской (`msl-zones-cover.js`); сцена описи не приехала — кадра нет.
 const mslZonesFrame = async () => {
   const { mslZones } = await gather("mslZones");
@@ -678,8 +691,8 @@ const mslZonesFrame = async () => {
 const COVER_PAINTERS = new Map([
   ["msl-zones", () => mslZonesFrame()],
   ["timecycle", (cover, env) => skyFrame(cover, env)],
-  ["kill-effects", (cover, env) => gameFrame(env.fx, () => killFrameShot(cover))],
-  ["hit-effects", (cover, env) => gameFrame(env.fx, () => hitFrameShot(cover))],
+  ["kill-effects", (cover, env) => gameFrame(env.fx, () => (env.fxLoop ? killLoopShot(cover) : killFrameShot(cover)))],
+  ["hit-effects", (cover, env) => gameFrame(env.fx, () => (env.fxLoop ? hitLoopShot(cover, env) : hitFrameShot(cover)))],
   ["minimap", (cover, env) => minimapFrame(cover, env)],
   ["water", (cover, env) => seaShot(env.sea, cover.state)],
 ]);
@@ -725,6 +738,8 @@ const ordinaryShot = async ({ request, files, radar, stage }) => {
     stage,
     radar,
     fx,
+    fxLoop: request?.fxLoop === true,
+    hitKit: Array.isArray(request?.hitKit) ? request.hitKit : null,
     sea: request?.sea || null,
     spot: request?.spot || null,
     strictRadar: request?.radarStrict === true,
@@ -1093,6 +1108,8 @@ const workCoverShot = async ({ request, files, stage }) => {
 // ---------- трассеры и ядро эффектов ----------
 
 const tracerMaker = async (request) => {
+  /* Плитка из живой петли набора: вид от третьего лица в записи один, `fxView` ей не нужен. */
+  if (request.fxLoop === true && !request.fxClip) return (await gather("fxLoops")).fxLoops.fxLoopTracerCover;
   const { fxClips, fxFrames } = await gather(...(request.fxClip ? ["fxClips"] : ["fxFrames"]));
   const draw = request.fxClip ? fxClips.fxTracerClip : fxFrames.fxTracerCover;
   return (args) => draw({ ...args, view: request.fxView || "side" });
@@ -1136,7 +1153,10 @@ const coreShot = async ({ request, files }) => {
   const card = coreCover.coreCardOf(files);
   const out = card
     ? await attempt(
-        () => gather("fxFrames").then(({ fxFrames }) => fxFrames.fxCoreCover({ card })),
+        () =>
+          request.fxLoop === true
+            ? gather("fxLoops").then(({ fxLoops }) => fxLoops.fxLoopCoreCover({ card }))
+            : gather("fxFrames").then(({ fxFrames }) => fxFrames.fxCoreCover({ card })),
         (error) => ({ reason: SAY.crash + errorText(error) }),
       )
     : { reason: SAY.coreNoCard };

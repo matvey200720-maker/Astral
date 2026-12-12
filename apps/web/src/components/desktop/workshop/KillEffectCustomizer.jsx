@@ -98,6 +98,7 @@ import { killCode } from "../../../features/workshop/works/work-transfer.js";
 import { useWorkActions } from "../../../features/workshop/works/useWorkActions.jsx";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
 import { useRememberedState } from "../../../section-memory.js";
+import { colorGestureId } from "../../ui/color-gesture.js";
 import { useRailGroups } from "../../ui/useRailGroups.jsx";
 import Button from "../../ui/Button.jsx";
 import ChoiceTile from "../../ui/ChoiceTile.jsx";
@@ -657,10 +658,8 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
      проходов React в секунду (см. `KillEffectPlayback.jsx`). */
   const playhead = usePlayhead(0);
   const stageRef = useRef(null);
-  const [playback, setPlayback] = useRememberedState(
-    "killEffect:playback",
-    "loop",
-  );
+  /* Проигрывание не запоминается между открытиями редактора: открыл — килл идёт по кругу (слово владельца 12.12.2026). */
+  const [playback, setPlayback] = useState("loop");
   const [runId, setRunId] = useState(0);
   const [comparing, setComparing] = useRememberedState(
     "killEffect:comparing",
@@ -754,13 +753,19 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
      историю, а половина нет, и «отменить» вело бы себя случайно. */
   const commit = useCallback(
     (next) => {
+      // номер жеста палитры берётся сейчас: обновляющая функция может сработать уже после отпускания
+      const gesture = colorGestureId();
       setState((current) => {
         const value = typeof next === "function" ? next(current.present) : next;
         if (value === current.present) return current;
+        // жест — один шаг отмены: его следующие правки ложатся в уже созданный
+        if (gesture && current.gesture === gesture)
+          return { ...current, present: value, future: [] };
         return {
           present: value,
           past: [...current.past, current.present].slice(-MAX_HISTORY),
           future: [],
+          gesture,
         };
       });
     },
@@ -889,7 +894,16 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
    * Сам цикл кадров и его часы — в `KillEffectPlayback.jsx`: он пишет
    * положение в хранилище, а холст и шкала рисуются из него напрямую.
    */
-  const finishOnce = useCallback(() => setPlayback("paused"), [setPlayback]);
+  /* «Килл» — прогон с начала; отыграл — снова по кругу, а не замирает на последнем кадре (слово владельца 12.12.2026). */
+  const finishOnce = useCallback(() => setPlayback("loop"), []);
+  /* Отпустили бегунок шкалы — снова по кругу (слово владельца 12.12: «стоп навсегда на 500 мс из 800» быть не должно). */
+  const resumeLoop = useCallback(() => setPlayback("loop"), []);
+  /* «Повтор» — заново с начала и по кругу; раньше он при идущем повторе ставил паузу, и кадр замирал. */
+  const restartLoop = useCallback(() => {
+    playhead.set(0);
+    setPlayback("loop");
+    setRunId((value) => value + 1);
+  }, [playhead]);
   useKillPlayback({
     playhead,
     playback,
@@ -1563,6 +1577,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
               project={project}
               playhead={playhead}
               playback={playback}
+              restart={runId}
               bypass={comparing}
               markerSequence={markerSequence}
               view={frameView || undefined}
@@ -1640,14 +1655,8 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
             icon={<ArrowClockwise />}
             active={playback === "loop"}
             aria-pressed={playback === "loop"}
-            title={
-              playback === "loop"
-                ? tr("Остановить повтор")
-                : tr("Повторять килл по кругу")
-            }
-            onClick={() =>
-              setPlayback((value) => (value === "loop" ? "paused" : "loop"))
-            }
+            title={tr("Повторять килл по кругу")}
+            onClick={restartLoop}
           >
             {tr("Повтор")}
           </Button>
@@ -1703,6 +1712,7 @@ export default function KillEffectCustomizer({ onExit, onNotice }) {
             playhead={playhead}
             max={timelineMs}
             onScrub={scrubTo}
+            onRelease={resumeLoop}
           />
         </StageBar>
         {/* Строки состояния кадра: у серии кадров и у 3D-сцены они свои (`FxKillFrameStage`, `CombatKillStage`), у плоского — эта. */}

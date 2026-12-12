@@ -56,6 +56,7 @@ import {
   shopOutsidePlace,
   stockOutside,
 } from "./shops-outside.js";
+import { remembered } from "./memo-input.js";
 
 export { SHOPS_INVENTORY, SHOP_CATEGORIES, SHOP_INTERIORS, SHOP_ITEM_GROUPS, SHOP_ITEM_GROUP_IDS, SHOP_SOURCES, SHOP_SURFACES, SHOP_SURFACE_IDS, shopCategorySource };
 export { shopKitsOf, shopSwapFit, shopSwapPair, shopSwapTargets };
@@ -112,6 +113,9 @@ export function normalizeShopLook(interiorId, input) {
 }
 
 export function normalizeShopsProject(input) {
+  return remembered(normalizeShopsProject, input, "", () => normalizeShopsProjectRaw(input));
+}
+function normalizeShopsProjectRaw(input) {
   const source = plain(input);
   const interiors = plain(source.interiors);
   return {

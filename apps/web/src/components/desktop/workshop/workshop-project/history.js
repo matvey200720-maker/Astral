@@ -19,17 +19,21 @@ export function commitHistory(
   description,
   moduleId = "project",
   property = "",
+  gesture = 0,
 ) {
   if (state.present === nextProject) return state;
   const previousEntry = state.entries.at(-1);
+  // жест палитры — один шаг отмены, сколько бы он ни длился
+  const sameGesture = gesture && state.gesture === gesture && previousEntry;
   const mergesContinuousChange =
     property &&
     previousEntry?.moduleId === moduleId &&
     previousEntry?.property === property &&
     Date.now() - new Date(previousEntry.time).getTime() < 500;
-  if (mergesContinuousChange) {
+  if (sameGesture || mergesContinuousChange) {
     return {
       ...state,
+      ...(gesture ? { gesture } : {}),
       present: nextProject,
       future: [],
       entries: [
@@ -44,6 +48,7 @@ export function commitHistory(
     };
   }
   return {
+    ...(gesture ? { gesture } : {}),
     past: [...state.past.slice(-49), state.present],
     present: nextProject,
     future: [],
@@ -100,6 +105,7 @@ export function workshopHistoryReducer(state, action) {
       action.description,
       action.moduleId,
       action.property,
+      action.gesture,
     );
   if (action.type === "undo") return undoHistory(state);
   if (action.type === "redo") return redoHistory(state);

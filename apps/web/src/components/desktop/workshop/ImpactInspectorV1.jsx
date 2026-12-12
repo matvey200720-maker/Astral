@@ -100,6 +100,7 @@ import {
 } from "./effects-controls.jsx";
 import { bloodSheetThumbnail, onBloodSheetReady } from "./effects-sheets.js";
 import { impactThumbnail } from "./impact-sim.js";
+import { useColorSettled } from "../../ui/use-color-settled.js";
 import { partPresets } from "./EffectsPresetRail.jsx";
 import { count, trKey } from "./gun/gun-copy.js";
 import { tr, useTr } from "../../../locales/ui.js";
@@ -256,7 +257,9 @@ function BloodBody({
       BLOOD_SPRAY_TEXTURE,
       rules,
     ).length > 0;
-  const colour = parseColour(layer.colour);
+  /* Плитки догоняют цвет после жеста палитры: каждая — прогон частиц и PNG. */
+  const tile = useColorSettled(layer);
+  const colour = parseColour(tile.colour);
   const pickSheet = () => onPickPicture?.(zoneId, index, "sheet");
   return (
     <>
@@ -270,7 +273,7 @@ function BloodBody({
             label: tr(item.label),
             title: room.ok ? tr(item.description) : room.why,
             image: impactThumbnail(
-              { ...layer, variant: item.id, amount: 0.5 },
+              { ...tile, variant: item.id, amount: 0.5 },
               { size: 72, zoneId },
             ),
             disabled: !room.ok && layer.variant !== item.id,
@@ -302,7 +305,7 @@ function BloodBody({
                 /* Штатный лист рисует сама симуляция — кадр на пике выброса, как у прежней сетки листов. */
                 image: item.game
                   ? impactThumbnail(
-                      { ...layer, sheet: "game" },
+                      { ...tile, sheet: "game" },
                       { size: 72, time: 0.14, zoneId },
                     )
                   : bloodSheetThumbnail(item.id, colour, null),
@@ -399,6 +402,7 @@ function TemplateBody({
   const colourRef = useColourReveal(colourAsked);
   const fits = fitter({ zoneId, zone, index, rules, copy });
   const template = findImpactTemplate(layer.template) || IMPACT_TEMPLATES[0];
+  const tile = useColorSettled(layer);
   const [group, setGroup] = useState(template.group || "all");
   /* Эффект, которого в игре нет: правило вырезано из ядра или нет самого словаря. Без базы (браузер) всё доступно. */
   const absent = (item) =>
@@ -452,7 +456,7 @@ function TemplateBody({
                 : room.why,
             image: impactThumbnail(
               {
-                ...layer,
+                ...tile,
                 kind: "template",
                 template: item.id,
                 tinted: false,
@@ -561,6 +565,7 @@ function PictureBody({
     return onChange(iconValues(id));
   };
   const own = layer.picture === "upload";
+  const tile = useColorSettled(layer);
   /* Штатного значка у картинки нет: корзинка своей ставит первый готовый. */
   const stock = IMPACT_PICTURES[0].id;
   return (
@@ -580,7 +585,7 @@ function PictureBody({
             id: item.id,
             label: tr(item.label),
             image: impactThumbnail({
-              ...layer,
+              ...tile,
               kind: "custom",
               picture: item.id,
               tinted: true,
@@ -902,6 +907,8 @@ export default function ImpactInspectorV1({
   );
   const [colourFor, setColourFor] = useState(null);
   const [adding, setAdding] = useState(false);
+  /* Значки строк слоёв — тоже прогон частиц: догоняют цвет после жеста палитры. */
+  const tiles = useColorSettled(impact);
 
   const openRow = (id) => {
     setOpen(id);
@@ -980,11 +987,14 @@ export default function ImpactInspectorV1({
             ? tr(findBloodSheet(layer.sheet).label)
             : "";
       const Body = BODIES[layer.kind] || BloodBody;
-      const thumb = impactThumbnail(layer, {
-        size: 64,
-        upload,
-        zoneId: zoneInfo.id,
-      });
+      const thumb = impactThumbnail(
+        tiles.zones[zoneInfo.id].layers[index] || layer,
+        {
+          size: 64,
+          upload,
+          zoneId: zoneInfo.id,
+        },
+      );
       return (
         <V1Row
           key={id}

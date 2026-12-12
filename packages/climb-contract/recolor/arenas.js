@@ -75,6 +75,7 @@ import { arenaItemParts } from "./arena-item-parts.js";
 import { arenaItemModelKey, arenaItemsSignature, itemLookModels, normalizeArenaItems } from "./arena-item-looks.js";
 import ARENAS_INVENTORY from "./inventory/arenas.js";
 import { hasPlaceModels, joinLostInCode, normalizePlaceModelAnimation, normalizePlaceModels, placeModelsLostInCode, placeModelsSignatureField } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { ARENAS_INVENTORY };
 
@@ -1140,6 +1141,9 @@ function majesticWallsToSchema3(source) {
 }
 
 export function normalizeArenasProject(input) {
+  return remembered(normalizeArenasProject, input, "", () => normalizeArenasProjectRaw(input));
+}
+function normalizeArenasProjectRaw(input) {
   const source = majesticWallsToSchema3(plain(input));
   /* Арена мода (`arena-mod.js`): работа про зал самого мода и его листы; без неё поля нет — прежние работы не меняются. */
   const mod = normalizeArenaMod(source.mod);

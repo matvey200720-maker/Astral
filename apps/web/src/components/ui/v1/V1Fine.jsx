@@ -6,6 +6,7 @@
 import { useId, useState } from "react";
 import { tr, useTr } from "../../../locales/ui.js";
 import { CaretDown } from "../icons.jsx";
+import { useManualShut } from "./fold.js";
 import "./v1.css";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
@@ -30,12 +31,18 @@ export function V1Fine({
 }) {
   useTr();
   const [own, setOwn] = useState(defaultOpen);
-  const shown = open !== undefined ? open : own;
+  /* Повторный щелчок сворачивает блок и тогда, когда родитель держит его открытым и закрытие не принял (`fold.js`). */
+  const [shown, setShut] = useManualShut(open !== undefined ? open : own);
   const bodyId = useId();
   const text = title ?? tr("Тонкая настройка");
   const flip = () => {
-    if (open === undefined) setOwn(!shown);
-    onOpenChange?.(!shown);
+    const next = !shown;
+    if (next && (open !== undefined ? open : own)) setShut(false);
+    else {
+      if (open === undefined) setOwn(next);
+      if (!next) setShut(true);
+    }
+    onOpenChange?.(next);
   };
   return (
     <div className={cx("ui-v1-fine", shown && "is-open", className)}>

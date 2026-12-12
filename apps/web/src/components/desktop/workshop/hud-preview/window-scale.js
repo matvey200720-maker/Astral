@@ -31,25 +31,36 @@ export function gameZoomBasis(
   return Number(monitorWidth) > 0 ? "monitor" : "none";
 }
 
+/* Ширина кадра прошлого входа по месту и форме кадра: стартовая догадка, не истина — замер до отрисовки её исправляет. */
+const lastFrameWidths = new Map();
+
 /**
  * `gameZoom` для кадра формы `aspect`, вписанного в коробку `ref` целиком: `{ zoom, basis }`.
  * `aspect` — форма КАДРА В ОКНЕ: у растянутого экрана это форма монитора (`resolveScreenView().monitorAspect`).
+ * `memory` — имя места (редактор), необязательно: с ним первый кадр встаёт по ширине кадра прошлого входа в это место, а замер её
+ * подтверждает. Без имени — как прежде: ширина 0 на первом кадре и вторая отрисовка владельца хука после замера (3.11, 12.12.2026:
+ * владелец хука — вся сцена прицела или панель мини-карты, и вторая отрисовка стоила 20–60 мс при ×4 на каждом входе).
  */
-export function useGameZoom(ref, aspect, gameWidth = null) {
-  const [frameWidth, setFrameWidth] = useState(0);
+export function useGameZoom(ref, aspect, gameWidth = null, memory = "") {
+  const key = memory ? `${memory}|${aspect}` : "";
+  const [frameWidth, setFrameWidth] = useState(
+    () => (key ? lastFrameWidths.get(key) : 0) || 0,
+  );
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return undefined;
     const measure = () => {
       const box = node.getBoundingClientRect();
-      setFrameWidth(Math.min(box.width, box.height * aspect));
+      const width = Math.min(box.width, box.height * aspect);
+      if (key && width > 0) lastFrameWidths.set(key, width);
+      setFrameWidth(width);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [ref, aspect]);
+  }, [ref, aspect, key]);
   return {
     zoom: gameZoom(frameWidth, gameWidth),
     basis: gameZoomBasis(gameWidth),

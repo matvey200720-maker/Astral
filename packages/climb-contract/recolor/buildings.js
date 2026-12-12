@@ -56,6 +56,7 @@ import YOUTOOL_INVENTORY from "./inventory/youtool.js";
 import { normalizePlaceItems, placeItemPlaced, placeItemWorld, placeItemsKnown, placeItemsSignature } from "./place-item-looks.js";
 import { BUILDING_ITEM_RULES, itemRuleOf } from "./scene-item-rules.js";
 import { hasPlaceModels, joinLostInCode, normalizePlaceModels, placeModelsLostInCode, placeModelsSignatureField } from "./place-models.js";
+import { remembered } from "./memo-input.js";
 
 export { MEGAMALL_INVENTORY, YOUTOOL_INVENTORY };
 export { BUILDING_WALL_LIMIT, BUILDING_WALL_OFFSET, BUILDING_WALL_WARN, buildingWallDecal, buildingWallIdentity, buildingWallOffset, buildingWallTexture, normalizeBuildingWall, normalizeBuildingWalls };
@@ -798,6 +799,9 @@ function buildingItemsOf(place, source) {
 }
 
 export function normalizeBuildingProject(place, input) {
+  return remembered(normalizeBuildingProject, input, String(place), () => normalizeBuildingProjectRaw(place, input));
+}
+function normalizeBuildingProjectRaw(place, input) {
   const source = plain(input);
   const parts = {};
   for (const id of BUILDING_PART_IDS)

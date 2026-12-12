@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { readyLoader } from "../../../ui/ready-loader.js";
+import { colorGestureId } from "../../../ui/color-gesture.js";
 import {
   ArrowCounterClockwise,
   ArrowUUpLeft,
@@ -323,6 +324,7 @@ function Editor({
       description,
       moduleId,
       property,
+      gesture: colorGestureId(),
     });
   const updateProject = (patch, description) =>
     commit({ ...project, ...patch }, description, "project");

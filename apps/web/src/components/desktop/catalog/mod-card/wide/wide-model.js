@@ -61,6 +61,19 @@ export function gunScene({ shelf = [], stageItems = [], cover = "" }) {
   );
 }
 
+/** Ключ кадра-ролика у одиночной части-эффекта (трассер, попадания, килл-эффект). */
+export const loopFrameKey = (part) => `loop:${part?.id || ""}`;
+
+/**
+ * Кадры карточки одиночного мода-эффекта с живой петлёй (владелец, 12.12.2026: «внутри карточки убрать эту фотку, а сделать сразу видео»): первым и главным стоит ролик из набора
+ * (на кадре его первый кадр, потом петля с эффектом автора, `Slide` + `LoopCardFrame`), старые фото-обложки (аэропорт, контейнер, лист текстур) из ленты уходят. Не картинки остаются как были:
+ * YouTube и ролики. `cover` — картинка на случай, если у набора для этого оружия нет постера: тогда стоит она, как у части редукса.
+ */
+export function loopFirstScene({ scene = [], part, cover = "" }) {
+  const rest = scene.filter((entry) => entry?.item?.type !== "image" && entry?.item?.type !== "placeholder");
+  return [{ key: loopFrameKey(part), item: { type: "image", src: cover, live: true }, name: "", model: "" }, ...rest];
+}
+
 /** Кадры, которые можно открыть во весь экран: не заглушка, не ролик YouTube, не наш проигрыватель. */
 export const viewableOf = (items) =>
   items

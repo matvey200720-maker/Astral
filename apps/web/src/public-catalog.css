@@ -795,6 +795,37 @@
   max-height: 60%;
 }
 
+/* Оптимизация (12.12.2026): значок меньше, под ним — две строки, что она меняет. */
+.desktop-app .ui-media-card-frame.is-part-sign.has-points {
+  grid-auto-flow: row;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+
+.desktop-app .ui-media-card-frame.is-part-sign.has-points > svg {
+  width: 20%;
+  max-height: 34%;
+}
+
+.desktop-app .part-sign-points {
+  display: grid;
+  gap: 4px;
+  max-width: 100%;
+  text-align: center;
+}
+
+.desktop-app .part-sign-point {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 /* «Собрать в мастерской» внутри пустого раздела (`EmptyState`, 17.10.2026):
    ряд карточек под фразой, как полка витрины — картинка, имя, что делает. */
 .desktop-app .ui-empty .public-catalog-routes {

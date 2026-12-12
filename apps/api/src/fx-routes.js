@@ -1,4 +1,5 @@
 import { createCdnPool } from "./cdn-parts.js";
+import { fxHitKitsFromEnv } from "./fx-hit-kits.js";
 import { fxLoopsFromEnv } from "./fx-loops.js";
 import { fxScenesFromEnv } from "./fx-scenes.js";
 
@@ -20,4 +21,8 @@ export function mountFxRoutes(
   app.get("/api/fx-loops/manifest", fxLoops.manifest);
   app.get("/api/fx-loops/file/:mode/:id/:name", fxLoops.file);
   app.get("/api/fx-loops/warm/:mode/:id/:name", fxLoops.warm);
+  /* «Ядра попаданий» редуксов (`packages/fx-loops/hit-kit.js`): разбор ядра автора, что сделала сборка редукса. */
+  const fxHitKits = fxHitKitsFromEnv(runtimeRoot, env, { pool });
+  app.get("/api/fx-hit-kits/kit/:id", fxHitKits.kit);
+  app.get("/api/fx-hit-kits/file/:id/:name", fxHitKits.file);
 }

@@ -25,6 +25,7 @@
  * запасным видом (`WorkCover`).
  */
 
+import { SNAPSHOT_BLANK, sourceIsBlank } from "../covers/picture-blank.js";
 import { coverShotOf } from "./cover-shots.js";
 import { frameShotEntry } from "../frame-shot.js";
 import { editorFrameState, whenEditorFrameReady } from "../frame-ready.js";
@@ -41,20 +42,39 @@ const READY_CHECKS = 2;
 
 let opening = null;
 
+const OPEN_LIMIT_MS = 4000;
+
+function noteStore(why) {
+  import("../covers/cover-journal.js")
+    .then(({ noteCoverFailure }) => noteCoverFailure({ kind: "хранилище", stage: "база картинок не открылась", why: String(why).slice(0, 80) }))
+    .catch(() => {});
+}
+
 function openStore() {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   opening ??= new Promise((resolve) => {
+    /* Не открылась (сбой, чужая вкладка, молчание дольше предела) — `null` сейчас, а следующее обращение пробует заново: сбой не навсегда. */
+    let waiting = 0;
+    const give = (db, why = "") => {
+      clearTimeout(waiting);
+      if (!db) {
+        opening = null;
+        noteStore(why);
+      }
+      resolve(db);
+    };
     let request;
     try {
       request = indexedDB.open(DB_NAME, 1);
-    } catch {
-      resolve(null);
+    } catch (error) {
+      waiting = setTimeout(() => give(null, error?.name || "open бросил"), 0);
       return;
     }
+    waiting = setTimeout(() => give(null, "нет ответа"), OPEN_LIMIT_MS);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => resolve(null);
-    request.onblocked = () => resolve(null);
+    request.onsuccess = () => give(request.result);
+    request.onerror = () => give(null, request.error?.name || "ошибка");
+    request.onblocked = () => give(null, "занята другим окном");
   });
   return opening;
 }
@@ -158,8 +178,9 @@ export function coverPlace(sourceWidth, sourceHeight, inset, { width, height } =
   return [Math.round((width - w) / 2), Math.round((height - h) / 2), w, h];
 }
 
-/* Снимок → WebP 640×400: обрезка, уменьшение и кодирование — в потоке (`snapshot-encode.js`). */
+/* Снимок → WebP 640×400: обрезка, уменьшение и кодирование — в потоке (`snapshot-encode.js`). Чёрный или прозрачный кадр обложкой не становится и не хранится (12.12.2026). */
 function coverFromBitmap(bitmap, shot) {
+  if (sourceIsBlank(bitmap, bitmap?.width, SNAPSHOT_BLANK)) return null;
   const { width, height } = WORK_COVER_SIZE;
   const size = [width, height];
   if (shot?.inset) return encodeBitmapWebp(bitmap, { quality: QUALITY, size, place: coverPlace(bitmap.width, bitmap.height, shot.inset) });

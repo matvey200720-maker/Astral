@@ -26,6 +26,7 @@ import {
 } from "../icons.jsx";
 import { PanelHelpContext } from "../panel-help.js";
 import { V1Help, V1HelpNote, useV1HelpSink } from "./V1Help.jsx";
+import { useManualShut } from "./fold.js";
 import { useV1Layers } from "./V1Layers.jsx";
 import { useV1RequiredRow } from "./required.js";
 import { sameRowProps, v1HasBody, v1Live } from "./row-same.js";
@@ -252,14 +253,28 @@ export function V1RowEye({
   );
 }
 
-/* Открыта ли строка: своё `open`, иначе список вокруг (`layer` — `{ open, toggle }` от `V1Row`), иначе своё состояние. */
+/*
+ * Открыта ли строка: своё `open`, иначе список вокруг (`layer` — `{ open, toggle }` от `V1Row`), иначе своё состояние.
+ *
+ * Как в «Фотошопе» (слово владельца 11.12.2026): щелчок по заголовку уже раскрытой строки сворачивает её — и тогда, когда раскрытием
+ * распоряжается родитель (выбранная на персонаже строка, открытая строка списка), а он закрытие не принял: `open` остаётся «да», потому что
+ * строка по-прежнему выбрана. Строка сворачивается сама (`shut`) и держится свёрнутой, пока родитель не поменяет своё слово
+ * (выбрал другую строку, закрыл и открыл снова); следующий щелчок по заголовку раскрывает её обратно, ничего у родителя не прося.
+ */
 function useRowOpen(id, given, layer, onOpenChange) {
   const [own, setOwn] = useState(false);
-  const open = given !== undefined ? given : layer ? layer.open : own;
+  const base = given !== undefined ? given : layer ? layer.open : own;
+  const [open, setShut] = useManualShut(base);
   const toggle = () => {
     const next = !open;
-    if (given === undefined && !layer) setOwn(next);
-    if (given === undefined && layer) layer.toggle(id);
+    if (next && base) {
+      /* Выбранная и свёрнутая вручную строка раскрывается обратно: родитель и так считает её открытой. */
+      setShut(false);
+    } else {
+      if (given === undefined && !layer) setOwn(next);
+      if (given === undefined && layer) layer.toggle(id);
+      if (!next) setShut(true);
+    }
     onOpenChange(next);
   };
   return [open, toggle];

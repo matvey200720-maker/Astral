@@ -647,31 +647,21 @@ button.mmc-overlay:active {
   position: absolute;
   inset: 0;
 }
-/*
- * «1:1 в игре» (09.12.2026): экран игры лежит в настоящем размере — один пиксель игры на пиксель экрана, поэтому он больше кадра редактора и
- * прокручивается. Сетка по центру кадра здесь вредна (выпирающее за край не достать прокруткой), поэтому блок; поля вокруг экрана — в
- * прокручиваемом слое, чтобы верх остался под органами кадра (`REAL_VIEW_PAD` в `minimap-tools/real-size.js` держит те же числа).
- */
-.mmc-position-stage.is-real {
-  display: block;
-  padding: 0;
+/* Край экрана игры на матовом фоне (владелец, 12.12.2026) — чуть ярче общей волосяной линии: видно, где кончается экран и где стоит карта. */
+.mmc-screen-window > .hud-preview-frame {
+  border-color: var(--astral-line-strong);
 }
-/* Колесо вниз-вверх у края кадра уходит странице редактора (владелец 16.11: «везде можно листать колесиком»), иначе под кадром 1:1 — а он
-   с 10.12 открывается сам, если разрешение игры известно, — «Линии HP» и остальное не долистать; вбок кадр держит своё. */
-.mmc-real-scroll {
+/* Под экраном: разрешение и сколько это пикселей мини-карты — то, что меняется, когда сам кадр тот же. */
+.mmc-screen-readout {
   position: absolute;
-  inset: 0;
-  overflow: auto;
-  overscroll-behavior-x: contain;
-  overscroll-behavior-y: auto;
-}
-.mmc-real-pad {
-  box-sizing: content-box;
-  width: max-content;
-  padding: 64px 24px 24px;
-}
-.mmc-real-pad > .mmc-screen-fit {
-  flex: none;
+  right: 24px;
+  bottom: 18px;
+  left: 24px;
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-micro);
+  text-align: center;
+  pointer-events: none;
 }
 .mmc-positioned-map {
   position: absolute;

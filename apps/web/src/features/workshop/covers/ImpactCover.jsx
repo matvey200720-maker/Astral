@@ -89,6 +89,13 @@ export function coverBodyZone(state) {
       };
 }
 
+/** У тела свой эффект автора (зона включена и не пуста), а не штатная кровь: по нему плитка решает, снимать ли «в тело» или «в голову». */
+export function coverBodyIsOwn(state) {
+  const impact = parseEffectsState(state)?.impact;
+  const own = impact?.enabled && impact.removeAll !== true ? impact.zones?.body : null;
+  return Boolean(own?.enabled && own.layers?.length);
+}
+
 /**
  * Свой эффект автора на голове для обложки или `null`. Кровь редукса бывает убрана с тела, а свой эффект стоит только в голове (пробный редукс
  * competitive v2, 01.12.2026: всё тело «-», выход пули из головы — `scr_clown_bul`): кадр «в тело» тогда пуст, и обложку снимает сцена «в голову».
