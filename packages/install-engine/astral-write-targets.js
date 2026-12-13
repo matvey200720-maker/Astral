@@ -36,6 +36,7 @@ export const ASTRAL_WRITE_GROUPS = Object.freeze([
   "sound",
   "tattoos",
   "animations",
+  "npc",
   "text",
 ]);
 
@@ -231,6 +232,17 @@ const RULES = Object.freeze([
     /* любая анимация игры (`animation-install.js` ищет словарь по имени) */
     pattern: /\.ycd$/,
     search: [".ycd"],
+  },
+  {
+    group: "npc",
+    functions: ["npc"],
+    /* редактор NPC (`apps/desktop/src/npc/`, только альфа): целые вложенные архивы — модель в дополнении пака (`dlc_patch/<пак>/…`, пак парковщика и
+       полицейской) и общий архив поз `clip_amb@.rpf` (`npc-models.js`: `overlayTarget`, `AMBIENT_CLIP_ARCHIVE`) */
+    entries: [
+      "dlc_patch/patchday3ng/x64/models/cdimages/patchday3ng.rpf",
+      "dlc_patch/patchday4ng/x64/models/cdimages/patchday4ng.rpf",
+      "x64/anim/ingame/clip_amb@.rpf",
+    ],
   },
 ]);
 

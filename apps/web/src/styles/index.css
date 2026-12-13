@@ -109,7 +109,7 @@
 @import "../loader-setup.css" layer(components);
 @import "../vanilla-guard.css" layer(components);
 @import "../build-passport.css" layer(components);
-@import "../closed-part/part-15.css" layer(components);
+@import "../closed-part/part-16.css" layer(components);
 @import "../closed-part/part-09.css" layer(components);
 @import "../closed-part/part-12.css" layer(components);
 @import "../closed-part/part-11.css" layer(components);
@@ -227,6 +227,8 @@
 /* «Групповые метки» — метки игры плитками и кадр с улицей (задача 21 ТЗ 18.10.2026, вечер). */
 @import "../features/workshop/group-markers-editor/group-markers-editor.css" layer(overrides);
 @import "../features/workshop/animals-editor/animals-editor.css" layer(overrides);
+/* «NPC» — кадр модели и список моделей (13.12.2026, только альфа). */
+@import "../features/workshop/npc-editor/npc-editor.css" layer(overrides);
 /* «Дым из-под колёс» — машина на матовом полу и строки целей (ТЗ 11.10.2026, вечер). */
 @import "../features/workshop/wheel-smoke-editor/wheel-smoke-editor.css" layer(overrides);
 /* Деревья, раздел «Листопад» — формы листьев плитками (26.11.2026). */

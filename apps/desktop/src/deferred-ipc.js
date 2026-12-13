@@ -81,6 +81,7 @@ const CHANNELS = {
   animals: words(`
     ANIMALS_LIST ANIMALS_READ WORKSHOP_PLAN_ANIMALS WORKSHOP_APPLY_ANIMALS
   `),
+  npc: words("NPC_LIST NPC_READ NPC_ANIMATION WORKSHOP_PLAN_NPC WORKSHOP_APPLY_NPC WORKSHOP_REMOVE_NPC"),
   "wheel-smoke-read": words("WORKSHOP_READ_WHEEL_SMOKE WORKSHOP_READ_WHEEL_SMOKE_CAR WORKSHOP_READ_VEHICLE_SIRENS"),
   "wheel-smoke": words("WORKSHOP_PLAN_WHEEL_SMOKE WORKSHOP_APPLY_WHEEL_SMOKE"),
   recolor: words(`
@@ -393,6 +394,7 @@ const MODULES = [
   lazy("tree-leaves", () => import("./tree-leaves-ipc.js"), "registerTreeLeavesIpc", asIs),
   lazy("wallbang", () => import("./wallbang-ipc.js"), "registerWallbangIpc", asIs),
   lazy("animals", () => import("./animals/animals-ipc.js"), "registerAnimalsIpc", asIs),
+  lazy("npc", () => import("./npc/npc-ipc.js"), "registerNpcIpc", asIs),
   /* Каналы чтения, которые окно зовёт само, — свои маленькие модули без сборщиков редактора (03.12.2026): дым, база эффектов, значки стволов. */
   lazy("wheel-smoke-read", () => import("./wheel-smoke-read-ipc.js"), "registerWheelSmokeReadIpc", extend([])),
   lazy("wheel-smoke", () => import("./wheel-smoke-ipc.js"), "registerWheelSmokeIpc", asIs),

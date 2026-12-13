@@ -1,4 +1,4 @@
-import { variantOf } from "../../../closed-part/part-17.js";
+import { variantOf } from "../../../closed-part/part-18.js";
 import { chooseBundleVariant } from "./bundle-choices.js";
 import { bundleVariantOf } from "./bundle-state.js";
 import { chosenMapWork, mapChoiceKey } from "./map-works.js";

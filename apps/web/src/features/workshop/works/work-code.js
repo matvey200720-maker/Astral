@@ -41,7 +41,7 @@
    ходит между людьми с разными языками интерфейса. Таблица живёт в
    договоре каталога (`@modovik/publishing`, work.js): по ней же сервер
    принимает работу мастерской как мод каталога. */
-import { WORK_CODE_KINDS } from "../../../closed-part/part-17.js";
+import { WORK_CODE_KINDS } from "../../../closed-part/part-18.js";
 
 export { WORK_CODE_KINDS };
 

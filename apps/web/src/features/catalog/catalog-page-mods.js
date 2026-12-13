@@ -1,4 +1,4 @@
-import { variantOf } from "../../closed-part/part-17.js";
+import { variantOf } from "../../closed-part/part-18.js";
 import { catalogCategoryForMod, isCatalogBundle, listedCatalogMods, postKeyOf } from "../../catalog-utils.js";
 import {
   catalogKinds,

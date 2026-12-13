@@ -3,6 +3,7 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const SHEET_BODY_TYPE = closedPart;
-export const packSheets = closedPart;
-export const unpackSheets = closedPart;
+export const astralQaWearCharacter = closedPart;
+export const catalogTrust = closedPart;
+export const signedForSandbox = closedPart;
+export const withSandboxSignatures = closedPart;

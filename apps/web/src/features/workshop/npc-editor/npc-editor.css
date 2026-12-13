@@ -1,0 +1,174 @@
+/*
+ * «NPC» мастерской (13.12.2026). Каркас `EditorShell` (слои справа, кадр посередине). Цвета, отступы и шрифты — токены словаря;
+ * панели плотные, без размытия (docs/3D.md, правило 9).
+ */
+
+.npc-editor[data-layout="studio"] {
+  --editor-panel-w: clamp(300px, 26vw, 460px);
+}
+
+/* --- Кадр --- */
+
+.npc-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--astral-radius);
+  background: var(--astral-surface-sunken);
+  touch-action: none;
+  cursor: grab;
+}
+
+.npc-stage:active {
+  cursor: grabbing;
+}
+
+.npc-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.npc-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity var(--astral-duration-fast) var(--astral-ease);
+}
+
+.npc-stage[data-ready] .npc-canvas {
+  opacity: 1;
+}
+
+.npc-stage-note {
+  position: absolute;
+  inset: 0 0 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-body);
+  text-align: center;
+  pointer-events: none;
+}
+
+.npc-stage-note.is-error {
+  color: var(--astral-warning);
+}
+
+.npc-stage-note small {
+  max-width: 60ch;
+  color: var(--astral-ink-faint);
+  font-size: var(--astral-text-small);
+}
+
+.npc-stage-note i {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--astral-line-strong);
+  border-top-color: var(--astral-accent);
+  border-radius: 50%;
+  animation: npc-spin 0.9s linear infinite;
+}
+
+@keyframes npc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.npc-stage-caption {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--astral-line);
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  cursor: default;
+}
+
+/* --- Список моделей внутри строки «Модель игры» --- */
+
+.npc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: min(36vh, 320px);
+  min-height: 180px;
+  padding: 8px 0;
+}
+
+.npc-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.npc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  /* Строка выбирается пальцем: не ниже мишени (аудит «hit-target», 28 px). */
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--astral-radius-sm);
+  background: transparent;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.npc-row:hover {
+  background: var(--astral-surface-hover);
+}
+
+.npc-row.is-on {
+  background: var(--astral-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--astral-line-strong);
+}
+
+.npc-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.npc-row small {
+  /* Имя важнее файла: длинное имя файла сжимается с многоточием, а не съедает имя. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--astral-ink-faint);
+  font-size: var(--astral-text-micro);
+}
+
+.npc-empty {
+  margin: 12px 4px;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+}

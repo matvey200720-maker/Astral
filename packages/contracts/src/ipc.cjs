@@ -160,6 +160,13 @@ const IPC_CHANNELS = Object.freeze({
   ANIMALS_READ: "modovik:animals-read",
   WORKSHOP_PLAN_ANIMALS: "modovik:workshop-plan-animals",
   WORKSHOP_APPLY_ANIMALS: "modovik:workshop-apply-animals",
+  /* «NPC» (13.12.2026, только alpha и dev): список и тело педа — чтение; план, «Применить» и «Убрать из игры» — заплатки update.rpf. */
+  NPC_LIST: "modovik:npc-list",
+  NPC_READ: "modovik:npc-read",
+  NPC_ANIMATION: "modovik:npc-animation",
+  WORKSHOP_PLAN_NPC: "modovik:workshop-plan-npc",
+  WORKSHOP_APPLY_NPC: "modovik:workshop-apply-npc",
+  WORKSHOP_REMOVE_NPC: "modovik:workshop-remove-npc",
   WORKSHOP_PLAN_RECOLOR: "modovik:workshop-plan-recolor",
   WORKSHOP_CANCEL_RECOLOR_PLAN: "modovik:workshop-cancel-recolor-plan",
   WORKSHOP_PLAN_PROGRESS: "modovik:workshop-plan-progress",

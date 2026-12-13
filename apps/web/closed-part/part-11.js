@@ -3,8 +3,4 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const bundleRoot = closedPart;
-export const qaFilesHandler = closedPart;
-export const qaPackGrant = closedPart;
-export const qaPackPublicKey = closedPart;
-export const qaPacks = closedPart;
+export const astralQaNpc = closedPart;

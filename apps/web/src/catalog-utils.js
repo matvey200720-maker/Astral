@@ -1,4 +1,4 @@
-import { variantOf } from "./closed-part/part-17.js";
+import { variantOf } from "./closed-part/part-18.js";
 import { GENDER_LABELS } from "@modovik/clothing/taxonomy";
 import { withoutAttachmentCards } from "./features/catalog/attachment-cards.js";
 import { catalogLabel } from "./features/catalog/catalog-words.js";

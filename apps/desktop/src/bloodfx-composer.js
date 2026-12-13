@@ -117,7 +117,7 @@ function reportSkipped(report, patch, log) {
   const total = (patch?.routes?.length || 0) + (patch?.effects?.length || 0);
   if (notes.length >= total) {
     throw new Error(
-      `В bloodfx.dat игры нет ни одной записи, которую правит этот мод: ${notes[0]}${notes.length > 1 ? ` (и ещё ${notes.length - 1})` : ""}. Установка отменена — мод ничего бы не изменил.`,
+      `В bloodfx.dat игры нет ни одной записи, которую правит этот мод: ${notes[0]}${notes.length > 1 ? ` (и ещё ${notes.length - 1})` : ""} — установка отменена: мод ничего бы не изменил.`,
     );
   }
   log({

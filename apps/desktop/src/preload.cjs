@@ -64,6 +64,8 @@ const adsEnabled = process.argv.includes("--astral-ads=1");
 const serverInteriorsOn = process.argv.includes("--astral-server-interiors=1");
 /* Новый вид мастерской «Вариант 1» открывает главный процесс на alpha, beta и release (`workshop-v1-flag.js`). */
 const workshopV1On = process.argv.includes("--astral-workshop-v1=1");
+/* Редактор «NPC» открывает главный процесс на alpha, beta, release и dev (`npc/npc-flag.js`). */
+const npcOn = process.argv.includes("--astral-npc=1");
 let queuedDeepLink = "";
 const deepLinkListeners = new Set();
 
@@ -197,6 +199,7 @@ contextBridge.exposeInMainWorld("modovik", {
   adsEnabled,
   serverInteriors: { enabled: serverInteriorsOn },
   workshopV1: { enabled: workshopV1On },
+  npc: { enabled: npcOn },
   demoContext: demoMode
     ? {
         account: {
@@ -480,6 +483,16 @@ contextBridge.exposeInMainWorld("modovik", {
   readAnimal: (input) => invoke(IPC.ANIMALS_READ, input),
   planAnimals: (input) => invoke(IPC.WORKSHOP_PLAN_ANIMALS, input),
   applyAnimals: (input) => invoke(IPC.WORKSHOP_APPLY_ANIMALS, input),
+  ...(npcOn
+    ? {
+        listNpc: (input) => invoke(IPC.NPC_LIST, input),
+        readNpc: (input) => invoke(IPC.NPC_READ, input),
+        readNpcAnimation: (input) => invoke(IPC.NPC_ANIMATION, input),
+        planNpc: (input) => invoke(IPC.WORKSHOP_PLAN_NPC, input),
+        applyNpc: (input) => invoke(IPC.WORKSHOP_APPLY_NPC, input),
+        removeNpc: (input) => invoke(IPC.WORKSHOP_REMOVE_NPC, input),
+      }
+    : {}),
   /* Наборы перекраски: план — один канал, «Применить» — канал набора. */
   planRecolor: (input) => invoke(IPC.WORKSHOP_PLAN_RECOLOR, input),
   cancelRecolorPlan: (input) => invoke(IPC.WORKSHOP_CANCEL_RECOLOR_PLAN, input),

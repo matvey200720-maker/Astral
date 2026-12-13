@@ -95,7 +95,10 @@ export function sectionOfCatalogMod(mod) {
   const text = first(mod.catalogSection, mod.category, mod.catalogCategory);
   if (slot === "minimap" || slot === "minimap-zoom") return "minimap";
   if (slot === "timecycle") return "timecycle";
-  if (slot === "fonts") return "fonts";
+  /* Полка «Шрифты и HUD» держит и шрифты, и цвета HUD (`menu-editors.js`: `font`, `hudcolor` → `fonts`). Шрифтов в
+     каталоге 13.12 нет, только цвета HUD: без них задание дня 13 «Поставь шрифт» выполнить было нельзя. */
+  if (slot === "fonts" || slot === "font" || slot === "hudcolor")
+    return "fonts";
   if (slot === "crosshair") return "reticle";
   if (slot === "kill-effects") return "kill-effect";
   if (slot === "tracers") return "tracers";
@@ -128,6 +131,7 @@ export function toolOfWork(job) {
   if (slot === "hit-effects") return "hit-effect";
   if (slot === "timecycle") return "timecycle";
   if (slot === "target-hp") return "target-hp";
+  if (slot === "fonts") return "fonts";
   if (slot === "fire-explosions" || slot === "wheel-smoke") return "effects";
   // Одна студия ставит и скин ствола, и покраску одежды; различает их подпись редактора (на языке окна).
   if (/gun-studio/.test(String(job.key ?? "").toLowerCase())) {

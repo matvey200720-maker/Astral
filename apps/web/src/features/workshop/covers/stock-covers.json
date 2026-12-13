@@ -76,6 +76,9 @@
     "mslzones": {
       "text": false
     },
+    "npc": {
+      "text": false
+    },
     "reticle": {
       "text": false
     },

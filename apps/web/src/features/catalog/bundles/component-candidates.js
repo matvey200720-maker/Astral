@@ -1,4 +1,4 @@
-import { variantOf } from "../../../closed-part/part-17.js";
+import { variantOf } from "../../../closed-part/part-18.js";
 import { isCatalogBundle } from "../../../catalog-utils.js";
 import { sourceParts } from "./component-state.js";
 import { slotsOf } from "./component-choices.js";

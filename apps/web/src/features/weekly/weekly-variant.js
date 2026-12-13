@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { variantOf } from "../../closed-part/part-17.js";
+import { variantOf } from "../../closed-part/part-18.js";
 import { variantLabelText, variantSiblings } from "../../catalog-utils.js";
 import {
   rememberVariant,

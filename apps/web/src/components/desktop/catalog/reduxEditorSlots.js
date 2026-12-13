@@ -7,6 +7,7 @@
 
 import { isWorkshopEditorHidden } from "../../../features/workshop/hidden-editors.js";
 import { isServerInteriorsSlotOff } from "../../../features/workshop/server-interiors/enabled.js";
+import { isNpcSlotOff } from "../../../features/workshop/npc-editor/enabled.js";
 
 const reduxInteriorSlot = {
   id: "interior",
@@ -596,6 +597,30 @@ const reduxAnimalsSlot = {
   },
 };
 
+/*
+ * «NPC» (13.12.2026, только Astral Alpha и dev): парковщик и полицейская сюжетной GTA V — цвет, прозрачность и другая модель вместо
+ * NPC с закреплённым видом. Заплаткой `update.rpf`, без скриптов.
+ */
+const reduxNpcSlot = {
+  id: "npc",
+  title: {
+    ru: "NPC",
+    uk: "NPC",
+    en: "NPC",
+    de: "NPC",
+    pl: "NPC",
+    fr: "PNJ",
+  },
+  description: {
+    ru: "Цвет, прозрачность и другая модель вместо парковщика и полицейской сюжетной GTA V",
+    uk: "Колір, прозорість і інша модель замість паркувальника та поліцейської сюжетної GTA V",
+    en: "Colour, transparency and another model instead of the valet and the policewoman in story-mode GTA V",
+    de: "Farbe, Transparenz und ein anderes Modell statt Parkwächter und Polizistin im Story-Modus von GTA V",
+    pl: "Kolor, przezroczystość i inny model zamiast parkingowego i policjantki w trybie fabularnym GTA V",
+    fr: "Couleur, transparence et autre modèle à la place du voiturier et de la policière de GTA V (mode histoire)",
+  },
+};
+
 export const REDUX_EDITOR_SLOTS = Object.freeze([
   reduxInteriorSlot,
   reduxClimbingSlot,
@@ -632,5 +657,7 @@ export const REDUX_EDITOR_SLOTS = Object.freeze([
   reduxSniperCrosshairSlot,
   /* «Животные» (05.11.2026). */
   reduxAnimalsSlot,
+  /* «NPC» (13.12.2026, только alpha и dev). */
+  reduxNpcSlot,
   /* Скрытые редакторы (`hidden-editors.js`) — без плитки на полке и в поиске. */
-].filter((slot) => !isWorkshopEditorHidden(slot.id) && !isServerInteriorsSlotOff(slot.id)));
+].filter((slot) => !isWorkshopEditorHidden(slot.id) && !isServerInteriorsSlotOff(slot.id) && !isNpcSlotOff(slot.id)));

@@ -1,4 +1,4 @@
-import { qaDesktopBridge } from "./closed-part/part-16.js";
+import { qaDesktopBridge } from "./closed-part/part-17.js";
 import { API_ROUTES } from "@modovik/contracts/api";
 import { downloadsAcceleratedNow } from "./features/downloads/accelerated.js";
 import { tr } from "./locales/ui.js";
@@ -1234,6 +1234,44 @@ export async function applyAnimals(input) {
   if (!desktop?.applyAnimals)
     throw new Error("Животные ставятся только в Astral Desktop — перезапустите приложение, если оно уже открыто.");
   return desktop.applyAnimals(input);
+}
+/*
+ * NPC (13.12.2026, только Astral Alpha и dev): список и тело педа читает поток чтения игры, план собирает заплатки в том же потоке,
+ * «Применить» кладёт их в `update.rpf`, «Убрать из игры» удаляет. Моста нет (beta, release, браузер) — редактора нет.
+ */
+const NPC_ONLY_DESKTOP = "NPC ставятся только в Astral Desktop — перезапустите приложение, если оно уже открыто.";
+export function npcSupported() {
+  return typeof desktopBridge()?.applyNpc === "function";
+}
+export async function listNpc(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.listNpc) return null;
+  return desktop.listNpc(input);
+}
+export async function readNpc(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readNpc) return null;
+  return desktop.readNpc(input);
+}
+export async function readNpcAnimation(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readNpcAnimation) return null;
+  return desktop.readNpcAnimation(input);
+}
+export async function planNpc(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.planNpc) throw new Error(NPC_ONLY_DESKTOP);
+  return desktop.planNpc(input);
+}
+export async function applyNpc(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.applyNpc) throw new Error(NPC_ONLY_DESKTOP);
+  return desktop.applyNpc(input);
+}
+export async function removeNpc(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.removeNpc) throw new Error(NPC_ONLY_DESKTOP);
+  return desktop.removeNpc(input);
 }
 /*
  * Наборы перекраски (запретные зоны, завод, ангар, маппинг): план один на

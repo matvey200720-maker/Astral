@@ -5,18 +5,19 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { astralQaGunpacks } from "./closed-part/part-10.js";
 import { astralQaArenaModHall } from "./closed-part/part-03.js";
-import { astralQaStandingBody } from "./closed-part/part-13.js";
+import { astralQaStandingBody } from "./closed-part/part-14.js";
 import { astralQaGameTattoos } from "./closed-part/part-08.js";
 import { astralQaAnimations } from "./closed-part/part-02.js";
 import { astralQaAnimals } from "./closed-part/part-01.js";
-import { astralQaWearCharacter } from "./closed-part/part-14.js";
+import { astralQaNpc } from "./closed-part/part-11.js";
+import { astralQaWearCharacter } from "./closed-part/part-15.js";
 import { astralQaGameWeapons } from "./closed-part/part-09.js";
-import { SHEET_BODY_TYPE, packSheets } from "./closed-part/part-15.js";
+import { SHEET_BODY_TYPE, packSheets } from "./closed-part/part-16.js";
 import { astralQaFxLoops } from "./closed-part/part-06.js";
 import { astralQaFxScenes } from "./closed-part/part-07.js";
-import { astralQaSkyClip } from "./closed-part/part-12.js";
+import { astralQaSkyClip } from "./closed-part/part-13.js";
 import { astralQaBigMapCovers } from "./closed-part/part-04.js";
-import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./closed-part/part-11.js";
+import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./closed-part/part-12.js";
 import { qaCacheDir } from "./closed-part/part-05.js";
 import { astralOcrAssets } from "./ocr-assets.js";
 import { astralUiText, uiTextChunk } from "./ui-text-plugin.js";
@@ -1211,6 +1212,7 @@ export default defineConfig(({ mode, command }) => {
       alsoInPerfPreview(astralQaGameTattoos()),
       astralQaAnimations(),
       astralQaAnimals(),
+      astralQaNpc(),
       astralQaWearCharacter(),
       astralQaGameWeapons(),
       astralOcrAssets(),

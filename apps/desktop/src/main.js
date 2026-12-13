@@ -73,7 +73,7 @@ import {
   legacyRuntimeGuard,
 } from "./legacy-runtime-guard.js";
 import { desktopShooters } from "./service-shooters.js";
-import { appWindow, applyTitlebarTheme, raiseAppWindow, serverInteriorsArguments, workshopV1Arguments } from "./app-window.js";
+import { appWindow, applyTitlebarTheme, raiseAppWindow, serverInteriorsArguments, workshopV1Arguments, npcArguments } from "./app-window.js";
 import { applyGpuPreference, guardStartup, guardWindow } from "./startup-guards.js";
 import { showStartupFailure } from "./startup-failure-words.js";
 import { createAppPresence, registerAppPresenceIpc } from "./app-presence.js";
@@ -354,7 +354,7 @@ function createWindow({ splash = false } = {}) {
         ...(demoMode ? ["--astral-demo=1"] : []),
         ...(localDeveloperMode ? ["--astral-local-developer=1"] : []),
         ...(localFirstRunQaMode ? ["--astral-local-first-run-qa=1"] : []),
-        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []), ...serverInteriorsArguments({ channel: ownBranch, packaged: app.isPackaged }), ...workshopV1Arguments({ channel: ownBranch, packaged: app.isPackaged }), // «Интерьеры серверов»: alpha, release и dev; «Мастерская V1» (и склейка вещей): alpha, beta, release
+        ...(process.env.ASTRAL_ADS_ENABLED === "1" ? ["--astral-ads=1"] : []), ...serverInteriorsArguments({ channel: ownBranch, packaged: app.isPackaged }), ...workshopV1Arguments({ channel: ownBranch, packaged: app.isPackaged }), ...npcArguments({ channel: ownBranch, packaged: app.isPackaged }), // «Интерьеры серверов»: alpha, release и dev; «Мастерская V1» (и склейка вещей): alpha, beta, release
       ],
     },
   });

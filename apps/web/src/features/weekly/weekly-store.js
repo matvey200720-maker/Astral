@@ -74,13 +74,24 @@ function publish(next) {
   for (const listener of listeners) listener();
 }
 
+/* Плановый вопрос — только пока витрину кто-то смотрит. В окне подписчик (значок) есть всегда; без подписчиков таймер гаснет,
+   и следующий подписчик запускает опрос заново (`start`). 13.12: в тестах таймер срабатывал после разборки среды — «window is not defined». */
+function tick() {
+  timer = null;
+  if (!listeners.size) {
+    started = false;
+    return;
+  }
+  void refreshWeekly();
+}
+
 function plan() {
   clearTimeout(timer);
   const change = snapshot.data
     ? Date.parse(snapshot.data.nextChangeAt) - Date.now() + AFTER_CHANGE_MS
     : Infinity;
   timer = setTimeout(
-    () => void refreshWeekly(),
+    tick,
     Math.max(AFTER_CHANGE_MS, Math.min(REFRESH_MS, change)),
   );
 }
@@ -125,7 +136,7 @@ function start() {
   if (started) return;
   started = true;
   clearTimeout(timer);
-  timer = setTimeout(() => void refreshWeekly(), FIRST_ASK_MS);
+  timer = setTimeout(tick, FIRST_ASK_MS);
 }
 
 function subscribe(listener) {

@@ -110,7 +110,7 @@ export const WORKSHOP_EDITOR_SLOT_ORDER = Object.freeze([
  * «Животные» (05.11.2026) — отдельной карточкой в самом низу списка инструментов графики (слово владельца): ниже даже тех
  * плиток, которых нет в списке выше и которые по умолчанию встают в его хвост.
  */
-export const WORKSHOP_EDITOR_BOTTOM_SLOTS = Object.freeze(["animals"]);
+export const WORKSHOP_EDITOR_BOTTOM_SLOTS = Object.freeze(["animals", "npc"]);
 
 /*
  * Плитки, которым место в конце каталога.

@@ -44,6 +44,8 @@ const COVER_KIND_BY_SLOT = Object.freeze({
   wallbang: "wallbang",
   /* «Животные» (05.11.2026): штатная обложка — кабан из файлов игры, снят с предпросмотра редактора. */
   animals: "animals",
+  /* «NPC» (13.12.2026, только Alpha и dev): штатная обложка — парковщик на сетке, снят с кадра редактора. */
+  npc: "npc",
   "forbidden-zones": "zones",
   factory: "factory",
   hangar: "hangar",

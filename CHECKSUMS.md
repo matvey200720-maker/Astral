@@ -24,6 +24,9 @@ Get-FileHash .\AstralBetaSetup.exe -Algorithm SHA256
 
 | Версия | Файл | SHA-256 |
 |---|---|---|
+| 1.0.36 | `base.zip` | `3065fd46ac413a8e92932b090d4133cd57a29600f366703b427f3903347b9cab` |
+| 1.0.36 | `web.bundle` | `fc5b8027c64144b27aae5831caaa2095b4d229bb0c33382a46b3ba86d92a7763` |
+| 1.0.36 | `manifest.json` | `b885713b1391aae4028f963c7d5c463e425e540c41993767a7a3a8b0247b634c` |
 | 1.0.35 | `base.zip` | `5123dd249621e11e9a08364089153986e10e6d582a8fdbe1061940a95e61d07d` |
 | 1.0.35 | `web.bundle` | `d6239ad79846b350b298ddef9fd0456f4ba7872790b1f95cf091f3db37540221` |
 | 1.0.35 | `manifest.json` | `15901f791dea8289b41444a615130a3c013e9ab89fa4da471a6f3834f9cc556d` |

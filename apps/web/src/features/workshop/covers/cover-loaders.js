@@ -63,6 +63,7 @@ const LOADERS = Object.freeze({
   sound: () => import("./SoundCover.jsx"),
   /* «Животные» (05.11.2026): штатная картинка — стандартный кабан; без рисователя в списке плитка оставалась пустой. */
   animals: () => import("./AnimalsCover.jsx"),
+  npc: () => import("./NpcCover.jsx"),
 });
 
 const lazies = new Map();

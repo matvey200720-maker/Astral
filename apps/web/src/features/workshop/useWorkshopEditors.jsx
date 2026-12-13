@@ -28,6 +28,7 @@ import { readyLoader } from "../../components/ui/ready-loader.js";
 import { Skeleton, skeletonDelay } from "../../components/ui/Skeleton.jsx";
 import EditorSkeleton from "../../components/ui/EditorSkeleton.jsx";
 import { isServerInteriorsSlotOff } from "./server-interiors/enabled.js";
+import { isNpcSlotOff } from "./npc-editor/enabled.js";
 import { closedEditorNote, isWorkshopEditorClosed } from "./hidden-editors.js";
 import { WORKSHOP_OPEN_EDITOR_EVENT, rememberEditorFocus } from "./editor-links.js";
 import { useKeptShelf } from "./kept-shelf.jsx";
@@ -215,7 +216,9 @@ const loadRoadsStudio = cachedLoad(() => import("./roads-editor/RoadsStudio.jsx"
 const RoadsStudio = React.lazy(loadRoadsStudio);
 /* «Животные» (05.11.2026): модель животного из файлов игры (three.js), цвет, свечение и метка — свой кусок. */
 const loadAnimalsStudio = cachedLoad(() => import("./animals-editor/AnimalsStudio.jsx"));
+const loadNpcStudio = cachedLoad(() => import("./npc-editor/NpcStudio.jsx"));
 const AnimalsStudio = React.lazy(loadAnimalsStudio);
+const NpcStudio = React.lazy(loadNpcStudio);
 /*
  * Студия звука: свой разбор AWC, свой офлайн-рендер и сессия в главном
  * процессе — грузится отдельным куском, как и остальные тяжёлые редакторы.
@@ -493,6 +496,12 @@ const EDITORS = {
     Component: AnimalsStudio,
     props: (payload, { close, onNotice }) => ({ onExit: close, onNotice }),
   },
+  /* «NPC» (13.12.2026): только Astral Alpha и dev (`npc-editor/enabled.js`). */
+  npc: {
+    load: loadNpcStudio,
+    Component: NpcStudio,
+    props: (payload, { close, onNotice }) => ({ onExit: close, onNotice }),
+  },
   sound: {
     load: loadSoundStudio,
     Component: SoundStudio,
@@ -704,6 +713,8 @@ const OWN_EDITOR_SLOTS = {
   roads: "roads",
   /* «Животные» (05.11.2026): кабан, олень, собаки, птицы, рыбы — цвет, свечение и метка над животным. */
   animals: "animals",
+  /* «NPC» (13.12.2026): парковщик и полицейская — цвет, прозрачность и модель игры. */
+  npc: "npc",
   /* Слот `kill-effects` — это модификатор `hud_def_desat_cold_kill`, эффект на
      экране после убийства, а не эффект попадания пули. Поэтому у него свой
      редактор, а зоны попаданий живут в студии эффектов под `hit-effects`. */
@@ -738,6 +749,8 @@ const OWN_EDITOR_SLOTS = {
 function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
   /* Закрытый редактор («Полоска HP», 09.12.2026, `hidden-editors.js`) не открывается ниоткуда: ни с полки, ни из «Моих работ», ни из корзины. */
   if (isWorkshopEditorClosed(slotId)) return null;
+  /* «NPC» выключен (не alpha и не dev): редактора нет ни с полки, ни из «Моих работ». */
+  if (isNpcSlotOff(slotId)) return null;
   /* Оптимизация — раздел мастерской, а не плитка: слота у неё нет. */
   if (section === "optimization") return { editor: "optimizer", payload: {} };
   if (section === "animations") return { editor: "animations", payload: {} };

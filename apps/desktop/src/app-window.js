@@ -3,6 +3,8 @@ import { isServiceWindow } from "./service-windows.js";
 
 /* Ключ окна «Интерьеры серверов» (alpha и dev) — через модуль окна: у `main.js` предел строк (verify-web-architecture). */
 export { serverInteriorsArguments } from "./server-interiors-flag.js";
+/* Редактор «NPC» — alpha, beta, release и dev (`npc/npc-flag.js`). */
+export { npcArguments } from "./npc/npc-flag.js";
 /* Новый вид мастерской «Вариант 1» — alpha, beta и release (`workshop-v1-flag.js`). */
 export { workshopV1Arguments } from "./workshop-v1-flag.js";
 

@@ -3,7 +3,4 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const astralQaWearCharacter = closedPart;
-export const catalogTrust = closedPart;
-export const signedForSandbox = closedPart;
-export const withSandboxSignatures = closedPart;
+export const astralQaStandingBody = closedPart;

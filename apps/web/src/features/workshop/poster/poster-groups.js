@@ -51,6 +51,7 @@ const GROUP_OF_SLOT = Object.freeze({
   vegetation: "nature",
   roads: "nature",
   animals: "nature",
+  npc: "nature",
 
   arenas: "buildings",
   "mega-mall": "buildings",
