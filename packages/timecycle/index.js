@@ -31,6 +31,5 @@ export * from "./snow.js";
 export * from "./cloud-hats.js";
 export * from "./clouds-removed.js";
 export * from "./cloud-templates.js";
-export * from "./cloud-mix.js";
 export * from "./cloud-hat-shading.js";
 export * from "./mod-sources.js";

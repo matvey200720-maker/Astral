@@ -6,6 +6,7 @@ import {
   BLOODFX_NAME_FIELDS,
   BLOODFX_RECORD_FIELDS,
   BLOODFX_RECORD_SECTIONS,
+  BLOODFX_RECORD_TAIL_MAX,
   BLOODFX_TABLES,
   BLOOD_BODY_PARTS,
   BLOOD_WEAPON_CLASSES,
@@ -83,8 +84,16 @@ const buildTable = (section, rows) => {
 // Колонка имени не должна начинаться с числа (знак + цифра); одинокий прочерк допустим.
 const looksNumeric = (word) => isDigit(/^[+-]/.test(word) ? word[1] : word[0]);
 
+/*
+ * Запись читается, если в ней 43 поля или 43 и короткий хвост лишних слов (`BLOODFX_RECORD_TAIL_MAX`). Хвост не мешает: вставка лишнего слова ПЕРЕД именами
+ * сдвинула бы числовое поле в колонку имени — это ловит проверка ниже, — а после последнего поля или среди последних имён (40…42, их Astral не правит) колонки
+ * 0…39 остаются на местах.
+ */
 const shapeProblem = ({ tokens }) => {
-  if (tokens.length !== BLOODFX_RECORD_FIELDS) return `ожидается ${BLOODFX_RECORD_FIELDS} полей, найдено ${tokens.length}`;
+  const found = tokens.length;
+  if (found < BLOODFX_RECORD_FIELDS || found > BLOODFX_RECORD_FIELDS + BLOODFX_RECORD_TAIL_MAX) {
+    return `ожидается ${BLOODFX_RECORD_FIELDS} полей, найдено ${found}`;
+  }
   const column = BLOODFX_NAME_FIELDS.find((index) => looksNumeric(tokens[index].text));
   return column === undefined ? null : `колонка ${column} должна содержать имя эффекта`;
 };
@@ -94,13 +103,20 @@ const buildRecords = (section, lines) => {
   lines.forEach(({ tokens }) => uses.set(tokens[0].text, (uses.get(tokens[0].text) ?? 0) + 1));
   const rows = new Map();
   const irregular = [];
+  const extended = [];
   for (const row of lines) {
     const id = row.tokens[0].text;
     const problem = shapeProblem(row) ?? (uses.get(id) > 1 ? DOUBLE_ID : null);
-    if (problem === null) rows.set(id, row);
-    else irregular.push({ id, line: row.line, fields: row.tokens.length, problem });
+    if (problem !== null) {
+      irregular.push({ id, line: row.line, fields: row.tokens.length, problem });
+      continue;
+    }
+    rows.set(id, row);
+    if (row.tokens.length > BLOODFX_RECORD_FIELDS) {
+      extended.push({ id, line: row.line, fields: row.tokens.length, extra: row.tokens.length - BLOODFX_RECORD_FIELDS });
+    }
   }
-  return { section, rows, order: [...rows.keys()], irregular };
+  return { section, rows, order: [...rows.keys()], irregular, extended };
 };
 
 // Имя секции файла -> куда класть результат и чем её разбирать (порядок = порядок проверки «секции нет»).
@@ -189,6 +205,12 @@ export const parseBloodFx = (input) => {
 export const irregularRecords = (document) =>
   BLOODFX_RECORD_SECTIONS.flatMap(({ id, section }) =>
     (document.records?.[id]?.irregular ?? []).map((item) => ({ section: id, name: section, ...item })),
+  ).sort((a, b) => a.line - b.line);
+
+// Записи с хвостом лишних слов после 43-го поля: читаются и правятся, хвост остаётся как есть. `extra` — сколько слов в хвосте.
+export const extendedRecords = (document) =>
+  BLOODFX_RECORD_SECTIONS.flatMap(({ id, section }) =>
+    (document.records?.[id]?.extended ?? []).map((item) => ({ section: id, name: section, ...item })),
   ).sort((a, b) => a.line - b.line);
 
 // Места файла, которые не читаются (см. `foreignItem`); для документа без разбора — пусто.

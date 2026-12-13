@@ -133,6 +133,29 @@ function rulesPlan(base, card) {
 }
 
 /*
+ * Правило автора с именем штатного (`scr_clown_bul`, `scr_clown_bul_glow`…): модель сцены собирается из всех файлов базы подряд, и одноимённое правило
+ * из файла, что идёт после ядра, перекрывает вписанное в ядро (`loadModel`: «следующая выгрузка заменяет прежнюю»). Тогда на кадре играет штатная
+ * заготовка — у KALYVAN белое свечение автора рисовалось её розовым, у BUBLIK белые ленты и звёзды — её пастельными кружками, — хотя лист стоял автора
+ * (12.12.2026, «они как баганные»). Одноимённое из чужих файлов убирается из копии, и автор остаётся единственным, как в игре, где его ядро
+ * заменяет файл целиком. Базу печи копия не трогает: файлы переписываются новыми объектами.
+ */
+function hideShadowedStock(model, own, keep) {
+  for (const [file, exported] of Object.entries(model)) {
+    if (file === keep || !exported || typeof exported !== "object") continue;
+    let next = null;
+    for (const store of Object.values(STORE)) {
+      const mine = own?.[store];
+      if (!mine || !exported[store]) continue;
+      const kept = Object.fromEntries(Object.entries(exported[store]).filter(([name]) => !Object.hasOwn(mine, name)));
+      if (Object.keys(kept).length === Object.keys(exported[store]).length) continue;
+      next ||= { ...exported };
+      next[store] = kept;
+    }
+    if (next) model[file] = next;
+  }
+}
+
+/*
  * Ядро сцены попадания с правилами автора: штатное, а поверх него всё, что выгружено печью из ядра автора (`card.ownExport`: правило попадания и
  * правила выстрела — вспышка ствола, след, — их излучатели и частицы под своими именами), листы автора — рядом. База печи не трогается.
  *
@@ -145,6 +168,7 @@ function authorImpactCopy(base, card) {
   const core = structuredClone(copy.impact.model.core);
   for (const store of Object.values(STORE)) core[store] = { ...(core[store] || {}), ...(card.ownExport?.[store] || {}) };
   copy.impact.model.core = core;
+  hideShadowedStock(copy.impact.model, card.ownExport, "core");
   for (const [name, sheet] of Object.entries(card.sheets || {})) copy.impact.sheets[name] = sheet;
   return { copy, core };
 }
@@ -191,6 +215,7 @@ export function coreCoverPlan(base, card) {
     const target = structuredClone(next.impact.model[template.file] || { effects: {}, emitters: {}, particles: {} });
     for (const store of Object.values(STORE)) target[store] = { ...(target[store] || {}), ...(card.ownExport[store] || {}) };
     next.impact.model[template.file] = target;
+    hideShadowedStock(next.impact.model, card.ownExport, template.file);
     for (const [name, sheet] of Object.entries(card.sheets || {})) next.impact.sheets[name] = sheet;
     const layer = { ...defaultImpactLayer("body", "template"), template: template.id };
     return { scene: "hit", base: next, withZones: { body: bodyZone(layer) }, withoutZones: {}, label: `правило автора ${template.rule}` };

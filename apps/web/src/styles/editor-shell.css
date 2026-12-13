@@ -2564,3 +2564,21 @@
 html[data-capturing-frame] :is(.ui-stage-bar, .ui-stage-busy, .ui-tour, .wmc-stage-zoom, [data-desktop-overlay-host]) {
   visibility: hidden !important;
 }
+
+/*
+ * Края прокрутки (12.12.2026, трасса долгих задач): `--editor-fade-top` и `--editor-fade-bottom` ставятся на самой прокручиваемой коробке
+ * (`data-scroll`) и читаются только её маской, а как обычные пользовательские свойства они наследуются, и смена края пересчитывала стили
+ * всех потомков коробки: на «Все стволы» ×4 это 918 элементов, 35–45 мс долгой задачей на каждый уход от верхнего края и возврат. С
+ * `inherits: false` край меняет стиль одной коробки; вид тот же (значение по умолчанию — те же `0px`, что были запасными в `var()`).
+ */
+@property --editor-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --editor-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}

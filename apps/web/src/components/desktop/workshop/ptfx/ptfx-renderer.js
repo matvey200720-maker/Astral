@@ -798,10 +798,19 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
    * строк (сверху вниз): переворот делает прямоугольник фона (`uPhotoRect`), а не загрузка, которой у `ImageBitmap` нет. `depth` — как у `setFrame`.
    */
   let plateTexture = null;
+  let plateSize = { width: 0, height: 0 };
   let plateRows = null;
   let plateCamera = null;
   function updatePlate({ image, depth, camera: frameCamera }) {
+    /* Плита сменила размер (карточка каталога: 640 → 1920 на ходу, `loop-player.js`, `upgrade`): three не перевыделяет память уже созданной текстуры,
+       и кадр другого размера в неё не ложится — текстура создаётся заново. */
+    /* Размер сверяется с запомненным, а не с `plateTexture.image`: прежний кадр к этому времени уже закрыт (`ImageBitmap.close`, ширина 0). */
+    if (plateTexture && (plateSize.width !== image?.width || plateSize.height !== image?.height)) {
+      plateTexture.dispose();
+      plateTexture = null;
+    }
     if (!plateTexture) {
+      plateSize = { width: image?.width, height: image?.height };
       plateTexture = new THREE.Texture(image);
       plateTexture.colorSpace = THREE.NoColorSpace;
       plateTexture.flipY = false;

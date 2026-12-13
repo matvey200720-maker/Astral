@@ -698,9 +698,9 @@ export const OPTIMIZER_TWEAKS = Object.freeze([
       "La distance à laquelle le jeu calcule encore une source de lumière est réduite. Dans Los Santos de nuit, il y en a des centaines à l’écran, et c’est l’une des modifications les plus efficaces de la section.",
     ),
     visualsettings([
-      ["lights.cutoff.distance", 70, 100],
+      ["lights.cutoff.distance", 70, 1000],
       ["lights.cutoff.nonGbuf.distance", 50, 75],
-      ["lights.cutoff.map.distance", 72, 104],
+      ["lights.cutoff.map.distance", 72, 1004],
     ]),
   ),
   tweak(
@@ -733,8 +733,8 @@ export const OPTIMIZER_TWEAKS = Object.freeze([
       "L’ombre d’une source de lumière est une passe de rendu distincte pour chaque lampadaire. Réduire la portée de ces ombres se ressent généralement plus la nuit que tout le reste réuni.",
     ),
     visualsettings([
-      ["lights.cutoff.shadow.distance", 45, 101],
-      ["lights.cutoff.specular.distance", 60, 102],
+      ["lights.cutoff.shadow.distance", 45, 1001],
+      ["lights.cutoff.specular.distance", 60, 1002],
     ]),
   ),
   tweak(
@@ -767,7 +767,7 @@ export const OPTIMIZER_TWEAKS = Object.freeze([
       "La lumière volumétrique est un effet beau et coûteux, surtout sous la pluie et dans le brouillard. Ici, elle reste de près et se désactive au loin.",
     ),
     visualsettings([
-      ["lights.cutoff.volumetric.distance", 40, 103],
+      ["lights.cutoff.volumetric.distance", 40, 1003],
     ]),
   ),
   tweak(

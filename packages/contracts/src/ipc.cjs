@@ -668,6 +668,7 @@ const stringArgumentChannels = new Set([
   IPC_CHANNELS.CLOUD_CATALOG_RATING_GET,
   IPC_CHANNELS.CLOUD_LOGIN,
   IPC_CHANNELS.CLOUD_DOWNLOAD_GRANT,
+  IPC_CHANNELS.CLOUD_MOD_LINK,
   IPC_CHANNELS.CHANNELS_INSTALL,
 ]);
 
@@ -995,6 +996,13 @@ function assertIpcArguments(channel, args = []) {
     /* Выдача ссылки на пакет: вторым — слово уровня очереди (`apps/desktop/src/grant-pacer.js`: frame, choice, press, background); чужое слово главный процесс читает как «выбор», но не строку не пускаем. */
     if (channel === IPC_CHANNELS.CLOUD_DOWNLOAD_GRANT && args.length > 1 && (args.length > 2 || typeof level !== "string" || level.length > 16)) {
       throw new TypeError(`${channel} accepts a modID and one short level word.`);
+    }
+    /* Ссылка на мод для Discord (Т-29): ровно один идентификатор мода, строкой. Окно зовёт канал со строкой, и без записи в этом наборе общий разбор требовал объект — «astral:cloud-mod-link payload must be an object» (журнал 13.12.2026), «Скопировать ссылку» всегда брала запасной адрес сайта. */
+    if (
+      channel === IPC_CHANNELS.CLOUD_MOD_LINK &&
+      (args.length !== 1 || value.length > 64)
+    ) {
+      throw new TypeError(`${channel} accepts exactly one modID.`);
     }
     return;
   }

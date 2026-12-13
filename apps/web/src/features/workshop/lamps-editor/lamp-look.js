@@ -173,6 +173,15 @@ function bodyLook(project, kind) {
   };
 }
 
+/**
+ * Корпус столба «Фонарей вдоль трасс» — вида, что выбран в разделе (`project.highway.pole`): краска, блеск и
+ * непрозрачность его «Столба» (`{ paint, metal, opacity }`). Украшения на таких столбах не показываются.
+ */
+export function highwayPoleLook(input) {
+  const project = normalizeLampProject(input);
+  return bodyLook(project, project.highway.pole);
+}
+
 function poleLook(project) {
   const pole = project.pole;
   return {

@@ -24,7 +24,6 @@ const MOD_ID = /^local-gunpack-[0-9a-f]{12}$/;
 const STREAM_FILE = /\.(?:ydr|ytd)$/i;
 // Точка не экранирована намеренно: прежнее поведение принимает за ствол и «a_ydr», и «xydr».
 const SCALABLE_MODEL = /.ydr$/i;
-const TEXTURE_NAME = /^[\p{L}\p{N} _+.-]{1,96}$/u;
 const LEGACY_EXTENSION = /\.(?:ydr|ytd|yft)$/;
 const LEGACY_VERSIONS = { ".ydr": 165, ".ytd": 13 };
 const TEXTURE_ROLES = [
@@ -138,7 +137,8 @@ function skinDecorations(input) {
 }
 
 function skinTextures(input, allowEmpty) {
-  return bake.normalizePaintedTextures(input?.textures, "GUNPACK_SKIN", { names: TEXTURE_NAME, allowEmpty });
+  // Имена — как их назвал автор пака: игра ищет текстуру по хэшу имени, ограничений на знаки у неё нет (`texture-names.js`).
+  return bake.normalizePaintedTextures(input?.textures, "GUNPACK_SKIN", { allowEmpty });
 }
 
 export function normalizePackSkinRequest(input) {

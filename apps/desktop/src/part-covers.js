@@ -2159,7 +2159,7 @@ async function windowRoute(job) {
     /* Кадр из живой петли набора (`docs/fx-loops.md`): окно снимает тот же предпросмотр, что в карточке, а не сцену v1. */
     ["fxLoop", fxFrames && fxLoop, true],
     /* Кит ядра автора (`--fx-loops`, попадания): плитка играет правило автора, а не штатный шаблон. */
-    ["hitKit", fxFrames && fxLoop && kind === "blood-routing" && Array.isArray(job.hitKit) && job.hitKit.length > 0, job.hitKit],
+    ["hitKit", fxFrames && kind === "blood-routing" && Array.isArray(job.hitKit) && job.hitKit.length > 0, job.hitKit],
     ["fxClip", fxClip, true],
     ["sea", Boolean(gameRoot), { gameRoot }],
     ["still", kind === "minimap-position", true],

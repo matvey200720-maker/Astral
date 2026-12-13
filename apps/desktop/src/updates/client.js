@@ -8,6 +8,7 @@ import { DownloadError, downloadFile, sha256File, sizeOf } from './download.js';
 import { PARALLEL_DEFAULTS, downloadParallel, planParts, removeParts } from './download-parallel.js';
 import { isNewerThanInstalled, planDownload, readInstalledRelease } from './installed.js';
 import { CHANNELS, ManifestError, NOTE_LANGUAGES, isRequiredUpdate, verifyManifest } from './manifest.js';
+import { refreshSetupFromStaging } from './setup-refresh.js';
 import {
   addBad,
   atomicWrite,
@@ -214,6 +215,7 @@ class UpdateEngine {
   #onChannels;
   #onChannelDenied;
   #runHelper;
+  #refreshHelper;
 
   #state;
   #offer = null;
@@ -244,6 +246,7 @@ class UpdateEngine {
     this.#onChannels = deps.onChannels ?? noop;
     this.#onChannelDenied = deps.onChannelDenied ?? noop;
     this.#runHelper = deps.runHelper ?? null;
+    this.#refreshHelper = deps.refreshHelper ?? refreshSetupFromStaging;
 
     this.#state = {
       phase: 'idle',
@@ -890,10 +893,22 @@ class UpdateEngine {
     return this.#mode === 'closed' ? this.#applyClosed(ready) : this.#applyOwn(ready);
   }
 
+  // Установщик из скачанного релиза встаёт на место корневого, если он новее: обновление применяет уже он, и починки
+  // хелпера работают в том же обновлении, которое их привозит. Сбой не мешает применению - остаётся прежний хелпер.
+  async #freshenHelper(ready) {
+    if (!ready.hasBase) return;
+    try {
+      await this.#refreshHelper({ paths: this.#paths, staging: ready.directory, keyring: this.#keyring, log: this.#log });
+    } catch (error) {
+      this.#log(`установщик из релиза ${ready.version} не обновлён, применяет прежний: ${reasonText(error)}`);
+    }
+  }
+
   async #applyClosed(ready) {
     if (!this.#runHelper) throw new UpdateError('HELPER_UNAVAILABLE', 'запуск хелпера закрытой ветки не подключён');
     const { root, helper } = this.#paths;
     this.#patch({ phase: 'applying' });
+    await this.#freshenHelper(ready);
     let outcome;
     try {
       outcome = await this.#runHelper(helper, [HELPER_ARGS_HEAD, '--install-dir', root, '--staging', ready.directory, '--quiet'], { cwd: root });
@@ -938,6 +953,7 @@ class UpdateEngine {
     await clearBootOk(this.#paths);
     await bumpAttempts(this.#paths, { channel: ready.channel, sequence: ready.sequence, now: this.#now });
     this.#patch({ phase: 'applying' });
+    await this.#freshenHelper(ready);
     const args = [HELPER_ARGS_HEAD, '--pid', String(process.pid), '--install-dir', root, '--staging', ready.directory, '--launch'];
     try {
       await spawnPatiently(this.#spawnHelper, this.#log, [helper, args, { cwd: root }]);

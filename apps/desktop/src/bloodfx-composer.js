@@ -12,6 +12,12 @@
  *    «побеждает последний».
  *  • Правка накладывается на разобранный файл: меняются только нужные поля,
  *    всё остальное остаётся байт в байт.
+ *  • Файл игрока — не обязательно штатный (моды, другая версия игры): записи,
+ *    которой в нём нет или которая «не того вида», правка мода не нужна — её
+ *    правка ПРОПУСКАЕТСЯ, остальное ставится, а пропущенное называется в
+ *    журнале приложения и в отчёте установки (режим `lenient`
+ *    у `applyBloodRouting`). Если не легло вообще ничего — отказ с причиной:
+ *    «установлено», которое ничего не меняет, человека обмануло бы.
  *  • Правила частиц, на которые правка ведёт, сверяются с ядром эффектов,
  *    каким оно ЛЯЖЕТ В АРХИВ после этой сборки (`composedCore`: слои ядра
  *    автора, собранные тем же проходом), а нет слоёв на ядре — с ядром базы:
@@ -32,8 +38,11 @@ import {
   mergeBloodRouting,
   parseBloodFx,
   serializeBloodFx,
+  skippedRoutingNotes,
 } from "@modovik/bloodfx";
+import { traceNote } from "@modovik/install-engine/install-trace.js";
 import { EFFECTS_CORE_ENTRY, EffectRulesMissing } from "@modovik/install-engine/effect-rules.js";
+import { appLog } from "./app-log.js";
 import { extractRpfEntry, inspectYpt } from "./rpf-composer.js";
 
 /* Клон своего правила автора из каталога: приставка пакета `astral_own_<6 hex>_`. */
@@ -98,6 +107,32 @@ async function assertRoutedRules(perLayer, context) {
   throw new EffectRulesMissing(message, { dependents, missing });
 }
 
+/*
+ * Что из правки мода не легло в файл игрока: строка в журнал приложения и заметка в отчёт установки. `report.skipped` пуст — молчим.
+ * Все правки пропущены (в файле нет ни одной нужной записи) — отказ: мод ничего не изменил бы, а человек увидел бы «установлено».
+ */
+function reportSkipped(report, patch, log) {
+  const notes = skippedRoutingNotes(report);
+  if (!notes.length) return notes;
+  const total = (patch?.routes?.length || 0) + (patch?.effects?.length || 0);
+  if (notes.length >= total) {
+    throw new Error(
+      `В bloodfx.dat игры нет ни одной записи, которую правит этот мод: ${notes[0]}${notes.length > 1 ? ` (и ещё ${notes.length - 1})` : ""}. Установка отменена — мод ничего бы не изменил.`,
+    );
+  }
+  log({
+    level: "warn",
+    source: "install",
+    message: `bloodfx.dat: ${notes.length} из ${total} правок мода не легли — их записей в файле игры нет или они не того вида (мод или другая версия игры); остальное поставлено.`,
+    detail: notes.slice(0, 16).join("\n"),
+  });
+  return notes;
+}
+
+const noteSkipped = (notes) => {
+  if (notes.length) traceNote("кровь: не легло в bloodfx.dat", `${notes.length}: ${notes.slice(0, 8).join("; ")}${notes.length > 8 ? "; …" : ""}`);
+};
+
 export async function materializeBloodRoutingEntry(
   {
     layers,
@@ -111,7 +146,7 @@ export async function materializeBloodRoutingEntry(
     stateDir,
     signal,
   },
-  { extract = extractRpfEntry, inspect = inspectYpt } = {},
+  { extract = extractRpfEntry, inspect = inspectYpt, log = (entry) => appLog.record(entry) } = {},
 ) {
   throwIfAborted(signal);
   if (!layers?.length) throw new Error(`Нет активных слоёв крови: ${entry}`);
@@ -146,8 +181,11 @@ export async function materializeBloodRoutingEntry(
     const stat = await fs.lstat(output);
     if (stat.isFile() && stat.size > 16) {
       let known = null;
+      let notes = [];
       try {
-        known = JSON.parse(await fs.readFile(rulesFile, "utf8"))?.perLayer || null;
+        const cached = JSON.parse(await fs.readFile(rulesFile, "utf8"));
+        known = cached?.perLayer || null;
+        notes = Array.isArray(cached?.skipped) ? cached.skipped.map(String) : [];
       } catch {
         /* кэш прежней сборки без файла правил — собирается заново ниже, файл правил появится */
       }
@@ -159,6 +197,8 @@ export async function materializeBloodRoutingEntry(
         } finally {
           await fs.rm(work, { recursive: true, force: true });
         }
+        /* Готовый файл собран с пропусками — отчёт установки говорит о них и теперь: в журнале приложения они уже записаны при сборке. */
+        noteSkipped(notes);
         return output;
       }
     }
@@ -203,20 +243,22 @@ export async function materializeBloodRoutingEntry(
     });
     const baseText = await fs.readFile(base, "utf8");
     const document = parseBloodFx(baseText);
-    const report = applyBloodRouting(document, merged);
+    const report = applyBloodRouting(document, merged, { lenient: true });
+    const skipped = reportSkipped(report, merged, log);
     throwIfAborted(signal);
 
     /* Какие правила нужны каждому слою — по отдельности: по этому каскад знает, кого снимать, когда ядро лишилось правил. */
     const perLayer = {};
     for (const [index, layer] of ordered.entries())
-      perLayer[layer.modId] = applyBloodRouting(parseBloodFx(baseText), patches[index]).requiredEffectRules;
+      perLayer[layer.modId] = applyBloodRouting(parseBloodFx(baseText), patches[index], { lenient: true }).requiredEffectRules;
     if (report.requiredEffectRules.length) await assertRoutedRules(perLayer, context(work));
 
     const staged = path.join(work, "result.dat");
     await fs.writeFile(staged, serializeBloodFx(document), "utf8");
     throwIfAborted(signal);
-    await fs.writeFile(rulesFile, JSON.stringify({ perLayer }), "utf8");
+    await fs.writeFile(rulesFile, JSON.stringify({ perLayer, skipped }), "utf8");
     await fs.rename(staged, output);
+    noteSkipped(skipped);
     return output;
   } finally {
     await fs.rm(work, { recursive: true, force: true });

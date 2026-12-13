@@ -4,6 +4,12 @@ import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { BLOCK_FORMATS } from "@modovik/dds";
 import { heavyWork } from "./heavy-work.js";
+import {
+  bakedFileName,
+  isTextureName,
+  printableTextureName,
+  stockFileName,
+} from "./texture-names.js";
 
 const MAX_TEXTURES = 16;
 const MIN_PNG_BYTES = 8;
@@ -11,7 +17,8 @@ const MAX_PNG_BYTES = 24 * 1024 * 1024;
 const PNG_SIGNATURE = 0x89504e47;
 // Допустимые границы размеров слота (включительно); у числа уровней верхнего предела нет.
 const LAYOUT_BOUNDS = { width: [4, 4096], height: [4, 4096], mipLevels: [1, Infinity] };
-const DEFAULT_NAME_RULE = /^[A-Za-z0-9_+-]{1,96}$/;
+// Имя текстуры чужого мода — любая строка без управляющих знаков (`texture-names.js`); свои правила — с методом `test`.
+const DEFAULT_NAME_RULE = { test: isTextureName };
 
 // Обычный объект, а не Map: поиск по нему видит и ключи прототипа (особенность, которую сохраняем).
 const HELPER_FORMATS = {
@@ -28,7 +35,8 @@ const ITEM_RULES = [
   {
     kind: "TEXTURE",
     broken: ({ names, name }) => !names.test(name),
-    say: ({ name }) => `Непонятное имя текстуры: «${name.slice(0, 96)}».`,
+    say: ({ name }) =>
+      `Непонятное имя текстуры: «${printableTextureName(name)}».`,
   },
   {
     kind: "TEXTURE",
@@ -190,7 +198,13 @@ function planLayout(slot, painted) {
 const skipOutcome = (painted, reason) => ({ skip: { texture: painted.texture, reason } });
 
 async function storeBaked(dds, slot, plan, job) {
-  const source = path.join(job.work, "dds", job.file, `${slot.name}.dds`);
+  // Имя из чужого словаря в путь не идёт: файл зовётся хэшем имени (`texture-names.js`), само имя уезжает помощнику в JSON.
+  const source = path.join(
+    job.work,
+    "dds",
+    job.file,
+    `${bakedFileName(slot.name)}.dds`,
+  );
   await atomicWrite(source, dds);
   const patch = { texture: slot.name, source, sha256: createHash("sha256").update(dds).digest("hex") };
   if (plan.promoted) patch.alphaFormat = true;
@@ -204,7 +218,10 @@ async function bakeOnePainting(painted, job) {
   const plan = planLayout(slot, painted);
   if (plan.reason) return skipOutcome(painted, plan.reason);
 
-  const stock = await fs.readFile(path.join(job.stockDir, `${slot.name}.png`)).catch(() => null);
+  // Лист в папке `extract-textures` назван так, как называет его движок: знаки, невозможные в имени файла, там заменены.
+  const stock = await fs
+    .readFile(path.join(job.stockDir, `${stockFileName(slot.name)}.png`))
+    .catch(() => null);
   if (!painted.png && !stock) return skipOutcome(painted, "заводская текстура не прочиталась");
 
   const dds = await bakeTexture(bakeRequest(painted, stock, plan.layout));

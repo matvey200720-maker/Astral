@@ -23,6 +23,7 @@ import { useFrameBox } from "../workshop/fx-frame/useFrameBox.js";
 import { burstLoop } from "./loop-burst.js";
 import { createLoopFxStage } from "./loop-fx-layer.js";
 import { createLoopPlayer } from "./loop-player.js";
+import { screenPixelRatio, sharperPlate } from "./plate-size.js";
 import { preloadModePosters, warmNeighbours } from "./loop-poster.js";
 import { loopPosterUrl, loopSource } from "./loop-source.js";
 
@@ -59,7 +60,7 @@ function markingFirstFrame(plate, onFirst) {
  * @param {object|null} [props.pictures]
  * @param {object|null} [props.base] — база эффектов из игры игрока
  * @param {object|null} [props.tracer] — трассер автора: текстура и размер ложатся на слот следа
- * @param {"card"|"full"} [props.size]
+ * @param {"card"|"full"} [props.size] — с каких плит начать; рамка шире малых (карточка каталога) — проигрыватель переходит на большие на ходу (`plate-size.js`)
  * @param {boolean} [props.share] — общий контекст окна (карточка); редактор держит свой
  * @param {(shot: object, f: object) => void} [props.onShot] — выстрел наступил (экранное наложение хозяина)
  * @param {(death: object, f: object) => void} [props.onDeath]
@@ -243,6 +244,16 @@ function FxLoopStage({
     stageRef.current.resize(size.width, size.height, Math.min(2, window.devicePixelRatio || 1));
     playerRef.current?.invalidate();
   }, [size.width, size.height, ready]);
+
+  /*
+   * Плиты под рамку: карточка начинает с малых (640, быстро качаются), а широкой рамке их мало — мыло (владелец, 12.12.2026). Когда малые уже играют,
+   * большие качаются рядом и встают на ходу: часы и эффект не сбрасываются, кадр не пустеет. Рамка не шире малых (плитка) — остаются малые.
+   */
+  const sharper = sharperPlate(plateSize, size.width, screenPixelRatio());
+  useEffect(() => {
+    if (!sharper || !ready || !live) return;
+    void playerRef.current?.upgrade?.(sharper);
+  }, [sharper, ready, live]);
 
   const again = useCallback(() => playerRef.current?.seek(0), []);
 

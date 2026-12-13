@@ -342,9 +342,53 @@ export function modelBatches(effect, key = "fx") {
   return batches;
 }
 
+/* Деление ленты (`ptxd_Trail: TessellationU`) не больше этого: запас на ошибку в данных, ядра игры держат 1–4. */
+export const TRAIL_SEGMENTS_MAX = 8;
+
+/** Число отрезков на пролёт между соседними частицами: `TessellationU` ядра, 1 — без деления. */
+export const trailSegments = (trail) => Math.min(TRAIL_SEGMENTS_MAX, Math.max(1, Math.round(Number(trail?.TessellationU)) || 1));
+
+function splinePoint(p0, p1, p2, p3, t, out) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  for (let axis = 0; axis < 3; axis += 1) {
+    out[axis] =
+      0.5 *
+      (2 * p1[axis] + (-p0[axis] + p2[axis]) * t + (2 * p0[axis] - 5 * p1[axis] + 4 * p2[axis] - p3[axis]) * t2 + (-p0[axis] + 3 * p1[axis] - 3 * p2[axis] + p3[axis]) * t3);
+  }
+}
+
+/**
+ * Опорные точки ленты → точки поперечных сечений: между соседними частицами `segments` отрезков по сплайну Catmull-Rom через положения частиц
+ * (кривая проходит через каждую; крайние пролёты берут соседа за конец), размер, цвет и доля жизни между ними — линейно. `segments` 1 — те же точки.
+ * Деление идёт вдоль ленты (U); поперёк (V) лента, обращённая к камере, плоская, и его число картинки не меняет.
+ */
+export function trailSamples(points, segments) {
+  const at = (index) => points[Math.min(points.length - 1, Math.max(0, index))];
+  const samples = [];
+  const mix = (a, b, t) => a + (b - a) * t;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const [p0, p1, p2, p3] = [at(index - 1), at(index), at(index + 1), at(index + 2)];
+    for (let step = 0; step < segments; step += 1) {
+      const t = step / segments;
+      const position = [0, 0, 0];
+      splinePoint(p0.position, p1.position, p2.position, p3.position, t, position);
+      samples.push({
+        position,
+        width: mix(p1.size[1] || p1.size[0], p2.size[1] || p2.size[0], t),
+        colour: [0, 1, 2, 3].map((channel) => mix(p1.colour[channel], p2.colour[channel], t)),
+        life: mix(p1.age / p1.life, p2.age / p2.life, t),
+      });
+    }
+  }
+  const last = points[points.length - 1];
+  samples.push({ position: [...last.position], width: last.size[1] || last.size[0], colour: last.colour.slice(0, 4), life: last.age / last.life });
+  return samples;
+}
+
 /**
  * Ленты частиц (ptxd_Trail) — полоса через частицы одного события в порядке
- * рождения, лицом к камере.
+ * рождения, лицом к камере, с делением по `TessellationU` (сплайн через точки).
  *
  * Ширина ленты — высота размера частицы (`whd` по Y: у лент игры X пуст),
  * цвет — цвет частицы в её точке. Лист идёт вдоль ленты по доле жизни точки
@@ -358,11 +402,12 @@ export function trailBatches(effect, camera, textures, key = "fx") {
     if (rule.drawType !== 2) continue;
     const trail = rule.behaviours.find((item) => item.type === "Trail");
     if (!trail || Number(trail.DisableDraw) === 1) continue;
-    const points = slot.particles.filter((particle) => particle.alive).sort((a, b) => a.id - b.id);
-    if (points.length < 2) continue;
+    const alive = slot.particles.filter((particle) => particle.alive).sort((a, b) => a.id - b.id);
+    if (alive.length < 2) continue;
     const found = rule.textures.diffuse ? textures(rule.textures.diffuse) : null;
     const texture = found || textures(null);
     if (!texture) continue;
+    const points = trailSamples(alive, trailSegments(trail));
     const count = points.length;
     const positions = new Float32Array(count * 2 * 3);
     const uvs = new Float32Array(count * 2 * 2);
@@ -371,16 +416,16 @@ export function trailBatches(effect, camera, textures, key = "fx") {
     const side = [0, 0, 0];
     const tangent = [0, 0, 0];
     const toCamera = [0, 0, 0];
-    points.forEach((particle, index) => {
+    points.forEach((point, index) => {
       const previous = points[Math.max(0, index - 1)].position;
       const next = points[Math.min(count - 1, index + 1)].position;
       tangent[0] = next[0] - previous[0];
       tangent[1] = next[1] - previous[1];
       tangent[2] = next[2] - previous[2];
       normalize(tangent, tangent);
-      toCamera[0] = camera.position[0] - particle.position[0];
-      toCamera[1] = camera.position[1] - particle.position[1];
-      toCamera[2] = camera.position[2] - particle.position[2];
+      toCamera[0] = camera.position[0] - point.position[0];
+      toCamera[1] = camera.position[1] - point.position[1];
+      toCamera[2] = camera.position[2] - point.position[2];
       normalize(toCamera, toCamera);
       cross(side, tangent, toCamera);
       if (Math.hypot(side[0], side[1], side[2]) < 1e-5) {
@@ -389,17 +434,17 @@ export function trailBatches(effect, camera, textures, key = "fx") {
         side[2] = camera.up[2];
       }
       normalize(side, side);
-      const half = (particle.size[1] || particle.size[0]) / 2;
+      const half = point.width / 2;
       for (let edge = 0; edge < 2; edge += 1) {
         const sign = edge === 0 ? -1 : 1;
         const o = (index * 2 + edge) * 3;
-        positions[o] = particle.position[0] + side[0] * half * sign;
-        positions[o + 1] = particle.position[1] + side[1] * half * sign;
-        positions[o + 2] = particle.position[2] + side[2] * half * sign;
-        const u = wrap ? Math.min(particle.age / particle.life, 1) : index / (count - 1);
+        positions[o] = point.position[0] + side[0] * half * sign;
+        positions[o + 1] = point.position[1] + side[1] * half * sign;
+        positions[o + 2] = point.position[2] + side[2] * half * sign;
+        const u = wrap ? Math.min(point.life, 1) : index / (count - 1);
         uvs[(index * 2 + edge) * 2] = Number(trail.FlipU) === 1 ? 1 - u : u;
         uvs[(index * 2 + edge) * 2 + 1] = Number(trail.FlipV) === 1 ? 1 - edge : edge;
-        colours.set(particle.colour.slice(0, 4), (index * 2 + edge) * 4);
+        colours.set(point.colour, (index * 2 + edge) * 4);
       }
     });
     const indices = [];

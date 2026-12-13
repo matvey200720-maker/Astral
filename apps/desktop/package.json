@@ -149,6 +149,10 @@
         "to": "vegetation"
       },
       {
+        "from": "../../resources/highway-lights",
+        "to": "highway-lights"
+      },
+      {
         "from": "../../resources/optimization",
         "to": "optimization"
       },

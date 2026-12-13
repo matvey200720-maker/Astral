@@ -48,44 +48,10 @@ export const zoneSkyCloudsTabs1212 = {
     "Zurück zu den eigenen",
     "Wróć do własnych",
   ],
-  "Ничего не отмечено — облака такие, как в игре. Отметьте виды: все отмеченные лягут в небо сразу.":
-    [
-      "Нічого не позначено — хмари такі, як у грі. Позначте види: усі позначені ляжуть у небо одночасно.",
-      "Nothing ticked — the clouds are as in the game. Tick kinds and all of them will sit in the sky at once.",
-      "Nichts markiert — die Wolken sind wie im Spiel. Markieren Sie Arten: Alle markierten liegen gleichzeitig am Himmel.",
-      "Nic nie zaznaczono — chmury są takie jak w grze. Zaznacz rodzaje: wszystkie zaznaczone znajdą się na niebie jednocześnie.",
-    ],
-  "В вашем небе всегда будут «{0}». Отметьте ещё: все отмеченные лягут в небо сразу.":
-    [
-      "У вашому небі завжди будуть «{0}». Позначте ще: усі позначені ляжуть у небо одночасно.",
-      "Your sky will always have “{0}”. Tick more: all ticked ones will sit in the sky at once.",
-      "An Ihrem Himmel sind immer „{0}“. Markieren Sie weitere: Alle markierten liegen gleichzeitig am Himmel.",
-      "Na twoim niebie zawsze będą „{0}”. Zaznacz kolejne: wszystkie zaznaczone znajdą się na niebie jednocześnie.",
-    ],
-  "В небе все отмеченные сразу. Слоёв облаков: {1} из {2}.": [
-    "У небі всі позначені одразу. Шарів хмар: {1} з {2}.",
-    "All ticked clouds are in the sky at once. Cloud layers: {1} of {2}.",
-    "Alle markierten Wolken sind gleichzeitig am Himmel. Wolkenschichten: {1} von {2}.",
-    "Wszystkie zaznaczone chmury są na niebie jednocześnie. Warstw chmur: {1} z {2}.",
-  ],
-  "Не отметить: вместе выйдет {n} слоёв, а игра показывает не больше {max}. Снимите отметку с другого облака.":
-    [
-      "Не позначити: разом вийде {n} шарів, а гра показує не більше {max}. Зніміть позначку з іншої хмари.",
-      "Can’t tick: together that makes {n} layers, and the game shows no more than {max}. Untick another cloud.",
-      "Nicht markierbar: Zusammen ergibt das {n} Schichten, das Spiel zeigt höchstens {max}. Heben Sie die Markierung einer anderen Wolke auf.",
-      "Nie można zaznaczyć: razem wyjdzie {n} warstw, a gra pokazuje nie więcej niż {max}. Odznacz inną chmurę.",
-    ],
-  "Слоёв отмечено {1}, а игра показывает не больше {2}: облака лягут по очереди, а не вместе. Снимите отметку с одного.":
-    [
-      "Шарів позначено {1}, а гра показує не більше {2}: хмари лягатимуть по черзі, а не разом. Зніміть позначку з однієї.",
-      "{1} layers are ticked, but the game shows no more than {2}: the clouds will take turns instead of showing together. Untick one.",
-      "Es sind {1} Schichten markiert, das Spiel zeigt höchstens {2}: Die Wolken erscheinen abwechselnd statt zusammen. Heben Sie eine Markierung auf.",
-      "Zaznaczono {1} warstw, a gra pokazuje nie więcej niż {2}: chmury będą się zmieniać po kolei, a nie razem. Odznacz jedną.",
-    ],
-  "Все сразу не лягут: место общей шапки в вашей игре занял мод облаков.": [
-    "Усі разом не лягуть: у вашій грі для цього немає місця, хмари замінив мод.",
-    "They won’t all show together: your game has no room for that, a clouds mod replaced the clouds.",
-    "Sie liegen nicht alle zugleich am Himmel: In Ihrem Spiel ist dafür kein Platz, ein Wolken-Mod hat die Wolken ersetzt.",
-    "Nie pokażą się wszystkie naraz: w twojej grze nie ma na to miejsca, chmury zastąpił mod.",
+  "Вместе в небе они не лягут: игра показывает одну шапку облаков за раз.": [
+    "Разом у небі вони не лягуть: гра показує одну шапку хмар за раз.",
+    "They won’t show together in the sky: the game shows one cloud hat at a time.",
+    "Zusammen liegen sie nicht am Himmel: Das Spiel zeigt jeweils nur eine Wolkenhaube.",
+    "Razem na niebie się nie pojawią: gra pokazuje jedną czapę chmur naraz.",
   ],
 };

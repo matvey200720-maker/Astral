@@ -41,6 +41,7 @@
 
 import { LAMP_GROUP_IDS } from "./families.js";
 import { createPoleSection, normalizePoleSection, poleChanged } from "./pole.js";
+import { createHighwaySection, highwayChanged, normalizeHighwaySection } from "./highway.js";
 import { normalizeHex, normalizeLightColour } from "./palette.js";
 import {
   CUSTOM_MOTION_IDS,
@@ -122,6 +123,8 @@ export function createLampProject() {
       custom: { asset: "", name: "" },
     },
     pole: createPoleSection(),
+    /* Фонари вдоль трасс (`highway.js`, ТЗ 12.12.2026): выключены, пока человек не включит. */
+    highway: createHighwaySection(),
   };
 }
 
@@ -225,6 +228,7 @@ export function normalizeLampProject(input) {
       custom: normalizeCustom(particles.custom),
     },
     pole: normalizePoleSection(source.pole),
+    highway: normalizeHighwaySection(source.highway),
   };
 }
 
@@ -276,6 +280,7 @@ export function lampProjectChanges(input) {
     glare: !glare.on || glare.size !== 100 || glare.strength !== 100,
     particles: lampParticlesActive(project),
     pole: poleChanged(project.pole),
+    highway: highwayChanged(project.highway),
   };
 }
 

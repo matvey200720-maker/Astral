@@ -6,6 +6,7 @@
  *   const player = createLoopPlayer({ host, loop, size: "card" | "full", renderer });
  *   player.addLayer({ id, needsDepth, draw(gl, f) });
  *   player.play(); player.pause(); player.seek(ms); player.setLayerParams(id, params); player.dispose();
+ *   player.upgrade("full"); // плиты почётче на ходу: часы и слои не сбрасываются, кадр не пустеет (карточка каталога, `plate-size.js`)
  *
  * `loop` — разобранный `loop.json` с источником плит `loop.plates` (`loop-plates.js`; в тестах подставной). Без плиты: `loop: null, durationMs`
  * (небо rdx-dev): часы идут по `durationMs`, `f.color`, `f.depth` и `f.camera` равны `null`, слои рисуют весь кадр.
@@ -57,7 +58,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
   if (size !== "card" && size !== "full") throw new RangeError(`size: card | full, а не ${size}`);
   const plate = Boolean(loop);
   const total = plate ? loop.frameCount : 0;
-  const lookahead = LOOKAHEAD[size];
+  let lookahead = LOOKAHEAD[size];
   const layers = new Map();
   let wantPlay = false;
   let status = plate ? "loading" : "ready";
@@ -80,11 +81,20 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
   /* Последний настоящий кадр, что был на экране: его показываем вместо потерянного. Он же лежит в `decoded`, а вышел из окна — живёт здесь, пока его не сменит другой. */
   let held = null;
   let heldIndex = -1;
+  let heldSize = size;
   let sizeBox = { width: LOOP_SIZES[size].width, height: LOOP_SIZES[size].height };
   /* Декодированные кадры вокруг места показа: индекс → { color, depth } или обещание. */
-  const decoded = new Map();
+  let decoded = new Map();
   const pending = new Map();
   let needsDepth = false;
+  /*
+   * Подмена плит на ходу (`upgrade`): кадры прежнего размера (`previous`) показываются, пока их место в окне не займут новые, — часы не встают и кадр
+   * не пустеет. `generation` отсекает декоды, начатые до подмены. `staleShown` — на экране кадр прежнего размера: новый того же места перерисует его и на паузе.
+   */
+  let previous = null;
+  let generation = 0;
+  let upgrading = null;
+  let staleShown = false;
 
   const emit = (error = "") => onState?.({ status, done: progress.done, total: progress.total, stalled, ...(error ? { error } : {}) });
 
@@ -119,10 +129,12 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       if (clockMs - miss.at < LOST_RETRY_MS) return;
       miss.count = DECODE_ATTEMPTS - 1;
     }
-    const task = Promise.resolve(loop.plates.decode(index, size, { depth: needsDepth })).then(
+    const gen = generation;
+    const asked = size;
+    const task = Promise.resolve(loop.plates.decode(index, asked, { depth: needsDepth })).then(
       (frame) => {
         if (pending.get(index) === task) pending.delete(index);
-        if (disposed || status === "failed") return loop.plates.release?.(index, size, frame);
+        if (disposed || status === "failed" || gen !== generation) return loop.plates.release?.(index, asked, frame);
         failures.delete(index);
         lostStreak = 0;
         /* Опоздавший кадр, который уже сменили другим (потерянный по таймеру, потом пришедший): лишний отпускаем. */
@@ -131,11 +143,12 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
         if (older && older !== held) loop.plates.release?.(index, size, older);
         decoded.set(index, frame);
         if (frame?.color?.width) sizeBox = { width: frame.color.width, height: frame.color.height };
+        if (staleShown && shown?.index === index) dirty = true;
         schedule();
       },
       () => {
         if (pending.get(index) === task) pending.delete(index);
-        if (disposed) return;
+        if (disposed || gen !== generation) return;
         noteFailure(index);
         schedule();
       },
@@ -164,13 +177,33 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
   }
   /* Все удержанные кадры отпускаются по разу: тот, что на экране, мог остаться и в окне, и в `held`. */
   function releaseAll() {
-    const frames = new Map([...decoded]);
-    if (held && ![...frames.values()].includes(held)) frames.set(heldIndex, held);
+    const frames = [...decoded].map(([index, frame]) => [index, size, frame]);
+    if (previous) frames.push(...[...previous.frames].map(([index, frame]) => [index, previous.size, frame]));
+    if (held && !frames.some((item) => item[2] === held)) frames.push([heldIndex, heldSize, held]);
     decoded.clear();
+    previous = null;
     held = null;
     heldIndex = -1;
-    for (const [index, frame] of frames) loop.plates.release?.(index, size, frame);
+    for (const [index, plateSize, frame] of frames) loop.plates.release?.(index, plateSize, frame);
   }
+  /* Кадр прежнего размера держится, пока его место в окне не занял новый; вышедший из окна или сменённый отпускается (тот, что на экране, — позже, в `hold`). */
+  function trimPrevious(keep) {
+    if (!previous) return;
+    for (const [index, frame] of [...previous.frames]) {
+      const replaced = decoded.has(index) && (!needsDepth || decoded.get(index).depth);
+      if (keep.has(index) && !replaced) continue;
+      previous.frames.delete(index);
+      if (frame !== held) loop.plates.release?.(index, previous.size, frame);
+    }
+    if (!previous.frames.size) previous = null;
+  }
+  const frameAt = (index) => {
+    const have = decoded.get(index);
+    if (have && (!needsDepth || have.depth)) return have;
+    const old = previous?.frames.get(index);
+    if (old && (!needsDepth || old.depth)) return old;
+    return have;
+  };
   function keepWindow(fromStep) {
     if (!plate) return;
     const keep = new Set(windowIndices(fromStep));
@@ -181,6 +214,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       decoded.delete(index);
       if (frame !== held) loop.plates.release?.(index, size, frame);
     }
+    trimPrevious(keep);
   }
 
   /* ---- кадр ---- */
@@ -198,7 +232,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
     const { index, cycle } = frameAtStep(loop, atStep);
     const meta = loop.frames[index];
     /* Кадр потерян (декодер его не отдал) — на экране прежний настоящий кадр, часы идут дальше. */
-    const here = decoded.get(index) || (isLost(index) ? held : null) || {};
+    const here = frameAt(index) || (isLost(index) ? held : null) || {};
     const fresh = previous !== null && previous < atStep && !seeked ? shotsInWindow(loop, atStep, ((atStep - previous) * 1000) / loop.fps).map((item) => item.shot).reverse() : shotsAtStep(loop, atStep);
     const death = loop.death && index >= loop.death.frame && (cycle > 0 || atStep >= loop.death.frame) ? { frame: loop.death.frame, since: ((index - loop.death.frame) * 1000) / loop.fps } : null;
     return {
@@ -216,7 +250,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       aim: meta.aim ?? null,
       player: meta.player ?? null,
       weapon: loop.weapon,
-      size: sizeBox,
+      size: here.color?.width ? { width: here.color.width, height: here.color.height } : sizeBox,
       dtMs,
       seeked,
       plate: true,
@@ -226,11 +260,14 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
 
   /* Настоящий кадр на экране становится «прежним»: прежний, что уже вышел из окна, отпускается. */
   function hold(f) {
-    const frame = decoded.get(f.index);
+    const frame = frameAt(f.index);
+    staleShown = Boolean(frame && previous && frame !== decoded.get(f.index));
     if (!frame || frame === held) return;
-    if (held && ![...decoded.values()].includes(held)) loop.plates.release?.(heldIndex, size, held);
+    const kept = [...decoded.values(), ...(previous ? previous.frames.values() : [])];
+    if (held && !kept.includes(held)) loop.plates.release?.(heldIndex, heldSize, held);
     held = frame;
     heldIndex = f.index;
+    heldSize = staleShown ? previous.size : size;
   }
 
   function drawFrame(f) {
@@ -248,7 +285,7 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
   const ready = (atStep) => {
     if (!plate) return true;
     const index = frameAtStep(loop, atStep).index;
-    const have = decoded.get(index);
+    const have = frameAt(index);
     return Boolean(have && (!needsDepth || have.depth)) || isLost(index);
   };
 
@@ -397,6 +434,43 @@ export function createLoopPlayer({ host = null, loop, durationMs = 2000, size = 
       if (status !== "ready" || !ready(step)) return false;
       drawFrame(buildFrame(step, drawnStep));
       return true;
+    },
+    /**
+     * Перейти на плиты размера `next` на ходу: плита качается и открывается, пока играет прежняя; потом окно кадров собирается заново в новом размере,
+     * а до прихода каждого нового кадра на экране его прежний. Часы, параметры и состояние слоёв не сбрасываются. Обещание — перешла ли (`false`:
+     * тот же размер, нет плиты, петля закрыта или не вышла; отказ сети — прежний размер остаётся, отказа нет).
+     */
+    upgrade(next) {
+      if (!plate || !LOOKAHEAD[next] || next === size) return Promise.resolve(false);
+      if (upgrading?.size === next) return upgrading.task;
+      const task = loaded
+        .then(() => {
+          if (disposed || status !== "ready") return false;
+          return Promise.resolve(loop.plates.prefetch(next, { depth: needsDepth }).warm).then(() => {
+            if (disposed || status !== "ready" || size === next) return false;
+            /* Кадры, что ещё старше прежних (вторая подмена), отпускаются сразу; прежние держат кадр, пока их не сменят. */
+            if (previous) for (const [index, frame] of previous.frames) if (frame !== held) loop.plates.release?.(index, previous.size, frame);
+            previous = { size, frames: decoded };
+            decoded = new Map();
+            pending.clear();
+            failures.clear();
+            lostStreak = 0;
+            generation += 1;
+            size = next;
+            lookahead = LOOKAHEAD[next];
+            /* Что сейчас на экране — уже прежнего размера: новый кадр того же места перерисует его и на паузе (мини-карта стоит на одном кадре). */
+            staleShown = Boolean(shown);
+            keepWindow(step);
+            schedule();
+            return true;
+          });
+        })
+        .catch(() => false)
+        .finally(() => {
+          if (upgrading?.task === task) upgrading = null;
+        });
+      upgrading = { size: next, task };
+      return task;
     },
     dispose() {
       if (disposed) return;

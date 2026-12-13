@@ -281,22 +281,44 @@ const FIELD_HANDLERS = [
 
 // ---------- наложение ----------
 
-const applyRoute = (document, entries, route) => {
+/*
+ * Правка, которую пропустили: `skipped` — список, куда её записать, или `null` (строгий разбор: отказ). Запись о пропуске называет, что именно не легло и почему;
+ * отчёт наложения отдаёт её наружу (`report.skipped`), а `skippedRoutingNotes` переводит в строки для журнала.
+ */
+const skipRoute = (skipped, route, reason) => {
+  skipped.push({ kind: "route", table: route.table, bodyPart: route.bodyPart, weaponClass: route.weaponClass, entry: route.entry, reason });
+  return [];
+};
+
+const applyRoute = (document, entries, route, skipped) => {
   if (!entries.has(route.entry)) {
+    if (skipped) return skipRoute(skipped, route, "missing");
     throw new Error(`Запись ${route.entry} отсутствует в BLOODFX_ENTRY_INFO — маршрут повис бы в пустоте.`);
   }
   const row = rowOfRoute(document, route);
   if (!row) throw new Error(`В таблице ${route.table} нет строки ${route.bodyPart}.`);
   const column = classColumn(route);
   const previous = row.tokens[column]?.text;
+  /* Колонки класса в таблице нет (файл другой версии игры): строгий разбор молча оставляет клетку, мягкий — называет её. */
+  if (previous === undefined && skipped) return skipRoute(skipped, route, "no-column");
   const stale = previous !== undefined && previous !== route.entry;
   if (stale) replaceToken(document, row.line, row.tokens, column, route.entry);
   return stale ? [{ ...route, previous }] : [];
 };
 
-const applyEffect = (document, effect, required) => {
+/* Почему записи нет среди читаемых: она в файле есть, но «не того вида» (мод, другая версия игры), или её в файле нет вовсе. */
+const absentReason = (document, { section, id }) => {
+  const odd = (document.records?.[section]?.irregular ?? []).find((item) => item.id === id);
+  return odd ? { reason: "irregular", fields: odd.fields, problem: odd.problem } : { reason: "missing" };
+};
+
+const applyEffect = (document, effect, required, skipped) => {
   const row = rowOfRecord(document, effect);
-  if (!row) throw new Error(`Записи ${effect.id} нет в секции ${effect.section} этого bloodfx.dat.`);
+  if (!row) {
+    if (!skipped) throw new Error(`Записи ${effect.id} нет в секции ${effect.section} этого bloodfx.dat.`);
+    skipped.push({ kind: "effect", section: effect.section, id: effect.id, ...absentReason(document, effect) });
+    return [];
+  }
   const editor = editorFor(document, row);
   const changes = Object.fromEntries(
     FIELD_HANDLERS.flatMap((handler) => {
@@ -313,21 +335,49 @@ const entryRows = (document) => {
   return rows;
 };
 
-export const applyBloodRouting = (document, input) => {
-  const patch = normalizeBloodRouting(input);
-  const entries = entryRows(document);
-  const required = new Set();
+/* Номера входных записей, которые в файле есть вообще: и читаемые, и «не того вида» (игра их читает, Astral лишь не правит их поля) — к ним маршрут вести можно. */
+const presentEntries = (document) =>
+  new Set([...entryRows(document).keys(), ...(document.records.entry.irregular ?? []).map((item) => item.id)]);
 
-  const routes = patch.routes.flatMap((route) => applyRoute(document, entries, route));
-  const effects = patch.effects.flatMap((effect) => applyEffect(document, effect, required));
+/*
+ * `lenient` (установка на компьютере игрока): правка, которой в этом файле негде лечь, — записи нет или она не того вида, клетке некуда вести — пропускается и
+ * называется в `report.skipped`; остальное накладывается. Файл игрока — не штатный (моды, другая версия игры), и одна чужая запись не должна ронять установку
+ * мода целиком. Без `lenient` — прежний отказ: так работают проверки и мастерская, где файл разобран тем же кодом и пропуск означал бы ошибку программы.
+ */
+export const applyBloodRouting = (document, input, { lenient = false } = {}) => {
+  const patch = normalizeBloodRouting(input);
+  const entries = lenient ? presentEntries(document) : entryRows(document);
+  const required = new Set();
+  const skipped = [];
+  const into = lenient ? skipped : null;
+
+  const routes = patch.routes.flatMap((route) => applyRoute(document, entries, route, into));
+  const effects = patch.effects.flatMap((effect) => applyEffect(document, effect, required, into));
   return {
     strategy: BLOOD_ROUTING_STRATEGY,
     routes,
     effects,
     requiredEffectRules: [...required].sort(byLocale),
+    skipped,
     changed: routes.length + effects.length > 0,
   };
 };
+
+const recordLabel = (section, id) => `${findBloodRecordSection(section)?.section ?? section}/${id}`;
+
+const SKIPPED_NOTE = {
+  effect: ({ section, id, reason, problem }) =>
+    reason === "irregular"
+      ? `запись ${recordLabel(section, id)}: в этом bloodfx.dat она не того вида (${problem}) — правку мода для неё Astral пропустил, запись осталась как есть`
+      : `запись ${recordLabel(section, id)}: в этом bloodfx.dat её нет — правку мода для неё Astral пропустил`,
+  route: ({ table, bodyPart, weaponClass, entry, reason }) =>
+    reason === "no-column"
+      ? `клетка ${table}/${bodyPart}/${weaponClass}: в таблице нет колонки этого класса (файл другой версии игры) — клетка осталась как была`
+      : `клетка ${table}/${bodyPart}/${weaponClass}: запись ${entry} в этом bloodfx.dat не найдена — клетка осталась как была`,
+};
+
+// Строки журнала по-русски: что из правки мода не легло в файл игрока (см. `applyBloodRouting`, `lenient`).
+export const skippedRoutingNotes = (report) => listOf(report?.skipped).map((item) => SKIPPED_NOTE[item.kind](item));
 
 // ---------- снятие по журналу ----------
 

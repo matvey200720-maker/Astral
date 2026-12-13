@@ -6,4 +6,4 @@
  *
  * Новый набор — новая константа и новая сборка. SET печатает сборщик набора последней строкой (`docs/fx-hit-kits.md`).
  */
-export const FX_HIT_KITS_SET = "7db1e2b016e549d64a22101b3ac4250eca8c45a3e32700b2cedfc7e838962f6a";
+export const FX_HIT_KITS_SET = "77eebcf93c06cb1ad3e0186cf3b5c044377cce70fedfe0808f57bf1c9c23c31f";

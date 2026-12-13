@@ -22,6 +22,8 @@ export * from "./light-model.js";
 export * from "./bridges.js";
 export * from "./bridge-lod-points.js";
 export * from "./pole.js";
+export * from "./highway.js";
+export { default as HIGHWAY_PLAN } from "./highway-inventory.js";
 export * from "./pole-shape.js";
 export * from "./decor.js";
 export * from "./pole-presets.js";

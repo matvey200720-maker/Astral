@@ -71,6 +71,7 @@ import {
   PARTICLE_DONORS,
   POLE_MODEL_NAMES,
   bridgeColour,
+  highwayChanged,
   butterflySheet,
   lookSheet,
   compileDistantLights,
@@ -103,6 +104,7 @@ import { createPtfxBaseCache, sourceStampOf } from "./ptfx-base-cache.js";
 import { readClipGrids, upsertClipRegions } from "./ptfx-clip-regions.js";
 import { planLampLightsPackage, setLampLightsPackage } from "./lamp-lights-package.js";
 import { buildBridgeFiles } from "./lamp-bridges.js";
+import { buildHighwayFiles } from "./highway-lights.js";
 import { buildPoleFiles } from "./lamp-poles.js";
 import { createGameReader } from "./optimization-layers.js";
 import { keysFromDirectory } from "@modovik/rpf7/node";
@@ -123,6 +125,8 @@ const defaultTools = () => ({
   /* Модели эстакад и словари района — прямым чтением архивов игры. */
   openGame: async (gameRoot, keys) => createGameReader(gameRoot, await keysFromDirectory(keys || "")),
   bridgeFiles: buildBridgeFiles,
+  /* Столбы вдоль загородных дорог: карты районов с новыми сущностями (`highway-lights.js`). */
+  highwayFiles: buildHighwayFiles,
   /* Столбы: краска корпуса, блеск, прозрачность, украшения (`lamp-poles.js`). */
   poleFiles: buildPoleFiles,
 });
@@ -833,6 +837,10 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
       bridgeLights: 0,
       bridgeStrips: 0,
       bridgeMissing: 0,
+      highwayPoles: 0,
+      highwayLights: 0,
+      highwayMaps: 0,
+      highwayMissing: 0,
       poles: 0,
       poleDecorated: 0,
       poleMissing: 0,
@@ -976,6 +984,22 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
           summary.bridgeLights = bridge.lights;
           summary.bridgeStrips = bridge.strips;
           summary.bridgeMissing = bridge.missing?.length || 0;
+        } finally {
+          await reader.close();
+        }
+      }
+
+      /* 1в. Фонари вдоль загородных дорог (ТЗ 12.12.2026): карты районов, где у игрока стоят дороги, с новыми
+         столбами по плану `resources/highway-lights/plan.json` (`highway-lights.js`). Едут тем же пакетом. */
+      if (highwayChanged(project.highway)) {
+        const reader = await t.openGame(gameRoot, keys);
+        try {
+          const highway = await t.highwayFiles({ reader, project, out: path.join(out, "highway") });
+          packageFiles.push(...highway.files);
+          summary.highwayPoles = highway.poles;
+          summary.highwayLights = highway.lights;
+          summary.highwayMaps = highway.maps;
+          summary.highwayMissing = highway.missing?.length || 0;
         } finally {
           await reader.close();
         }

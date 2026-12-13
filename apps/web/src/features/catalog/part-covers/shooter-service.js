@@ -681,6 +681,25 @@ const hitLoopShot = (cover, env) =>
     m.fxLoops.fxLoopHitCover({ zone: m.impact.coverBodyZone(cover.state), head: m.impact.coverHeadZone(cover.state), bodyOwn: m.impact.coverBodyIsOwn(cover.state), kit: env.hitKit }),
   );
 
+/* Кадр попадания по киту ядра автора из заявки: правило автора играет вместо штатного шаблона словаря. Живая петля — `fxLoopHitCover`, сцена v1 — `fxCoreCover`: тот же план `coreCoverPlan`, что у карточек
+   ядра, и то же скрытие одноимённых штатных правил (`hideShadowedStock`). Кита нет или он не про правило автора — `null`, и кадр рисуется слоями мастерской. */
+const kitShot = async (env) => {
+  if (!env.hitKit?.length) return null;
+  const { authorCardOf } = await import("../../live-loop/author-hit-base.js");
+  const card = authorCardOf(env.hitKit);
+  if (!card) return null;
+  return env.fxLoop
+    ? gather("fxLoops").then((m) => m.fxLoops.fxLoopHitCover({ zone: null, kit: env.hitKit }))
+    : gather("fxFrames").then((m) => m.fxFrames.fxCoreCover({ card }));
+};
+
+/* Редактор попаданий отказал части (своя частица автора: `importPart` → `refused: "blood"`) — обложки-слота нет, но кит ядра в заявке есть: кадр по киту, как у разобранных частей
+   (GODMODE, SAD, VEX, VANILLA v2, VODITELPOGUBAM, 12.12.2026: печь отвечала «нечего рисовать», хотя ядро у них есть). Кита без правила автора нет — кадра нет. */
+const kitHitShot = async (partKind, env) => {
+  if (partKind !== "blood-routing" || !env.hitKit?.length) return null;
+  return gameFrame(env.fx, async () => (await kitShot(env)) ?? { reason: SAY.noFrame });
+};
+
 // «МСЛ-зоны» редукса: готовая картинка зон из мастерской (`msl-zones-cover.js`); сцена описи не приехала — кадра нет.
 const mslZonesFrame = async () => {
   const { mslZones } = await gather("mslZones");
@@ -692,7 +711,8 @@ const COVER_PAINTERS = new Map([
   ["msl-zones", () => mslZonesFrame()],
   ["timecycle", (cover, env) => skyFrame(cover, env)],
   ["kill-effects", (cover, env) => gameFrame(env.fx, () => (env.fxLoop ? killLoopShot(cover) : killFrameShot(cover)))],
-  ["hit-effects", (cover, env) => gameFrame(env.fx, () => (env.fxLoop ? hitLoopShot(cover, env) : hitFrameShot(cover)))],
+  /* Сцена v1 (без --fx-loops): кит ядра автора, если он есть, играет вместо слоёв мастерской (плитки Т5 12.12.2026 рисовали клоунские цветы и звёзды). */
+  ["hit-effects", (cover, env) => gameFrame(env.fx, async () => (env.fxLoop ? hitLoopShot(cover, env) : (await kitShot(env)) ?? hitFrameShot(cover)))],
   ["minimap", (cover, env) => minimapFrame(cover, env)],
   ["water", (cover, env) => seaShot(env.sea, cover.state)],
 ]);
@@ -750,7 +770,7 @@ const ordinaryShot = async ({ request, files, radar, stage }) => {
     gameFont: files.find((file) => file.name === DIGIT_FONT_FILE)?.bytes ?? null,
     skyFiles,
   };
-  const drawn = await paintCover(cover, env);
+  const drawn = cover ? await paintCover(cover, env) : await kitHitShot(partKind, env);
   const slot = cover?.slotId;
   const loops = clip !== false && !hitFlash;
   const loop =

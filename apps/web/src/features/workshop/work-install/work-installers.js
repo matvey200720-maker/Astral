@@ -312,8 +312,7 @@ const GATHERS = {
     return { pictures: found };
   },
   sky: async (project) => {
-    const sky = await import("@modovik/timecycle");
-    const wantsExtras = project.look?.weather?.rainbow || sky.lookNeedsCloudHatFile(project.look);
+    const wantsExtras = project.look?.weather?.rainbow || project.look?.clouds?.template;
     demand(!wantsExtras || (await skyInstallerCurrent()), WHY.skyStale);
     demand(
       ((project.look?.snowGround ?? null) === null && (project.look?.snowGroundColour ?? null) === null) ||

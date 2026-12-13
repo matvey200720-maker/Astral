@@ -6,6 +6,7 @@ import * as fsp from "node:fs/promises";
 import * as nodePath from "node:path";
 import { decodeBase64Payload } from "./base64-payload.js";
 import { encodeDdsPooled } from "./dds-pool.js";
+import { isTextureName } from "./texture-names.js";
 
 export const MAX_PAINT_PIECES = 32;
 export const PIECE_LIFT = 0.00025;
@@ -13,7 +14,6 @@ export const PIECE_LIFT = 0.00025;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_VERTICES = 6000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
-const TEXTURE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 const SHEET_FILE = "pieces.dds";
 const SHEET_SIDES = [4, 8, 16, 32, 64, 128, 256, 512, 1024];
 const SHEET_SIDE_LIMIT = 1024;
@@ -27,7 +27,7 @@ const STREAMS = [
 
 // Правила «условие → пропустить кусок»: первое сработавшее отбрасывает его.
 const SKIP_RULES = [
-  ({ name }) => !TEXTURE_NAME.test(name),
+  ({ name }) => !isTextureName(name),
   ({ name }, { painted }) => !painted.has(name.toLowerCase()),
   ({ count }) => count === 0 || count % 9 !== 0,
   ({ count }, { room }) => count / 3 > room,
@@ -44,7 +44,7 @@ function floatsWithin(list, count, [low, high]) {
 // Один кусок листа или null; ctx.room — сколько вершин ещё помещается в лист.
 function readPiece(item, ctx) {
   const draft = {
-    name: String(item?.texture || ""),
+    name: String(item?.texture || "").trim(),
     count: (Array.isArray(item?.positions) && item.positions.length) || 0,
   };
   if (SKIP_RULES.some((rule) => rule(draft, ctx))) return null;

@@ -2,7 +2,7 @@
 
 Здесь лежат SHA-256 файлов, которые раздаёт сайт astral-mods.online. Скачали установщик — посчитайте его сумму и сравните с таблицей. Совпала — файл тот, что выпустили мы, и по дороге его никто не подменил.
 
-Обновлено: 12.12.2026.
+Обновлено: 13.12.2026.
 
 ## Как проверить
 
@@ -16,7 +16,7 @@ Get-FileHash .\AstralBetaSetup.exe -Algorithm SHA256
 
 | Файл | Версия | Размер, байт | SHA-256 |
 |---|---|---|---|
-| `AstralBetaSetup.exe` | 1.0.18 | 10 292 736 | `f5b62a68bf120287f57b3473f76a4d0333a677a4d0e49a8e9e1e77e7e2eba04e` |
+| `AstralBetaSetup.exe` | 1.0.19 | 10 360 320 | `74d69a6e4d874910ce2f74bdb7bbcb727f7e42bc507ff85a30fb98c913515f8f` |
 
 ## Выпуски (канал release)
 
@@ -24,6 +24,9 @@ Get-FileHash .\AstralBetaSetup.exe -Algorithm SHA256
 
 | Версия | Файл | SHA-256 |
 |---|---|---|
+| 1.0.35 | `base.zip` | `5123dd249621e11e9a08364089153986e10e6d582a8fdbe1061940a95e61d07d` |
+| 1.0.35 | `web.bundle` | `d6239ad79846b350b298ddef9fd0456f4ba7872790b1f95cf091f3db37540221` |
+| 1.0.35 | `manifest.json` | `15901f791dea8289b41444a615130a3c013e9ab89fa4da471a6f3834f9cc556d` |
 | 1.0.34 | `base.zip` | `ccc661d21b40dbf093a83417434037dc10fb89408d7bd7631f34413a5177cfa9` |
 | 1.0.34 | `web.bundle` | `182b7aa794a49da6b8f881fdd924c4f770ee17d3fa98537deb4d5860b2a3f0fa` |
 | 1.0.34 | `manifest.json` | `80d1dea4d58e5f905bddf5b113cf48485b327a094d8ca5f0d9ffd622c91ae625` |

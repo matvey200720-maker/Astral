@@ -30,6 +30,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
   applyBloodRouting,
+  extendedRecords,
   foreignBloodFxNotes,
   healOrphanedBloodRules,
   irregularRecords,
@@ -1351,6 +1352,7 @@ const outdatedHelperMessage = (archive) =>
  */
 function logIrregularBloodRecords(document) {
   logForeignBloodLines(document);
+  logExtendedBloodRecords(document);
   const irregular = irregularRecords(document);
   if (!irregular.length) return;
   appLog.record({
@@ -1362,6 +1364,26 @@ function logIrregularBloodRecords(document) {
     detail: irregular
       .slice(0, 16)
       .map((item) => `${item.name}/${item.id}: ${item.problem}`)
+      .join("\n"),
+  });
+}
+
+/*
+ * Запись с лишними словами после 43-го поля (13.12.2026: у игрока запись 506 с 44 полями — чужая правка; в штатном файле игры все записи по 43). Её
+ * поля Astral читает и правит как обычно, лишний хвост не трогает и возвращает в файл как был: об этом журнал и говорит.
+ */
+function logExtendedBloodRecords(document) {
+  const extended = extendedRecords(document);
+  if (!extended.length) return;
+  appLog.record({
+    level: "info",
+    source: "ptfx",
+    message:
+      `bloodfx.dat: ${extended.length} записей с лишними словами после 43-го поля (чужая правка) — ` +
+      "Astral правит их первые 43 поля, остальное оставляет как есть.",
+    detail: extended
+      .slice(0, 16)
+      .map((item) => `${item.name}/${item.id}: ${item.fields} полей, лишних слов ${item.extra}`)
       .join("\n"),
   });
 }

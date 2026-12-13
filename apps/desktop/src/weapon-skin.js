@@ -204,6 +204,22 @@ export function normalizeWeaponSkinRequest(input) {
   };
 }
 
+/* Подпакет: `dlc1.rpf`, `dlc2.rpf`… рядом с `dlc.rpf`. У больших пакетов игра поставляется ими (на сборке 1.0.3889 у mpheist4 — dlc1 и dlc2, у mpsecurity — dlc1): стволы Cayo Perico и «Контракта» лежат там, а не в `dlc.rpf`. */
+const SUB_PACK = /^dlc([1-9]\d*)\.rpf$/i;
+const subpackNumber = (name) => Number(SUB_PACK.exec(name)[1]);
+
+/* Архивы одного пакета: подпакеты от старшего номера к младшему (позже смонтированный перекрывает), затем `dlc.rpf`. `update2.rpf` — носитель Astral, не пакет игры, в поиск не входит. */
+async function packArchives(folder, { readdir, exists }) {
+  const subpacks = (await readdir(folder).catch(() => []))
+    .filter((item) => !item?.isDirectory?.())
+    .map((item) => String(item?.name ?? item))
+    .filter((name) => SUB_PACK.test(name))
+    .sort((left, right) => subpackNumber(right) - subpackNumber(left))
+    .map((name) => path.join(folder, name));
+  const main = path.join(folder, "dlc.rpf");
+  return (await exists(main)) ? [...subpacks, main] : subpacks;
+}
+
 /*
  * Где искать текстуры ствола: сначала самые свежие обновления, потом пакет,
  * с которым ствол пришёл в игру, потом базовый архив. Пакеты Astral не в
@@ -238,8 +254,8 @@ export async function weaponTextureArchives(gameRoot, model, tools = {}) {
   ];
   const archives = [];
   for (const pack of ordered) {
-    const file = path.join(dlcRoot, pack, "dlc.rpf");
-    if (await exists(file)) archives.push(file);
+    const folder = path.join(dlcRoot, pack);
+    archives.push(...(await packArchives(folder, { readdir, exists })));
   }
   for (const base of ["x64e.rpf", path.join("update", "update.rpf")]) {
     const file = path.join(gameRoot, base);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { HIGHWAY_LIGHTS_FILES } from "./highway-lights-files.js";
 
 /*
  * Фонари мастерской — модели фонарей и описание пропов в своём контейнере.
@@ -83,13 +84,16 @@ export const BRIDGE_FILES = Object.freeze([
   "dt1_rd1_lod.ytd",
   "fwy_04_lod.ytd",
 ]);
-const MAX_FILES = 160;
+/* Карты районов с новыми столбами вдоль загородных дорог ("Фонари вдоль трасс", ТЗ 12.12.2026): только имена плана подготовки. */
+const HIGHWAY_MAPS = new Set(HIGHWAY_LIGHTS_FILES);
+const MAX_FILES = 160 + HIGHWAY_LIGHTS_FILES.length;
 const MAX_RESOURCE_BYTES = 4 * 1024 * 1024;
 
 export const isLampLightsFileName = (name) =>
   MODEL_NAME.test(String(name || "")) ||
   ARCHETYPE_FILES.includes(String(name || "")) ||
-  BRIDGE_FILES.includes(String(name || ""));
+  BRIDGE_FILES.includes(String(name || "")) ||
+  HIGHWAY_MAPS.has(String(name || ""));
 
 const MANIFEST_KEYS = Object.freeze([
   "id",

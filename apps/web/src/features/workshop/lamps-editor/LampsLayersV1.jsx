@@ -32,10 +32,12 @@ import {
   bridgeMode,
   createDecor,
   createLampProject,
+  createHighwaySection,
   createPoleSection,
   decorCanRainbow,
   decorKind,
   effectiveMotion,
+  highwayChanged,
   nativeMotion,
   particleTemplate,
   poleSwatchFor,
@@ -69,6 +71,7 @@ import {
   V1Row,
 } from "../../../components/ui/v1/index.js";
 import { ParticlePicture, Swatches, motionOptions } from "./LampInspector.jsx";
+import LampHighwayRow from "./LampHighwayRow.jsx";
 import { LampPresetPicture, polePresetProject } from "./LampPresets.jsx";
 import { decorGlyph } from "./lamp-decor-glyphs.js";
 import { LAMP_PICTURE_TYPES } from "./lamp-pictures.js";
@@ -83,6 +86,7 @@ export const LAMP_ROW_TOOL = Object.freeze({
   glare: "glare",
   particles: "particles",
   bridge: "bridge",
+  highway: "highway",
   pole: "pole",
   decor: "pole",
   ...Object.fromEntries(POLE_KINDS.map((item) => [`kind-${item.id}`, "pole"])),
@@ -92,7 +96,8 @@ export const LAMP_ROW_TOOL = Object.freeze({
 export function lampRowOfTool(tool) {
   if (tool === "templates") return "all";
   if (tool === "decor") return "pole";
-  if (["glare", "particles", "bridge", "pole"].includes(tool)) return tool;
+  if (["glare", "particles", "bridge", "highway", "pole"].includes(tool))
+    return tool;
   return "light";
 }
 
@@ -157,11 +162,13 @@ export default function LampsLayersV1({
   farLights = false,
   onFarLights = null,
   installed = null,
+  /* Опись плана «Фонарей вдоль трасс» для счёта в строке; без неё — опись договора (пока заглушка: счёта нет). */
+  highwayPlan = undefined,
   onResetAll,
 }) {
   useTr();
   const fileRef = useRef(null);
-  const { light, beam, glare, particles, bridge, pole } = project;
+  const { light, beam, glare, particles, bridge, pole, highway } = project;
   const { decor } = pole;
   /* Стоят ли украшения в игре — по записи последнего «Применить» (`installed` — работа из неё или `null`). */
   const decorInGame = Boolean(installed?.pole?.decor?.on);
@@ -177,6 +184,11 @@ export default function LampsLayersV1({
   const setPole = (patch, label) =>
     onChange(
       (current) => ({ ...current, pole: { ...current.pole, ...patch } }),
+      label,
+    );
+  const setHighway = (patch, label) =>
+    onChange(
+      (current) => ({ ...current, highway: { ...current.highway, ...patch } }),
       label,
     );
   const setDecor = (patch, label) =>
@@ -232,12 +244,14 @@ export default function LampsLayersV1({
     glare.size !== FRESH.glare.size || glare.strength !== FRESH.glare.strength;
   const particlesChanged = particles.on;
   const bridgeChanged = bridgeKind !== "lamps";
+  const highwayOn = highwayChanged(highway);
   const changed = [
     lightChanged,
     beam.on,
     glareChanged,
     particlesChanged,
     bridgeChanged,
+    highwayOn,
     !poleStock,
     decor.on,
   ].filter(Boolean).length;
@@ -826,6 +840,15 @@ export default function LampsLayersV1({
           </V1Field>
           <p className="fx-hint">{bridgeHelp}</p>
         </V1Row>
+      </V1Group>
+
+      <V1Group title={tr("Вдоль дорог")}>
+        <LampHighwayRow
+          highway={highway}
+          plan={highwayPlan}
+          onChange={setHighway}
+          onReset={() => setHighway(createHighwaySection(), null)}
+        />
       </V1Group>
 
       <V1Group title={tr("Столб")}>

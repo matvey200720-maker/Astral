@@ -44,7 +44,6 @@ import {
   createProject,
   findWeather,
   isNightSlot,
-  lookNeedsCloudHatFile,
   normalizeLook,
   slotIsNeutral,
   parseKeyframeXml,
@@ -1191,7 +1190,7 @@ export default function TimecycleCustomizer({ onExit, onNotice }) {
     /* Окно обновилось без перезапуска приложения, а установщик — прежний:
        радугу ступенями и готовые облака он поставил бы не так, как в кадре
        (`skyInstallerCurrent`). Остальное небо он ставит как прежде. */
-    if ((look.weather.rainbow || lookNeedsCloudHatFile(look)) && !skyInstallerCurrent()) {
+    if ((look.weather.rainbow || look.clouds.template) && !skyInstallerCurrent()) {
       onNotice?.(
         tr("Astral обновился — перезапустите его, чтобы поставить радугу и готовые облака"),
         "error",

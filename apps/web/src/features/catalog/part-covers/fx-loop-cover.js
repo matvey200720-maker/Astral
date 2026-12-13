@@ -366,6 +366,8 @@ export async function fxLoopHitCover({ zone, head = null, bodyOwn = true, kit = 
     const quiet = shot.frames[HIT_OFF_FRAME] || shot.frame;
     return { png: await pngOf(covered(quiet, HIT_WINDOW)), note: `${shot.entry.id} · эффекта попадания у автора нет · кадр ${HIT_OFF_FRAME}`, framed: "hit-off" };
   }
+  /* Зон мастерской нет (часть без разобранного редактором попадания, одно ядро автора), а кит не собрался — молчащий кадр «автор убрал эффект» был бы враньём. */
+  if (!zone && !head) return BLANK(authored?.reason || "кит ядра автора не собрался");
   const onHead = !bodyOwn && head;
   const id = onHead ? "head" : "body";
   const { zones } = await withoutDictionaryLayers({ [id]: { ...(onHead ? head : zone), enabled: true } });
