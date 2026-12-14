@@ -34,6 +34,8 @@ import { optimizationPart } from "../../../features/catalog/optimization-part.js
 import { isReduxBase } from "../../../features/catalog/bundles/component-groups.js";
 import { hudFaceOf } from "../../../features/catalog/hud-colour-face/hud-colour-face-rule.js";
 import HudColourFace from "./mod-card/HudColourFace.jsx";
+/* Вид «Афиша» у редуксов и ганпаков (выбор владельца 13.12.2026): имя и факты на картинке, под курсором наезд и выезд автора. */
+import "./poster-card.css";
 
 /* Петля при наведении (10.11.2026): код и лист едут, только когда у плитки есть петля; без наведения в плитке нет ни одного видео. */
 const HoverLoop = lazy(() => import("./HoverLoop.jsx"));
@@ -207,7 +209,7 @@ const CatalogModCard = (props) => {
       : { mediaStyle: look.style };
   const named = <ModName name={shownName} />;
   const cardProps = {
-    className: [kind === "pack" ? `${look.className} sound-pack-card` : look.className, picking === "off" && "is-pick-off"].filter(Boolean).join(" "),
+    className: [kind === "pack" ? `${look.className} sound-pack-card` : look.className, sound && "is-voice-card", picking === "off" && "is-pick-off"].filter(Boolean).join(" "),
     ...picture,
     frameClassName: "astral-store-art",
     copyClassName: "astral-store-copy",

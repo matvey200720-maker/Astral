@@ -29,6 +29,7 @@ import { Skeleton, skeletonDelay } from "../../components/ui/Skeleton.jsx";
 import EditorSkeleton from "../../components/ui/EditorSkeleton.jsx";
 import { isServerInteriorsSlotOff } from "./server-interiors/enabled.js";
 import { isNpcSlotOff } from "./npc-editor/enabled.js";
+import { optimizationCatalogLink } from "../catalog/optimization/optimization-places.js";
 import { closedEditorNote, isWorkshopEditorClosed } from "./hidden-editors.js";
 import { WORKSHOP_OPEN_EDITOR_EVENT, rememberEditorFocus } from "./editor-links.js";
 import { useKeptShelf } from "./kept-shelf.jsx";
@@ -93,8 +94,9 @@ const WorkshopStudio = React.lazy(loadWorkshopStudio);
    таймцикла, и тянуть их вместе со всей мастерской незачем. */
 /* «Оптимизация» (ТЗ 22.10.2026, п. F): студия с инструментами слева — каталог рычагов и разбор игровых файлов
    тянутся своим куском, только когда на раздел переключились. */
-const loadOptimizerPage = cachedLoad(() => import("../../components/desktop/workshop/optimizer/OptimizerPage.jsx"));
-const OptimizerPage = React.lazy(loadOptimizerPage);
+/* «Стиль мира» (13.12.2026): редактор «Редакторов»; страницы оптимизации ушли в каталог. */
+const loadWorldStyleStudio = cachedLoad(() => import("./world-style-editor/WorldStyleStudio.jsx"));
+const WorldStyleStudio = React.lazy(loadWorldStyleStudio);
 const loadTimecycleCustomizer = cachedLoad(() => import("../../components/desktop/workshop/TimecycleCustomizer.jsx"));
 const TimecycleCustomizer = React.lazy(loadTimecycleCustomizer);
 /* «Анимации» (ТЗ 29.10.2026-d): персонаж со скелетом и клипы игры — three.js и свой список, отдельным куском. */
@@ -290,11 +292,11 @@ const EDITORS = {
     Component: AnimationsStudio,
     props: (payload, { close, onNotice }) => ({ onExit: close, onNotice }),
   },
-  /* «Оптимизация»: раздел мастерской, как оружие и одежда. */
-  optimizer: {
-    load: loadOptimizerPage,
-    Component: OptimizerPage,
-    props: (payload, { locale, close }) => ({ locale, onExit: close }),
+  /* «Стиль мира»: рисованный кадр игры через ReShade (раньше — вкладка «Оптимизации» мастерской). */
+  "world-style": {
+    load: loadWorldStyleStudio,
+    Component: WorldStyleStudio,
+    props: (payload, { locale, close, onNotice }) => ({ locale, onExit: close, onNotice }),
   },
   timecycle: {
     load: loadTimecycleCustomizer,
@@ -715,6 +717,8 @@ const OWN_EDITOR_SLOTS = {
   animals: "animals",
   /* «NPC» (13.12.2026): парковщик и полицейская — цвет, прозрачность и модель игры. */
   npc: "npc",
+  /* «Стиль мира» (13.12.2026): рисованный кадр игры. */
+  "world-style": "world-style",
   /* Слот `kill-effects` — это модификатор `hud_def_desat_cold_kill`, эффект на
      экране после убийства, а не эффект попадания пули. Поэтому у него свой
      редактор, а зоны попаданий живут в студии эффектов под `hit-effects`. */
@@ -751,8 +755,8 @@ function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
   if (isWorkshopEditorClosed(slotId)) return null;
   /* «NPC» выключен (не alpha и не dev): редактора нет ни с полки, ни из «Моих работ». */
   if (isNpcSlotOff(slotId)) return null;
-  /* Оптимизация — раздел мастерской, а не плитка: слота у неё нет. */
-  if (section === "optimization") return { editor: "optimizer", payload: {} };
+  /* Оптимизация — страница каталога (13.12.2026): среди редакторов мастерской её нет, ссылки на неё ведут в каталог до этого места. */
+  if (section === "optimization") return null;
   if (section === "animations") return { editor: "animations", payload: {} };
 
   /* Ствол: скины этого ствола из каталога — на полку «Готовые» и в «Вид».
@@ -984,7 +988,12 @@ export function useWorkshopEditors({
 }) {
   const weaponsShelf = weaponsOpen || workshopShelf === "gunpacks";
   const zonesShelf = workshopShelf === "redux";
-  const [open, setOpen] = useRememberedState(memoryKey, null);
+  const [remembered, setOpen] = useRememberedState(memoryKey, null);
+  /* Редактор, которого больше нет (запомненный заход в «Оптимизацию» мастерской: с 13.12.2026 она в каталоге), — как закрытый, и память его забывает. */
+  const open = remembered && EDITORS[remembered.editor] ? remembered : null;
+  useEffect(() => {
+    if (remembered && !open) setOpen(null);
+  }, [remembered, open, setOpen]);
   /* Заход начат, а редактор ещё собирается: на экране каркас с названием (11.12, «нажал — открылось»). */
   const [opening, setOpening] = useState(null);
   /* Страница, с которой редактор открыли («Редактировать» на странице
@@ -1099,6 +1108,11 @@ export function useWorkshopEditors({
 
   const request = useCallback(
     (query, returnTo = null) => {
+      /* Старый заход «в раздел Оптимизация» (работа оптимизации из «Моих работ») — на её страницу в каталоге; `onReturn` — переход оболочки. */
+      if (query?.section === "optimization" && onReturn) {
+        onReturn("catalog", optimizationCatalogLink());
+        return true;
+      }
       const resolved = resolveEditor({ ...query, locale });
       if (!resolved && isWorkshopEditorClosed(query?.slotId)) {
         onNotice?.(tr(closedEditorNote(query.slotId)), "info");
@@ -1143,7 +1157,7 @@ export function useWorkshopEditors({
       });
       return true;
     },
-    [locale, onNotice, setOpen, setReturnPage],
+    [locale, onNotice, onReturn, setOpen, setReturnPage],
   );
 
   /*

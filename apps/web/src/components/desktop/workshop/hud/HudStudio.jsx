@@ -404,8 +404,7 @@ export default function HudStudio({ onExit, onNotice }) {
 
       {/* Экран стоит над кадром: он про то, как смотреть, а не про то, что
           правят. Правки экрана в мод не уезжают и в счёт правок не идут. */}
-      <div className="hud-view-bar">
-        <span className="hud-view-label">{tr("Экран игры")}</span>
+      <div className="hud-view-bar" role="group" aria-label={tr("Экран игры")}>
         <SegmentedControl
           className="hud-aspects"
           label={tr("Соотношение сторон")}

@@ -57,8 +57,16 @@ const TRACER_SECONDS = 0.1;
 const HIT_RADIUS = 0.3;
 const TRACER_RADIUS = 0.16;
 /* Кадр трассера: ширина окна (доля ширины кадра) и сдвиг его центра от дула вправо, вдоль пути пули. */
-const TRACER_WIDTH = 0.2;
-const TRACER_SHIFT = 0.035;
+const TRACER_WIDTH = 0.4;
+const TRACER_SHIFT = 0.1;
+/* Окно плитки трассера — вид от стрелка (владелец 13.12.2026, образец плитки раздела): ствол и руки внизу слева, дуло на трети ширины, след уходит
+   вдаль вправо-вверх. Считается от дула: центр правее и выше него. */
+const TRACER_VIEW_WIDTH = 0.7;
+const TRACER_VIEW_SHIFT = [0.12, -0.1];
+/* Долгая выдержка: мигы очереди, с которых берутся точки следа (отличие «с эффектом» от «без»), и порог отличия по сумме каналов. */
+const EXPOSURE_MOMENTS = [1, 2, 3, 4, 5];
+const EXPOSURE_DIFF = 30;
+const EXPOSURE_MIN_AREA = 150;
 const FLASH_STEP = 2;
 /* След тоньше точки проверочного кадра (25.10.2026: Nick V4 — белые искры толщиной 0,16, Blink x Skye — игла #444): разница по ячейке — доли
    яркости, и порог `TRACER_DIFF` её не видит, хотя усиленная разница показывает чёрточки вдоль пути пули. Тогда след мерится тонко — порог ниже,
@@ -68,8 +76,8 @@ const FAINT_MIN_AREA = 6;
 const FAINT_RADIUS = 0.45;
 /* Окно держит дуло и ближайшие чёрточки: стрелок слева, след вправо — как на кадрах остальных трассеров. */
 const FAINT_PAD = 1.6;
-const FAINT_MIN_WIDTH = 0.14;
-const FAINT_MAX_WIDTH = 0.24;
+const FAINT_MIN_WIDTH = 0.2;
+const FAINT_MAX_WIDTH = 0.3;
 const FAINT_MUZZLE_MARGIN = { x: 0.04, y: 0.05 };
 /* Килл: кадр серии, ближайший к этому сдвигу, мс («падает»). */
 export const KILL_COVER_MS = 450;
@@ -392,6 +400,16 @@ export function brightestMoment(series, { from = 0, minArea = MIN_AREA } = {}) {
   return best >= 0 && series[best].area >= minArea ? best : null;
 }
 
+/* Засветка: столько кадра почти белое — в нём не видно ничего (обычный кадр сцены попадания — около 17 %). */
+const BLIND_LIGHT = 225;
+const BLIND_SHARE = 0.5;
+export function blinded(canvas) {
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  let bright = 0;
+  for (let at = 0; at < data.length; at += 4) if (0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2] > BLIND_LIGHT) bright += 1;
+  return bright > (data.length / 4) * BLIND_SHARE;
+}
+
 /* --- Сцена с эффектом --- */
 
 export async function settle(stage) {
@@ -554,13 +572,20 @@ const HIT_TARGETS = Object.freeze({
  */
 export async function fxHitCover({ zone, head = null }) {
   const body = await hitInZone("body", zone);
-  if (body.png || !head) return body;
-  const other = await hitInZone("head", head);
-  if (other.png) return { ...other, note: `${HIT_TARGETS.head.words}: ${other.note}` };
-  return { reason: `${body.reason}; ${HIT_TARGETS.head.words}: ${other.reason}` };
+  if (body.png) return body;
+  let reason = body.reason;
+  if (head) {
+    const other = await hitInZone("head", head);
+    if (other.png) return { ...other, note: `${HIT_TARGETS.head.words}: ${other.note}` };
+    reason = `${body.reason}; ${HIT_TARGETS.head.words}: ${other.reason}`;
+  }
+  /* Эффект автора на кадре не виден (он убрал кровь или его листы — пустышки, 12.12.2026, «все карточки в 1 стиле»): тот же кадр крупным планом груди
+     без эффекта — выстрел есть, крови на цели нет. Нет самих правил игры — кадра нет, как и прежде. */
+  if (body.unseen) return hitInZone("body", zone, { blank: true });
+  return { reason };
 }
 
-async function hitInZone(zoneId, zone) {
+async function hitInZone(zoneId, zone, { blank = false } = {}) {
   const target = HIT_TARGETS[zoneId];
   const [base, loaded] = await Promise.all([loadBase(), loadScene({ mode: "hit", bone: target.bone, view: "third", distance: "close" })]);
   if (!base?.tracerScene?.exports?.length) return { reason: "правил эффектов из игры нет (--game, --keys)" };
@@ -574,7 +599,7 @@ async function hitInZone(zoneId, zone) {
     const without = [];
     await stage.warm(HIT_SECONDS);
     stage.run(HIT_SECONDS, (pixels) => without.push(pixels));
-    await stage.useZones({ [zoneId]: zone });
+    await stage.useZones((zone ? { [zoneId]: zone } : {}));
     if (stage.failures.length) return { reason: `слой эффекта не собрался: ${stage.failures[0]}` };
     await stage.warm(HIT_SECONDS);
     const mask = zoneMask(PROBE, point.screen, HIT_RADIUS);
@@ -591,9 +616,7 @@ async function hitInZone(zoneId, zone) {
     }
     const moment = openingMoment(series);
     const peak = Math.max(...series.map((item) => item.area));
-    /* Кадр — по эффекту в выбранный миг, но не уже трети и не шире двух третей кадра. */
-    const rect = moment == null ? null : series[moment].box;
-    const window = rect ? windowAround(frame.scene.resolution, rect, { pad: 3, min: 0.36, max: 0.66 }) : cropWindow(frame.scene.resolution, point.screen, 0.5);
+    const window = cropWindow(frame.scene.resolution, point.screen, HIT_WIDTH);
     await debugFrames("hit", stage, series, window, [0, 2, 4, 7, 12, 20, 32, 50, 80], moment);
     if (await debugEnabled()) {
       /* Что именно вычитается: те же миги с эффектом автора и без него и усиленная разница. */
@@ -604,10 +627,14 @@ async function hitInZone(zoneId, zone) {
         const bare = stage.shotAt(k, window);
         await debugDump(`hit${debugCount}-without-${k}.png`, bare);
         await debugDump(`hit${debugCount}-diff-${k}.png`, amplifiedDifference(withZone, bare));
-        await stage.useZones({ [zoneId]: zone });
+        await stage.useZones((zone ? { [zoneId]: zone } : {}));
       }
     }
-    if (moment == null) return { reason: `эффект на кадре «${target.words}» не виден (площадь ${peak} точек)` };
+    if (moment == null && blank) {
+      const picture = stage.shotAt(BLANK_HIT_MOMENT, window, zoomOf(window));
+      return { png: await pngOf(picture), framed: "hit-off", note: `${entry.id} · эффекта на кадре нет (площадь ${peak} точек) · выстрел, ${(BLANK_HIT_MOMENT * STEP).toFixed(2)} с` };
+    }
+    if (moment == null) return { unseen: true, reason: `эффект на кадре «${target.words}» не виден (площадь ${peak} точек)` };
     const picture = stage.shotAt(moment, window, zoomOf(window));
     return { png: await pngOf(picture), note: `${entry.id} · ${(moment * STEP).toFixed(2)} с · площадь ${series[moment].area} из ${peak}` };
   } finally {
@@ -626,7 +653,7 @@ function donorShape(base) {
 
 /** DDS слота → холст 128×256 и размер следа. */
 export function slotOf(dds, base) {
-  const level = decodeDds(dds).levels[0];
+  const level = decodeDds(wholeMipLevels(dds)).levels[0];
   const canvas = document.createElement("canvas");
   canvas.width = level.width;
   canvas.height = level.height;
@@ -662,16 +689,50 @@ export function emptySlot(base) {
  * в разы ближе к камере и идёт по тёмному фону. Кадр, который уже вышел (пусть тонкий), не переснимается: вид обложек принятых трассеров не меняется.
  */
 export async function fxTracerCover({ tracer = null, dds = null, off = false, view = "side" }) {
-  const first = await tracerShot({ tracer, dds, off, view });
-  if (off || first.png) return first;
-  const second = await tracerShot({ tracer, dds, off, view: view === "third" ? "side" : "third" }).catch((error) => ({ reason: String(error?.message || error) }));
-  return secondView(first, second);
+  /* Все плитки трассеров — один вид сбоку (12.12.2026, слово владельца: «все карточки в 1 стиле»): второй ракурс из-за плеча больше не подменяет кадр,
+     а след, которого на кадре нет, показывается честно — вспышкой дула без следа. */
+  return tracerShot({ tracer, dds, off, view });
 }
 
 /** Итог двух ракурсов: кадр второго, если он вышел; иначе причина первого (к ней — что и второй ракурс следа не показал). */
 export function secondView(first, second) {
   if (second?.png) return { ...second, note: `${second.note || ""} · второй ракурс: на первом ${first?.reason || "кадра нет"}` };
   return { ...first, reason: `${first?.reason || "кадра нет"}; второй ракурс: ${second?.reason || "кадра нет"}` };
+}
+
+/** Кадр самого яркого мига плюс точки следа с соседних мигов выстрела; null — кадр без следа или не собрался. */
+async function longExposure({ stage, base, slot, window, moment }) {
+  const zoom = zoomOf(window);
+  const pixelsOf = (canvas) => canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  const marked = EXPOSURE_MOMENTS.map((k) => pixelsOf(stage.shotAt(k, window, zoom)));
+  const first = stage.shotAt(moment, window, zoom);
+  const out = pixelsOf(first);
+  await stage.useSlot(emptySlot(base));
+  await stage.warm(TRACER_SECONDS);
+  stage.run(TRACER_SECONDS, () => {});
+  const clean = EXPOSURE_MOMENTS.map((k) => pixelsOf(stage.shotAt(k, window, zoom)));
+  await stage.useSlot(slot);
+  await stage.warm(TRACER_SECONDS);
+  stage.run(TRACER_SECONDS, () => {});
+  const seen = new Uint8Array(out.data.length / 4);
+  marked.forEach((withTracer, at) => {
+    const without = clean[at];
+    for (let p = 0; p < seen.length; p += 1) {
+      const i = p * 4;
+      const gap = Math.abs(withTracer.data[i] - without.data[i]) + Math.abs(withTracer.data[i + 1] - without.data[i + 1]) + Math.abs(withTracer.data[i + 2] - without.data[i + 2]);
+      if (gap < EXPOSURE_DIFF) continue;
+      seen[p] = 1;
+      for (let c = 0; c < 3; c += 1) if (withTracer.data[i + c] > out.data[i + c]) out.data[i + c] = withTracer.data[i + c];
+    }
+  });
+  let area = 0;
+  for (const mark of seen) area += mark;
+  if (area === 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = first.width;
+  canvas.height = first.height;
+  canvas.getContext("2d").putImageData(out, 0, 0);
+  return { canvas, area };
 }
 
 async function tracerShot({ tracer, dds, off, view }) {
@@ -689,7 +750,9 @@ async function tracerShot({ tracer, dds, off, view }) {
     let moment;
     let faint = null;
     if (off) {
-      /* Следа нет, мерить нечего: берётся кадр, когда вспышка дула в самом разгаре. */
+      /* Следа нет, мерить нечего: берётся кадр, когда вспышка дула в самом разгаре. Прогрев нужен и здесь: без него лист вспышки ещё не загружен
+         и на плитке «без трейсеров» нет самого выстрела. */
+      await stage.warm(TRACER_SECONDS);
       moment = FLASH_STEP;
     } else {
       /* Те же первые кадры выстрела без следа автора — и с ним: отличие в зоне дула — только след. */
@@ -709,8 +772,9 @@ async function tracerShot({ tracer, dds, off, view }) {
       if (moment == null) faint = faintTracerMoment({ withTracer, without, muzzle, resolution: frame.scene.resolution });
     }
     const peak = series.length ? Math.max(...series.map((item) => item.area)) : 0;
-    /* Кадр у всех трассеров один: стрелок слева, вспышка и след вправо от дула, крупно, — обложки разных трассеров отличаются только следом. */
-    const window = faint ? faint.window : cropWindow(frame.scene.resolution, [muzzle[0] + TRACER_SHIFT, muzzle[1]], TRACER_WIDTH);
+    /* Кадр у всех трассеров один: обложки разных трассеров отличаются только следом. */
+    /* Тонкий след мерится в своей зоне, но кадр от него не уезжает: окно у всех трассеров одно. */
+    const window = cropWindow(frame.scene.resolution, [muzzle[0] + TRACER_VIEW_SHIFT[0], muzzle[1] + TRACER_VIEW_SHIFT[1]], TRACER_VIEW_WIDTH);
     if (faint) moment = faint.moment;
     await debugFrames("tracer", stage, faint ? faint.series : series, window, [0, 1, 2, 3, 4, 5], moment);
     if (!off && (await debugEnabled())) {
@@ -725,14 +789,31 @@ async function tracerShot({ tracer, dds, off, view }) {
         await stage.useSlot(slot);
       }
     }
-    if (moment == null) return { reason: `след на кадре не виден (площадь ${peak} точек)` };
-    const picture = stage.shotAt(moment, window, zoomOf(window));
-    const note = off
+    let unseen = false;
+    if (moment == null) {
+      unseen = true;
+      moment = FLASH_STEP;
+    }
+    /* Долгая выдержка (слово ведущей 12.12.2026: «длинная яркая линия через весь кадр у каждого»): точки следа с нескольких мигов одного выстрела
+       (где «с эффектом» отличается от «без») складываются на кадр самого яркого мига: след лежит там, где он был в игре, ничего не дорисовано. */
+    let picture = stage.shotAt(moment, window, zoomOf(window));
+    let exposed = 0;
+    if (!off) {
+      const long = await longExposure({ stage, base, slot, window, moment });
+      if (long) {
+        picture = long.canvas;
+        exposed = long.area;
+        if (unseen && exposed >= EXPOSURE_MIN_AREA) unseen = false;
+      }
+    }
+    const note = unseen
+      ? `${entry.id} · ${(moment * STEP).toFixed(2)} с · вспышка, следа автора на кадре не видно (площадь ${peak} точек, долгая выдержка ${exposed})`
+      : off
       ? `${entry.id} · ${(moment * STEP).toFixed(2)} с · вспышка без следа`
       : faint
         ? `${entry.id} · ${(moment * STEP).toFixed(2)} с · тонкий след (порог ${faint.threshold}), кадр крупнее (площадь ${faint.series[moment].area})`
-        : `${entry.id} · ${(moment * STEP).toFixed(2)} с · площадь следа ${series[moment].area} из ${peak}`;
-    return { png: await pngOf(picture), ...(off ? { framed: "tracer-off" } : {}), note };
+        : `${entry.id} · ${(moment * STEP).toFixed(2)} с · площадь следа ${series[moment].area} из ${peak}${exposed ? `, долгая выдержка ${exposed} точек` : ""}`;
+    return { png: await pngOf(picture), ...(off || unseen ? { framed: "tracer-off" } : {}), note };
   } finally {
     stage.dispose();
   }
@@ -810,14 +891,12 @@ export async function sheetOfDds(bytes, like, grid) {
   return { width, height, columns: grid?.columns || like?.columns || 1, rows: grid?.rows || like?.rows || 1, png: await pngOf(canvas) };
 }
 
-/* Окно кадра попадания вокруг рамки эффекта: обычное — не уже трети и не шире двух третей кадра; крупное (`plan.fine`) — для эффекта с ладонь. */
-const HIT_FRAMING = Object.freeze({ pad: 3, min: 0.36, max: 0.66 });
-const HIT_FRAMING_FINE = Object.freeze({ pad: 4, min: 0.18, max: 0.5 });
+/* Окно кадра попадания — одно на все карточки, по центру груди цели: плитки раздела «Эффекты» выглядят одним видом, какой бы ни был разлёт эффекта
+   (владелец 13.12.2026). Большой эффект окном обрезается по краям, цель остаётся того же размера. */
+const HIT_WIDTH = 0.22;
 
 /* Какой кадр выстрела берётся, когда попадание автора ничего не рисует и вспышку найти не удалось: стрелок уже выстрелил, цель ещё стоит. */
 const BLANK_HIT_MOMENT = 4;
-/* Окно кадра «попадание без эффекта»: стрелок со стволом слева, цель в центре — видно и выстрел, и то, что крови на цели нет. */
-const BLANK_HIT_WIDTH = 0.34;
 /* Вспышка выстрела ищется в первых шагах против спокойного кадра (вспышки уже нет): точка «вспышки» ярче спокойной на столько по сумме каналов. */
 const FLASH_SCAN = 12;
 const FLASH_STEADY = 30;
@@ -897,7 +976,6 @@ export async function fxCoreCover({ card }) {
      такой план (`fine`) меряется на крупном проверочном кадре с малым порогом площади и снимается окном по самому эффекту. */
   const fine = plan.fine === true;
   const size = fine ? PROBE_FINE : PROBE;
-  const framing = fine ? HIT_FRAMING_FINE : HIT_FRAMING;
   /* Без карточки: та же зона на базе игры (у своих частиц — выстрел без эффекта зоны). */
   const without = [];
   const plain = await openStage({ frame, base, zones: plan.withoutZones, single: true, size });
@@ -932,12 +1010,22 @@ export async function fxCoreCover({ card }) {
     const moment = plan.scatter ? spreadMoment(series, options) : openingMoment(series, options);
     const peak = Math.max(...series.map((item) => item.area));
     if (moment != null) {
-      const rect = series[moment].box;
-      const window = rect ? windowAround(frame.scene.resolution, rect, framing) : cropWindow(frame.scene.resolution, target.screen, 0.5);
+      const window = cropWindow(frame.scene.resolution, target.screen, HIT_WIDTH);
       await debugFrames("core-hit", stage, series, window, [-8, -4, 0, 4, 8, 12, 16].map((shift) => moment + shift).filter((k) => k >= 0), moment);
       await debugContact("core-hit", stage, series, window, [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 70], moment);
-      const picture = stage.shotAt(moment, window, zoomOf(window));
-      return { png: await pngOf(picture), note: `${entry.id} · ${plan.label} · ${(moment * STEP).toFixed(2)} с · площадь ${series[moment].area} из ${peak}${plan.scatter ? ` · разлёт ${series[moment].spread.toFixed(3)} высоты кадра, кусков ${series[moment].parts}` : ""}` };
+      let shown = moment;
+      let picture = stage.shotAt(shown, window, zoomOf(window));
+      /* Взрыв в попадании (хики, 13.12.2026: exp_grd_grenade_lod) засвечивает кадр целиком — ни цели, ни эффекта: берётся первый поздний миг, где кадр снова читается. */
+      if (blinded(picture)) {
+        for (let k = moment + 1; k < series.length && series[k].area >= series[moment].area / 2; k += 1) {
+          const next = stage.shotAt(k, window, zoomOf(window));
+          if (blinded(next)) continue;
+          shown = k;
+          break;
+        }
+        picture = stage.shotAt(shown, window, zoomOf(window));
+      }
+      return { png: await pngOf(picture), note: `${entry.id} · ${plan.label} · ${(shown * STEP).toFixed(2)} с · площадь ${series[moment].area} из ${peak}${plan.scatter ? ` · разлёт ${series[moment].spread.toFixed(3)} высоты кадра, кусков ${series[moment].parts}` : ""}` };
     }
     await debugFrames("core-hit-missed", stage, series, cropWindow(frame.scene.resolution, target.screen, 0.3), [2, 4, 8, 16, 30], null);
     if (plan.blankOk) {
@@ -945,7 +1033,7 @@ export async function fxCoreCover({ card }) {
          подпись обложки скажет об этом. Это и есть картинка «Эффектов» такого редукса, а не кадр со сцены трассера (владелец 13.11.2026). */
       const flash = flashMoment(early, steady);
       const at = Math.min(flash ?? BLANK_HIT_MOMENT, series.length - 1);
-      const blankWindow = cropWindow(frame.scene.resolution, target.screen, BLANK_HIT_WIDTH);
+      const blankWindow = cropWindow(frame.scene.resolution, target.screen, HIT_WIDTH);
       const picture = stage.shotAt(at, blankWindow, zoomOf(blankWindow));
       missed = { png: await pngOf(picture), framed: "hit-off", note: `${entry.id} · ${plan.label} · эффекта на кадре нет (площадь ${peak} точек; частиц зоны ${mid?.hits ?? "?"}, листов ждут ${mid?.pending ?? "?"}) · ${flash == null ? "вспышки не видно" : "вспышка выстрела"}, ${(at * STEP).toFixed(2)} с` };
     } else {

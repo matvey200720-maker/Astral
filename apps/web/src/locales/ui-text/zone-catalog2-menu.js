@@ -17,12 +17,6 @@ export const zoneCatalog2Menu = {
     "Treffer-Effekte",
     "Efekty trafień",
   ],
-  "Шрифты и HUD": [
-    "Шрифти й HUD",
-    "Fonts and HUD",
-    "Schriften und HUD",
-    "Czcionki i HUD",
-  ],
   "Мир и зоны": [
     "Світ і зони",
     "World and zones",

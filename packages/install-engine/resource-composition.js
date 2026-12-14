@@ -37,6 +37,7 @@ import { SEED_METHOD, composeSubpackInTwoSteps, largestContainerBytes } from "./
 import { isUnifiedPtfxEntry } from "./ptfx-core-entry.js";
 import { composableLayers } from "./merge-compatibility.js";
 import { dropDependentMods } from "./dependents.js";
+import { noteEngineWritten } from "./engine-written.js";
 import { isEffectsCoreEntry } from "./effect-rules.js";
 import { assertRuntimeSafe, throwIfAborted } from "./runtime-guard.js";
 import { assertAbsoluteInside } from "./engine-state.js";
@@ -320,6 +321,8 @@ async function ensureManagedDlcListResource({
  * (`protectedModIds`) не снимаются: кровь без правил при установке по-прежнему отказ. Каскад — либо для всех зависимых, либо отказ.
  */
 const MAX_CASCADE_ROUNDS = 3;
+/* Фильм мини-карты (`minimapDigitFontGuard`): штатная запись и та же запись в контейнерах слоя Astral. */
+const MINIMAP_GFX_ENTRY = /(^|\/)minimap\.gfx$/i;
 const MODEL_ENTRY = /\.(?:ydr|ydd|yft)$/i;
 async function composeArchiveResource({ protectedModIds = null, ...options }) {
   for (let round = 0; ; round += 1) {
@@ -365,6 +368,7 @@ async function composeArchiveResourceOnce({
     clipRowsMaterializer,
     packContentMaterializer,
     modelSafetyGuard,
+    minimapDigitFontGuard,
   } = resolveEntryMaterializers(explicitMaterializers);
   const resource = target.resources[archiveTarget];
   const archive = target.archives?.[archiveTarget];
@@ -810,6 +814,19 @@ async function composeArchiveResourceOnce({
        `replace`, а основа после чистки кэша или проверки файлов игры бывает
        и с прежней версией, и без записи. Удалять там то, чего уже нет, —
        нечего. */
+    /* Поле цифр HP и брони мини-карты автора, набранное шрифтом без цифр, — перешитой копией (`minimapDigitFontGuard`, `minimap-digit-font-guard.js`, 13.12.2026):
+       остальное в файле автора байт в байт; отпечаток копии остаётся на слое (`builtSha256`), чтобы её узнавали как запись Astral (`pristine-astral.js`). */
+    let source = top.action === "delete" ? null : assertAbsoluteInside(paths.payloads, top.cachePath);
+    let sourceSha256 = top.sha256;
+    delete top.builtSha256;
+    if (typeof minimapDigitFontGuard === "function" && source && MINIMAP_GFX_ENTRY.test(entry)) {
+      const built = await minimapDigitFontGuard({ entry, source, sha256: top.sha256, modId: top.modId, gameRoot, store: path.join(paths.payloads, "_minimap-digits-composites") });
+      if (built?.source) {
+        source = assertAbsoluteInside(paths.payloads, built.source);
+        sourceSha256 = built.sha256;
+        top.builtSha256 = built.sha256;
+      }
+    }
     const own = isAstralOwnEntry(archiveTarget, entry, { ours: Boolean(resource) && Boolean(archive?.entries?.[entry]) });
     const action = top.action || "replace";
     operations.push({
@@ -827,8 +844,8 @@ async function composeArchiveResourceOnce({
             ...(top.allowMissing === true || own ? { allowMissing: true } : {}),
           }
         : {
-            source: assertAbsoluteInside(paths.payloads, top.cachePath),
-            sha256: top.sha256,
+            source,
+            sha256: sourceSha256,
           }),
       modId: top.modId,
     });
@@ -845,6 +862,8 @@ async function composeArchiveResourceOnce({
     operations.splice(0, operations.length, ...merged.operations);
     traceNote("сведены операции", collapsedOperationsLine(merged.collapsed));
   }
+  /* Что движок кладёт в update.rpf, архив помнит (`engine-written.js`): перемотка мимо снятой части вернёт эти байты, и очистка основы узнает их своими. */
+  if (archiveTarget === "update/update.rpf") noteEngineWritten(archive, operations);
   if (!operations.length) {
     resource.layers = [];
     return activeBaselinePath(target, resource);

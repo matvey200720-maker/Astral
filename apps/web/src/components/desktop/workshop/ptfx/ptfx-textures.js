@@ -62,6 +62,11 @@ export function createTextureBank({ onReady = () => {} } = {}) {
     loaded.clear();
   }
 
+  /** Есть ли в базе лист с таким именем (грузится он или уже готов — другой вопрос). */
+  function has(name) {
+    return Boolean(sheets.get(String(name || "").toLowerCase())?.png);
+  }
+
   /** Лист игры (или его нейтральная копия) — `{ texture, columns, rows }` или `null`, пока грузится. */
   function game(name, { neutral = false } = {}) {
     const lower = String(name || "").toLowerCase();
@@ -120,7 +125,7 @@ export function createTextureBank({ onReady = () => {} } = {}) {
     return count;
   }
 
-  return { provideSheets, game, canvas, dispose, pending, get hasSheets() {
+  return { provideSheets, has, game, canvas, dispose, pending, get hasSheets() {
     return sheets.size > 0;
   } };
 }

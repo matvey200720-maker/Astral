@@ -1,10 +1,11 @@
-import { variantOf } from "../../../closed-part/part-18.js";
+import { variantOf } from "../../../closed-part/part-17.js";
 import {
   catalogModsById,
   isCatalogBundle,
   variantSiblings,
 } from "../../../catalog-utils.js";
 import { isCatalogWork } from "../../workshop/works/catalog-work.js";
+import { isHudColour } from "../hud-colour-hidden.js";
 import { chosenMapWork } from "./map-works.js";
 
 // Индекс каталога: первый мод с id, моды групп версий в порядке каталога, id частей-работ.
@@ -160,9 +161,17 @@ export function dropBundleRest(queue = [], failed) {
   return queue.filter((row) => !sameBundle(row) || isFailedRow(row) || row.started || row.failed);
 }
 
+/*
+ * Поставила сборка, а в составе уже нет: цвета интерфейса (убраны из редуксов, `hud-colour-hidden.js`) и части, снятые с каталога, — «Снять сборку» снимает и их.
+ * Работы мастерской (`local-…`) снимает сама мастерская.
+ */
+const retiredPart = (id, index) => !id.startsWith("local-") && (!index.firstById.has(id) || isHudColour(index.firstById.get(id)));
+
 export function bundleRemoval(bundle, { installed = [], members = [], mods = null } = {}) {
   const { installedIds } = bundleProgress(bundle, installed, mods);
   const ids = [];
   installedIds.forEach((id) => members.includes(id) && ids.push(id));
+  const index = mods && catalogIndexOf(mods);
+  if (index) members.forEach((id) => installed.includes(id) && !ids.includes(id) && retiredPart(id, index) && ids.push(id));
   return { ids };
 }

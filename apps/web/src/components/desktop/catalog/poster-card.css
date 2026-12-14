@@ -1,0 +1,272 @@
+/*
+ * Карточка мода «Афиша» (выбор владельца 13.12.2026 из шести вариантов: «название и цифры на картинке, при наведении приближение и выезд
+ * автора»; в тот же день: «везде должны быть такие, в одном стиле, по всей проге»). Сетка каталога во всех разделах, в поиске и избранном
+ * (`data-card-section` у сетки, `PublicCatalog.jsx`) и все полки страницы автора (`AuthorPage.jsx`). Своё лицо раздела (волна звука, прицел
+ * и карта на тёмном поле, знак оптимизации) остаётся — «Афиша» даёт общий вид: имя и цифры на кадре, движение, рамку.
+ * Раскрытая карточка — `mod-card/wide/card-poster-motion.css`, остальные карточки программы — `poster-everywhere.css`, `features/home/home-poster.css`.
+ *
+ * Картинка — вся карточка, имя стоит на ней, снизу темнеет подложка. Под курсором картинка медленно приближается, имя поднимается,
+ * под ним проявляются автор с полосой акцента и строка фактов (загрузки, вес, «сколько внутри»). Курсор
+ * ушёл — тем же ходом назад, только быстрее. Вход в раздел каталога: когда первый экран готов (`data-screen` у сетки снят), сетка
+ * поднимается на место. Нажатие — короткое «вдавливание».
+ *
+ * Вес правил: `catalog-menu.css` в том же слое ставит подписи под курсором `position: static` и `transform: none` (0,8,0), поэтому область
+ * здесь на два класса сильнее — `:root` и `.astral-store-card` у карточки; иначе под курсором подпись падает под карточку.
+ *
+ * Цена (Electron, ЦП ×4, закрытые сборки из одного коммита, 13.12.2026): кадров дольше 34 мс на наведении — как у main (по шесть
+ * карточек на главной и в «Прицелах», 7 кругов: 19 и 19), вход, прокрутка и открытие — вровень. Под курсором ходят только картинка,
+ * подпись и прозрачность строки автора и строки фактов (она же глубокая подложка); у полосы и строк своих ходов нет, `display` и плавной
+ * тени нет — каждый свой ход стоил слоя на каждое наведение (страж — `poster-card.test.js`). Только `transform` и `opacity`, без
+ * `will-change`: постоянных слоёв нет (страж — `catalog-flyout-glass.test.js`). При `prefers-reduced-motion` — ноль, «Движение: выкл»
+ * гасит всё само (`motion-switch.css`).
+ */
+@layer overrides {
+  .desktop-app :is(.public-catalog-grid, .author-page-grid) {
+    --cm-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --cm-hover: 460ms;
+    --cm-leave: var(--astral-duration-slow);
+    --cm-zoom: 900ms;
+    --cm-enter: 620ms;
+    --cm-step: 45ms;
+    --cm-lift: 44px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .desktop-app :is(.public-catalog-grid, .author-page-grid) {
+      --cm-hover: 0.01ms;
+      --cm-leave: 0.01ms;
+      --cm-zoom: 0.01ms;
+      --cm-enter: 0.01ms;
+      --cm-step: 0ms;
+    }
+  }
+
+  /* ── Сетка ─────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+
+  :root
+    .desktop-app
+    :is(.public-catalog-grid, .author-page-grid)[data-card-section]
+    > .ui-media-card.astral-store-card.is-store.is-poster {
+    position: relative;
+    grid-template-rows: auto;
+    background: none;
+    transition:
+      transform var(--astral-duration-slow) var(--cm-out),
+      scale var(--astral-duration-snap) var(--astral-ease);
+
+    &:active {
+      scale: 0.97;
+    }
+
+    /* Картинка — вся карточка. Скругление по всем углам: подписи под ней больше нет. */
+    & > .ui-media-card-frame {
+      border-radius: var(--astral-radius-lg);
+    }
+
+    /* Фото редукса стоит фоном самой рамки (`style` карточки): приближать его нечем, поэтому фон рисует слой-копия внутри рамки
+       (то же фото из `--catalog-card-art`), а у рамки фон снят. Копия — обычный блок без слоя, пока курсор не пришёл. */
+    & > .ui-media-card-frame[style*="--catalog-card-art"] {
+      background-image: none !important;
+    }
+
+    & > .ui-media-card-frame[style*="--catalog-card-art"]::before {
+      position: absolute;
+      inset: 0;
+      background: var(--catalog-card-art) center / cover no-repeat;
+      content: "";
+    }
+
+    /* Карты (мини- и большая, `catalog-poster.css`, слово владельца 26.10 и 31.10): рисунок целиком, не режется — копия фото вписывается
+       так же, как фон рамки (`contain`, у большой карты — по высоте плитки). */
+    &.is-contained-media > .ui-media-card-frame::before {
+      background-size: contain;
+    }
+
+    &.is-bigmap-media > .ui-media-card-frame::before {
+      background-size: auto 104%;
+    }
+
+    /* Знак вместо обложки («Основа», оптимизация — значок и строки, что она меняет; `public-catalog.css`): своё лицо раздела стоит над
+       полосой имени, а не под ним — имя с автором и цифрами под курсором поднимается в пустую полосу, на строки не ложится. */
+    & > .ui-media-card-frame.is-part-sign {
+      padding-block-end: 72px;
+    }
+
+    /* Плитка звука (`SoundFace.jsx`, `sound-face.css`): кадр — не картинка, а своё лицо раздела (волна, подпись, стволы), его не
+       приближаем и не трогаем. Под стволами кадр длиннее на полосу под имя: имя лежит на кадре, как у всех, под курсором поднимается на
+       строку автора, а цифры (скачивания, вес) встают в правый угол той же полосы — на стволы ничего не ложится. */
+    &.is-voice-card {
+      --cm-lift: 18px;
+
+      & > .ui-media-card-frame {
+        height: 190px;
+      }
+
+      & .sound-face {
+        padding: 12px 12px 60px;
+      }
+
+      & > .ui-media-card-copy,
+      &:is(:hover, :focus-visible, :focus-within).has-trailing > .ui-media-card-copy {
+        padding: 0 16px 14px;
+      }
+
+      & > .ui-media-card-trailing {
+        justify-content: flex-end;
+      }
+    }
+
+    & > .ui-media-card-frame::before,
+    & > .ui-media-card-frame > img {
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    /* Подложка под подписью: в покое — мягкая, под курсором — глубже (вторая подложка проявляется прозрачностью, градиент не
+       перерисовывается). Обе — по месту картинки. У карточки со строкой фактов вторая подложка — сама строка (во всю картинку, как в
+       `catalog-menu.css`): подложка и цифры проявляются одним слоем, а не двумя. */
+    & > .ui-media-card-shade {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: block;
+      border-radius: var(--astral-radius-lg);
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.5) 74%, rgba(0, 0, 0, 0.86) 100%);
+      pointer-events: none;
+    }
+
+    &:not(.has-trailing) > .ui-media-card-frame::after {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0.55) 62%, rgba(0, 0, 0, 0.9) 100%);
+      opacity: 0;
+      content: "";
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    /* Подпись — на картинке, внизу, в раскладке только имя. Строка автора висит под ним (`top: 100%`) и в покое прозрачна; под курсором
+       подпись поднимается на высоту строки автора и строки фактов. У карточки редукса автора нет — подъём на одну строку фактов. */
+    & > .ui-media-card-copy {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 3;
+      display: block;
+      padding: 0 16px 14px;
+      pointer-events: none;
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    &.redux-group-card {
+      --cm-lift: 24px;
+    }
+
+    & > .ui-media-card-copy h3 {
+      position: relative;
+      color: var(--astral-ink) !important;
+      font-size: var(--astral-text-strong);
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Строка автора едет вместе с подписью (свой сдвиг у неё стоил отдельного слоя на каждое наведение) и только проявляется. Полоса
+       акцента под именем — верх этой же строки: проявляется вместе с ней, своего хода и слоя у неё нет. */
+    & > .ui-media-card-copy p {
+      position: absolute;
+      top: calc(100% - 10px);
+      inset-inline: 16px;
+      padding-block-start: 4px;
+      color: var(--astral-ink-muted) !important;
+      opacity: 0;
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    & > .ui-media-card-copy p::before {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 38px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--astral-accent);
+      content: "";
+    }
+
+    /* Строка фактов — внизу картинки, под подписью. Стоит всегда (прозрачная в покое — не рисуется): `display` под курсором
+       пересчитывал раскладку карточки на каждое наведение. Цифры только проявляются, без своего хода. */
+    & > .ui-media-card-trailing {
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      align-items: flex-end;
+      block-size: auto;
+      margin: 0;
+      padding: 0 16px 14px;
+      border-radius: var(--astral-radius-lg);
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0.55) 62%, rgba(0, 0, 0, 0.9) 100%);
+      pointer-events: none;
+      color: var(--astral-ink) !important;
+      opacity: 0;
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    & > .ui-media-card-trailing > .poster-fact {
+      transform: none;
+      transition: none;
+    }
+
+    /* Карточка без строки автора (редукс, карты): полоса стоит на строке фактов, но на месте под поднятым именем (подъём своей карточки). */
+    &:not(:has(> .ui-media-card-copy p)) > .ui-media-card-trailing::before {
+      position: absolute;
+      bottom: calc(var(--cm-lift) + 8px);
+      left: 16px;
+      width: 38px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--astral-accent);
+      content: "";
+    }
+
+    /* ── Под курсором и в фокусе ── */
+    &:is(:hover, :focus-visible) > .ui-media-card-frame::before,
+    &:is(:hover, :focus-visible) > .ui-media-card-frame > img {
+      transform: scale(1.07);
+      transition-duration: var(--cm-zoom);
+    }
+
+    &:not(.has-trailing):is(:hover, :focus-visible) > .ui-media-card-frame::after {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+    }
+
+    &:is(:hover, :focus-visible) > .ui-media-card-copy {
+      transform: translateY(calc(-1 * var(--cm-lift)));
+      transition-duration: var(--cm-hover);
+    }
+
+    &:is(:hover, :focus-visible) > .ui-media-card-copy p {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+      transition-delay: 40ms;
+    }
+
+    &:is(:hover, :focus-visible) > .ui-media-card-trailing {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+      transition-delay: 70ms;
+    }
+  }
+
+  /* Вход в раздел: пока первый экран грузится, стоят плиты скелета (как в приложении: сетка встаёт целиком, решение владельца 24.10);
+     после — сетка поднимается и встаёт на место (только сдвиг, без прозрачности: плиты не мигают). Ход — у сетки целиком, одним слоем: волна по карточкам (замер в Electron, ×4) давала 3–6 лишних кадров дольше 34 мс на входе — у каждой карточки свой слой на время хода. */
+  .desktop-app
+    .public-catalog-grid[data-card-section][data-assembly-grid]:not([data-screen="wait"]) {
+    animation: poster-grid-in var(--cm-enter) var(--cm-out) backwards;
+  }
+
+  @keyframes poster-grid-in {
+    from {
+      transform: translateY(28px);
+    }
+  }
+}

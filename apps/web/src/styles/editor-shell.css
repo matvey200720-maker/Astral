@@ -1753,6 +1753,38 @@
   max-width: none;
 }
 
+/*
+ * Ряд в одну линию (`StageBar line`, `useStageFit.js`; владелец 14.12.2026: «должно быть в линию, не заходить друг на
+ * друга, не уходить на второй ряд; если уменьшаю окно — оно просто уменьшается»). Органы не сжимаются и не переносятся:
+ * места не хватает — ряд встаёт на ступень теснее (`data-fit` 1, 2), и уходит то, что помечено классами:
+ *   fit-icon   — у органа со значком подпись прячется (остаётся в подсказке и для читалки);
+ *   fit-drop-1 — слово, без которого ряд читается (ступень 1 и теснее);
+ *   fit-drop-2 — то, что уходит последним (ступень 2);
+ *   fit-icon-2 — кнопка со значком: подпись уходит на ступени 2.
+ */
+.ui-stage-bar.is-line {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+.ui-stage-bar.is-line > * {
+  flex: none;
+}
+.ui-stage-bar.is-line:is([data-fit="1"], [data-fit="2"])
+  .fit-icon
+  .ui-segment-label,
+.ui-stage-bar.is-line[data-fit="2"] .fit-icon-2 .ui-button-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ui-stage-bar.is-line:is([data-fit="1"], [data-fit="2"]) .fit-drop-1,
+.ui-stage-bar.is-line[data-fit="2"] .fit-drop-2 {
+  display: none;
+}
+
 /* Плашка в левом верхнем углу (эмблема в руке) шире прежнего запаса:
    полоса органов, переносясь, уходила бы под неё. */
 /* Угол над кадром отмечает холст сам (`StageCorner`, `useHolds.js`), а не `:has()` — его браузер перепроверял на каждую правку в кадре. */

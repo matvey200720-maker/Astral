@@ -1635,7 +1635,6 @@ export const workshopToolbarCopy = {
       ["gunpacks", "Оружие"],
       ["clothing", "Одежда"],
       ["animations", "Анимации"],
-      ["optimization", "Оптимизация"],
     ],
   },
   en: {
@@ -1653,7 +1652,6 @@ export const workshopToolbarCopy = {
       ["gunpacks", "Weapons"],
       ["clothing", "Clothing"],
       ["animations", "Animations"],
-      ["optimization", "Optimization"],
     ],
   },
   de: {
@@ -1671,7 +1669,6 @@ export const workshopToolbarCopy = {
       ["gunpacks", "Waffen"],
       ["clothing", "Kleidung"],
       ["animations", "Animationen"],
-      ["optimization", "Optimierung"],
     ],
   },
   pl: {
@@ -1689,7 +1686,6 @@ export const workshopToolbarCopy = {
       ["gunpacks", "Broń"],
       ["clothing", "Odzież"],
       ["animations", "Animacje"],
-      ["optimization", "Optymalizacja"],
     ],
   },
   fr: {
@@ -1707,7 +1703,6 @@ export const workshopToolbarCopy = {
       ["gunpacks", "Armes"],
       ["clothing", "Vêtements"],
       ["animations", "Animations"],
-      ["optimization", "Optimisation"],
     ],
   },
   uk: workshopToolbarCopyUk,

@@ -1,8 +1,9 @@
-import { variantOf } from "./closed-part/part-18.js";
+import { variantOf } from "./closed-part/part-17.js";
 import { GENDER_LABELS } from "@modovik/clothing/taxonomy";
 import { withoutAttachmentCards } from "./features/catalog/attachment-cards.js";
 import { catalogLabel } from "./features/catalog/catalog-words.js";
 import { isReduxBase } from "./features/catalog/bundles/component-groups.js";
+import { isHudColour } from "./features/catalog/hud-colour-hidden.js";
 import { tr } from "./locales/ui.js";
 
 // Модуль не знает ни оболочки, ни окружения сборки: его грузят и проверки ядра
@@ -162,7 +163,7 @@ export const listedCatalogMods = (mods = []) => {
 // Карточки обвесов живут в студии ствола (ТЗ 24.10.2026, п. 4), витрина игрока их
 // скрывает; лидер-карточка уносит с собой группу. «Основа редукса» (`redux-base`) карточкой
 // не идёт нигде — ни на Главной, ни среди похожих: она живёт только внутри своего редукса.
-export const shelfCatalogMods = (mods = [], options) => withoutAttachmentCards(listedCatalogMods(mods, options)).filter((mod) => !isReduxBase(mod));
+export const shelfCatalogMods = (mods = [], options) => withoutAttachmentCards(listedCatalogMods(mods, options)).filter((mod) => !isReduxBase(mod) && !isHudColour(mod));
 
 // Подпись варианта — слова через « · »: части переводятся по отдельности, число
 // идёт в готовый перевод, незнакомая часть остаётся как есть.
@@ -220,7 +221,8 @@ export const warmCatalogIndexes = (allMods) => {
 export const postMates = (mod, allMods = []) => {
   const key = postKeyOf(mod);
   if (!key) return [];
-  return matesOf(mod, allMods, key);
+  /* Цвета интерфейса из того же поста соседом не идут: в составе сборки их уже нет. */
+  return matesOf(mod, allMods, key).filter((mate) => !isHudColour(mate));
 };
 
 // ---- счётчики и признаки ----

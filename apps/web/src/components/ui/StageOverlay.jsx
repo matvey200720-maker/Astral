@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { tr } from "../../locales/ui.js";
 import { EditorNotesContext } from "./editor-notes.js";
 import useHolds from "./useHolds.js";
+import useStageFit from "./useStageFit.js";
 
 function joinClassNames(...values) {
   return values.filter(Boolean).join(" ");
@@ -31,11 +32,29 @@ function joinClassNames(...values) {
  * Органы кадра — правый верхний угол. `wide` — во всю ширину верха: у кадров
  * без полёта, которым нужна длинная лента (время суток неба, шкала
  * килл-эффекта), — левый верхний угол у них свободен.
+ *
+ * `line` — ряд строго в одну линию (владелец 14.12.2026): не переносится и не наезжает на соседей, а при нехватке
+ * места сам становится теснее — подписи у значков прячутся, лишние слова уходят (`useStageFit.js`, классы
+ * `fit-icon`, `fit-drop-1`, `fit-drop-2` в `editor-shell.css`). Так стоит строка над превью с выбором экрана игры.
  */
-export function StageBar({ children, className = "", label = null, wide = false }) {
+export function StageBar({
+  children,
+  className = "",
+  label = null,
+  wide = false,
+  line = false,
+}) {
+  const ref = useRef(null);
+  useStageFit(ref, line);
   return (
     <div
-      className={joinClassNames("ui-stage-bar", wide && "is-wide", className)}
+      ref={ref}
+      className={joinClassNames(
+        "ui-stage-bar",
+        wide && "is-wide",
+        line && "is-line",
+        className,
+      )}
       role="group"
       aria-label={label ?? tr("Кадр")}
     >

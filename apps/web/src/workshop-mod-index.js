@@ -2,6 +2,7 @@ import { shelfOfCategory } from "@modovik/clothing/taxonomy";
 import { wearsAsAccessory } from "./features/catalog/clothing-sections.js";
 import { listedCatalogMods } from "./catalog-utils.js";
 import { isReduxBase } from "./features/catalog/bundles/component-groups.js";
+import { isHudColour } from "./features/catalog/hud-colour-hidden.js";
 
 const EMPTY_MODS = Object.freeze([]);
 
@@ -57,6 +58,8 @@ export function createWorkshopModIndex(
     /* «Основа редукса» (`redux-base`) лежит на полке маппинга (нарочно), но слотом мастерской не занимает: стоящая основа не должна отмечать «Маппинг» установленным и
        попадать в карточки библиотеки. Снимается она вместе со своим редуксом. */
     if (isReduxBase(mod)) continue;
+    /* Цвета интерфейса (HUD) в каталоге не показываются; стоящие в игре остаются — Библиотека берёт их отсюда. */
+    if (isHudColour(mod) && !installedIdSet.has(mod.id)) continue;
 
     if (listed.has(mod.id)) {
       publicMods.push(mod);

@@ -21,7 +21,7 @@ const CATALOG_PLACES = Object.freeze({
   },
   fonts: {
     link: { category: "for-redux", editor: "fonts" },
-    path: ["Шрифты и HUD"],
+    path: ["Шрифты"],
   },
   reticle: {
     link: { category: "for-redux", editor: "crosshair" },
@@ -95,8 +95,8 @@ export function sectionOfCatalogMod(mod) {
   const text = first(mod.catalogSection, mod.category, mod.catalogCategory);
   if (slot === "minimap" || slot === "minimap-zoom") return "minimap";
   if (slot === "timecycle") return "timecycle";
-  /* Полка «Шрифты и HUD» держит и шрифты, и цвета HUD (`menu-editors.js`: `font`, `hudcolor` → `fonts`). Шрифтов в
-     каталоге 13.12 нет, только цвета HUD: без них задание дня 13 «Поставь шрифт» выполнить было нельзя. */
+  /* Цвета HUD в каталоге больше не показываются (`hud-colour-hidden.js`, 13.12.2026), но поставленные раньше по-прежнему засчитываются заданию
+     «Поставь шрифт»: полка «Шрифты» и цвета HUD считались одним видом. */
   if (slot === "fonts" || slot === "font" || slot === "hudcolor")
     return "fonts";
   if (slot === "crosshair") return "reticle";

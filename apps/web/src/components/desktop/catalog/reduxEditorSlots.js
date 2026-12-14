@@ -621,6 +621,30 @@ const reduxNpcSlot = {
   },
 };
 
+/*
+ * «Стиль мира» (13.12.2026, владелец): весь кадр игры — рисованным, комиксом, мультяшным, акварелью или ретро (ReShade). Раньше жил во
+ * вкладке «Оптимизация» мастерской; оптимизация переехала в каталог, а стиль — обычный редактор «Редакторов».
+ */
+const reduxWorldStyleSlot = {
+  id: "world-style",
+  title: {
+    ru: "Стиль мира",
+    uk: "Стиль світу",
+    en: "World style",
+    de: "Weltstil",
+    pl: "Styl świata",
+    fr: "Style du monde",
+  },
+  description: {
+    ru: "Весь кадр игры — рисованным, комиксом, мультяшным, акварелью или ретро",
+    uk: "Увесь кадр гри — намальованим: комікс, мальований, мультяшний, акварель або ретро",
+    en: "The whole game picture redrawn: comic, painted, cartoon, watercolour or retro",
+    de: "Das ganze Spielbild neu gezeichnet: Comic, gemalt, Cartoon, Aquarell oder Retro",
+    pl: "Cały obraz gry w nowym stylu: komiks, malowany, kreskówka, akwarela lub retro",
+    fr: "Toute l’image du jeu redessinée\u00a0: BD, peinture, cartoon, aquarelle ou rétro",
+  },
+};
+
 export const REDUX_EDITOR_SLOTS = Object.freeze([
   reduxInteriorSlot,
   reduxClimbingSlot,
@@ -659,5 +683,7 @@ export const REDUX_EDITOR_SLOTS = Object.freeze([
   reduxAnimalsSlot,
   /* «NPC» (13.12.2026, только alpha и dev). */
   reduxNpcSlot,
+  /* «Стиль мира» (13.12.2026): переехал из «Оптимизации» мастерской. */
+  reduxWorldStyleSlot,
   /* Скрытые редакторы (`hidden-editors.js`) — без плитки на полке и в поиске. */
 ].filter((slot) => !isWorkshopEditorHidden(slot.id) && !isServerInteriorsSlotOff(slot.id) && !isNpcSlotOff(slot.id)));

@@ -78,6 +78,13 @@ export const zoneCatalog2Card = {
     "Wird nur mit dem Pack installiert",
     "Instaluje się tylko z pakiem",
   ],
+  "Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает":
+    [
+      "Влучання цього мода — власні частинки автора: попередній перегляд їх поки не показує",
+      "This mod's hit effect uses the author's own particles: the preview cannot show them yet",
+      "Der Treffereffekt dieser Mod besteht aus eigenen Partikeln des Autors: Die Vorschau zeigt sie noch nicht",
+      "Efekt trafienia w tym modzie to własne cząsteczki autora: podgląd jeszcze ich nie pokazuje",
+    ],
   "Файлы части не удалось прочитать — предпросмотра нет": [
     "Файли частини не вдалося прочитати — попереднього перегляду немає",
     "Could not read the part's files — no preview",

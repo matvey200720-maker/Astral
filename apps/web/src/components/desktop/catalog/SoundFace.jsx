@@ -19,6 +19,8 @@ import { soundCopy, soundLength } from "./ModSounds.jsx";
 
 const MAX_CHIPS = 3;
 const MAX_GUNS = 5;
+/* На узкой плитке (≲270 px) стволов три: на пяти картинка ствола скрывается под кнопкой. Что прятать, решает CSS. */
+const NARROW_GUNS = 3;
 
 /* Раскладка по адресу окна (`?qa-sound-card=a`): только для песочницы, в обычном окне — B. */
 export const faceVariant = () => {
@@ -108,13 +110,14 @@ function Wave({ sound }) {
 function GunTiles({ profile }) {
   const parts = profile.parts.slice(0, MAX_GUNS);
   const rest = profile.parts.length - parts.length;
+  const narrowRest = profile.parts.length - Math.min(parts.length, NARROW_GUNS);
   return (
     <ul className="sound-face-guns">
-      {parts.map((part) => {
+      {parts.map((part, index) => {
         const gun = part.row.weapons[0];
         const picture = weaponPicture(gun);
         return (
-          <li key={part.id}>
+          <li key={part.id} className={index >= NARROW_GUNS ? "is-extra" : undefined}>
             <PartPlay part={part} label={partLabel(part)} className="is-gun">
               {picture ? <img src={picture} alt="" draggable="false" loading="lazy" /> : <SpeakerHigh weight="fill" />}
               <span className="sound-face-gun-play" aria-hidden="true">
@@ -125,7 +128,8 @@ function GunTiles({ profile }) {
           </li>
         );
       })}
-      {rest > 0 && <li className="is-more">{`+${rest}`}</li>}
+      {rest > 0 && <li className="is-more is-wide-count">{`+${rest}`}</li>}
+      {narrowRest > 0 && <li className="is-more is-narrow-count">{`+${narrowRest}`}</li>}
     </ul>
   );
 }

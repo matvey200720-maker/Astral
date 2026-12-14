@@ -1,4 +1,4 @@
-import { variantOf } from "../../closed-part/part-18.js";
+import { variantOf } from "../../closed-part/part-17.js";
 import { catalogCategoryForMod, isCatalogBundle, listedCatalogMods, postKeyOf } from "../../catalog-utils.js";
 import {
   catalogKinds,
@@ -10,6 +10,7 @@ import {
 import { EFFECTS_LEAD_ORDER, TRACERS_SLOT, effectsSlotOf, isReduxBase, plainEffectsName } from "./bundles/component-groups.js";
 import { UNLISTED_PART_EDITORS, columnEditorOf, reduxEditorOf } from "./redux-editors.js";
 import { menuEditorOf } from "./menu/menu-editors.js";
+import { isHudColour } from "./hud-colour-hidden.js";
 import { groupReduxes } from "./redux-groups.js";
 import { arenaTwinsQuiet } from "./arena-twins.js";
 
@@ -190,6 +191,8 @@ class Showcase {
     /* «Основа редукса» (`redux-base`): служебный пакет с файлами автора без своего раздела. Карточкой в каталоге его нет ни на полке, ни в поиске, ни во «Всех» — он виден только
        внутри своего редукса, в «Компонентах». Узнаётся не по полке (она — маппинг, нарочно: прежнее окно прячет такие части), а по `manifest.slots` / `kind` / `domain.anatomy`. */
     if (isReduxBase(mod)) shown.catalogUnlisted = true;
+    /* Цвета интерфейса (HUD) в каталоге не показываются (`hud-colour-hidden.js`); в составе сборки они остаются. */
+    if (isHudColour(mod)) shown.catalogUnlisted = true;
     if (groupId === undefined) return shown;
     const extra = { reduxGroup: groupId, reduxPartKind: kindIds.has(mod.catalogCategory) ? mod.catalogCategory : catalogCategoryForMod(mod) };
     if (lead) extra.reduxLead = true;

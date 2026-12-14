@@ -218,12 +218,12 @@ const SECTIONS = {
     "Timecycles",
   ],
   fonts: [
-    "Шрифты и HUD",
-    "Шрифти й HUD",
-    "Fonts and HUD",
-    "Schriften und HUD",
-    "Czcionki i HUD",
-    "Polices et HUD",
+    "Шрифты",
+    "Шрифти",
+    "Fonts",
+    "Schriften",
+    "Czcionki",
+    "Polices",
   ],
   reticle: ["Прицелы", "Приціли", "Scopes", "Visiere", "Celowniki", "Viseurs"],
   "kill-effect": [

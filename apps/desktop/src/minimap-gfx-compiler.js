@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { MINIMAP_FRONTEND_ENTRY, MINIMAP_GFX_ENTRY } from "./minimap-live-file.js";
+import { retargetDigitFonts } from "@modovik/gfx";
 import {
   MINIMAP_ARMOUR_RUNTIME_SCALE,
   MINIMAP_BAR_ICON,
@@ -4469,6 +4470,12 @@ function unsupportedFeatures(configuration) {
  * если он там есть). Маску и тексты готовит вызывающий: им нужен архив игры,
  * а сборка пакета остаётся чистой функцией от файлов и настроек.
  */
+/* Фильм мастерской с полями цифр шрифтом без цифр (основа — фильм автора) — перешитый (`@modovik/gfx`: `retargetDigitFonts`); менять нечего — как есть. */
+function digitSafe(buffer, digitless) {
+  const built = digitless?.size ? retargetDigitFonts(new Uint8Array(buffer), { digitless }) : null;
+  return built ? Buffer.from(built.bytes) : buffer;
+}
+
 export async function buildMinimapPatch({
   baseGfx,
   baseFrontend,
@@ -4490,6 +4497,8 @@ export async function buildMinimapPatch({
   extraFiles = [],
   /* Экран игры игрока (форма из settings.xml) — `compileFrontendXml`. */
   gameScreen = null,
+  /* Шрифты без цифр в игре игрока (`minimap-digit-font-guard.js: gameDigitlessFaces`): поля цифр HP и брони, набранные ими, перешиваются на `$Font2_cond` (13.12.2026). */
+  digitlessFaces = null,
   cacheRoot,
 } = {}) {
   const [gfxBase, frontendBase, graphics] = await Promise.all([
@@ -4624,7 +4633,7 @@ export async function buildMinimapPatch({
         flag: "wx",
       }),
     ),
-    fs.writeFile(path.join(payloadDirectory, "minimap.gfx"), gfx.buffer, {
+    fs.writeFile(path.join(payloadDirectory, "minimap.gfx"), digitSafe(gfx.buffer, digitlessFaces), {
       flag: "wx",
     }),
     fs.writeFile(path.join(payloadDirectory, "frontend.xml"), frontend.buffer, {

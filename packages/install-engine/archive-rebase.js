@@ -50,7 +50,7 @@ export const rebasableArchive = (archiveTarget) =>
   !OWN_DLC_HOST.test(String(archiveTarget));
 
 /* Записи архива: какие есть и их SHA-256 (одним запуском помощника). */
-async function readEntries(tools, request, archivePath, entries, work) {
+export async function readEntries(tools, request, archivePath, entries, work) {
   const out = new Map();
   if (!archivePath || !entries.length) return out;
   const present = new Set(
@@ -65,8 +65,11 @@ async function readEntries(tools, request, archivePath, entries, work) {
     outputDirectory: path.join(work, randomUUID()),
   });
   for (const item of extracted || []) {
-    const entry = wanted.find((candidate) => lower(candidate) === lower(item.entry));
-    if (entry) out.set(entry, { file: item.file, sha256: item.sha256 || (await sha256File(item.file)) });
+    /* Один файл — одна строка ответа, а в списке его могут назвать двумя написаниями (регистр): читаются оба (`archiveReader` в `direct-base-cleanup.js`). */
+    const sameFile = wanted.filter((candidate) => lower(candidate) === lower(item.entry));
+    if (!sameFile.length) continue;
+    const read = { file: item.file, sha256: item.sha256 || (await sha256File(item.file)) };
+    for (const entry of sameFile) out.set(entry, read);
   }
   return out;
 }

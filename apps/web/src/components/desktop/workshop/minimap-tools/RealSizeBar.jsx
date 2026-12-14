@@ -1,4 +1,4 @@
-import MenuButton from "../../../ui/MenuButton.jsx";
+import ScreenPill from "../../../../features/workshop/game-screen/ScreenPill.jsx";
 import SegmentedControl from "../../../ui/SegmentedControl.jsx";
 import { StageNote } from "../../../ui/StageOverlay.jsx";
 import { minimapGameResolution } from "@modovik/minimap-contract/game-pixels";
@@ -118,10 +118,19 @@ export function RealResolutionMenu({ config, commit, screenInfo }) {
       label: tr("Как в игре"),
       title: tr("Вернуть разрешение из настроек игры"),
     });
+  /* Та же плашка, что у строки «Экран игры» (`GameScreenLine`): одна на все редакторы, в строке над кадром сворачивается сама. */
+  const shownForm =
+    current && screenInfo?.known
+      ? screenInfo.form
+      : (REAL_VIEW_RESOLUTIONS.find((item) => item.id === currentId)?.form ??
+        null);
   return (
-    <MenuButton
-      label={current ? realViewSizeText(current) : tr("Выбрать разрешение")}
-      ariaLabel={tr("Разрешение игры")}
+    <ScreenPill
+      resolution={
+        current ? realViewSizeText(current) : tr("Выбрать разрешение")
+      }
+      form={current ? shownForm : null}
+      summary={tr("Разрешение игры")}
       title={tr(
         "Разрешение экрана игры: из настроек игры, если они прочитаны, иначе выбранное",
       )}

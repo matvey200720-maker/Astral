@@ -1,4 +1,5 @@
 import { RETURN_DOWNLOADS } from "../downloads/downloads-return.js";
+import { optimizationCatalogLink } from "../catalog/optimization/optimization-places.js";
 
 /*
  * Что делает карандаш у строки библиотеки на «Загрузках» (владелец, 16.11.2026). Описание действия — `edit` у карточки (`libraryShelfModel` в `CatalogPages.jsx`):
@@ -16,6 +17,11 @@ export async function openRowEditor(
 ) {
   const { type, ...query } = edit;
   if (type !== "editor") return false;
+  /* «Оптимизация» живёт в каталоге (13.12.2026), а не среди редакторов мастерской. */
+  if (query.section === "optimization") {
+    navigate("catalog", optimizationCatalogLink());
+    return true;
+  }
   const { presetWorkshopEditor } = await load();
   const shown = presetWorkshopEditor(query, {
     locale: language,

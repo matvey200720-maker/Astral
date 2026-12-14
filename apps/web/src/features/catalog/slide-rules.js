@@ -35,8 +35,6 @@ export const REDUX_CARD_KINDS = Object.freeze({
   largeMap: Object.freeze(["large-map"]),
   /* мегамолл */
   megaMall: Object.freeze(["mega-mall"]),
-  /* цвет HUD */
-  hudColour: Object.freeze(["hudcolor"]),
 });
 
 const CARD_SLOTS = new Set(Object.values(REDUX_CARD_KINDS).flat());

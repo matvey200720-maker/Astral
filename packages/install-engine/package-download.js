@@ -140,6 +140,19 @@ async function removeQuietly(file) {
   await fs.rm(file, { force: true }).catch(() => {});
 }
 
+/**
+ * `rename` не нашёл обрывок (`ENOENT`), но под конечным именем уже лежит файл, сумма которого равна нашей: его поставил
+ * соседний вызов на тот же файл, он же унёс общий `<файл>.<sha>.part`. Любой другой отказ и любой другой файл на месте — не наши.
+ */
+async function placedByNeighbour(error, destination, digest) {
+  if (error?.code !== "ENOENT" || !digest) return false;
+  try {
+    return (await fingerprintSha256(destination)) === digest;
+  } catch {
+    return false;
+  }
+}
+
 async function statOrNull(file) {
   try {
     return await fs.stat(file);
@@ -638,7 +651,8 @@ class PackageDownload {
       await renameWithRetry(sink.filePath, this.destination);
     } catch (error) {
       await removeQuietly(sink.filePath);
-      throw error;
+      /* Обрывок унёс сосед, а на месте уже лежит файл с нашей суммой: ставить нечего, файл готов (13.12.2026). */
+      if (!(await placedByNeighbour(error, this.destination, digest))) throw error;
     }
     if (this.partPath && sink.filePath !== this.partPath) await removeQuietly(this.partPath);
     if (digest) await rememberSha256(this.destination, digest);
@@ -946,7 +960,58 @@ export async function fetchPackageFile({
  * Файл с повторами при обрыве. Без `retries` и `delayMs` — пауза растёт 1, 2, 4, 8, 15, 15… с, всего до `budgetMs` (60 с), повторяются обрыв, тишина, 5xx и 429;
  * `.part` остаётся, и повтор идёт с его конца. С `retries` или `delayMs` — прежнее «N раз, пауза × номер» (только обрыв связи).
  */
-export async function fetchPackageFileWithRetry(options, { retries, delayMs, onRetry = null, backoffMs, budgetMs } = {}) {
+export async function fetchPackageFileWithRetry(options, retry = {}) {
+  const key = flightKey(options.destination);
+  for (;;) {
+    const running = key ? flights.get(key) : null;
+    if (!running) break;
+    /* Тот же файл уже качается (повторное нажатие, один пак под другим стволом): ждём его, а не пишем в его `.part`. */
+    const outcome = await waitFor(running, options.signal);
+    if (outcome.done) return outcome.value;
+  }
+  const own = fetchPackageFileOnce(options, retry);
+  if (key) flights.set(key, own);
+  try {
+    return await own;
+  } finally {
+    if (key && flights.get(key) === own) flights.delete(key);
+  }
+}
+
+/** Какие файлы качаются сейчас, по конечному пути (на Windows и macOS регистр не различается). */
+const flights = new Map();
+
+function flightKey(destination) {
+  if (typeof destination !== "string" || !destination) return null;
+  const resolved = path.resolve(destination);
+  return process.platform === "linux" ? resolved : resolved.toLowerCase();
+}
+
+/**
+ * Дождаться чужой загрузки того же файла. `{ done: true, value }` — файл поставлен, `{ done: false }` — она не удалась
+ * или отменена (отмена у каждого вызова своя), и ждущий качает сам. Отмена самого ждущего — `AbortError`.
+ */
+function waitFor(running, signal) {
+  return new Promise((resolve, reject) => {
+    const cancelled = () => Object.assign(new Error("Загрузка отменена."), { name: "AbortError" });
+    if (signal?.aborted) {
+      reject(cancelled());
+      return;
+    }
+    const onAbort = () => reject(cancelled());
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const settle = (outcome) => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(outcome);
+    };
+    running.then(
+      (value) => settle({ done: true, value }),
+      () => settle({ done: false }),
+    );
+  });
+}
+
+async function fetchPackageFileOnce(options, { retries, delayMs, onRetry = null, backoffMs, budgetMs } = {}) {
   const carry = { hash: null, bytes: 0, sourceIndex: 0 };
   const fixed = retries !== undefined || delayMs !== undefined;
   const plan = { blockRetries: 0, retryBackoffMs: backoffMs, retryBudgetMs: budgetMs };

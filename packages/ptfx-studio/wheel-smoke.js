@@ -572,7 +572,7 @@ export function wheelSmokeSlipstreamLayers(input) {
  * «Как в игре» — клонов и листов нет, столбцы и имена — штатные. `smokeStock`,
  * `exhaustStock` и `tailStock` — какая часть работы как в игре.
  */
-export function compileWheelSmoke(input, { donors = null } = {}) {
+export function compileWheelSmoke(input, { donors = null, unavailable = null } = {}) {
   const project = normalizeWheelSmokeProject(input);
   const smokeStock = wheelSmokeSmokeIsStock(project);
   const exhaustStock = wheelSmokeExhaustIsStock(project);
@@ -615,9 +615,13 @@ export function compileWheelSmoke(input, { donors = null } = {}) {
     helperFeatures.push(...WHEEL_SMOKE_SLIPSTREAM.features);
     if (project.slipGlow !== 100) helperFeatures.push("effect-clone-emissive");
   }
+  /* Доноры, которых нет в ядре игрока (ядро заменил мод): клон без донора не собрать, такой эффект остаётся штатным — и в таблице, и в классах машин, и в ядрах. */
+  const skipped = dropUnavailable({ clones, columns, effects: exhaust.effects, unavailable });
+  if (skipped.some((item) => item.slipstream)) helperFeatures.length = 0;
   return {
     project,
     stock,
+    skipped,
     smokeStock,
     exhaustStock,
     tailStock,
@@ -632,6 +636,31 @@ export function compileWheelSmoke(input, { donors = null } = {}) {
     columns,
     vehicleVfx: { entry: VEHICLE_VFX_ENTRY, fields: [...VEHICLE_VFX_FIELDS], effects: exhaust.effects },
   };
+}
+
+/*
+ * Клоны, чьих доноров нет в ядре игрока, снимаются из заказа, а их имена в
+ * таблице колёс и классах машин возвращаются штатными (изменяет `clones`,
+ * `columns`, `effects` на месте). Ответ — что снято: `effect` — штатное имя
+ * (воздушный пакет — `stock` его правила), `donors` — каких доноров нет.
+ */
+function dropUnavailable({ clones, columns, effects, unavailable }) {
+  const lacking = new Set(unavailable || []);
+  if (!lacking.size) return [];
+  const skipped = [];
+  const dropped = new Map();
+  for (let index = clones.length - 1; index >= 0; index -= 1) {
+    const clone = clones[index];
+    const donors = [...new Set(clone.layers.map((layer) => layer.donorEffect))].filter((name) => lacking.has(name));
+    if (!donors.length) continue;
+    clones.splice(index, 1);
+    dropped.set(clone.effect, clone.replaces || null);
+    skipped.unshift({ effect: clone.replaces || effects.find((item) => item.clone === clone.effect)?.stock || clone.effect, clone: clone.effect, donors, slipstream: Boolean(clone.replaces) });
+  }
+  if (!dropped.size) return [];
+  for (const column of Object.values(columns)) if (dropped.has(column.value)) column.value = column.stock;
+  for (const effect of effects) if (dropped.has(effect.value)) effect.value = effect.stock;
+  return skipped;
 }
 
 /* ------------------------------ wheelfx.dat ------------------------------ */

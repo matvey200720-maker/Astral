@@ -1,0 +1,205 @@
+/*
+ * Раскрытая карточка в виде «Афиша» (выбор владельца 13.12.2026; с того же дня — у всех видов, кроме звуков: открытую карточку звуков
+ * переделывают отдельно). Карточки сетки — `catalog/poster-card.css`, остальные карточки программы — `catalog/poster-everywhere.css`.
+ * Галерея встаёт из глубины, подпись, состав и подборка — следом по очереди. Соседние кадры галереи притушены и чуть меньше текущего;
+ * при смене кадра новый текущий вырастает до полного размера, а фото в нём «садится» с лёгкого наезда. В «Подборке модов» под карточкой
+ * имя и вторая строка стоят на картинке, как в сетке: под курсором картинка приближается, имя поднимается, строка выезжает.
+ *
+ * `card-gallery.css` стоит в том же слое: область здесь начинается с `:root`, чтобы правила кадров были сильнее его.
+ *
+ * Только `transform` и `opacity`, без `will-change`. При `prefers-reduced-motion` — ноль, «Движение: выкл» гасит всё само.
+ */
+@layer overrides {
+  :root .desktop-app .mod-wide:not([data-kind="sound"]) {
+    --cm-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --cm-hover: 460ms;
+    --cm-leave: var(--astral-duration-slow);
+    --cm-zoom: 900ms;
+    --cm-enter: 620ms;
+    --cm-step: 45ms;
+    --cm-lift: 44px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root .desktop-app .mod-wide:not([data-kind="sound"]) {
+      --cm-hover: 0.01ms;
+      --cm-leave: 0.01ms;
+      --cm-zoom: 0.01ms;
+      --cm-enter: 0.01ms;
+      --cm-step: 0ms;
+    }
+  }
+
+  @keyframes poster-wide-rise {
+    from {
+      opacity: 0;
+      transform: translateY(22px) scale(0.97);
+    }
+  }
+
+  /* ── Раскрытая карточка ──────────────────────────────────────────────────────────────────────────────────────────── */
+
+  :root .desktop-app .mod-wide:not([data-kind="sound"]) {
+    & .xw-gallery {
+      animation: poster-wide-gallery var(--cm-enter) var(--cm-out) backwards;
+    }
+
+    & .xw-head > *,
+    & .xw-components,
+    & .xw-feed {
+      animation: poster-wide-rise var(--cm-enter) var(--cm-out) backwards;
+    }
+
+    & .xw-head > :nth-child(1) {
+      animation-delay: calc(2 * var(--cm-step));
+    }
+
+    & .xw-head > :nth-child(2) {
+      animation-delay: calc(3 * var(--cm-step));
+    }
+
+    & .xw-head > :nth-child(n + 3) {
+      animation-delay: calc(4 * var(--cm-step));
+    }
+
+    & .xw-components {
+      animation-delay: calc(5 * var(--cm-step));
+    }
+
+    & .xw-feed {
+      animation-delay: calc(6 * var(--cm-step));
+    }
+
+    /* Соседние кадры притушены и чуть меньше: текущий читается главным. Сжимаются к текущему — левые к правому краю, правые к левому. */
+    & .xw-gallery:not(.is-single) .xw-slide {
+      opacity: 0.42;
+      transform: scale(0.93);
+      transform-origin: right center;
+      transition:
+        opacity var(--cm-hover) var(--astral-ease),
+        transform var(--cm-hover) var(--cm-out);
+    }
+
+    & .xw-gallery:not(.is-single) .xw-slide.is-current ~ .xw-slide {
+      transform-origin: left center;
+    }
+
+    & .xw-gallery:not(.is-single) .xw-slide.is-current {
+      opacity: 1;
+      transform: none;
+    }
+
+    & .xw-gallery:not(.is-single) .xw-slide:not(.is-current):hover {
+      opacity: 0.7;
+    }
+
+    /* Фото в кадре «садится»: у соседних кадров оно чуть приближено, у текущего — на месте, и смена кадра даёт мягкий отъезд камеры. */
+    & .xw-gallery .xw-slide-image {
+      transform: scale(1.06);
+      transition: transform var(--cm-zoom) var(--cm-out);
+    }
+
+    & .xw-gallery .xw-slide.is-current .xw-slide-image {
+      transform: none;
+    }
+
+    & .xw-arrow {
+      transition:
+        transform var(--astral-duration) var(--cm-out),
+        opacity var(--astral-duration) var(--astral-ease);
+    }
+
+    & .xw-arrow.is-left:hover {
+      transform: translateX(-3px);
+    }
+
+    & .xw-arrow.is-right:hover {
+      transform: translateX(3px);
+    }
+
+    /* «Подборка модов»: карточка — сама картинка, имя на ней. Плитка звука (полоска голоса во весь кадр) остаётся с подписью под
+       кадром — на полоске имени не место. */
+    & .xw-feed-card:not(:has(> .xw-feed-art.is-voice)) {
+      position: relative;
+      transition: scale var(--astral-duration-snap) var(--astral-ease);
+
+      &:active {
+        scale: 0.97;
+      }
+
+      & > .xw-feed-art {
+        position: relative;
+        border-radius: var(--astral-radius-lg);
+      }
+
+      & > .xw-feed-art::after {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0.88) 100%);
+        content: "";
+      }
+
+      & > .xw-feed-art img {
+        transition: transform var(--cm-leave) var(--cm-out);
+      }
+
+      & > b {
+        position: absolute;
+        inset: auto 0 12px;
+        z-index: 1;
+        padding: 0 14px;
+        font-weight: 800;
+        text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+        pointer-events: none;
+        transition: transform var(--cm-leave) var(--cm-out);
+      }
+
+      /* Строка под именем проявляется на месте; полоса акцента — над ней, проявляется вместе с ней (без своего хода и слоя). */
+      & > small {
+        position: absolute;
+        inset: auto 0 10px;
+        z-index: 1;
+        margin: 0;
+        padding: 4px 14px 0;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity var(--cm-leave) var(--astral-ease);
+      }
+
+      /* Строка режет лишнее (`overflow: hidden`, card-gallery.css): полоса стоит в её верхнем поле. */
+      & > small::before {
+        position: absolute;
+        top: 2px;
+        left: 14px;
+        width: 32px;
+        height: 2px;
+        border-radius: 999px;
+        background: var(--astral-accent);
+        content: "";
+      }
+
+      &:is(:hover, :focus-visible) > .xw-feed-art img {
+        transform: scale(1.07);
+        transition-duration: var(--cm-zoom);
+      }
+
+      &:is(:hover, :focus-visible) > b {
+        transform: translateY(-20px);
+        transition-duration: var(--cm-hover);
+      }
+
+      &:is(:hover, :focus-visible) > small {
+        opacity: 1;
+        transition-duration: var(--cm-hover);
+        transition-delay: 40ms;
+      }
+    }
+  }
+
+  @keyframes poster-wide-gallery {
+    from {
+      opacity: 0;
+      transform: translateY(16px) scale(0.985);
+    }
+  }
+}

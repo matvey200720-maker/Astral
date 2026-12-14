@@ -32,7 +32,7 @@
 
 import { hexToRgb, LIGHT_RAINBOW, lampSignature, rainbowPalette } from "./palette.js";
 import { lampParticlesActive, normalizeLampProject } from "./project.js";
-import { CROSSING_LOD_SIGNATURES, lampGroupOf } from "./families.js";
+import { CROSSING_LOD_SIGNATURES, LAMP_LOD_SIGNATURES, lampGroupOf } from "./families.js";
 import { bridgeColour } from "./bridges.js";
 import { BRIDGE_LOD_POINTS } from "./bridge-lod-points.js";
 import { LAMP_LIGHT_MODEL, lampCompensation } from "./light-model.js";
@@ -309,8 +309,9 @@ export const BRIDGE_LOD_RADIUS = 0.6;
  * ламп (нужна радуге: огонь вдали узнаёт свой вид по радиусу и показателю,
  * `palette` — `[{ falloff, exponent, color }]`).
  *
- * `signatures` — подписи ламп светофоров: их огни вдали правятся, как
- * уличные, хотя бита улицы у них нет. `extra` — огни вдали ламп под мостами
+ * `signatures` — подписи ламп светофоров и остальных ламп редактора
+ * (`LAMP_LOD_SIGNATURES`): их огни вдали правятся, как уличные, хотя бита
+ * улицы у них нет. `extra` — огни вдали ламп под мостами
  * и в тоннелях по месту (`BRIDGE_LOD_POINTS`), у них меняется только цвет.
  */
 export function compileLodRule(input, models = null) {
@@ -336,7 +337,11 @@ export function compileLodRule(input, models = null) {
   if (project.light.softness !== 100) rule.exponentScale = round(project.light.softness / 100);
   if (!project.glare.on) rule.coronaScale = 0;
   else if (project.glare.strength !== 100) rule.coronaScale = round(project.glare.strength / 100);
-  if (Object.keys(rule).length) rule.signatures = CROSSING_LOD_SIGNATURES.map((item) => ({ ...item }));
+  /* Подписи светофоров и остальных ламп редактора (`LAMP_LOD_SIGNATURES`): их огни вдали берут и цвет, и силу,
+     и дальность, и блик работы — как вблизи. Погашенный свет (выше) их не касается: гасить десятки тысяч огней
+     зданий по одной подписи незачем, жалоба была на цвет. */
+  if (Object.keys(rule).length)
+    rule.signatures = [...CROSSING_LOD_SIGNATURES, ...LAMP_LOD_SIGNATURES].map((item) => ({ ...item }));
   const bridge = bridgeColour(project, { lead: lampRainbowLead(models, project) });
   if (bridge) rule.extra = { color: hexToRgb(bridge), points: [...BRIDGE_LOD_POINTS], radius: BRIDGE_LOD_RADIUS };
   return Object.keys(rule).length ? { streetOnly: true, ...rule } : null;

@@ -41,6 +41,8 @@ export const ENTRY_MATERIALIZER_NAMES = Object.freeze([
   "audioSlotSettler",
   /* Сторож моделей-пустышек (`apps/desktop/src/model-safety-guard.js`, 21.11.2026): модель без группы шейдеров роняет Legacy 3889; запись такой модели слоя в архив не кладётся. Не передан — класть как есть. */
   "modelSafetyGuard",
+  /* Цифры HP и брони мини-карты автора шрифтом с цифрами (`apps/desktop/src/minimap-digit-font-guard.js`, 13.12.2026): `minimap.gfx` слоя, где поле набрано шрифтом без цифр, кладётся перешитой копией. Не передан — как есть. */
+  "minimapDigitFontGuard",
 ]);
 
 let defaults = Object.freeze({});

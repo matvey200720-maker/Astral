@@ -37,6 +37,7 @@ export function registerNpcIpc({
   const read = reads("readNpc");
   const probe = reads("probeNpc");
   const animation = reads("readNpcAnimation");
+  const track = reads("readNpcTrack");
   const build = createGameReader(
     new URL("./npc-package.js", import.meta.url).href,
     "buildNpcPackage",
@@ -74,6 +75,14 @@ export function registerNpcIpc({
     guarded(async (input) => {
       const { stateDir } = await installOptions();
       return animation(input, stateDir);
+    }),
+  );
+
+  handleIpc(
+    IPC.NPC_TRACK,
+    guarded(async (input) => {
+      const { stateDir } = await installOptions();
+      return track(input, stateDir);
     }),
   );
 

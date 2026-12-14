@@ -17,7 +17,7 @@ import * as THREE from "three";
 import { EffectInstance, effectFrame, loadModel, modelBatches, spriteBatches, trailBatches } from "@modovik/ptfx-runtime";
 import { buildTracerSlot } from "@modovik/ptfx-studio/tracer-slot.js";
 import { shotLod } from "./combat-schedule.js";
-import { tracerSegments, tracerStrokes } from "./combat-tracer-plan.js";
+import { MAX_TRACER_STROKES, tracerSegments, tracerStrokes } from "./combat-tracer-plan.js";
 
 /* Ориентир скорости пули, м/с: у пуль в weapons.meta она порядка двух тысяч, у
    части стволов ниже. От неё зависит только расстояние между штрихами. */
@@ -28,7 +28,8 @@ const TRACER_RULE = "bullet_tracer";
 const TRACER_TEXTURE = "ptfx_bullet_tracer";
 /* Пропорция текстуры слота 128×256. */
 const SLOT_ASPECT = 2;
-const MAX_LIVE = 80;
+/* Все штрихи одного выстрела плюс вспышки и попадания: меньше — и начало следа пропадало бы, пока дорисовывается конец. */
+const MAX_LIVE = MAX_TRACER_STROKES + 80;
 
 const rotateTo = (from, to, vector) => {
   const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...from), new THREE.Vector3(...to));

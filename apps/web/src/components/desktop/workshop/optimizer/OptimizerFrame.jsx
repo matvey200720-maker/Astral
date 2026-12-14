@@ -36,6 +36,8 @@ export default function OptimizerFrame({
   panelRef,
   stripRef,
   rebuildNote = null,
+  /* Одна страница без ряда разделов: каталог держит страницы в своём меню (`features/catalog/optimization/ToolPage.jsx`). */
+  bare = false,
   children,
 }) {
   useTr();
@@ -57,71 +59,73 @@ export default function OptimizerFrame({
           <h1>{title}</h1>
         </header>
       )}
-      <div className="opf-row">
-        <nav className="opf-tabs" aria-label={title || tr("Оптимизация")}>
-          {tools.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`opf-tab${item.id === tool ? " is-active" : ""}`}
-              data-tool={item.id}
-              aria-current={item.id === tool ? "page" : undefined}
-              title={item.hint || undefined}
-              onClick={() => onTool(item.id)}
-            >
-              {item.label}
-              {counts[item.id] ? <em>{counts[item.id]}</em> : null}
-            </button>
-          ))}
-        </nav>
-        <div className="opf-summary">
-          {history && (
-            <span className="opf-history">
+      {!bare && (
+        <div className="opf-row">
+          <nav className="opf-tabs" aria-label={title || tr("Оптимизация")}>
+            {tools.map((item) => (
               <button
+                key={item.id}
                 type="button"
-                className="opf-icon"
-                disabled={!history.canUndo}
-                onClick={history.onUndo}
-                aria-label={tr("Отменить действие")}
-                title={tr("Отменить действие")}
+                className={`opf-tab${item.id === tool ? " is-active" : ""}`}
+                data-tool={item.id}
+                aria-current={item.id === tool ? "page" : undefined}
+                title={item.hint || undefined}
+                onClick={() => onTool(item.id)}
               >
-                <ArrowUUpLeft />
+                {item.label}
+                {counts[item.id] ? <em>{counts[item.id]}</em> : null}
               </button>
-              <button
-                type="button"
-                className="opf-icon"
-                disabled={!history.canRedo}
-                onClick={history.onRedo}
-                aria-label={tr("Повторить действие")}
-                title={tr("Повторить действие")}
+            ))}
+          </nav>
+          <div className="opf-summary">
+            {history && (
+              <span className="opf-history">
+                <button
+                  type="button"
+                  className="opf-icon"
+                  disabled={!history.canUndo}
+                  onClick={history.onUndo}
+                  aria-label={tr("Отменить действие")}
+                  title={tr("Отменить действие")}
+                >
+                  <ArrowUUpLeft />
+                </button>
+                <button
+                  type="button"
+                  className="opf-icon"
+                  disabled={!history.canRedo}
+                  onClick={history.onRedo}
+                  aria-label={tr("Повторить действие")}
+                  title={tr("Повторить действие")}
+                >
+                  <ArrowUUpRight />
+                </button>
+              </span>
+            )}
+            {summary && (
+              <span className="opf-pill" data-on={summaryOn || undefined}>
+                {summaryOn && (
+                  <i aria-hidden="true">
+                    <Check weight="bold" />
+                  </i>
+                )}
+                {summary}
+              </span>
+            )}
+            {onOffAll && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Prohibit />}
+                disabled={offAllDisabled}
+                onClick={onOffAll}
               >
-                <ArrowUUpRight />
-              </button>
-            </span>
-          )}
-          {summary && (
-            <span className="opf-pill" data-on={summaryOn || undefined}>
-              {summaryOn && (
-                <i aria-hidden="true">
-                  <Check weight="bold" />
-                </i>
-              )}
-              {summary}
-            </span>
-          )}
-          {onOffAll && (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<Prohibit />}
-              disabled={offAllDisabled}
-              onClick={onOffAll}
-            >
-              {offAllLabel}
-            </Button>
-          )}
+                {offAllLabel}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {tool === "cut" ? (
         children
       ) : (

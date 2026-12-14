@@ -88,7 +88,7 @@ export function usePartData(part, kind) {
       : loadPartPreview(part, kind);
     reading.then(
       (data) => alive && setState({ status: "ready", data, progress: null }),
-      () => alive && setState({ status: "failed", data: null, progress: null }),
+      (error) => alive && setState({ status: "failed", data: null, progress: null, reason: error?.message }),
     );
     return () => {
       alive = false;
@@ -156,6 +156,12 @@ function Waiting({ poster, shown, kind, note = "", progress = null }) {
   );
 }
 
+/* Почему вида нет: «файлы не прочитаны» — только когда это правда. Эффект из своих частиц автора прочитан, но показать его пока нечем. */
+const failureText = (reason) =>
+  reason === "PREVIEW_OWN_EFFECT"
+    ? tr("Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает")
+    : tr("Файлы части не удалось прочитать — предпросмотра нет");
+
 /* Тело вида: его же ставит в кадр страницы мода `InlinePreview.jsx` (06.12.2026), без окна вокруг. */
 export function Body({ state, kind, language, slot, poster, shown, onShown, registerEscape }) {
   useTr();
@@ -184,9 +190,7 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
 
   if (state.status === "failed")
     return (
-      <p className="pv-failure">
-        {tr("Файлы части не удалось прочитать — предпросмотра нет")}
-      </p>
+      <p className="pv-failure">{failureText(state.reason)}</p>
     );
   const View = VIEWS[kind];
   return (

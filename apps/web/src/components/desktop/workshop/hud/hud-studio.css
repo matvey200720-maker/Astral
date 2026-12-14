@@ -128,24 +128,30 @@
 
   /* --- Полоса над кадром: под какой экран настраиваем --- */
 
+  /* Одна линия, без ярлыка «Экран игры» и без переноса (владелец 14.12.2026): уменьшается то, что подписано, а не рядом. */
   .hud-view-bar {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
+    min-width: 0;
     padding: 6px 8px;
     border: 1px solid var(--hud-line);
     border-radius: var(--astral-radius);
     background: var(--astral-surface-raised);
   }
-  .hud-view-label {
-    color: var(--hud-faint);
-    font-size: 11px;
+  .hud-view-bar > * {
+    flex: none;
   }
   .hud-view-field {
+    flex: 0 1 auto;
+    min-width: 0;
     margin-left: auto;
+    overflow: hidden;
     color: var(--hud-faint);
     font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .hud-select {
     padding: 5px 8px;

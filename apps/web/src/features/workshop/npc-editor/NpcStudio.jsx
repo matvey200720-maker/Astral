@@ -42,7 +42,12 @@ import {
 } from "../install-queue/tasks/npc.js";
 import NpcLayersV1 from "./NpcLayersV1.jsx";
 import NpcStage from "./NpcStage.jsx";
-import { useNpcAnimation, useNpcList, useNpcModel } from "./npc-data.js";
+import {
+  useNpcAnimation,
+  useNpcList,
+  useNpcModel,
+  useNpcTrack,
+} from "./npc-data.js";
 import {
   NPC_DEFAULT_ID,
   NPC_MODELS,
@@ -116,6 +121,15 @@ export default function NpcStudio({ onExit, onNotice }) {
     gameRoot,
     npc.id,
     Boolean(entry?.animation),
+  );
+
+  /* Что пед играет в кадре: выбранная анимация, а пока она не выбрана или выключена, — своя стоячая (пед без неё стоит как свободный человек игры). */
+  const playing = look.animation.on ? look.animation.source : "";
+  const track = useNpcTrack(
+    gameRoot,
+    list.status === "loading" ? "" : npc.id,
+    playing,
+    model.status === "ready",
   );
 
   const change = useCallback(
@@ -357,7 +371,7 @@ export default function NpcStudio({ onExit, onNotice }) {
       }
       dock={null}
     >
-      <NpcStage look={look} model={model} />
+      <NpcStage look={look} model={model} track={track.track} />
     </EditorShell>
   );
 }

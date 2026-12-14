@@ -52,6 +52,8 @@ const workshopFallbackMediaBySlot = {
   tattoos: ["/assets/catalog/clothing/tattoos.svg"],
   bags: ["/assets/catalog/clothing/accessories.svg"],
   minimap: ["/media/redux/minimap.png"],
+  /* «Стиль мира» (13.12.2026): плитка без своего снимка — кадр из игры, а не случайная картинка полки. */
+  "world-style": ["/media/gta-vista.jpg"],
   "large-map": [
     "/media/redux/world-map.webp",
     "/media/catalog/redux/redux-1.jpg",

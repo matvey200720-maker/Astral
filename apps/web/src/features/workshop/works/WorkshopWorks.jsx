@@ -58,7 +58,7 @@ import {
   workCatalogDescription,
 } from "./work-catalog.js";
 import { sendWorkToInbox } from "../../../api.js";
-import { focusInboxBatch } from "../../../closed-part/part-10.js";
+import { focusInboxBatch } from "../../../closed-part/part-09.js";
 import { takeWorkOpenRequest } from "./work-open-request.js";
 import { isWorkshopEditorClosed } from "../hidden-editors.js";
 

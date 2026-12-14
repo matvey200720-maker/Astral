@@ -8,6 +8,7 @@ export const buildKeyOf = closedPart;
 export const createStockLibrary = closedPart;
 export const gamePath = closedPart;
 export const isExecutablePath = closedPart;
+export const mappingLabel = closedPart;
 export const parseContentXml = closedPart;
 export const parseDlclist = closedPart;
 export const parseGta5Meta = closedPart;

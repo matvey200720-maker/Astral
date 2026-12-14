@@ -118,7 +118,7 @@ const Shelf = ({ title, count, id, children }) =>
     "section",
     { className: "mod-card-section author-page-section", "aria-labelledby": `author-section-${id}` },
     createElement("header", null, createElement("h2", { id: `author-section-${id}` }, title), createElement("small", null, count)),
-    createElement("div", { className: "author-page-grid" }, children),
+    createElement("div", { className: "author-page-grid", "data-card-section": id }, children),
   );
 
 export default function AuthorPage({ mod, allMods = [], catalogMods = [], language = "ru", onBack, backName = "", onSelect }) {

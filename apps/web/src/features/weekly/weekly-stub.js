@@ -15,6 +15,7 @@
 // у неё два цвета-копии (та же обложка, подписи недели 1): только чтобы был виден переключатель на карте и его перевод.
 
 import { listedCatalogMods, variantSiblings } from "../../catalog-utils.js";
+import { isHudColour } from "../catalog/hud-colour-hidden.js";
 
 const SCENARIOS = [
   "none",
@@ -68,7 +69,9 @@ const hasCover = (mod) => Boolean(mod?.id && (mod.cover || mod.image));
 /** Двенадцать модов витрины из каталога: три буста, три поддержки и шесть в историю. */
 function picksOf(catalog) {
   const all = catalog?.mods || [];
-  const listed = listedCatalogMods(all).filter(hasCover);
+  const listed = listedCatalogMods(all).filter(
+    (mod) => hasCover(mod) && !isHudColour(mod),
+  );
   if (!listed.length) return null;
   const grouped = listed.find((mod) => variantSiblings(mod, all).length > 1);
   const mods = grouped

@@ -1,0 +1,262 @@
+/*
+ * «Афиша» на остальных карточках программы (слово владельца 13.12.2026: «они везде должны быть такие, в одном стиле, по всей проге»).
+ * Сетка каталога и страница автора — `poster-card.css`, раскрытая карточка и её «Подборка модов» — `mod-card/wide/card-poster-motion.css`.
+ * Здесь: карточки сборок (`builds/BuildCard.jsx`, `BuildsTiles.jsx`) и плитки «Выборочных» (`features/catalog/selective/SelectiveCatalog.jsx`);
+ * лента «Подборка модов» на главной едет в стартовом листе — `features/home/home-poster.css`.
+ *
+ * Тот же язык, что у сетки: картинка — вся карточка, имя стоит на ней, снизу темнеет подложка; под курсором картинка медленно
+ * приближается, подложка густеет, имя поднимается, под ним выезжает вторая строка (автор, вид и вес, «сколько внутри»), под именем
+ * прорастает полоса акцента; нажатие — короткое «вдавливание». Своё содержимое плитки (мозаика сборки, ствол на тёмном поле) не трогаем —
+ * меняется только место подписи и движение.
+ *
+ * Чужие листы этих карточек стоят в том же слое `overrides`: область здесь начинается с `:root`,
+ * чтобы быть сильнее их без `!important`. Только `transform` и `opacity`, без `will-change`. При `prefers-reduced-motion` — ноль,
+ * «Движение: выкл» гасит всё само (`motion-switch.css`).
+ */
+@layer overrides {
+  .desktop-app :is(.builds-grid, .selective-grid) {
+    --cm-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --cm-hover: 460ms;
+    --cm-leave: var(--astral-duration-slow);
+    --cm-zoom: 900ms;
+    --cm-enter: 620ms;
+    --cm-shade: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.5) 74%, rgba(0, 0, 0, 0.86) 100%);
+    --cm-shade-deep: linear-gradient(180deg, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0.55) 62%, rgba(0, 0, 0, 0.9) 100%);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .desktop-app :is(.builds-grid, .selective-grid) {
+      --cm-hover: 0.01ms;
+      --cm-leave: 0.01ms;
+      --cm-zoom: 0.01ms;
+      --cm-enter: 0.01ms;
+    }
+  }
+
+  /* ── Сборки ──────────────────────────────────────────────────────────────────────────────────────────────────────── */
+
+  /* Карточка — сама обложка (мозаика сборки): имя на ней, строка «N модов · N работ» выезжает под курсором, «Установлено» и ход
+     загрузки стоят в правом нижнем углу обложки. Плитка «Создать сборку» — того же размера, с тем же местом подписи. */
+  :root .desktop-app .builds-grid .builds-card-wrap > .ui-media-card.is-store {
+    position: relative;
+    display: block;
+    transition: scale var(--astral-duration-snap) var(--astral-ease);
+
+    &:active {
+      scale: 0.97;
+    }
+
+    & > :is(.builds-cover, .builds-new-frame) {
+      display: grid;
+      margin: 0;
+    }
+
+    & > .ui-media-card-shade {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: block;
+      border-radius: var(--astral-radius-lg);
+      background: var(--cm-shade);
+      pointer-events: none;
+    }
+
+    &.builds-new > .ui-media-card-shade {
+      display: none;
+    }
+
+    & > .builds-cover::after {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      border-radius: inherit;
+      background: var(--cm-shade-deep);
+      opacity: 0;
+      content: "";
+      pointer-events: none;
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    & > .builds-cover > .builds-cover-tile > :not(b) {
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    & > .ui-media-card-copy {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 2;
+      display: block;
+      padding: 0 16px 14px;
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    &.has-trailing > .ui-media-card-copy {
+      right: 132px;
+    }
+
+    & > .ui-media-card-copy h3 {
+      color: var(--astral-ink);
+      font-size: var(--astral-text-strong);
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Строка под именем едет вместе с подписью и только проявляется; полоса акцента — её верх, без своего хода и слоя (замер 13.12:
+       отдельные ходы полосы и строки — по слою на каждое наведение, кадры дольше 34 мс сверх main). */
+    & > .ui-media-card-copy p {
+      position: absolute;
+      top: calc(100% - 12px);
+      inset-inline: 16px;
+      margin: 0;
+      padding-block-start: 4px;
+      color: var(--astral-ink-muted);
+      opacity: 0;
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    & > .ui-media-card-copy p::before {
+      position: absolute;
+      top: 2px;
+      left: 0;
+      width: 38px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--astral-accent);
+      content: "";
+    }
+
+    & > .ui-media-card-trailing {
+      position: absolute;
+      inset: auto 14px 14px auto;
+      z-index: 2;
+      margin: 0;
+    }
+
+    &:is(:hover, :focus-visible) > .builds-cover > .builds-cover-tile > :not(b) {
+      transform: scale(1.07);
+      transition-duration: var(--cm-zoom);
+    }
+
+    &:is(:hover, :focus-visible) > .builds-cover::after {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+    }
+
+    &:is(:hover, :focus-visible) > .ui-media-card-copy {
+      transform: translateY(-22px);
+      transition-duration: var(--cm-hover);
+    }
+
+    &:is(:hover, :focus-visible) > .ui-media-card-copy p {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+      transition-delay: 40ms;
+    }
+  }
+
+  /* Обёртка больше не взлетает и не сжимается сама: движение — у карточки, как везде. */
+  :root .desktop-app .builds-grid .builds-card-wrap {
+    &:hover {
+      translate: none;
+    }
+
+    &:has(> .builds-card:active) {
+      scale: 1;
+    }
+  }
+
+  /* ── «Выборочные»: плитки стволов ────────────────────────────────────────────────────────────────────────────────── */
+
+  /* Ствол на тёмном поле — своё лицо раздела: стоит над полосой имени, имя и «N скинов» — на плитке, вторая строка выезжает. */
+  :root .desktop-app .selective-grid > .selective-tile {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    border-radius: var(--astral-radius-lg);
+    /* Рамка светлеет сразу: плавная перерисовывала плитку в каждом кадре наведения. */
+    transition: scale var(--astral-duration-snap) var(--astral-ease);
+
+    &:active {
+      scale: 0.97;
+    }
+
+    & > .selective-tile-frame {
+      position: absolute;
+      inset: 0;
+      padding: 14px 14px 56px;
+    }
+
+    & .selective-picture {
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    &::after {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: var(--cm-shade);
+      content: "";
+      pointer-events: none;
+    }
+
+    & > .selective-tile-name {
+      position: absolute;
+      inset: auto 0 14px;
+      z-index: 2;
+      padding: 0 16px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+      transition: transform var(--cm-leave) var(--cm-out);
+    }
+
+    /* Число стволов проявляется на месте; полоса акцента — над ним, проявляется вместе с ним (без своего хода и слоя). */
+    & > .selective-tile-count {
+      position: absolute;
+      inset: auto 0 12px;
+      z-index: 2;
+      padding: 0 16px;
+      opacity: 0;
+      transition: opacity var(--cm-leave) var(--astral-ease);
+    }
+
+    & > .selective-tile-count::before {
+      position: absolute;
+      top: -4px;
+      left: 16px;
+      width: 38px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--astral-accent);
+      content: "";
+    }
+
+    &:is(:hover, :focus-visible) .selective-picture {
+      transform: scale(1.07);
+      transition-duration: var(--cm-zoom);
+    }
+
+    &:is(:hover, :focus-visible) > .selective-tile-name {
+      transform: translateY(-22px);
+      transition-duration: var(--cm-hover);
+    }
+
+    &:is(:hover, :focus-visible) > .selective-tile-count {
+      opacity: 1;
+      transition-duration: var(--cm-hover);
+      transition-delay: 40ms;
+    }
+  }
+
+  /* ── Вход: сетка сборок и «Выборочных» поднимается на место, как сетка каталога (ход у сетки целиком, одним слоем) ── */
+  .desktop-app :is(.builds-grid, .selective-grid) {
+    animation: poster-grid-in var(--cm-enter) var(--cm-out) backwards;
+  }
+
+  @keyframes poster-grid-in {
+    from {
+      transform: translateY(28px);
+    }
+  }
+}

@@ -2,6 +2,7 @@ import { createElement as h, memo } from "react";
 import ModName from "./ModName.jsx";
 import StockCoverNote from "./StockCoverNote.jsx";
 import MediaCard from "../../ui/MediaCard.jsx";
+import "./poster-card.css";
 import SpriteIcon from "../../ui/SpriteIcon.jsx";
 import { catalogMediaPresentation } from "../../../utils/catalogMedia.js";
 

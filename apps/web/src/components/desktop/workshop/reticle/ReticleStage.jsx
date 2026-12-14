@@ -6,7 +6,7 @@ import {
   reticleStageFit,
 } from "@modovik/reticle-contract";
 import SegmentedControl from "../../../ui/SegmentedControl.jsx";
-import { StageBar, StageCorner, StageNote } from "../../../ui/StageOverlay.jsx";
+import { StageBar, StageNote } from "../../../ui/StageOverlay.jsx";
 import GameScreenFrame from "../../../../features/workshop/game-screen/GameScreenFrame.jsx";
 import GameScreenLine from "../../../../features/workshop/game-screen/GameScreenLine.jsx";
 import {
@@ -26,8 +26,8 @@ import { useGameZoom } from "../hud-preview/window-scale.js";
 
 /*
  * Сцена прицела — на весь кадр мастерской, как у мини-карты, без рамки и полей
- * (владелец, 31.10.2026). В правом верхнем углу кадра (`StageBar`) — два выбора:
- * состояние прицела и масштаб; честная подпись — в правом нижнем. Отметка
+ * (владелец, 31.10.2026). В правом верхнем углу кадра (`StageBar line`) — одна строка в одну линию, без переноса:
+ * плашка экрана игры, состояние прицела и масштаб (владелец 14.12.2026); честная подпись — в правом нижнем. Отметка
  * попадания и выстрелы счётчика показываются из панелей своих инструментов.
  * Разбора «В игру уйдёт» нет: владелец убрал его 18.10.2026.
  *
@@ -212,15 +212,13 @@ export default function ReticleStage({
           </GameScreenFrame>
         </div>
       </div>
-      <StageCorner className="gs-stage-line">
+      <StageBar line className="reticle-stage-bar">
         <GameScreenLine
           info={screenInfo}
           chosen={chosenForm}
           onChange={setChosenForm}
           zoomBasis={view === "game" ? zoomBasis : null}
         />
-      </StageCorner>
-      <StageBar className="reticle-stage-bar">
         {kind === "sniper" ? (
           <SegmentedControl
             className="reticle-scope-tabs"
@@ -253,12 +251,23 @@ export default function ReticleStage({
           value={view}
           onChange={onView}
           options={[
-            { value: "screen", label: tr("Весь экран"), icon: <Monitor /> },
-            { value: "game", label: tr("В размер игры"), icon: <ArrowsOut /> },
+            {
+              value: "screen",
+              label: tr("Весь экран"),
+              icon: <Monitor />,
+              className: "fit-icon",
+            },
+            {
+              value: "game",
+              label: tr("В размер игры"),
+              icon: <ArrowsOut />,
+              className: "fit-icon",
+            },
             {
               value: "zoom",
               label: tr("Крупно"),
               icon: <MagnifyingGlassPlus />,
+              className: "fit-icon",
             },
           ]}
         />

@@ -21,6 +21,8 @@ import {
   mapCoverRect,
   mapIslandRect,
   mapOpaqueBounds,
+  mapInnerWater,
+  mapUnderlayOnly,
   mapWithoutUnderlay,
 } from "@modovik/vector-map";
 import { paintVectorCanvas } from "../../../components/desktop/workshop/world-map-vector-render.js";
@@ -76,6 +78,44 @@ export function vectorMapCoverCanvas(bytes, size = BIG_MAP_COVER, { gap = BIG_MA
   canvas.width = size.width;
   canvas.height = size.height;
   const context = canvas.getContext("2d");
+  /* Часть редукса: озёра и реки автора под сушей (`innerWater`), полка моря вокруг острова — нет (владелец 27.10.2026). */
+  const water = exact ? innerWater(decoded, pixels.data, full, bounds, rect) : null;
+  if (water) context.drawImage(water, rect.left, rect.top);
   context.drawImage(map, rect.left, rect.top);
   return canvas;
+}
+
+/*
+ * Подложка вектора, которая не внешнее море (`mapInnerWater`): Аламо-Си, река Занкудо — цветом автора, в размере острова на кадре. Без них на месте озера
+ * дыра (STRUGGLE REDUX v1, 14.12.2026: на обложке «белые пятна»). Внутренней воды нет — `null`.
+ */
+function innerWater(decoded, landPixels, full, bounds, rect) {
+  const underlay = mapUnderlayOnly(decoded);
+  if (!underlay.groups.length) return null;
+  const coarse = paintVectorCanvas({ geometry: underlay, atlas: DEFAULT_ATLAS }, WHOLE_ATLAS, full.width, full.height, null, { cpu: true });
+  if (!coarse) return null;
+  const under = coarse.getContext("2d").getImageData(0, 0, full.width, full.height);
+  const { mask, kept } = mapInnerWater(landPixels, under.data, full.width, full.height);
+  if (!kept) return null;
+  const stencil = document.createElement("canvas");
+  stencil.width = full.width;
+  stencil.height = full.height;
+  const stencilContext = stencil.getContext("2d");
+  const image = stencilContext.createImageData(full.width, full.height);
+  for (let at = 0; at < mask.length; at += 1) if (mask[at]) image.data[at * 4 + 3] = 255;
+  stencilContext.putImageData(image, 0, 0);
+  const water = paintVectorCanvas(
+    { geometry: underlay, atlas: DEFAULT_ATLAS },
+    { u: bounds.x / full.width, v: bounds.y / full.height, width: bounds.width / full.width, height: bounds.height / full.height },
+    rect.width,
+    rect.height,
+    null,
+    { cpu: true },
+  );
+  if (!water) return null;
+  const waterContext = water.getContext("2d");
+  waterContext.globalCompositeOperation = "destination-in";
+  waterContext.drawImage(stencil, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, rect.width, rect.height);
+  waterContext.globalCompositeOperation = "source-over";
+  return water;
 }

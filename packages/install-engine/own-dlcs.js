@@ -21,6 +21,7 @@ import { resolveInside } from "./manifest.js";
 import { noteReconcile } from "./reconcile-report.js";
 import { exists } from "./storage-state.js";
 import { ASTRAL_UPDATE_TARGET } from "./registry-composers.js";
+import { RPF7_ARCHIVE_LIMIT_BYTES, rpf7ArchiveTooLarge, rpf7TooLargeError } from "./rpf-limits.js";
 import {
   AUDIO_DLC_CAPABILITY,
   AUDIO_DLC_TARGET,
@@ -242,12 +243,29 @@ export async function registerOwnDlcs(dlcs, context, affectedPaths) {
 }
 
 /**
+ * Ни один собранный архив установки не доходит до предела RPF7: отказ — до подмены файлов игры (или, у построенных на месте,
+ * с откатом журнала), поэтому игра остаётся прежней. Сборщики (помощник .NET, движок в путях «на месте» и «дозапись») длину
+ * файла не сверяют: писатель отказывает только когда НАЧАЛО записи за пределом оглавления.
+ */
+export async function assertArchivesFitRpf7(archives, { limitBytes = RPF7_ARCHIVE_LIMIT_BYTES, sizeOf = null } = {}) {
+  const measure = sizeOf || (async (file) => (await fs.stat(file).catch(() => null))?.size ?? null);
+  for (const item of archives || []) {
+    const name = String(item?.relativePath || "");
+    const file = item?.sourcePath || item?.livePath;
+    if (!file || !/\.rpf$/i.test(name || String(file))) continue;
+    const bytes = await measure(file);
+    if (bytes !== null && rpf7ArchiveTooLarge(bytes, limitBytes)) throw rpf7TooLargeError(name || path.basename(String(file)), bytes, limitBytes);
+  }
+}
+
+/**
  * Игра откроет собранные пакеты? Перед подменой файлов игры их перечитывает проверка приложения (`dlcVerifier`,
  * `dlc-archive-check.js`, Хелперы 15 и 16, 26.10.2026): отказ — в игру ничего не записано, а карточка не ложится в библиотеку.
  * `archives` — `{ relativePath, livePath, sourcePath }` изменённых архивов установки; `target` — состояние игры в движке:
  * записи работы, что оно числит в каждом пакете, должны лежать в собранном архиве.
  */
-export async function verifyOwnDlcPacks(verifier, dlcs, archives, { target = null, root = "", signal = null, layerVerifier = null } = {}) {
+export async function verifyOwnDlcPacks(verifier, dlcs, archives, { target = null, root = "", signal = null, layerVerifier = null, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES } = {}) {
+  await assertArchivesFitRpf7(archives, { limitBytes });
   /* Контейнеры слоя Astral в update.rpf — той же проверкой перед подменой (`verifyAstralLayers`), даже когда своих пакетов дополнения нет. */
   await verifyAstralLayers(layerVerifier, archives, { target, signal });
   if (typeof verifier !== "function" || !dlcs.length) return;

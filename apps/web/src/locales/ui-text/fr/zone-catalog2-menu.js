@@ -3,7 +3,6 @@ export const frZoneCatalog2Menu = {
   Выборочные: "Sélectifs",
   "Килл-эффекты": "Effets de kill",
   "Хит-эффекты": "Effets d’impact",
-  "Шрифты и HUD": "Polices et HUD",
   "Мир и зоны": "Monde et zones",
   Миникарта: "Minicarte",
   Штурмовые: "Fusils d’assaut",

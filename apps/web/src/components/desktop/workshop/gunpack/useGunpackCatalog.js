@@ -1,4 +1,4 @@
-import { focusInboxBatch } from "../../../../closed-part/part-10.js";
+import { focusInboxBatch } from "../../../../closed-part/part-09.js";
 import { tr } from "../../../../locales/ui.js";
 import { shotKey, coverKey } from "./useGunpackStudio.js";
 import { cardKey } from "@modovik/gunpack/ids";

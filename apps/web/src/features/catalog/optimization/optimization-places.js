@@ -3,4 +3,10 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const publishing = closedPart;
+export const OPTIMIZATION_HOME = closedPart;
+export const OPTIMIZATION_PAGES = closedPart;
+export const OPTIMIZATION_PLACE_IDS = closedPart;
+export const isOptimizationPlace = closedPart;
+export const optimizationCatalogLink = closedPart;
+export const optimizationPageOf = closedPart;
+export const optimizationPlaceLabel = closedPart;

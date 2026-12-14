@@ -115,7 +115,7 @@ export function SniperAuthorStage({ gfx, onFail = null }) {
         </figure>
       </div>
       {options.length > 0 && (
-        <StageBar className="reticle-stage-bar">
+        <StageBar line className="reticle-stage-bar">
           {options.length > 1 && (
             <SegmentedControl
               className="reticle-scope-tabs"

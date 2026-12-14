@@ -37,6 +37,8 @@ export const ENTRY_MATERIALIZERS = Object.freeze({
   audioSlotSettler: async (...args) => (await import("./audio-slots.js")).settleAudioSlots(...args),
   /* Сторож моделей-пустышек на пути каталога и редуксов (`model-safety-guard.js`, 21.11.2026). */
   modelSafetyGuard: async (...args) => (await import("./model-safety-guard.js")).guardModelEntry(...args),
+  /* Цифры HP и брони мини-карты автора — шрифтом с цифрами (`minimap-digit-font-guard.js`, 13.12.2026). */
+  minimapDigitFontGuard: async (...args) => (await import("./minimap-digit-font-guard.js")).guardMinimapDigitFonts(...args),
 });
 
 setDefaultEntryMaterializers(ENTRY_MATERIALIZERS);

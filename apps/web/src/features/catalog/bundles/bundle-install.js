@@ -149,7 +149,7 @@ export async function installBundle(bundle, shell) {
   if (switched) {
     if (switched.item) enqueueBatch(switched.item, shell);
     const loose = [...switched.looseRemoveIds, ...switched.settingsRemoveIds];
-    if (loose.length) shell.removeInstalled(loose);
+    if (loose.length) shell.removeInstalled(loose, { goneName: bundle.name });
   }
   for (const item of switched ? switched.settingsAdds : additions) shell.enqueueInstall({ ...item.mod, bundleId: bundle.id, bundleName: bundle.name }, item.replaceIds, item.plan);
   const queuedParts = bundlePartsLabel(additions.length, language);

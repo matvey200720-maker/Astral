@@ -1073,6 +1073,9 @@ export function arenaHallState({ server, hall = null, manifest = null, reasons =
           ownMissing: lengthOrNull(stats.ownMissing),
           skippedMaterials: numberOrNull(stats.skipped?.materials),
           skippedPieces: numberOrNull(stats.skipped?.pieces),
+          /* Какие листы не нашлись и какие сетки без листа (TEIKO V2, 14.12.2026: «19 без текстур» без имён — причину не найти). */
+          ...(stats.skipped?.names?.length ? { skippedNames: stats.skipped.names.slice(0, 40) } : {}),
+          ...(stats.untexturedNames?.length ? { untexturedNames: stats.untexturedNames.slice(0, 40) } : {}),
         }
       : null,
     plan: hallPlanNote(hall?.report),

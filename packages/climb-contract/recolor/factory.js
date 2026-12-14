@@ -45,6 +45,7 @@ import {
 import { finishSignature, normalizeFinishFields } from "./finish.js";
 import { flatTexturePayload } from "./flat.js";
 import FACTORY_INVENTORY from "./inventory/factory.js";
+import FACTORY_LOD_HIDE from "./inventory/factory-lod-hide.js";
 import { normalizePlaceItems, placeItemsSignature } from "./place-item-looks.js";
 import { hasPlaceModels, joinLostInCode, normalizePlaceModels, placeModelsLostInCode, placeModelsSignatureField } from "./place-models.js";
 import { remembered } from "./memo-input.js";
@@ -351,6 +352,18 @@ export const factoryItemModel = (entity) => MODEL_OF.get(entity);
 export const factoryRemovable = (entity) => REMOVABLE.has(entity);
 /** Сколько вещей завода убирается по одной. */
 export const FACTORY_REMOVABLE_COUNT = REMOVABLE.size;
+
+/**
+ * Дальние сущности (LOD, 400 м), что целиком состоят из убранных вещей (`inventory/factory-lod-hide.js`, аудит 14.12.2026): убрана вещь — её
+ * сущность в карте прячется, иначе дальняя модель рисовала бы убранное с ~130 м. Только те, чьи вещи убраны ВСЕ: вещь осталась — сущность тоже.
+ * `[{ archetype, position }]`; адреса карт, где они ищутся, — `FACTORY_LOD_HIDE_MAPS`.
+ */
+export function factoryRemovedLodPlaces(input) {
+  const removed = new Set(normalizeFactoryProject(input).removed);
+  return FACTORY_LOD_HIDE.lod.filter((item) => item.items.every((entity) => removed.has(entity))).map((item) => ({ archetype: item.archetype, position: [...item.position] }));
+}
+/** Карты района (штатная, `hei_`, `lr_`), где стоят дальние сущности вещей завода. */
+export const FACTORY_LOD_HIDE_MAPS = Object.freeze([...FACTORY_LOD_HIDE.maps]);
 
 /** Убранные вещи работы: `[{ entity, model, position }]` — где в мире стояла и какой модели; установщик по ним ищет сущность в картах игры. */
 export function factoryRemovedPlaces(input) {

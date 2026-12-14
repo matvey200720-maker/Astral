@@ -24,6 +24,35 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const refusal = (code, message) => Object.assign(new Error(message), { code });
 
 /**
+ * Скелет из костей `readDrawable` (оси RAGE): `{ bones, skeleton, tags }` — то, что берёт `drawableToGlb` (`{ bones: [{ name, parent, matrix }], inverseBind }`,
+ * имена `bone_<номер>_<тег>`) и дорожки клипов (`tags[i]` — тег кости `i`). Общий для свободного персонажа и для педов-NPC (`npc/npc-reads.js`).
+ */
+export function skeletonOfBones(bones) {
+  if (!bones?.length) throw refusal("PED_SKELETON", "В игре нет скелета персонажа — поставить его в позу нечем.");
+  const { bind } = poseSkeleton(bones);
+  const inverseBind = new Float32Array(bones.length * 16);
+  bones.forEach((_, index) => inverseBind.set(rageMatrixToGltf(invertAffine(bind[index]) || IDENTITY), index * 16));
+  return Object.freeze({
+    bones,
+    tags: bones.map((bone) => Number(bone.tag)),
+    skeleton: {
+      bones: bones.map((bone, index) => ({
+        name: `bone_${index}_${bone.tag}`,
+        parent: bone.parent,
+        matrix: rageMatrixToGltf(composeMatrix(bone.rotation, bone.translation, bone.scale || [1, 1, 1])),
+      })),
+      inverseBind,
+    },
+  });
+}
+
+/** Скелет из байт `.yft` педа. Нет костей — отказ `PED_SKELETON`. */
+export function skeletonOfFragment(bytes) {
+  const bones = readDrawable(bytes, { inflateRaw: inflateRawNode }).drawables.flatMap((drawable) => drawable.bones || []);
+  return skeletonOfBones(bones);
+}
+
+/**
  * Скелет пола: `{ bones, skeleton, tags }`. `bones` — кости `readDrawable` (оси RAGE, для `poseSkeleton`), `skeleton` — то, что берёт
  * `drawableToGlb` (`{ bones: [{ name, parent, matrix }], inverseBind }`, имена `bone_<номер>_<тег>`), `tags[i]` — тег кости `i`.
  * Кэш — на запуск Desktop: игра и пол.
@@ -38,23 +67,7 @@ export async function readPedSkeleton({ gameRoot, gender }, resolved, context, w
       const source = PED_SKELETONS[sex];
       const output = path.join(work, `skeleton-${sex}-${randomUUID()}.yft`);
       await resolved.read({ gameRoot, entry: `${source.archive.replace(/\.rpf$/i, "")}:/${source.entry}`, output }, context);
-      const bones = readDrawable(await fs.readFile(output), { inflateRaw: inflateRawNode }).drawables.flatMap((drawable) => drawable.bones || []);
-      if (!bones.length) throw refusal("PED_SKELETON", "В игре нет скелета персонажа — поставить его в позу нечем.");
-      const { bind } = poseSkeleton(bones);
-      const inverseBind = new Float32Array(bones.length * 16);
-      bones.forEach((_, index) => inverseBind.set(rageMatrixToGltf(invertAffine(bind[index]) || IDENTITY), index * 16));
-      return Object.freeze({
-        bones,
-        tags: bones.map((bone) => Number(bone.tag)),
-        skeleton: {
-          bones: bones.map((bone, index) => ({
-            name: `bone_${index}_${bone.tag}`,
-            parent: bone.parent,
-            matrix: rageMatrixToGltf(composeMatrix(bone.rotation, bone.translation, bone.scale || [1, 1, 1])),
-          })),
-          inverseBind,
-        },
-      });
+      return skeletonOfFragment(await fs.readFile(output));
     })();
     skeletons.set(key, loading);
     loading.catch(() => skeletons.delete(key));

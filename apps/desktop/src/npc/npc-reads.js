@@ -26,7 +26,14 @@ import { readerCall } from "../game-archive-reader.js";
 import { provisionArchiveSupport } from "../loader-provisioner.js";
 import { encodePngFast } from "../png-fast.js";
 import { humanizeAnimation } from "../animations/animation-catalog.js";
-import { animationSources, scenarioUsers } from "./npc-animation.js";
+import { skeletonOfFragment } from "../animations/ped-skeleton.js";
+import { clothingArchiveTools } from "../clothing-models.js";
+import { lazyModule } from "../lazy-import.js";
+import {
+  animationFits,
+  animationSources,
+  scenarioUsers,
+} from "./npc-animation.js";
 import {
   AMBIENT_CLIP_ARCHIVE,
   NPC_FILE_EXTENSIONS,
@@ -36,9 +43,16 @@ import {
   npcModelById,
   overlayTarget,
 } from "./npc-models.js";
+import { pinnedParts } from "./npc-wardrobe.js";
 import { variationChoices } from "./npc-variation.js";
 
 const refusal = (code, message) => Object.assign(new Error(message), { code });
+
+/* Снятие дорожки (движок анимаций, кэш, чтение словаря) подгружается при первом вызове: список и тело педа его не зовут. */
+const trackModule = lazyModule(
+  () => import("../animations/animation-track.js"),
+);
+const idleModule = lazyModule(() => import("../animations/idle-track.js"));
 
 /* Пустышки игры (четырёхугольник на пустой компонент) — от трёх до восьми вершин; тело — сотни. */
 export const MIN_BODY_VERTICES = 24;
@@ -192,11 +206,20 @@ export async function readNpc(input, context, stateDir, extra = {}) {
   const files = await modelFiles(reader, model, source);
   if (!files.ydd || !files.ytd)
     throw refusal("NPC_MISSING", "Файлов этого педа нет в вашей игре.");
+  /* Скелет педа — из его же `.yft`: по нему окно ставит кости в позу анимации. Нет скелета (файл не читается) — пед стоит в позе привязки, как раньше. */
+  let rig = null;
+  if (files.yft)
+    try {
+      rig = skeletonOfFragment(files.yft);
+    } catch {
+      rig = null;
+    }
   let parsed;
   try {
     parsed = readDrawable(files.ydd, {
       inflateRaw: inflateRawNode,
       kind: "ydd",
+      skin: Boolean(rig),
     });
   } catch (error) {
     throw refusal(
@@ -204,8 +227,9 @@ export async function readNpc(input, context, stateDir, extra = {}) {
       `Модель ${source}.ydd не читается: ${String(error?.message || error)}`,
     );
   }
-  const parts = parsed.drawables
-    .map((drawable) => ({
+  /* Файл держит все вещи педа сразу (две-три на часть тела): в кадр идёт по одной на часть — первая, как у «Закрепить вид» (`npc-wardrobe.js`). Пустышка (первая вещь части — четырёхугольник «ничего») остаётся пустой: следующую вещь на её место не ставим. */
+  const look = pinnedParts(
+    parsed.drawables.map((drawable) => ({
       hash: drawable.hash,
       vertices: drawable.meshes.reduce(
         (sum, mesh) => sum + (mesh.positions?.length || 0) / 3,
@@ -217,8 +241,12 @@ export async function readNpc(input, context, stateDir, extra = {}) {
         ),
       ],
       drawable,
-    }))
-    .filter((part) => part.vertices >= MIN_BODY_VERTICES);
+    })),
+  );
+  const picked = look.parts
+    .map((part, index) => ({ part, name: look.shown[index] }))
+    .filter(({ part }) => part.vertices >= MIN_BODY_VERTICES);
+  const parts = picked.map(({ part }) => part);
   if (!parts.length)
     throw refusal("NPC_BODY", "В модели педа не нашлось тела.");
   const dictionary = readTextureDictionary(files.ytd, {
@@ -267,6 +295,7 @@ export async function readNpc(input, context, stateDir, extra = {}) {
       encodePng: encodePngFast,
       name: source,
       vertexColours: false,
+      ...(rig ? { skeleton: rig.skeleton } : {}),
     },
   );
   const sheets = [];
@@ -302,7 +331,12 @@ export async function readNpc(input, context, stateDir, extra = {}) {
       vertices: part.vertices,
       shaders: part.shaders,
     })),
+    /* Что стоит в кадре: `<часть>_<номер>` по вещам, и сколько вещей в файле всего (остальные в кадр не идут). */
+    shown: picked.map(({ name }) => name).filter(Boolean),
+    drawables: parsed.drawables.length,
     bounds: dimensions(parts.map((part) => part.drawable)),
+    /* Теги костей скелета педа (`bone_<номер>_<тег>` в GLB): дорожки анимаций называют кости тегами. Пусто — скелета нет, анимации не на чем. */
+    tags: rig ? rig.tags : [],
     recolour: { textures: sheets.filter((sheet) => sheet.paintable) },
     sheets,
     variation,
@@ -350,4 +384,67 @@ export async function readNpcAnimation(input, context, stateDir, extra = {}) {
     sources: await animationSources(reader, model),
     users: await scenarioUsers(reader, model.idle.clipSet),
   };
+}
+
+/* Версия дорожки NPC в ключе кэша: другая — снимается заново. */
+const NPC_TRACK_BUILD = "n1";
+
+/**
+ * Дорожка анимации педа для кадра окна: `{ id, dictionary, own, track }`. `source` — словарь `amb@world_human_…@base.ycd` из архива `clip_amb@.rpf`
+ * (клип `base`; та самая анимация, что уйдёт в игру вместо стоячей); без него — то, что пед играет сам, стоя без дела (`model.idle`).
+ * У педа без стоячей анимации в каталоге — покой свободного персонажа того же пола (`idle-track.js`): все люди игры стоят на одном скелете, а в позе
+ * привязки (руки в стороны) пед не стоит. `track` — `{ fps, duration, frames, tags, rotations, mover }`: повороты костей по кадрам, как у окна «Анимации».
+ * Только чтение: игра и файлы человека не меняются.
+ */
+export async function readNpcTrack(input, context, stateDir, extra = {}) {
+  const gameRoot = gameRootOf(input);
+  const model = npcModelById(input?.id);
+  if (!model) throw refusal("NPC_UNKNOWN", "Такого педа нет в списке.");
+  const source = String(input?.source || "").toLowerCase();
+  if (source && !animationFits(model, source))
+    throw refusal("NPC_ANIMATION", "Эта анимация не подходит этому педу.");
+  const tools = {
+    ...clothingArchiveTools(stateDir),
+    ...(extra.tools || {}),
+  };
+  const dictionary = source || model.idle?.dictionary || "";
+  if (!dictionary) {
+    const { readIdleTrack } = await idleModule();
+    return {
+      id: model.id,
+      dictionary: "",
+      own: true,
+      track: await readIdleTrack(
+        { gameRoot, gender: model.gender },
+        stateDir,
+        context,
+        tools,
+      ),
+    };
+  }
+  const { bakeTrack, dictionaryFile, readCachedTrack, writeCachedTrack } =
+    await trackModule();
+  const key = `npc:${NPC_TRACK_BUILD}:${dictionary}`;
+  const entry = {
+    source: "game",
+    archive: AMBIENT_CLIP_ARCHIVE.label,
+    entry: `${AMBIENT_CLIP_ARCHIVE.nested}/${dictionary}`,
+    clip: source ? "base" : model.idle.clip,
+  };
+  const cached = await readCachedTrack(stateDir, gameRoot, key);
+  if (cached) return { id: model.id, dictionary, own: !source, track: cached };
+  const file = await dictionaryFile(
+    entry,
+    { gameRoot, stateDir },
+    context,
+    tools,
+  );
+  /* Без корневого движения: пед стоит на месте, а копия словаря с ним — перепаковка и лишние байты в кэше. */
+  const baked = await bakeTrack(file, entry.clip, context, tools, {
+    travel: false,
+  });
+  const track = { ...baked, mover: baked.mover || new Float32Array(0) };
+  delete track.travel;
+  await writeCachedTrack(stateDir, gameRoot, key, track).catch(() => {});
+  return { id: model.id, dictionary, own: !source, track };
 }

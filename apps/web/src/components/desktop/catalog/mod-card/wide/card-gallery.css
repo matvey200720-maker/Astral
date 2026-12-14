@@ -158,24 +158,24 @@
     cursor: pointer;
   }
 
-  /* Один кадр — на всю ширину: пустого края у галереи нет. */
+  /*
+   * Один кадр — на всю ширину: пустого края у галереи нет. Высота та же, что у ленты из нескольких (76 % ширины, 16 : 9, то есть
+   * 100 : 42,75 от всей ширины): у всех разделов кадр одного размера, название и подборка на одном месте (владелец, 13.12.2026). Во всю
+   * ширину с 16 : 9 он выходил на треть выше и уводил подборку за экран. Картинка при этом не режется — встаёт целиком (`contain`).
+   */
   .desktop-app .mod-wide .xw-gallery.is-single .xw-slide {
     flex-basis: 100%;
+    aspect-ratio: 400 / 171;
     cursor: zoom-in;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-single .xw-slide-image {
+    object-fit: contain;
   }
 
   /* Текущий кадр без вида (просто фото): нажатие ничего не открывает — окна поверх страницы нет (06.12.2026), и рука не зовёт нажать. */
   .desktop-app .mod-wide .xw-gallery .xw-slide.is-current.is-still {
     cursor: default;
-  }
-
-  /* Кадр-звук: в нём живая полоска голоса (`CardGallery.jsx`, `SoundSlide`), нажатие играет звук, а не открывает предпросмотр. */
-  .desktop-app .mod-wide .xw-gallery .xw-slide.is-sound {
-    cursor: default;
-  }
-
-  .desktop-app .mod-wide .xw-slide.is-sound:not(.is-current) {
-    cursor: pointer;
   }
 
   .desktop-app .mod-wide .xw-slide:focus-visible {
@@ -189,6 +189,20 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* Кадр-рендер вещи (`CLOTHING_FIT` в `CardGallery.jsx`): вписан по рамке предмета, пока замер идёт — не виден (не прыгает из «целиком» во «вписано»); замера нет — целиком по центру. */
+  .desktop-app .mod-wide .xw-slide-image[data-fit] {
+    transition: opacity var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .desktop-app .mod-wide .xw-slide-image[data-fit-ready="false"] {
+    opacity: 0;
+  }
+
+  .desktop-app .mod-wide .xw-slide-image[data-fit="contain"] {
+    object-fit: contain;
+    object-position: center;
   }
 
   /* Живая петля эффекта (`features/live-loop/LoopCardFrame.jsx`): стоит поверх обложки и проявляется, когда нарисован первый кадр записи; мышь ловит кнопка кадра. */

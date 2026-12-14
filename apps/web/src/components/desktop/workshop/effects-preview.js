@@ -68,6 +68,12 @@ export function tracerTextureRGBA(tracer, size = PREVIEW_TRACER) {
   const key = `${tracerTextureKey(tracer)}|${size.width}x${size.height}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
+  /* «Без трассера» (`off`): следа в игре нет, и картинка прозрачная — а не след из полей, что остались в профиле. */
+  if (tracer.off)
+    return textureCache.set(
+      key,
+      new Uint8ClampedArray(size.width * size.height * 4),
+    );
   return textureCache.set(
     key,
     renderTracerTexture({
@@ -120,6 +126,7 @@ export function tracerPreviewCanvas(tracer) {
  */
 export const tracerTextureKey = (tracer) =>
   [
+    tracer.off ? "off" : "",
     tracer.style,
     tracerColours(tracer).join(","),
     tracer.colourMode || "solid",

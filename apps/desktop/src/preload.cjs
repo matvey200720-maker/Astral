@@ -488,6 +488,7 @@ contextBridge.exposeInMainWorld("modovik", {
         listNpc: (input) => invoke(IPC.NPC_LIST, input),
         readNpc: (input) => invoke(IPC.NPC_READ, input),
         readNpcAnimation: (input) => invoke(IPC.NPC_ANIMATION, input),
+        readNpcTrack: (input) => invoke(IPC.NPC_TRACK, input),
         planNpc: (input) => invoke(IPC.WORKSHOP_PLAN_NPC, input),
         applyNpc: (input) => invoke(IPC.WORKSHOP_APPLY_NPC, input),
         removeNpc: (input) => invoke(IPC.WORKSHOP_REMOVE_NPC, input),

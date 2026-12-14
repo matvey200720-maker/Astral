@@ -52,6 +52,8 @@ const GROUP_OF_SLOT = Object.freeze({
   roads: "nature",
   animals: "nature",
   npc: "nature",
+  /* «Стиль мира» (13.12.2026) — как выглядит весь мир: рядом с небом и водой; в «Карте и экране» уже пять плиток, шестая ушла бы одна на второй ряд. */
+  "world-style": "nature",
 
   arenas: "buildings",
   "mega-mall": "buildings",

@@ -38,6 +38,8 @@ const DARK_MAP_KINDS = Object.freeze(new Set(["large-map", "big-map"]));
 const DARK_MAP_DELTA = 16;
 /** Содержимое меньше этой доли кадра — кадр пустой. */
 const EMPTY_SHARE = 0.01;
+/** Прицел-точка законно занимает меньше процента плитки (прицел «егор.», 13.12.2026: белая точка — 0,9 %, ворота отказывали, и на полке стояло фото из ролика). */
+const RETICLE_EMPTY_SHARE = 0.001;
 /*
  * Схема положения мини-карты (`minimap-position`, вид из программы, 06.12.2026 — решение лида 1 по листу пробного поста №2): тёмный экран 1920×1080
  * рамкой и маленькая мини-карта автора в своём месте — пустота вокруг нарочно, на «пусто» такой кадр не проверяется. Заливка, чёрный и белый кадр — как у всех.
@@ -191,7 +193,7 @@ export function analyzePixels({ width, height, data }, { kind = "", side = null,
       rows[y] += 1;
     }
   const share = covered / total;
-  if (share < EMPTY_SHARE && !EMPTY_EXEMPT_KINDS.has(kind) && !failures.some((item) => ["flat", "black", "white"].includes(item.code)))
+  if (share < (kind === "reticle" ? RETICLE_EMPTY_SHARE : EMPTY_SHARE) && !EMPTY_EXEMPT_KINDS.has(kind) && !failures.some((item) => ["flat", "black", "white"].includes(item.code)))
     fail("empty", "в кадре почти ничего нет — сцена пуста");
 
   /* Рамка содержимого: колонки и строки, где его не меньше доли стороны (одиночные точки не в счёт). */

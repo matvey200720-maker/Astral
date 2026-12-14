@@ -18,8 +18,10 @@ import { createNpcScene } from "./npc-scene.js";
 
 const MAX_STAGE_WIDTH = 3840;
 const MAX_STAGE_HEIGHT = 2160;
+/* Анимация идёт тридцать кадров в секунду: стоячим анимациям игры больше не нужно, а окно не нагружается. */
+const ANIMATION_FPS = 30;
 
-export default function NpcStage({ look, model, onReady }) {
+export default function NpcStage({ look, model, track = null, onReady }) {
   useTr();
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
@@ -73,6 +75,14 @@ export default function NpcStage({ look, model, onReady }) {
     };
   }, [ready, shownKey, model.model]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* Анимация: дорожка встаёт на скелет педа, и пед в кадре начинает её играть. Пока дорожки нет или скелета у педа нет — стойка привязки. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || shown !== shownKey) return;
+    scene.setTrack(track);
+    loopRef.current?.invalidate();
+  }, [track, shown, shownKey]);
+
   /* Перекраска и прозрачность следуют за обликом. */
   useEffect(() => {
     const scene = sceneRef.current;
@@ -107,12 +117,15 @@ export default function NpcStage({ look, model, onReady }) {
     observer?.observe(element);
     const loop = startStageLoop({
       element,
-      frame() {
+      maxFps: ANIMATION_FPS,
+      frame(now) {
         const size = sizeRef.current;
         const scene = sceneRef.current;
         if (!size || !scene || !scene.hasBody()) return STAGE_IDLE;
+        scene.advance(now);
         scene.render(canvas, size);
-        return STAGE_IDLE;
+        /* Пока анимация идёт, кадр просит следующий; стоячий пед кадров не просит. */
+        return scene.animating() ? 0 : STAGE_IDLE;
       },
     });
     loopRef.current = loop;

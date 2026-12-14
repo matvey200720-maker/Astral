@@ -1,4 +1,4 @@
-import { qaDesktopBridge } from "./closed-part/part-17.js";
+import { qaDesktopBridge } from "./closed-part/part-16.js";
 import { API_ROUTES } from "@modovik/contracts/api";
 import { downloadsAcceleratedNow } from "./features/downloads/accelerated.js";
 import { tr } from "./locales/ui.js";
@@ -1257,6 +1257,12 @@ export async function readNpcAnimation(input) {
   const desktop = desktopBridge();
   if (!desktop?.readNpcAnimation) return null;
   return desktop.readNpcAnimation(input);
+}
+/** Дорожка анимации педа для кадра окна (`{ id, dictionary, own, track }`): повороты костей по кадрам. Без Desktop — `null`. */
+export async function readNpcTrack(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.readNpcTrack) return null;
+  return desktop.readNpcTrack(input);
 }
 export async function planNpc(input) {
   const desktop = desktopBridge();

@@ -164,6 +164,7 @@ const IPC_CHANNELS = Object.freeze({
   NPC_LIST: "modovik:npc-list",
   NPC_READ: "modovik:npc-read",
   NPC_ANIMATION: "modovik:npc-animation",
+  NPC_TRACK: "modovik:npc-track",
   WORKSHOP_PLAN_NPC: "modovik:workshop-plan-npc",
   WORKSHOP_APPLY_NPC: "modovik:workshop-apply-npc",
   WORKSHOP_REMOVE_NPC: "modovik:workshop-remove-npc",

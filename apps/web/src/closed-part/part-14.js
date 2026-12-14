@@ -3,6 +3,4 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const DEMO_ANIMATION = closedPart;
-export const DEMO_LIST = closedPart;
-export const npcQaDemo = closedPart;
+export const publishing = closedPart;

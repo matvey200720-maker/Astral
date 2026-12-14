@@ -1640,6 +1640,11 @@ button.mmc-overlay:active {
   color: var(--astral-ink-faint);
   font-size: var(--astral-text-micro);
 }
+/* В строке над кадром в одну линию (`StageBar line`) проба не переносится сама: места не хватит — ряд свернёт её слова. */
+.ui-stage-bar.is-line .mmc-demo-probe {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
 /* Пункт меню «Фон кадра»: название и подсказка в строку. */
 .mmc-menu-choice {
   display: grid;

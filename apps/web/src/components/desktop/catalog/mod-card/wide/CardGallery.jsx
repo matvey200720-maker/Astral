@@ -8,7 +8,7 @@ import {
   YoutubeLogo,
 } from "../../../../ui/icons.jsx";
 import { PhotoSkeleton, skeletonDelay } from "../../../../ui/Skeleton.jsx";
-import SoundStrip from "../../../../ui/voice-strip/SoundStrip.jsx";
+import { useRenderFill } from "../../../../ui/frame-crop.js";
 import { PartSign } from "../part-face.jsx";
 import OptimizationNotes from "./OptimizationNotes.jsx";
 import { optimizationPart } from "../../../../../features/catalog/optimization-part.js";
@@ -40,6 +40,12 @@ import { loopQueryOfMode, prepareCardLoop, useLoopPoster } from "../../../../../
  *
  * Кадр части с живой петлёй (11.12.2026): на нём стоит первый кадр того же ролика (`loop-poster.js`), а не обложка, — ролик проявляется без смены картинки.
  * Соседние кадры с роликом готовятся заранее. Постера в наборе нет — обложка, как раньше.
+ *
+ * Кадры одежды (14.12.2026, жалоба владельца: «первый кадр стоит идеально, а вторая расцветка приближена, видна середина футболки»): обложка вещи — 1200 × 675 (16 : 9), а кадры расцветок
+ * — квадраты 512 × 512 (во всём каталоге: 4 967 обложек и 42 424 из 42 451 кадра). Оба рендера вписаны в свою рамку одним правилом, но квадрат в кадре 16 : 9 с `object-fit: cover`
+ * резался сверху и снизу на 44 %. Теперь кадр-рендер вписывается по замеренной рамке предмета (`useRenderFill`, тот же замер, что у ленты старой карточки и пар «Загрузок»), с полем
+ * `CLOTHING_FIT.margin` = 0,07 — это поля обложки (86 % высоты, 92 % ширины кадра): все расцветки стоят так же, как первый кадр. Пока замер идёт, кадр не виден; замер не вышел — виден
+ * целиком (`contain`), никогда не обрезан. Фото без прозрачного поля (кадры из архива автора) остаются «cover».
  */
 
 /* Живая петля эффекта на кадре части (трассер, попадания, килл-эффект): грузится, когда такой кадр стал текущим. */
@@ -47,6 +53,9 @@ const LoopCardFrame = lazy(() => import("../../../../../features/live-loop/LoopC
 
 const SHARE = 76;
 const GAP_PX = 12;
+
+/* Рендер вещи в кадре 16 : 9: `margin` — доля высоты кадра с каждой стороны (в `fitInset` она же берётся от ширины при одинаковых полях), 0,07 даёт 86 % по высоте и 92 % по ширине, как у обложки; `contain` — пока замера нет. */
+export const CLOTHING_FIT = Object.freeze({ fallback: "contain", margin: 0.07 });
 
 // Картинка кадра: постер ролика, фото, обложка шапки у суток; у YouTube постера нет — стоит значок.
 const posterOf = (item, cover) => {
@@ -68,31 +77,6 @@ export const shiftOf = (at, count) => {
   return `calc(${-at} * ${step})`;
 };
 
-/*
- * Кадр-звук (владелец, 05.12.2026: окно с волной поверх страницы убрано, «так как это выглядит лучше»): у звукового мода обложка — та же
- * полоска голоса, и в большом кадре она живая. Нажал на волну — звук играет тут же, второе нажатие — пауза; сыгранная часть видна на
- * полоске. Кадр — не кнопка предпросмотра, а место полоски; соседний кадр нажатием сначала встаёт на место, играть — уже на нём.
- */
-function SoundSlide({ sound, index, at, frameRef, onPick }) {
-  const current = index === at;
-  return (
-    <div
-      ref={frameRef}
-      className={`xw-slide is-sound${current ? " is-current" : ""}`}
-      aria-current={current ? "true" : undefined}
-      data-audit-ignore="box-overflow"
-      onClickCapture={(event) => {
-        if (current) return;
-        event.stopPropagation();
-        event.preventDefault();
-        onPick(index);
-      }}
-    >
-      <SoundStrip source={sound.url} id={sound.url} scope={sound.scope} burst={sound.burst} label={sound.label} size="stage" />
-    </div>
-  );
-}
-
 function Slide({
   entry,
   index,
@@ -103,6 +87,7 @@ function Slide({
   width,
   live = null,
   loopPart = null,
+  fit = false,
   onPick,
   onDead,
   frameRef,
@@ -126,6 +111,8 @@ function Slide({
   const still = useLoopPoster({ ...loopQueryOfMode(loopMode), weaponGroups: useKnownWeaponGroups(loopPart, loopMode) });
   const [brokenStill, setBrokenStill] = useState("");
   const clip = still.url !== brokenStill ? still.url : "";
+  /* Кадр-рендер вещи: вписан по рамке предмета; у остальных карточек адрес пуст — замера нет, картинка стоит как стояла. */
+  const art = useRenderFill(fit && !clip && !tube ? sized : "", CLOTHING_FIT);
   /* Манифест ещё не ответил: серое место, но не обложка, которая тут же сменится роликом. */
   const awaiting = still.status === "pending";
   const label = badge?.label || view.captionOf?.(item) || "";
@@ -173,7 +160,11 @@ function Slide({
           )}
           {sized && !clip && !awaiting && (
             <img
+              ref={fit ? art.ref : undefined}
               className="xw-slide-image"
+              data-fit={fit ? art.mode : undefined}
+              data-fit-ready={fit ? String(art.ready) : undefined}
+              style={fit && art.mode === "fill" ? art.style : undefined}
               src={sized}
               alt={index === at ? view.mod.name : ""}
               data-photo=""
@@ -241,11 +232,11 @@ export default function CardGallery({
   onOpen,
   badgeOf,
   liveOf = null,
-  soundOf = null,
   cover = "",
   stage = null,
   onStop = null,
   onDead = null,
+  fit = false,
 }) {
   const count = items.length;
   const at = Math.min(Math.max(active, 0), Math.max(count - 1, 0));
@@ -305,11 +296,8 @@ export default function CardGallery({
           data-audit-ignore="box-overflow"
         >
           {items.map((entry, index) => {
-            const sound = soundOf ? soundOf(entry) : null;
-            const part = liveOf && !sound ? liveOf(entry) : null;
-            return sound ? (
-              <SoundSlide key={entry.key} sound={sound} index={index} at={at} frameRef={index === 0 ? first : undefined} onPick={pick} />
-            ) : (
+            const part = liveOf ? liveOf(entry) : null;
+            return (
               <Slide
                 key={entry.key}
                 entry={entry}
@@ -320,6 +308,7 @@ export default function CardGallery({
                 /* Запущенный вид закрывает кадр целиком: петля под ним не крутится зря. */
                 live={playing && index === at ? null : part}
                 loopPart={part}
+                fit={fit}
                 cover={cover}
                 width={width}
                 onPick={pick}

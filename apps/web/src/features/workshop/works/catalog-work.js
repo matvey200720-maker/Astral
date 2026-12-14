@@ -2,6 +2,7 @@ import { tr } from "../../../locales/ui.js";
 import { requestWorkOpen } from "./work-open-request.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import { normalizePartOrigin } from "./part-origin.js";
+import { optimizationCatalogLink } from "../../catalog/optimization/optimization-places.js";
 
 // Тяжёлые соседи грузятся по требованию, каждый, когда до него дошло дело.
 const lazy = {
@@ -113,7 +114,7 @@ const OPEN_WAYS = [
       return false;
     }
     await sendToOptimizer(mod);
-    navigate("workshop", "optimization");
+    navigate("catalog", optimizationCatalogLink());
     return true;
   },
   async (mod, navigate) => {

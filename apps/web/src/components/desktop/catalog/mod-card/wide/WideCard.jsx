@@ -1,5 +1,6 @@
 import "./mod-card-wide.css";
 import "./card-gallery.css";
+import "./card-poster-motion.css";
 import {
   Fragment,
   Suspense,
@@ -42,13 +43,13 @@ import { usePreviewPoster } from "../../../../../features/live-loop/loop-poster.
 import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
 import { packContentsCopy } from "../../../../../features/catalog/pack-contents-copy.js";
 import { soundWeaponRows } from "../../../../../features/catalog/sound-rows.js";
-import { referenceRank } from "../../../../../features/catalog/sound-pack-profile.js";
+import { soundDetailEntry } from "../../../../../features/catalog/sound-detail.js";
+import { soundRow } from "../../../../../features/catalog/sound-packs.js";
 import { humanFailure } from "../../../../../utils/installFailure.js";
 import {
   PLACED_ART_PX,
   pageThumbUrl,
 } from "../../../../../utils/cover-thumb.js";
-import { soundBurst } from "../../../../../features/catalog/sound-burst.js";
 import ModShareLink from "../../ModShareLink.jsx";
 import { modComponentsLabel } from "../../modActionCopy.js";
 import ModSounds, { soundCopy } from "../../ModSounds.jsx";
@@ -64,6 +65,8 @@ import ClothingColourPick from "../../../clothing/ClothingColourPick.jsx";
 import { ActionNotes, ActionRow, ActionsProvider } from "./WideActions.jsx";
 import CardFeed from "./CardFeed.jsx";
 import CardGallery from "./CardGallery.jsx";
+/* Не по `import()`: отдельный кусок со своими стилями давал вторую отрисовку и пересчёт стилей всей страницы на открытии (замер ×4, 13.12). */
+import SoundDetail from "./sound-detail/SoundDetail.jsx";
 import { useLivingSlides } from "./living-slides.js";
 import CardHead from "./CardHead.jsx";
 import { SideDrawer } from "./CardOverlay.jsx";
@@ -286,19 +289,6 @@ function sceneOfPage({ kind, page }) {
 
 const PLAYED = new Set(["clip", "youtube", "video", "sky"]);
 
-// Звук большого кадра звукового мода: у пака — звук строки того же ствола, что слушают на плитке (`referenceRank`; нет такого — первой строки), иначе свой первый звук мода; не звуковой мод или звука нет — ничего.
-function stageSoundOf({ view, kind, soundEntries, scope }) {
-  if (!view.isSound && kind !== WIDE_SOUND) return null;
-  const heard = soundEntries.filter((entry) => entry.facts.url);
-  const rank = (entry) => referenceRank(entry.item.weapon ? [entry.item.weapon.id] : []);
-  const row = heard.reduce((best, entry) => (best && rank(best) <= rank(entry) ? best : entry), null);
-  if (row) return { url: row.facts.url, label: row.facts.name, scope, burst: row.facts.burst };
-  const own = (Array.isArray(view.mod.audio) ? view.mod.audio : []).find((one) => typeof one?.url === "string" && one.url !== "");
-  if (!own) return null;
-  const label = own.title || own.name || view.mod.name;
-  return { url: own.url, label, scope, burst: soundBurst({ title: label, weaponIds: view.mod.domain?.sound?.weapons }) };
-}
-
 // Подпись ролика — та же, что у него в предпросмотре: сутки таймцикла, очередь карабина или ролик со звуком.
 const clipName = (item) =>
   item.effect
@@ -510,17 +500,21 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     () => soundSelection(soundEntries, offSounds),
     [soundEntries, offSounds],
   );
-  /* Звук большого кадра (владелец, 05.12.2026): у звукового мода обложка — волна, и в кадре она живая полоска голоса; играет свой первый
-     звук мода, у пака — первый звук его строк. Окна поверх страницы у звука больше нет. */
-  const stageSound = useMemo(
-    () => stageSoundOf({ view, kind, soundEntries, scope: soundScope }),
-    [view, kind, soundEntries, soundScope],
-  );
-  /* Полоска встаёт на место обложки — первой картинки ленты; остальные фото мода, если они есть, остаются фото. */
-  const coverKey = items.find((entry) => entry?.item?.type === "image")?.key;
-  const soundOf = (entry) =>
-    stageSound && entry?.key === coverKey ? stageSound : null;
-  const current = items[Math.min(active, items.length - 1)] ?? null;
+  /* Открытая карточка звуков (владелец 13.12.2026): звуки живут в своём блоке с выбором ствола, в галерее остаются только ролик и фото. */
+  const detailEntries = useMemo(() => {
+    if (kind !== WIDE_SOUND && !view.isSound) return [];
+    const packed = soundEntries.map(soundDetailEntry).filter(Boolean);
+    if (packed.length) return packed;
+    /* Не пак (или у строк пака нет файла) — свой звук мода и стволы, названные у него. */
+    return soundWeaponRows([{ mod: view.mod, sound: soundRow(view.mod) }])
+      .map((item) => soundDetailEntry({ item, facts: soundRowFacts(item, view, trackCopy, "") }))
+      .filter(Boolean);
+  }, [kind, view, soundEntries, trackCopy]);
+  const listening = detailEntries.length > 0;
+  /* Обложка звукового мода — картинка волны: на её месте встаёт блок звуков. */
+  const coverKey = listening ? items.find((entry) => entry?.item?.type === "image")?.key : undefined;
+  const frames = useMemo(() => (coverKey ? items.filter((entry) => entry.key !== coverKey) : items), [coverKey, items]);
+  const current = frames[Math.min(active, frames.length - 1)] ?? null;
   const frameColour = useFrameColour({
     mod: view.mod,
     current,
@@ -590,14 +584,14 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       return { play: false, live: true, label: tr("Живой предпросмотр") };
     return null;
   };
-  /* Нажатие на текущий кадр: его вид встаёт прямо в кадр. Кадр-звук играет на месте сам (полоска голоса), у просто фото вида нет — ничего не открывается. */
+  /* Нажатие на текущий кадр: его вид встаёт прямо в кадр; у просто фото вида нет — ничего не открывается. */
   const openEntry = (entry) => {
-    if (!entry || soundOf(entry)) return;
+    if (!entry) return;
     const found = previewFor(entry);
     if (found.type === "image") return;
     setLive({ ...found, key: entry.key, entry, poster: posterOf(entry.item, page.headCover) });
   };
-  const openAt = (index) => openEntry(items[index]);
+  const openAt = (index) => openEntry(frames[index]);
   /* Другой кадр — вид прежнего снимается: на месте снова картинка, сцена отпускает своё. */
   const choose = (index) => {
     setActive(index);
@@ -608,7 +602,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
 
   // Строка панели «Состав» показывает свой кадр: панель закрывается, кадр части встаёт текущим, и его вид (если он есть) запускается в кадре.
   const showComponent = (id) => {
-    const index = stageIndexOf(items, id);
+    const index = stageIndexOf(frames, id);
     if (index < 0) return;
     setActive(index);
     setLive(null);
@@ -803,6 +797,32 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       ? copy.installSome(counts.marked, counts.total)
       : "";
 
+  const gallery =
+    frames.length > 0 ? (
+      <CardGallery
+        view={view}
+        items={frames}
+        active={active}
+        onActive={choose}
+        onOpen={openAt}
+        badgeOf={badgeOf}
+        liveOf={liveOf}
+        cover={page.headCover}
+        stage={stage}
+        onStop={stopLive}
+        onDead={dropSlide}
+        fit={Boolean(page.clothing)}
+      />
+    ) : (
+      <div
+        className="xw-gallery is-empty"
+        role="img"
+        aria-label={view.copy.noMedia}
+      >
+        <ImageSquare aria-hidden="true" />
+      </div>
+    );
+
   const crumbs = [view.returnLabel, view.kicker].filter(Boolean).join(" · ");
   const body = (
     <>
@@ -845,29 +865,16 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
           }
         />
         <ActionNotes className="xw-notes-bar" />
-        {items.length > 0 ? (
-          <CardGallery
-            view={view}
-            items={items}
-            active={active}
-            onActive={choose}
-            onOpen={openAt}
-            badgeOf={badgeOf}
-            liveOf={liveOf}
-            soundOf={soundOf}
-            cover={page.headCover}
-            stage={stage}
-            onStop={stopLive}
-            onDead={dropSlide}
+        {listening ? (
+          <SoundDetail
+            entries={detailEntries}
+            scope={soundScope}
+            language={view.language}
+            media={frames.length > 0 ? gallery : null}
+            mediaKind={frames.some((entry) => PLAYED.has(entry.item.type)) ? "Ролик" : "Фото"}
           />
         ) : (
-          <div
-            className="xw-gallery is-empty"
-            role="img"
-            aria-label={view.copy.noMedia}
-          >
-            <ImageSquare aria-hidden="true" />
-          </div>
+          gallery
         )}
         <CardHead
           view={view}
@@ -893,7 +900,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
                 onMove={view.onMovePlaced}
               />
               {/* Звуки самого мода (не пака): список дорожек с волной под названием. */}
-              {!view.contents?.[0]?.sound && (
+              {!view.contents?.[0]?.sound && !(listening && (view.mod.audio?.length || 0) <= 1) && (
                 <ModSounds
                   mod={view.mod}
                   language={view.language}

@@ -204,45 +204,111 @@
   transform-origin: top right;
 }
 
-/* Строка экрана игры (`GameScreenLine`): текст, «изменить» и выбор формы. */
-.gs-line {
-  display: flex;
-  flex-wrap: wrap;
+/*
+ * Плашка экрана игры (`ScreenPill`, `GameScreenLine`; владелец 14.12.2026: «просто полоска с разрешением и стрелочка»).
+ * Группа — как соседние в строке над кадром (`ui-segmented is-sm`: высота 36, рамка в волос); внутри одна кнопка высотой
+ * сегмента. В строке `StageBar line` плашка стоит первой и сворачивается сама (`fit-drop-2`: уходит форма).
+ */
+.gs-pill-group {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+  /* В колонке и полосе плашка по содержимому, а не во всю ширину ряда. */
+  inline-size: fit-content;
+  justify-self: start;
+  align-self: start;
+}
+.gs-pill-menu {
+  min-inline-size: 0;
+}
+.gs-pill.ui-button,
+.gs-pill.is-static {
+  display: inline-flex;
   align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
+  gap: 6px;
+  box-sizing: border-box;
+  min-block-size: var(--astral-control-h-xs);
+  block-size: var(--astral-control-h-xs);
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--astral-radius-sm);
+  background: transparent;
   color: var(--astral-ink-muted);
   font-size: var(--astral-text-micro);
-  line-height: 1.45;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
 }
-.gs-line-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
+.gs-pill.ui-button:hover:not(:disabled),
+.gs-pill.ui-button[aria-expanded="true"] {
+  background: var(--astral-surface-hover);
+  color: var(--astral-ink);
 }
-.gs-line.is-warning .gs-line-text {
-  color: var(--astral-warning);
+.gs-pill.ui-button .ui-button-label {
+  display: inline-flex;
+  min-inline-size: 0;
 }
-.gs-line-basis {
-  flex: 1 0 100%;
-  margin: 0;
+.gs-pill.ui-button .ui-button-trailing svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+.gs-pill-face {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+.gs-pill-res {
+  color: var(--astral-ink);
+  font-weight: 600;
+}
+/* «2560×1440 · 5:4»: точка — оформление, а не текст: читалке достаточно двух слов. */
+.gs-pill-res + .gs-pill-form::before {
+  content: "·";
+  margin-inline-end: 6px;
   color: var(--astral-ink-faint);
 }
-.gs-line-pick {
-  flex: 1 0 100%;
-  min-width: 0;
+.gs-pill-face svg {
+  inline-size: 13px;
+  block-size: 13px;
+  flex: none;
 }
-/* Угол кадра (`StageCorner`): левый верхний, как «Обновляю…»; полоса органов уступает ему 300 px (`editor-shell.css`). */
-.gs-stage-line {
-  position: absolute;
-  z-index: 5;
-  top: 12px;
-  left: 12px;
-  width: min(288px, calc(100% - 24px));
-  padding: 6px 8px;
-  border: 1px solid var(--astral-line);
-  border-radius: var(--astral-radius);
-  background: rgba(10, 10, 11, 0.72);
+.gs-pill-stretch {
+  color: var(--astral-ink-faint);
+}
+/* Показано не под форму игры: акцентом, чтобы кадр не принимали за экран игрока. */
+.gs-pill-shown {
+  color: var(--astral-accent);
+  font-weight: 600;
+}
+.gs-line.is-warning .gs-pill-warn {
+  color: var(--astral-warning);
+}
+.gs-line.is-warning .gs-pill-form {
+  color: var(--astral-warning);
+}
+/* Сводка экрана — заголовок выпадающего списка: строки одна под другой, мелко; главная — ярче. */
+.gs-menu-notes {
+  display: grid;
+  gap: 3px;
+  max-inline-size: 300px;
+  padding: 2px 2px 4px;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-micro);
+  font-weight: 400;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.gs-menu-notes .gs-line-text {
+  color: var(--astral-ink);
+}
+.gs-line-sources,
+.gs-line-basis {
+  color: var(--astral-ink-faint);
+}
+.gs-line-shown {
+  color: var(--astral-accent);
 }
 /* «Только в предпросмотре» (`PreviewOnlyMark`): тихая метка рядом с тем, чего в игре не будет. */
 .gs-preview-only {

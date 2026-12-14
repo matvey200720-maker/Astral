@@ -9,6 +9,7 @@ import {
 import { tr } from "../../locales/ui.js";
 import { isVectorMapPart } from "./part-map.js";
 import { partKindOf } from "./pack-contents.js";
+import { optimizationCatalogLink } from "./optimization/optimization-places.js";
 import { arenaServerOf as provenArenaServer } from "@modovik/rpf-inspector/place-fingerprints";
 
 export const SOUND_KIT_OUTSIDE = Object.freeze(new Set(["WEAPON_HEAVYRIFLE"]));
@@ -509,7 +510,8 @@ async function focusOptimizer({ mod, owner, navigate }) {
     facts: Array.isArray(facts) ? facts.filter(Boolean) : [],
     back: navigate ? () => navigate("detail") : null,
   });
-  navigate?.("workshop", "optimization");
+  /* Слои оптимизации ставит страница «Оптимизации» каталога (13.12.2026); письмо `requestOptimizerFocus` она заберёт сама. */
+  navigate?.("catalog", optimizationCatalogLink());
   return "";
 }
 

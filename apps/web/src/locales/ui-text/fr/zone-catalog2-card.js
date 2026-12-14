@@ -19,6 +19,8 @@ export const frZoneCatalog2Card = {
   "Показать в кадре": "Afficher dans l'image",
   "С бронёй": "Avec armure",
   "Ставится только с паком": "S'installe uniquement avec le pack",
+  "Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает":
+    "L'effet d'impact de ce mod utilise les particules propres à l'auteur\u00a0: l'aperçu ne les affiche pas encore",
   "Файлы части не удалось прочитать — предпросмотра нет":
     "Impossible de lire les fichiers de la partie — pas d'aperçu",
   "Хит-маркер": "Marqueur de touche",

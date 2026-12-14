@@ -11,11 +11,22 @@ export function doneText(result) {
     "Настройка автомобиля установлена: {0}. Перезапустите игру.",
     summary,
   );
+  /* Ядра эффектов заменил мод, и штатных правил этих эффектов в них нет: они остались как в игре, остальное встало. */
+  const kept = [
+    ...new Set(
+      (result?.skipped || [])
+        .map((item) => String(item?.effect || ""))
+        .filter(Boolean),
+    ),
+  ];
+  const keptText = kept.length
+    ? ` ${trFill("Эти эффекты оставлены как в игре: в вашей игре их заменил мод, и штатных правил для них нет: {0}.", kept.join(", "))}`
+    : "";
   const skipped = (result?.sirens?.skipped || [])
     .map((item) => String(item?.entry || ""))
     .filter(Boolean);
-  if (!skipped.length) return done;
-  return `${done} ${trFill(
+  if (!skipped.length) return `${done}${keptText}`;
+  return `${done}${keptText} ${trFill(
     "Маячки в этих файлах остались как были, Astral не смог их разобрать: {0}.",
     skipped.join(", "),
   )}`;

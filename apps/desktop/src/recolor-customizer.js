@@ -50,6 +50,8 @@ import {
   factoryEmblemDecals,
   factoryFilePatches,
   factoryItemModel,
+  FACTORY_LOD_HIDE_MAPS,
+  factoryRemovedLodPlaces,
   factoryRemovedPlaces,
   HANGAR_INVENTORY,
   hangarEmblemDecals,
@@ -294,6 +296,9 @@ const SETS = {
       ),
     /* Вещи, убранные по одной («Предметы» → «Удалить», ТЗ 26.10.2026): где стояли — по ним ищутся сущности в картах района. */
     removedPlaces: (project) => factoryRemovedPlaces(project),
+    /* Дальние сущности убранных вещей (аудит 14.12.2026): LOD 400 м, целиком из убранных вещей, прячутся в картах района — иначе убранное вернулось бы с ~130 м. */
+    removedLodPlaces: (project) => factoryRemovedLodPlaces(project),
+    removedLodMaps: FACTORY_LOD_HIDE_MAPS,
     /* Облик вещей («Предметы» → «Своя модель», «Цвет», «Своя картинка», ТЗ 27.10.2026): копии моделей, клоны плана и сущности карт (`recolor-place-items.js`). */
     placeItems: {
       modelOf: (entity) => factoryItemModel(entity),
@@ -1663,6 +1668,18 @@ export async function buildRecolorPackage(
         files: done.files,
         patches: [...(built.patches || []), { file: "карты района", hidden: done.report.hidden, maps: done.report.maps }],
         hiddenReport: done.report,
+      };
+    }
+    /* Дальние сущности убранных вещей: HD убрана, а LOD-родитель, куда игра запекла её геометрию, рисовал бы её с дальности. Не нашлась — не ошибка (вещь убрана,
+       дальний вид остаётся штатным), но в отчёт: `hiddenLodReport`. */
+    const hiddenLod = set.removedLodPlaces?.(project) || [];
+    if (hiddenLod.length && set.removedLodMaps?.length) {
+      const done = await hidePlaceEntities(built.files, { plan: { maps: set.removedLodMaps, clones: [] }, game, entities: hiddenLod });
+      built = {
+        ...built,
+        files: done.files,
+        patches: [...(built.patches || []), { file: "карты района (дальние)", hiddenLod: done.report.hidden, notFound: done.report.mismatched, maps: done.report.maps }],
+        hiddenLodReport: done.report,
       };
     }
     if (built.files.length && MAJESTIC_STOCK_SOURCES[setId]) facadeStock = await majesticStockFiles(setId, game);

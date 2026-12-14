@@ -1,0 +1,289 @@
+/*
+ * Открытая карточка звуков (`SoundDetail.jsx`, `SoundShowcase.jsx`; владелец 13.12.2026, вид «витрина с лентой»). Высота витрины — как у кадра
+ * редукса (400 : 171, `card-gallery.css`). Движение — только прозрачность и сдвиг выбранного ствола.
+ */
+@layer overrides {
+  .desktop-app .mod-wide .sd-root {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    container-type: inline-size;
+
+    & .sd-switch {
+      align-self: flex-start;
+    }
+
+    & .sd {
+      min-width: 0;
+    }
+
+    & .sd:focus-visible {
+      outline: 2px solid var(--astral-line-focus);
+      outline-offset: 2px;
+    }
+
+    & h3,
+    & p {
+      margin: 0;
+    }
+
+    & .sd-hall {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      /* 171 : 400 — пропорция кадра редукса; не `aspect-ratio`: с наименьшей высотой он расширял бы блок в узком окне. */
+      height: max(480px, 42.75cqw);
+      overflow: hidden;
+      padding: 12px 0 0;
+      border: 1px solid var(--astral-line);
+      border-radius: var(--astral-radius);
+      background:
+        radial-gradient(55% 60% at 50% 38%, color-mix(in srgb, var(--astral-ink) 9%, transparent), transparent 70%),
+        var(--astral-bg);
+
+      & > .sd-tabs {
+        justify-content: center;
+        padding: 0 16px;
+      }
+
+      & > .sd-wave {
+        flex: none;
+        width: min(760px, 62%);
+        height: 16%;
+        align-self: center;
+      }
+    }
+
+    /* Один звук: ни ленты, ни чипов — снизу нужен свой отступ. */
+    & .sd[data-single] .sd-hall {
+      padding-bottom: 14px;
+    }
+
+    & .sd-art {
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      place-items: center;
+      min-width: 0;
+      min-height: 0;
+      color: var(--astral-ink-muted);
+
+      & img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        filter: brightness(1.45);
+      }
+
+      & svg {
+        width: 40%;
+        height: 40%;
+        max-width: 96px;
+      }
+    }
+
+    & .sd-show {
+      display: grid;
+      flex: 1;
+      grid-template-columns: 22% minmax(0, 1fr) 22%;
+      grid-template-rows: minmax(0, 1fr);
+      min-height: 0;
+    }
+
+    & .sd-step {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      min-height: 0;
+      padding: 0 16px;
+      border: 0;
+      background: transparent;
+      color: var(--astral-ink);
+      cursor: pointer;
+
+      & > svg {
+        flex: none;
+        width: 28px;
+        height: 28px;
+      }
+
+      & .sd-art {
+        flex: 1;
+        height: 46%;
+        opacity: 0.28;
+        transition: opacity var(--astral-duration-fast) var(--astral-ease);
+      }
+
+      &:hover .sd-art {
+        opacity: 0.55;
+      }
+    }
+
+    & .sd-step.is-next {
+      justify-content: flex-end;
+    }
+
+    & .sd-centre {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      justify-items: center;
+      gap: 6px;
+      min-width: 0;
+      min-height: 0;
+      text-align: center;
+
+      & .sd-art.is-hero {
+        width: 100%;
+        height: 100%;
+        animation: sd-arrive var(--astral-duration) var(--astral-ease) both;
+      }
+    }
+
+    & .sd-title {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+
+      & h3 {
+        font-size: var(--astral-text-page);
+        line-height: 1.2;
+        overflow-wrap: anywhere;
+      }
+    }
+
+    & .sd-meta,
+    & .sd-shared,
+    & .sd-count {
+      color: var(--astral-ink-muted);
+      font-size: var(--astral-text-small);
+      font-variant-numeric: tabular-nums;
+    }
+
+    & .sd-shared span {
+      color: var(--astral-ink);
+      font-weight: 600;
+    }
+
+    & .sd-wave {
+      position: relative;
+      min-width: 0;
+      min-height: 64px;
+
+      & .voice-strip {
+        background: transparent;
+
+        & .voice-strip-art {
+          position: absolute;
+          inset: 4% 1%;
+          height: auto;
+        }
+      }
+    }
+
+    & .sd-film {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 12px 10px;
+      border-top: 1px solid var(--astral-line);
+      background: color-mix(in srgb, var(--astral-void) 55%, transparent);
+
+      & .sd-count {
+        text-align: center;
+      }
+    }
+
+    & .sd-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+
+      /* Мало стволов — лента по центру; много — прокручивается с начала. */
+      & > .sd-pick:first-child {
+        margin-inline-start: auto;
+      }
+
+      & > .sd-pick:last-child {
+        margin-inline-end: auto;
+      }
+    }
+
+    & .sd-pick {
+      position: relative;
+      display: grid;
+      flex: none;
+      grid-template-rows: 40px 1fr;
+      align-content: start;
+      justify-items: center;
+      gap: 2px;
+      width: 140px;
+      margin: 0;
+      padding: 4px;
+      border: 1px solid transparent;
+      border-radius: var(--astral-radius-sm);
+      background: transparent;
+      color: var(--astral-ink);
+      font-size: var(--astral-text-small);
+      cursor: pointer;
+      transition:
+        background var(--astral-duration-fast) var(--astral-ease),
+        border-color var(--astral-duration-fast) var(--astral-ease);
+
+      &:hover {
+        background: color-mix(in srgb, var(--astral-ink) 8%, transparent);
+      }
+
+      &[aria-current="true"] {
+        border-color: var(--astral-ink);
+        background: color-mix(in srgb, var(--astral-ink) 12%, transparent);
+      }
+
+      & .sd-art {
+        width: 100%;
+        height: 40px;
+      }
+
+      /* Длинные имена стволов («… MK2», снайперские) — в две-три строки, а не с многоточием. */
+      & .sd-pick-name {
+        display: -webkit-box;
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+        line-height: 1.25;
+        text-align: center;
+        white-space: normal;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3; /* немецкие «… Scharfschützengewehr Mk II» */
+      }
+    }
+
+    /* Значок паузы на звучащем стволе ленты. */
+    & .sd-glyph {
+      position: absolute;
+      inset: 2px 2px auto auto;
+      display: grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--astral-ink);
+      color: var(--astral-bg);
+
+      & svg {
+        width: 12px;
+        height: 12px;
+      }
+    }
+  }
+}
+
+@keyframes sd-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}

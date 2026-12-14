@@ -63,6 +63,12 @@ export const mapWithoutUnderlay = (geometry) => {
   return { ...geometry, groups: kept };
 };
 
+// Только подложка — слой ниже суши (полка моря, озёра, реки); пара к `mapWithoutUnderlay`, см. `map-inner-water.js`.
+export const mapUnderlayOnly = (geometry) => {
+  const kept = (geometry?.groups || []).filter(({ height }) => !(height > MAP_UNDERLAY_MAX_HEIGHT));
+  return { ...geometry, groups: kept };
+};
+
 // Наименьший прямоугольник, накрывающий добавленные точки.
 class Extent {
   constructor() {

@@ -7,12 +7,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DEMO_ANIMATION, DEMO_LIST, npcQaDemo } from "../../../closed-part/part-14.js";
+import { DEMO_ANIMATION, DEMO_LIST, npcQaDemo } from "../../../closed-part/part-13.js";
 import {
   hasDesktopBridge,
   listNpc,
   readNpc,
   readNpcAnimation,
+  readNpcTrack,
 } from "../../../api.js";
 
 /**
@@ -161,6 +162,7 @@ export function useNpcModel(gameRoot, id, donor = "") {
 export const forgetNpc = () => {
   cache.clear();
   animations.clear();
+  tracks.clear();
 };
 
 const animations = new Map();
@@ -234,5 +236,73 @@ export function useNpcAnimation(gameRoot, id, wanted) {
       cancelled = true;
     };
   }, [gameRoot, id, wanted]);
+  return state;
+}
+
+/* Дорожки: не больше четырёх, давно не открывавшиеся уходят первыми. Ключ — игра, пед и словарь анимации. */
+const TRACK_KEEP = 4;
+const tracks = new Map();
+
+/**
+ * Дорожка анимации педа для кадра: `source` — выбранный словарь анимации (`""` — то, что пед играет сам). `status`: `idle` (игры или
+ * Desktop нет), `loading`, `ready` (`track`), `error` (кадр остаётся в стойке привязки, анимацию окно не придумывает).
+ */
+export function useNpcTrack(gameRoot, id, source = "", wanted = true) {
+  const [state, setState] = useState({
+    status: "idle",
+    track: null,
+    key: "",
+    reason: "",
+  });
+  useEffect(() => {
+    if (!wanted || !id || !gameRoot || !hasDesktopBridge() || npcQaDemo()) {
+      setState({ status: "idle", track: null, key: "", reason: "" });
+      return undefined;
+    }
+    const key = `${gameRoot}|${id}|${source}`;
+    if (tracks.has(key)) {
+      const value = tracks.get(key);
+      tracks.delete(key);
+      tracks.set(key, value);
+      setState({ status: "ready", track: value, key, reason: "" });
+      return undefined;
+    }
+    let cancelled = false;
+    /* Новая дорожка читается — пед доигрывает прежнюю, а не падает в стойку привязки (руки в стороны). */
+    setState((current) => ({
+      status: "loading",
+      track: current.track,
+      key,
+      reason: "",
+    }));
+    readNpcTrack({ gameRoot, id, ...(source ? { source } : {}) })
+      .then((answer) => {
+        if (cancelled) return;
+        const track = answer?.track || null;
+        if (track) {
+          tracks.set(key, track);
+          while (tracks.size > TRACK_KEEP)
+            tracks.delete(tracks.keys().next().value);
+        }
+        setState({
+          status: track ? "ready" : "idle",
+          track,
+          key,
+          reason: "",
+        });
+      })
+      .catch((error) => {
+        if (!cancelled)
+          setState({
+            status: "error",
+            track: null,
+            key,
+            reason: String(error?.message || error),
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gameRoot, id, source, wanted]);
   return state;
 }

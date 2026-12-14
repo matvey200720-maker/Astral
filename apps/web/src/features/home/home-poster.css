@@ -1,0 +1,116 @@
+/*
+ * «Афиша» на ленте «Подборка модов» главной (`HomeRibbon.jsx`; слово владельца 13.12.2026: «везде должны быть такие, в одном стиле,
+ * по всей проге»). Тот же язык, что у сетки каталога (`components/desktop/catalog/poster-card.css`): имя на картинке, под курсором
+ * картинка медленно приближается, подложка густеет, имя поднимается, под ним проявляется строка «вид · вес» с полосой акцента;
+ * нажатие — короткое «вдавливание». Лента едет и под курсором, как прежде (`home.css`).
+ *
+ * Лист стартовый (`styles/index.css`, слой `overrides`): главная — первый экран. `home.css` стоит ниже, в слое `components`.
+ * Только `transform` и `opacity`, без `will-change`. При `prefers-reduced-motion` — ноль, «Движение: выкл» гасит всё само.
+ */
+.desktop-app .editorial-latest-track {
+  --cm-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --cm-hover: 460ms;
+  --cm-leave: var(--astral-duration-slow);
+  --cm-zoom: 900ms;
+  --cm-shade: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.5) 74%, rgba(0, 0, 0, 0.86) 100%);
+  --cm-shade-deep: linear-gradient(180deg, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0.55) 62%, rgba(0, 0, 0, 0.9) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-app .editorial-latest-track {
+    --cm-hover: 0.01ms;
+    --cm-leave: 0.01ms;
+    --cm-zoom: 0.01ms;
+  }
+}
+
+/* Карточка не взлетает (как в сетке каталога): движется то, что внутри. Рамка светлеет сразу, тени под ней нет — карточка не
+   поднимается; плавная рамка и тень перерисовывали карточку в каждом кадре наведения. */
+:root .desktop-app .editorial-latest-track .astral-home-card {
+  transition: scale var(--astral-duration-snap) var(--astral-ease);
+
+  &:is(:hover, :focus-within) {
+    box-shadow: none;
+    transform: none;
+  }
+
+  &:has(.editorial-latest-open:active) {
+    scale: 0.97;
+  }
+
+  /* Подложка — та же, что у сетки; вторая, гуще, проявляется под курсором (градиент не перерисовывается). */
+  &::after {
+    background: var(--cm-shade);
+  }
+
+  & .astral-home-card-art::after {
+    position: absolute;
+    inset: 0;
+    background: var(--cm-shade-deep);
+    opacity: 0;
+    content: "";
+    transition: opacity var(--cm-leave) var(--astral-ease);
+  }
+
+  & .editorial-latest-media {
+    transition:
+      transform var(--cm-leave) var(--cm-out),
+      opacity var(--astral-duration-slow) var(--astral-ease);
+  }
+
+  /* Подпись: в раскладке только имя; строка «вид · вес» висит под ним и в покое прозрачна. */
+  & .astral-home-card-copy {
+    inset: auto 0 0;
+    padding: 0 14px 13px;
+    transition: transform var(--cm-leave) var(--cm-out);
+  }
+
+  & .astral-home-card-copy h3 {
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+  }
+
+  /* Строка «вид · вес» едет вместе с подписью и только проявляется; полоса акцента — её верх (без своего хода и слоя). */
+  & .astral-home-card-copy p {
+    position: absolute;
+    top: calc(100% - 13px);
+    inset-inline: 14px;
+    margin: 0;
+    padding-block-start: 6px;
+    opacity: 0;
+    transition: opacity var(--cm-leave) var(--astral-ease);
+  }
+
+  & .astral-home-card-copy p::before {
+    position: absolute;
+    top: 4px;
+    left: 0;
+    width: 32px;
+    height: 2px;
+    border-radius: 999px;
+    background: var(--astral-accent);
+    content: "";
+  }
+
+  &:is(:hover, :focus-within) .editorial-latest-media {
+    transform: scale(1.07);
+    transition-duration: var(--cm-zoom), var(--astral-duration-slow);
+  }
+
+  &:is(:hover, :focus-within) .astral-home-card-art::after {
+    opacity: 1;
+    transition-duration: var(--cm-hover);
+  }
+
+  &:is(:hover, :focus-within) .astral-home-card-copy {
+    transform: translateY(-20px);
+    transition-duration: var(--cm-hover);
+  }
+
+  &:is(:hover, :focus-within) .astral-home-card-copy p {
+    opacity: 1;
+    transition-duration: var(--cm-hover);
+    transition-delay: 40ms;
+  }
+}

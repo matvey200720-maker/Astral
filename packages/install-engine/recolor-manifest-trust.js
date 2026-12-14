@@ -199,7 +199,13 @@ export const RECOLOR_SETS = Object.freeze(
         name: "Завод Astral",
         maxBytes: 12 * MiB,
         partial: true,
+        /* Дальние сущности убранных вещей (аудит дальней прорисовки 14.12.2026): LOD-карты района — штатная, `hei_` и `lr_` — с спрятанными
+           сущностями, под именами игры (`FACTORY_LOD_HIDE_MAPS` договора, совпадение держит тест). */
+        overrides: ["cs4_13.ymap", "hei_cs4_13.ymap", "lr_cs4_13.ymap"],
         extra: [
+          "cs4_13.ymap",
+          "hei_cs4_13.ymap",
+          "lr_cs4_13.ymap",
           ...plateModels("astral_factory_emblem"),
           "astral_factory_marks.ytyp",
           "astral_factory_marks_map.ymap",

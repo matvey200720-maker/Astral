@@ -4,6 +4,8 @@ import BuildInstallStatus, { hasBuildInstallStatus } from "./BuildInstallStatus.
 import BuildCoverCollage from "./BuildCoverCollage.jsx";
 import MenuButton from "../../ui/MenuButton.jsx";
 import MediaCard from "../../ui/MediaCard.jsx";
+// Вид «Афиша» карточек сборок (слово владельца 13.12.2026: все карточки программы в одном стиле).
+import "../catalog/poster-everywhere.css";
 import { Trash, MinusCircle, DotsThree, Copy, Check } from "../../ui/icons.jsx";
 
 const JOINER = " · ";

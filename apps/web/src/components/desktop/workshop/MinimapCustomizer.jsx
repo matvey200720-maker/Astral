@@ -823,7 +823,7 @@ function ScreenPositionStage({
           .replace("{1}", realViewSizeText(mapPixels))
           .replace("{2}", String(mapPixels.percent))}
       </p>
-      <StageBar>
+      <StageBar line className="mmc-stage-bar">
         {realBar}
         {transport}
       </StageBar>
@@ -2025,28 +2025,32 @@ export default function MinimapCustomizer({
       role="group"
       aria-label={tr("Проба: здоровье, броня")}
     >
-      <span className="mmc-demo-probe-title">
+      {/* В строке над кадром (`StageBar line`) подпись и «из N» уходят первыми, подпись кнопки — последней. */}
+      <span className="mmc-demo-probe-title fit-drop-1">
         {tr("Проба: здоровье, броня")}
       </span>
       <output className="mmc-demo-readout">
         <span>
           HP<b>{Math.round(demo.health)}</b>
-          <small>
+          <small className="fit-drop-1">
             {tr("из")} {DEMO_HEALTH_MAX}
           </small>
         </span>
         <span>
           {tr("Броня")}
           <b>{Math.round(demo.armor)}</b>
-          <small>
+          <small className="fit-drop-1">
             {tr("из")} {DEMO_ARMOR_MAX}
           </small>
         </span>
       </output>
       <Button
+        className="fit-icon-2"
         variant="ghost"
         size="sm"
         icon={demo.armor > 0 ? <Shield /> : <ShieldCheck />}
+        title={demo.armor > 0 ? tr("Снять жилет") : tr("Надеть жилет")}
+        aria-label={demo.armor > 0 ? tr("Снять жилет") : tr("Надеть жилет")}
         onClick={() => setDemo((current) => vestDemo(current, !(current.armor > 0)))}
       >
         {demo.armor > 0 ? tr("Снять жилет") : tr("Надеть жилет")}
@@ -2102,7 +2106,7 @@ export default function MinimapCustomizer({
           onOverlaySelect={bigView ? null : setSelectedOverlay}
         />
       </div>
-      <StageBar className="mmc-stage-bar">
+      <StageBar line className="mmc-stage-bar">
         {realBar}
         {probe}
         {zoomActive && !bigView && (

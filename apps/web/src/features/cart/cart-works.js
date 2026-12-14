@@ -9,6 +9,7 @@ import {
 } from "../workshop/works/workshop-works.js";
 import { requestWorkApply } from "../workshop/works/work-apply-request.js";
 import { RETURN_CART } from "./cart-return.js";
+import { optimizationCatalogLink } from "../catalog/optimization/optimization-places.js";
 
 /*
  * Работы мастерской в корзине (владелец, 16.11.2026: «в мастерской, если я что-то сделал, нажать на троеточие и добавить это в корзину; на корзине установить могу; а если тыкну по названию,
@@ -60,6 +61,11 @@ export async function openCartWork(
 ) {
   const query = await editorQueryFor(work);
   if (!query) return false;
+  /* «Оптимизация» живёт в каталоге (13.12.2026), а не среди редакторов мастерской. */
+  if (query.section === "optimization") {
+    navigate("catalog", optimizationCatalogLink());
+    return true;
+  }
   /* `apply` — «Установить» у работы одежды: окно выбора цели встаёт в редакторе само (`work-apply-request.js`), редактор не пустой. */
   if (apply && query.slotId) requestWorkApply(query.slotId);
   const { presetWorkshopEditor } = await registry();

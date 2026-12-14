@@ -48,6 +48,7 @@ import { composedSha256, rememberSha256 } from "./file-fingerprint.js";
 import { throwIfAborted } from "./runtime-guard.js";
 import { exists } from "./storage-state.js";
 import { ensureStoredFile, storedFileSize, storedFileTimes } from "./chunk-store.js";
+import { engineWrittenEntries, engineWrittenOf } from "./engine-written.js";
 
 export const DIRECT_BASE_TARGET = "update/update.rpf";
 
@@ -363,15 +364,15 @@ export function archiveReader({ tools, archivePath, target, work, signal }) {
           outputDirectory,
         });
         for (const item of extracted || []) {
-          const entry = wanted.find(
-            (candidate) =>
-              candidate.toLowerCase() === String(item.entry).toLowerCase(),
-          );
-          if (!entry) continue;
-          files.set(entry, {
-            file: item.file,
-            sha256: item.sha256 || (await sha256File(item.file)),
-          });
+          /* Движок отдаёт одну строку на файл архива, и называет его по-своему (строчными), а в списке могут стоять две записи одного файла, отличающиеся
+             только регистром: оружейные meta называют и «weaponSpecialCarbine.meta» (список трассеров), и «weaponspecialcarbine.meta» (шаг движка). Раньше строка
+             доставалась первому из двух, а второй числился непрочитанным — «Запись основы не прочитана», и очистка основы отказывала (13.12.2026, ноутбук:
+             `ShiftBaseRefused`). Файл один — и каждое написание получает его. */
+          const key = String(item.entry).toLowerCase();
+          const sameFile = wanted.filter((candidate) => candidate.toLowerCase() === key);
+          if (!sameFile.length) continue;
+          const read = { file: item.file, sha256: item.sha256 || (await sha256File(item.file)) };
+          for (const entry of sameFile) files.set(entry, read);
         }
         for (const entry of wanted)
           if (!files.has(entry))
@@ -730,13 +731,17 @@ export async function cleanDirectUpdateBase({
   }))
     if (!owned.has(entry)) owned.set(entry, null);
   const result = { changed: false, restored: [], removed: [], kept: [] };
+  /* Записи, в которые движок писал, а слоя на них сейчас нет (часть сняли или заменили, `engine-written.js`): перемотка могла вернуть в
+     основу его прежние байты — их узнаёт отпечаток. */
+  const archiveState = target.archives?.[DIRECT_BASE_TARGET];
+  const former = engineWrittenEntries(archiveState).filter((entry) => !owned.has(entry) && !ownedByContainer(entry) && !archiveLeaf(entry));
   /* Записи работ мастерской без слоя движка: основа берёт их из живого архива как
      есть. Слоя на них пока нет, но мод, поставленный позже, спрячет под собой
      правку — и снятие работы должно знать, что было до неё. */
   const watched = trackAbsorbed
     ? [...new Set(watch.map(String))].filter((entry) => entry && !owned.has(entry))
     : [];
-  if (!owned.size && !watched.length) return result;
+  if (!owned.size && !watched.length && !former.length) return result;
 
   const directory = path.join(paths.bases, targetKey, "update-rebases");
   await fs.mkdir(directory, { recursive: true });
@@ -806,6 +811,9 @@ export async function cleanDirectUpdateBase({
       if (kind === "payload") {
         if (sha256 && hashes.get(entry)?.sha256 === sha256)
           needPrior.push(entry);
+        /* В основе не файл слоя, а то, что движок клал сюда раньше (заменённая или снятая часть, вернувшаяся перемоткой): след движка, не чужая правка. */
+        else if (engineWrittenOf(archiveState, entry).has(String(hashes.get(entry)?.sha256 || "").toLowerCase()))
+          needPrior.push(entry);
         else {
           const top = layers.at(-1);
           decisions.set(entry, {
@@ -823,6 +831,11 @@ export async function cleanDirectUpdateBase({
       }
       if (isShiftEntry(entry, layers)) {
         decisions.set(entry, await stockDecision({ entry, samples, liveSha256: hashes.get(entry)?.sha256 || null }));
+        continue;
+      }
+      /* Собранная запись с байтами, которые писал движок (маршрут крови снятого ядра, вернувшийся перемоткой): штатный вид из образца, сборка не нужна. */
+      if (engineWrittenOf(archiveState, entry).has(String(hashes.get(entry)?.sha256 || "").toLowerCase())) {
+        needPrior.push(entry);
         continue;
       }
       const build = materializers[materializer];
@@ -954,6 +967,35 @@ export async function cleanDirectUpdateBase({
       );
     }
 
+    /* Записи без слоя с прежними байтами движка: штатный вид из надёжного образца, а не было в игре — запись уходит. Чужое (не из списка) остаётся. */
+    if (former.length) {
+      const formerHere = await base.has(former);
+      const formerHashes = await base.read(former.filter((entry) => formerHere.has(entry)));
+      for (const entry of former) {
+        const live = String(formerHashes.get(entry)?.sha256 || "").toLowerCase();
+        if (!live || !engineWrittenOf(archiveState, entry).has(live)) continue;
+        let decided = null;
+        const known = overrides?.[entry];
+        if (known?.absent) decided = { action: "remove" };
+        else if (known?.path && known.sha256 !== live && (await exists(known.path)))
+          decided = { action: "restore", from: "prior", file: known.path, sha256: known.sha256 };
+        for (const sample of decided ? [] : trusted) {
+          const present = await sample.reader.has([entry]);
+          if (!present.has(entry)) {
+            decided = { action: "remove" };
+            break;
+          }
+          const prior = (await sample.reader.read([entry])).get(entry);
+          if (!prior || prior.sha256 === live) continue;
+          decided = { action: "restore", from: sample.path, ...prior };
+          break;
+        }
+        decisions.set(entry, decided || { action: "keep", reason: "прежние байты движка, нет надёжного образца" });
+        inBase.add(entry);
+        entries.push(entry);
+      }
+    }
+
     /* Что основа вбирает сейчас и что лежало до этого — прежний вид из первого
        надёжного образца. Файл кладётся рядом с основами под своим хешем: при
        перемотке мимо вобранной правки он и станет прежним видом записи. */
@@ -1019,6 +1061,8 @@ export async function cleanDirectUpdateBase({
         const here = await base.has(watched);
         const ours = await base.read(watched.filter((entry) => here.has(entry)));
         for (const entry of watched) {
+          /* Запись уже возвращена к штатной как след движка (выше) — не вбирается. */
+          if (decisions.has(entry)) continue;
           const prior = await priorOf(entry);
           if (!prior) continue;
           const now = ours.get(entry)?.sha256 || null;

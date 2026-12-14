@@ -100,6 +100,10 @@ export async function astralFilesByEntry({ target, paths }) {
     for (const layer of Array.isArray(layers) ? layers : [])
       if (layer?.action !== "delete" && (layer?.sha256 || layer?.cachePath))
         add(entry, { sha256: layer.sha256, file: layer.cachePath });
+    /* Перешитая копия фильма мини-карты (`resource-composition.js`: `builtSha256`, цифры HP и брони шрифтом с цифрами) — тоже запись Astral. */
+    for (const layer of Array.isArray(layers) ? layers : [])
+      if (layer?.action !== "delete" && layer?.builtSha256)
+        add(entry, { sha256: layer.builtSha256 });
   };
   for (const [entry, record] of Object.entries(
     target?.archives?.[TARGET]?.entries || {},

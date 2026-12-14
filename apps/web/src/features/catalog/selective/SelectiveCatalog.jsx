@@ -53,6 +53,8 @@ import {
 } from "./model-size.js";
 import CartButton from "../../cart/CartButton.jsx";
 import "./selective.css";
+// Вид «Афиша» плиток стволов (слово владельца 13.12.2026: все карточки программы в одном стиле).
+import "../../../components/desktop/catalog/poster-everywhere.css";
 
 export { SIZE_MAX, SIZE_MIN, clampSize };
 

@@ -40,8 +40,11 @@ export function tracerSegments({ from, direction, reach, speed, fps }) {
   return segments;
 }
 
-/* Больше стольких штрихов на один выстрел не ставим: след длиной в десятки метров из коротких штрихов рассыпается пунктиром. */
-export const MAX_TRACER_STROKES = 20;
+/*
+ * Больше стольких штрихов на один выстрел не ставим: каждый — отдельный эффект на кадре. Щелей предел не оставляет никогда (прежний, в 20 штрихов,
+ * рвал след в пунктир уже при слоте 0,65 м на 27 м, 14.12.2026): сверх него штрихи тянутся на свой шаг.
+ */
+export const MAX_TRACER_STROKES = 128;
 
 /**
  * Штрихи авторского следа встык от дула до цели (предпросмотр на кадре игры, `docs/fx-scenes.md` §6а).
@@ -49,7 +52,7 @@ export const MAX_TRACER_STROKES = 20;
  * Игра ставит штрих по кадру, а пуля пролетает за кадр десятки метров: на коротком пути (стенд — 3–30 м) получается один штрих длиной со слот
  * (до 6 м) с центром у дула — половина его за спиной стрелка, а до цели след не дотягивается. Здесь путь `0…reach` делится на `ceil(reach / length)`
  * равных штрихов, каждый не длиннее слота автора: след идёт от дула ровно до цели, не торча за дулом и не уходя за цель. Короче одного слота — один
- * штрих по длине пути. Когда штрихов вышло бы больше `MAX_TRACER_STROKES` (след 0,3 м на 30 м), они остаются своей длины и стоят через равные промежутки.
+ * штрих по длине пути. Когда штрихов вышло бы больше `MAX_TRACER_STROKES` (след 0,15 м на 80 м), их ровно столько и каждый тянется на свой шаг — щелей нет.
  * Время штриха — кадр игры, в который пуля доходит до его начала.
  *
  * @param {object} options
@@ -65,18 +68,16 @@ export const MAX_TRACER_STROKES = 20;
 export function tracerStrokes({ from, direction, reach, length, speed, fps }) {
   if (!(reach > 0) || !(length > 0) || !(speed > 0) || !(fps > 0)) return [];
   const step = speed / fps;
-  const tiled = Math.ceil(reach / length - 1e-9);
-  const count = Math.min(tiled, MAX_TRACER_STROKES);
+  const count = Math.min(Math.ceil(reach / length - 1e-9), MAX_TRACER_STROKES);
   const pitch = reach / count;
-  const stroke = tiled > MAX_TRACER_STROKES ? length : pitch;
   const strokes = [];
   for (let index = 0; index < count; index += 1) {
     const start = index * pitch;
     strokes.push({
       at: Math.max(1, Math.ceil(start / step - 1e-9)) / fps,
-      origin: add(from, scale(direction, start + stroke / 2)),
+      origin: add(from, scale(direction, start + pitch / 2)),
       direction,
-      length: stroke,
+      length: pitch,
       start,
     });
   }

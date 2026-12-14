@@ -1,4 +1,4 @@
-import { ACTION, classTapes } from "@modovik/gfx";
+import { ACTION, classTapes, readDigitFields } from "@modovik/gfx";
 
 // Игровые данные hudcolor.dat: цвета, которыми мини-карта красит полосы.
 const PALETTE_ROWS = [
@@ -63,26 +63,8 @@ const paletteWith = (hud) => {
   return named.length ? { ...HUD_PALETTE, ...Object.fromEntries(named.map(([name, rgb]) => [name, [...rgb]])) } : HUD_PALETTE;
 };
 
-const DIGIT_SIDES = new Map([
-  ["currentHealthValue", "health"],
-  ["currentArmourValue", "armour"],
-]);
-
-export function readDigitFields(tokens) {
-  const found = { health: null, armour: null };
-  tokens.forEach((token, at) => {
-    const field = tokens[at - 2]?.value;
-    if (token.value !== "text" || tokens[at - 1]?.op !== ACTION.GET_MEMBER || typeof field !== "string") return;
-    // Просмотр: пять токенов после text, до первого SET_MEMBER.
-    const reach = tokens.slice(at + 1, at + 6);
-    const stop = reach.findIndex((next) => next?.op === ACTION.SET_MEMBER);
-    const seen = stop < 0 ? reach : reach.slice(0, stop);
-    for (const side of seen.map((next) => DIGIT_SIDES.get(next?.value))) {
-      if (side && found[side] === null) found[side] = field;
-    }
-  });
-  return Object.values(found).every((one) => one === null) ? null : found;
-}
+/* Поля цифр HP и брони — общий разбор с установкой (`@modovik/gfx`: `minimap-digit-fields.js`). */
+export { readDigitFields };
 
 export function readGaugePlace(tokens) {
   const tape = new Tape(tokens);

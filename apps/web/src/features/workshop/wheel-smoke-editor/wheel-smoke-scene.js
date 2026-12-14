@@ -256,6 +256,40 @@ function glyphCanvas(glyph) {
   glyphCanvases.set(glyph, canvas);
   return canvas;
 }
+/*
+ * Мягкий круглый спрайт, который приложение рисует само: у правила нет листа в
+ * ядре игрока (ядро заменил мод, текстура не та или не читается), и вместо
+ * пустого кадра или голого квадрата встаёт пятно. Текстур Rockstar тут нет.
+ */
+export const SOFT_SPRITE_KEY = "astral_soft_sprite";
+export const SOFT_SPRITE_EDGE = 64;
+export function softSpriteRgba(edge = SOFT_SPRITE_EDGE) {
+  const rgba = new Uint8ClampedArray(edge * edge * 4);
+  const centre = (edge - 1) / 2;
+  for (let y = 0; y < edge; y += 1)
+    for (let x = 0; x < edge; x += 1) {
+      const distance = Math.hypot(x - centre, y - centre) / centre;
+      const falloff = Math.max(0, 1 - distance);
+      const alpha = Math.round(255 * falloff * falloff * (3 - 2 * falloff));
+      const at = (y * edge + x) * 4;
+      rgba[at] = rgba[at + 1] = rgba[at + 2] = 255;
+      rgba[at + 3] = alpha;
+    }
+  return rgba;
+}
+let softCanvasCache = null;
+function softSpriteCanvas() {
+  if (softCanvasCache) return softCanvasCache;
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = SOFT_SPRITE_EDGE;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.putImageData(new ImageData(softSpriteRgba(), SOFT_SPRITE_EDGE, SOFT_SPRITE_EDGE), 0, 0);
+  softCanvasCache = canvas;
+  return canvas;
+}
+
 const GLYPH_BY_TEXTURE = new Map(Object.entries(WHEEL_GLYPHS).map(([id, item]) => [item.texture, id]));
 
 /**
@@ -284,29 +318,46 @@ export function wheelEffectFrame(heading, wheel) {
  */
 export function wheelSmokeEffectFor(project, mode, donors = null) {
   /* С выпиской доноров (база кадра) клоны несут свой свет и переход цвета огня, как в игре. */
-  const compiled = compileWheelSmoke(project, { donors });
+  const compiled = compileWheelSmoke(project, { donors, unavailable: donors?.missing });
+  /* Донора клона нет в ядре игрока — эффект остаётся штатным, как при установке. */
+  const dropped = new Set(compiled.skipped.map((item) => item.clone));
+  const own = (name, wanted) => wanted && !dropped.has(name);
   /* Воздушный пакет: клон встаёт под штатным именем, в кадре окна — под своим. */
   if (mode === "slipstream") {
-    const own = !compiled.slipstreamStock;
-    return { name: own ? WHEEL_SMOKE_SLIPSTREAM.clone : WHEEL_SMOKE_SLIPSTREAM.stock, own, compiled };
+    const mine = own(WHEEL_SMOKE_SLIPSTREAM.clone, !compiled.slipstreamStock);
+    return { name: mine ? WHEEL_SMOKE_SLIPSTREAM.clone : WHEEL_SMOKE_SLIPSTREAM.stock, own: mine, compiled };
   }
   /* Дым из трубы: правило легковой машины (штатное или клон). */
   if (mode === "tail") {
     const entry = WHEEL_SMOKE_TAIL[0];
-    const own = !compiled.tailStock;
-    return { name: own ? entry.clone : entry.stock, own, compiled };
+    const mine = own(entry.clone, !compiled.tailStock);
+    return { name: mine ? entry.clone : entry.stock, own: mine, compiled };
   }
   /* Огонь выхлопа: правило группы (штатное или клон), по одному на показ. */
   if (isExhaustMode(mode)) {
     const effect = WHEEL_SMOKE_EXHAUST.find((item) => item.id === (mode === "misfire" ? "misfire" : "backfire"));
     const group = WHEEL_SMOKE_EXHAUST_GROUPS.find((item) => item.id === effect.group);
-    const own = !compiled.exhaustStock && compiled.project[group.field];
-    return { name: own ? effect.clone : effect.stock, own, compiled };
+    const mine = own(effect.clone, !compiled.exhaustStock && compiled.project[group.field]);
+    return { name: mine ? effect.clone : effect.stock, own: mine, compiled };
   }
   const target = WHEEL_SMOKE_TARGETS.find((item) => item.id === mode) || WHEEL_SMOKE_TARGETS[0];
   if (compiled.smokeStock || !compiled.project[target.id]) return { name: target.stock, own: false, compiled };
   if (compiled.project.look === "none") return { name: "", own: true, compiled };
+  if (dropped.has(target.clone)) return { name: target.stock, own: false, compiled };
   return { name: target.clone, own: true, compiled };
+}
+
+/** Текстуры спрайтовых правил базы (не моделей частиц), строчными. */
+export function spriteTexturesOf(exported) {
+  const names = new Set();
+  const meshTextures = new Set();
+  for (const mesh of Object.values(exported?.meshes || {}))
+    for (const part of mesh?.parts || []) if (part?.texture) meshTextures.add(String(part.texture).toLowerCase());
+  for (const name of exported?.textures || []) {
+    const lower = String(name).toLowerCase();
+    if (!meshTextures.has(lower)) names.add(lower);
+  }
+  return names;
 }
 
 /**
@@ -330,6 +381,8 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
   let mode = "burnout";
   let project = normalizeWheelSmokeProject({});
   let base = null;
+  /* Текстуры правил-спрайтов базы: те, чьего листа нет, играют мягким спрайтом; текстуры моделей частиц — нет. */
+  let spriteTextures = new Set();
   let model = null;
   let modelKey = "";
   let effectName = "";
@@ -665,7 +718,9 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
     const lower = String(name).toLowerCase();
     const glyph = GLYPH_BY_TEXTURE.get(lower);
     if (glyph) return bank.canvas(lower, glyphCanvas(glyph), { columns: 1, rows: 1 });
-    return bank.game(lower);
+    if (bank.has(lower) || !base || !spriteTextures.has(lower)) return bank.game(lower);
+    /* Листа у правила нет — мягкий спрайт приложения вместо пустого места. */
+    return bank.canvas(SOFT_SPRITE_KEY, softSpriteCanvas(), { columns: 1, rows: 1 });
   }
 
   /* --- Кадр --- */
@@ -784,6 +839,7 @@ export function createWheelSmokeScene({ canvas, onStatus = null, onCamera = null
       lighting = lightingFor(base?.light || null, hour);
       applyLighting();
       bank.provideSheets(base?.sheets || null);
+      spriteTextures = spriteTexturesOf(base?.model);
       renderer.setMeshes(base?.model?.meshes || {});
       model = null;
       modelKey = "";

@@ -50,6 +50,20 @@ export const NAME_RULES = Object.freeze([
 ]);
 
 /*
+ * Места GTA 5 RP в имени постройки автора → имя части маппинга по-человечески (лид 1, 14.12.2026: «Маппинг · porta» игроку ничего не говорит).
+ * STRUGGLE REDUX v1: архивы `leks11k/2…11.rpf`, в каждом одна расстановка — `porta.ymap`, `bizvar.ymap`, `kino.ymap`; сам автор на своей большой
+ * карте пишет эти места так же: «ПОРТ НОВИЧКОВ», «СТРОЙКА БИЗВАР», «ВЗП МЕКСЫ». Глав в ролике и слов в посте у него нет.
+ * Слово места не меняет вид и слот части (`mapping-<имя>`), только подпись: «Маппинг · Порт». Не подошло ни одно — имя по расстановке, как было.
+ * Правила те же, что у `NAME_RULES`: `token` — токен равен слову или слову с цифрами на конце (`porta1`), `part` — слово где угодно в имени.
+ */
+export const PLACE_WORDS = Object.freeze([
+  { label: "Порт", token: ["porta", "port", "porto"] },
+  { label: "Бизвар", part: ["bizvar", "bizwar"] },
+  { label: "Кино", token: ["kino", "kinoteatr", "cinema"] },
+  { label: "ВЗП", token: ["vzp"] },
+]);
+
+/*
  * Архивы, которые игра грузит по имени папки, а в `content.xml` их нет (облака неба лежат в `cloudhats/`). Нештатный архив по такому пути —
  * не «не подключён», а компонент вида. Шаблон — по пути архива, строчными.
  */
@@ -145,4 +159,7 @@ export const CONTENT_RULES = Object.freeze([
   { kind: "clouds", slot: "timecycle", label: "Таймцикл", names: "^(cloudhat_|alt_vlight|v_cloud)", share: 0.5 },
   { kind: "effects", slot: "effects", label: "Эффекты", names: "\\.ypt$", share: 0.5 },
   { kind: "large-map", slot: "large-map", label: "Большая карта", names: "^minimap_\\d+_\\d+\\.ydd$", share: 0.5 },
+  /* Архив, почти целиком из штатных расстановок травы `<квадрат>_grass_<n>.ymap` (TEIKO V2, `trash.rpf`: 394 из 397, четыре разных файла на всех) — автор убирает траву,
+     это оптимизация, а не «Маппинг · trash»: построек в нём нет, показать на месте нечего. */
+  { kind: "optimization", slot: "optimization-world", label: "Оптимизация", names: "_grass_\\d+\\.ymap$", share: 0.8 },
 ]);

@@ -300,6 +300,10 @@ export async function readWheelSmokeBase(input, context, stateDir, tools = {}) {
     const model = exported?.export;
     if (!model) throw new Error("Помощник RPF не выписал правила дыма и огня выхлопа.");
     stockSlipstream(model);
+    /* Каких доноров в ядре игрока нет (ядро заменил мод): окно не собирает для них клоны и не рисует пустой кадр. Скрытое имя воздушного пакета — не отсутствие. */
+    model.missing = (Array.isArray(exported.export.missing) ? exported.export.missing : [])
+      .map(String)
+      .filter((name) => name !== WHEEL_SMOKE_SLIPSTREAM.hidden && !model.effects?.[name]);
     /* Окну нужны только сетки листов: заголовок таблицы редукса бывает с неверными счётчиками (тестер beta.109: «1212 кадров, в таблице 277»), игра её принимает — строго читает только запись. */
     const grids = files.clip ? readClipGrids(files.clip.text) : new Map();
     const wanted = new Set((model.textures || []).map((name) => String(name).toLowerCase()));
@@ -564,11 +568,44 @@ function vehicleAction({ vehicle, compiled }) {
  * ЭТОГО ядра (у трёх ядер и у редукса они свои), поэтому тогда работа
  * собирается заново по выписке именно его правил.
  */
-async function clonesForCore({ core, compiled, project, gameRoot, tools }) {
+async function clonesForCore({ core, compiled, project, gameRoot, tools, unavailable }) {
   if (!compiled.needsDonors) return compiled.clones;
   const exported = await tools.exportRules({ gameRoot, input: core.file, rules: [...WHEEL_SMOKE_LIGHT_DONORS] });
   if (!exported?.export) throw new Error("Помощник RPF не выписал правила огня выхлопа — свет и цвет пламени не поставить.");
-  return compileWheelSmoke(project, { donors: exported.export }).clones;
+  return compileWheelSmoke(project, { donors: exported.export, unavailable }).clones;
+}
+
+/*
+ * Доноры клонов, которых нет хотя бы в одном из ядер (11.12.2026: редукс
+ * «NICK V4 Effects» подменил ядра, и в них нет `veh_backfire_narrow` — помощник
+ * падал на «donor effect rule does not exist», и вся работа не ставилась).
+ * Выписка помощника сама говорит, чего не нашла (`missing`). Эффект, чьего
+ * донора нет в каком-то ядре, остаётся штатным везде: таблица, классы машин и
+ * ядра должны совпадать, иначе в игре имя клона указывало бы в пустоту.
+ * Выписка не получилась — ничего не известно, работа идёт как раньше.
+ */
+async function missingDonors({ cores, compiled, gameRoot, tools }) {
+  const names = [...new Set(compiled.clones.flatMap((clone) => clone.layers.map((layer) => layer.donorEffect)))];
+  if (!names.length) return [];
+  const hidden = WHEEL_SMOKE_SLIPSTREAM.hidden;
+  const slipstream = compiled.clones.some((clone) => clone.replaces);
+  const lacking = new Set();
+  for (const core of cores) {
+    let missing;
+    try {
+      const exported = await tools.exportRules({ gameRoot, input: core.file, rules: slipstream ? [...names, hidden] : names });
+      missing = new Set((exported?.export?.missing || []).map(String));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!missing.has(name)) continue;
+      /* Штатное имя воздушного пакета уже занято нашим клоном, а штатное правило спрятано под скрытым именем. */
+      if (name === WHEEL_SMOKE_SLIPSTREAM.stock && slipstream && !missing.has(hidden)) continue;
+      lacking.add(name);
+    }
+  }
+  return [...lacking];
 }
 
 /**
@@ -580,7 +617,7 @@ async function materialize(input, context, stateDir, tools) {
   const t = { ...defaultTools(), ...tools };
   const gameRoot = requireGameRoot(input);
   const project = boundedProject(input.project);
-  const compiled = compileWheelSmoke(project);
+  let compiled = compileWheelSmoke(project);
   /* Клон под штатным именем и свечение клона — только у помощника, который их
      умеет: старый принял бы заказ и поставил бы обычный клон под своим именем. */
   if (compiled.helperFeatures.length) await t.assertFeatures(compiled.helperFeatures);
@@ -594,6 +631,8 @@ async function materialize(input, context, stateDir, tools) {
   try {
     const store = await openBaseStore(stateDir, gameRoot);
     const files = await readGameFiles(io, read);
+    const unavailable = compiled.clones.length ? await missingDonors({ cores: files.cores, compiled, gameRoot, tools: t }) : [];
+    if (unavailable.length) compiled = compileWheelSmoke(project, { unavailable });
     const actions = [];
     /*
      * Что работа уже поставила и что не изменилось (19.10.2026, задача 39).
@@ -666,7 +705,7 @@ async function materialize(input, context, stateDir, tools) {
           input: core.file,
           output,
           patches: texturePatches,
-          effectClones: await clonesForCore({ core, compiled, project, gameRoot, tools: t }),
+          effectClones: await clonesForCore({ core, compiled, project, gameRoot, tools: t, unavailable }),
           effectCloneReset: compiled.cloneReset,
         });
         const bytes = await fs.readFile(output);
@@ -716,6 +755,7 @@ async function materialize(input, context, stateDir, tools) {
       files: actions.map(({ entry, action, bytes, restore }) => ({ entry, action, size: bytes.length, restore })),
       restoresOnly: actions.every((item) => item.restore),
       clones: compiled.clones.map((clone) => clone.effect),
+      skipped: compiled.skipped.map(({ effect, donors }) => ({ effect, donors })),
       glyphs: compiled.textures.map((item) => item.texture),
       table: table.table,
       vehicle: vehicle.report,
@@ -739,6 +779,7 @@ const answerOf = (generated) => ({
   summary: generated.summary,
   files: generated.files,
   clones: generated.clones,
+  skipped: generated.skipped,
   glyphs: generated.glyphs,
   table: generated.table,
   vehicle: generated.vehicle,

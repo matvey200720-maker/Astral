@@ -126,4 +126,6 @@ export const frZoneVehicleSirens2611 = {
     "Le fichier d’origine des gyrophares n’a pas pu être restauré à l’octet près — Astral n’y touche pas.",
   "Маячки в этих файлах остались как были, Astral не смог их разобрать: {0}.":
     "Les gyrophares de ces fichiers sont restés tels quels, Astral n’a pas pu les lire\u00a0: {0}.",
+  "Эти эффекты оставлены как в игре: в вашей игре их заменил мод, и штатных правил для них нет: {0}.":
+    "Ces effets sont restés comme dans le jeu\u00a0: un mod les a remplacés dans votre jeu et leurs règles d’origine n’existent plus\u00a0: {0}.",
 };

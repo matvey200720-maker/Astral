@@ -7,6 +7,7 @@ import { conflictingMods } from "../../utils/catalogConflicts.js";
 import { REDUX_BASE_SLOT, isReduxBase } from "./bundles/component-groups.js";
 import { partKindOf } from "./part-kind.js";
 import { isPrizeGunpack } from "./prize-pack.js";
+import { isHudColour } from "./hud-colour-hidden.js";
 
 // Строки таблиц: «ключ:значения через пробел»; пары «a:b» собираются в Map.
 const rowsOf = (lines) => lines.map((line) => line.split(":"));
@@ -105,10 +106,11 @@ const namedSeparate = (bundle, allMods) => {
 
 // Сборка: части по группам, затем вне сборки — названные ею общие карточки и моды того же поста (не сборки) — тоже по группам.
 const bundleContents = (bundle, allMods) => {
-  const parts = byGroup(bundleTiles(packMembers(bundle, allMods), allMods));
+  /* Цвета интерфейса (HUD) в составе на странице не перечисляются (`hud-colour-hidden.js`); ставятся они вместе со сборкой. */
+  const parts = byGroup(bundleTiles(packMembers(bundle, allMods).filter((part) => !isHudColour(part)), allMods));
   const taken = new Set(parts.flatMap((tile) => (tile.pieces ?? [tile.mod]).map((one) => one.id)));
   const outside = new Set([...namedSeparate(bundle, allMods), ...postMates(bundle, allMods)]);
-  const mates = [...outside].filter((mate) => !taken.has(mate.id) && !isCatalogBundle(mate));
+  const mates = [...outside].filter((mate) => !taken.has(mate.id) && !isCatalogBundle(mate) && !isHudColour(mate));
   return [...parts, ...byGroup(mates.map((mate) => ({ mod: mate, separate: true })))];
 };
 

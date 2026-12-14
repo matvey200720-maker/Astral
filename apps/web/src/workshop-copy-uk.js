@@ -331,7 +331,6 @@ export const workshopToolbarCopyUk = {
     ["gunpacks", "Зброя"],
     ["clothing", "Одяг"],
     ["animations", "Анімації"],
-    ["optimization", "Оптимізація"],
   ],
 };
 

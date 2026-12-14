@@ -107,6 +107,7 @@ import { buildBridgeFiles } from "./lamp-bridges.js";
 import { buildHighwayFiles } from "./highway-lights.js";
 import { buildPoleFiles } from "./lamp-poles.js";
 import { createGameReader } from "./optimization-layers.js";
+/* Огни вдали пака правят редко: модуль грузится при первой правке, а не на старте главного процесса (потолок `main-startup-imports`). */
 import { keysFromDirectory } from "@modovik/rpf7/node";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
 
@@ -116,6 +117,8 @@ const defaultTools = () => ({
   inspectModels: inspectLampModels,
   patchModels: patchLampModels,
   patchLod: patchLampLodPairs,
+  /* Вложенный архив с правкой записей: набор огней вдали пака (`LOD_PACK_SETS`). */
+  patchNested: async (...args) => (await import("./npc/npc-nested.js")).patchNestedArchive(...args),
   patchYtyp: patchLampArchetypes,
   patchCore: patchYptTextures,
   exportRules: exportYptRules,
@@ -124,6 +127,8 @@ const defaultTools = () => ({
   lampPackage: setLampLightsPackage,
   /* Модели эстакад и словари района — прямым чтением архивов игры. */
   openGame: async (gameRoot, keys) => createGameReader(gameRoot, await keysFromDirectory(keys || "")),
+  /* Тот же читатель, но свой: набор огней вдали пака читается независимо от сборки эстакад. */
+  openPack: async (gameRoot, keys) => createGameReader(gameRoot, await keysFromDirectory(keys || "")),
   bridgeFiles: buildBridgeFiles,
   /* Столбы вдоль загородных дорог: карты районов с новыми сущностями (`highway-lights.js`). */
   highwayFiles: buildHighwayFiles,
@@ -154,11 +159,29 @@ const DATA_FILES = Object.freeze({
 const CORE_ARCHIVES = Object.freeze(["ptfx.rpf", "ptfx_hi.rpf", "ptfx_lo.rpf"]);
 const coreEntry = (archive) => `x64/patch/data/effects/${archive}/core.ypt`;
 /* Наборы огней вдали в update.rpf: штатный и набор DLC mp2025_02 (его игра
-   берёт для карты с последними дополнениями). Огни наборов старых DLC
-   (hei_, apa_, vw_) лежат в своих dlcpacks и в эту версию не входят. */
+   берёт для карты с последними дополнениями). */
 const LOD_FOLDERS = Object.freeze([
   "x64/levels/gta5/lodlights.rpf/",
   "dlc_patch/mp2025_02/x64/levels/gta5/lodlights.rpf/",
+]);
+/*
+ * Набор огней вдали пака, который игра берёт, когда набора mp2025_02 нет (13.12.2026, жалоба владельца: «вдали
+ * светятся штатным, вблизи — тем, что поставил»). Каждое дополнение со своим `lodlights.rpf` подменяет набор карты
+ * целиком, и действует последнее по `dlclist.xml`. Клиент Majestic грузит только пакеты из своего белого списка
+ * («Skipping game DLC: dlcpacks:/mp2025_02/ (not whitelisted)» в его журналах), и последним там остаётся Vinewood
+ * (`vw_`, 6 853 уличных огня против 6 847 у `m25_2_`): мы правили только `m25_2_`, и на Majestic огни вдали всей карты
+ * оставались штатными.
+ *
+ * Файл пака мы не переписываем (`dlc.rpf` — 1,7 ГБ). Игра подменяет файлы пака файлами из `update.rpf`
+ * (`dlc_patch/<пак>/…`, пак перечислен в `extratitleupdatedata.meta`), поэтому правленный набор кладётся туда целым
+ * вложенным архивом — как это сделал Rockstar для mp2025_02 — а «как в игре» его убирает.
+ */
+const LOD_PACK_SETS = Object.freeze([
+  Object.freeze({
+    archive: "update/x64/dlcpacks/mpvinewood/dlc.rpf",
+    folder: "x64/levels/gta5/lodlights.rpf",
+    overlay: "dlc_patch/mpvinewood/x64/levels/gta5/lodlights.rpf",
+  }),
 ]);
 const modelEntry = (file) => `${LAMP_ARCHIVE.folder}/${file}`;
 const YTYP_ENTRY = `${LAMP_ARCHIVE.folder}/${LAMP_ARCHIVE.ytyp}`;
@@ -293,12 +316,12 @@ async function readDataFile(io, spec, directory) {
  * приставкой: `m25_2_lodlights_*` ↔ `m25_2_distlodlights_*`) и
  * `*_lodlights` ↔ `*_distantlights`.
  */
-export function lodPairsFromEntries(entries) {
+export function lodPairsFromEntries(entries, folders = LOD_FOLDERS) {
   const known = new Set(entries.map((entry) => entry.toLowerCase()));
   const pairs = [];
   for (const entry of entries) {
     const lower = entry.toLowerCase();
-    const folder = LOD_FOLDERS.find((item) => lower.startsWith(item));
+    const folder = folders.find((item) => lower.startsWith(item));
     if (!folder || !lower.endsWith(".ymap")) continue;
     const name = lower.slice(folder.length);
     let distant = null;
@@ -674,20 +697,134 @@ function patchManifest(name, actions) {
     ReduxName: name,
     ParsedAt: new Date().toISOString(),
     TotalPatchSize: actions.reduce((total, item) => total + item.size, 0),
-    Actions: actions.map((item) => ({
-      Type: item.action,
-      TargetPath: `update:/${item.entry}`,
-      SourcePath: `payload/${item.file}`,
-      Size: item.size,
-      Sha256: item.sha256,
-      IsWholeReplaceNestedRpf: false,
-    })),
+    Actions: actions.map((item) =>
+      /* Убрать заплатку пака: данных нет, в описи только тип и цель. */
+      item.action === "Delete"
+        ? { Type: "Delete", TargetPath: `update:/${item.entry}` }
+        : {
+            Type: item.action,
+            TargetPath: `update:/${item.entry}`,
+            SourcePath: `payload/${item.file}`,
+            Size: item.size,
+            Sha256: item.sha256,
+            /* Набор огней вдали пака едет целым вложенным архивом. */
+            IsWholeReplaceNestedRpf: item.whole === true,
+          },
+    ),
   };
 }
 
-/* Огни вдали: пары из основы, правка по правилу, возврат наших файлов. */
-async function lodActions({ io, tools, store, project, models, read, out }) {
-  const rule = compileLodRule(project, models);
+/**
+ * Огни вдали: наборы в update.rpf и набор пака, который берёт игра без mp2025_02 (Majestic). Набор пака — по
+ * возможности: любая его неудача не мешает остальной установке, а видна в `packError`.
+ */
+async function lodActions(context) {
+  const rule = compileLodRule(context.project, context.models);
+  const result = await updateLodActions({ ...context, rule });
+  const pack = await packLodActions({ ...context, rule });
+  result.actions.push(...pack.actions);
+  result.pending.push(...pack.pending);
+  result.skipped.push(...pack.skipped);
+  result.pairs += pack.pairs;
+  result.lights += pack.lights;
+  result.packPairs = pack.pairs;
+  result.packError = pack.error;
+  return result;
+}
+
+/* Набор огней вдали пака — правка по правилу, заплаткой `dlc_patch/<пак>/…` в update.rpf (`LOD_PACK_SETS`). */
+async function packLodActions({ io, tools, store, rule, out }) {
+  const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: null };
+  let reader = null;
+  try {
+    reader = await tools.openPack(io.gameRoot, io.keys);
+    for (const set of LOD_PACK_SETS) {
+      const place = `${set.archive}:${set.folder}`;
+      const names = (await reader.list(place)).map((item) => item.slice(item.indexOf(":") + 1));
+      const pairs = lodPairsFromEntries(names, [`${set.folder}/`]);
+      /* Пака у игрока нет или в нём нет набора — править нечего. */
+      if (!pairs.length) continue;
+      /* Заплатка пака уже стоит: наша — заменяется или убирается, чужую (игра обновилась и принесла свою) не трогаем. */
+      const live = await reader.read(`update:${set.overlay}`);
+      const ours =
+        Boolean(live) && (store.meta.files[set.overlay]?.produced || []).some(([written]) => written === sha256(live));
+      if (live && !ours) {
+        result.skipped.push({ lod: set.overlay, reason: "в update.rpf уже лежит чужая заплатка пака" });
+        continue;
+      }
+      const drop = () => {
+        if (ours) result.actions.push({ action: "Delete", entry: set.overlay, bytes: Buffer.alloc(0), restore: true });
+      };
+      if (!rule) {
+        drop();
+        continue;
+      }
+      const directory = path.join(out, `lod-pack-${flatName(set.overlay)}`);
+      await fs.mkdir(directory, { recursive: true });
+      const request = [];
+      for (const [index, pair] of pairs.entries()) {
+        const files = [pair.lod, pair.distant].map((entry) => path.join(directory, `${index}-${path.posix.basename(entry)}`));
+        await fs.writeFile(files[0], await reader.read(`${set.archive}:${pair.lod}`));
+        await fs.writeFile(files[1], await reader.read(`${set.archive}:${pair.distant}`));
+        request.push({
+          lodInput: files[0],
+          distantInput: files[1],
+          lodOutput: `${files[0]}.out`,
+          distantOutput: `${files[1]}.out`,
+        });
+      }
+      const patched = await tools.patchLod({ gameRoot: io.gameRoot, rule, pairs: request });
+      const edits = [];
+      let changedPairs = 0;
+      let changedLights = 0;
+      for (const [index, pair] of pairs.entries()) {
+        const report = patched?.pairs?.[index] || {};
+        if (report.skipped) result.skipped.push({ lod: pair.lod, reason: report.skipped });
+        if (!(Number(report.changed) > 0)) continue;
+        changedPairs += 1;
+        changedLights += Number(report.changed);
+        edits.push(
+          { name: path.posix.basename(pair.lod), bytes: await fs.readFile(request[index].lodOutput) },
+          { name: path.posix.basename(pair.distant), bytes: await fs.readFile(request[index].distantOutput) },
+        );
+      }
+      if (!edits.length) {
+        drop();
+        continue;
+      }
+      /* Правится чистый набор пака (сам пак мы не пишем), а не прежняя заплатка. */
+      const nested = await reader.read(place);
+      const bytes = await tools.patchNested({
+        native: io.native,
+        work: path.join(directory, "nested"),
+        keysDirectory: io.keys,
+        nested,
+        fileName: "lodlights.rpf",
+        edits,
+        existing: new Set(names.map((name) => path.posix.basename(name).toLowerCase())),
+      });
+      result.actions.push({
+        action: live ? "Replace" : "Import",
+        entry: set.overlay,
+        bytes,
+        restore: false,
+        whole: true,
+      });
+      result.pending.push({ entry: set.overlay, written: sha256(bytes), base: sha256(nested) });
+      result.pairs += changedPairs;
+      result.lights += changedLights;
+    }
+  } catch (error) {
+    /* Лишняя заплатка не стоит сорванной установки: огни update.rpf и модели встанут и без неё. */
+    return { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: String(error?.message || error) };
+  } finally {
+    await reader?.close?.();
+  }
+  return result;
+}
+
+/* Наборы update.rpf: пары из основы, правка по правилу, возврат наших файлов. */
+async function updateLodActions({ io, tools, store, rule, read, out }) {
   const pairs = await listLodPairs(io);
   const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [] };
   if (!pairs.length) return result;
@@ -832,6 +969,8 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
       lodPairs: 0,
       lodLights: 0,
       lodSkipped: 0,
+      lodPackPairs: 0,
+      lodPackError: null,
       distant: 0,
       glass: 0,
       bridgeLights: 0,
@@ -1033,6 +1172,8 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
     summary.lodPairs = lod.pairs;
     summary.lodLights = lod.lights;
     summary.lodSkipped = lod.skipped.length;
+    summary.lodPackPairs = lod.packPairs;
+    summary.lodPackError = lod.packError;
 
     const visual = visualAction({
       store,
@@ -1117,6 +1258,10 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
       await fs.mkdir(payload, { recursive: true });
       const described = [];
       for (const [index, item] of actions.entries()) {
+        if (item.action === "Delete") {
+          described.push({ ...item, size: 0 });
+          continue;
+        }
         const file = `${String(index).padStart(3, "0")}_${flatName(item.entry.split("/").slice(-2).join("_"))}`;
         await fs.writeFile(path.join(payload, file), item.bytes, { flag: "wx" });
         described.push({ ...item, file, size: item.bytes.length, sha256: sha256(item.bytes) });

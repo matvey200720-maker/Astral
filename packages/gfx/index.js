@@ -10,3 +10,4 @@ export {
 export { createSurface, surfaceToRgba } from "./raster.js";
 export { createRenderer, IDENTITY, multiply } from "./render.js";
 export { encodePng } from "./png.js";
+export { MINIMAP_DIGIT_OWN_NAMES, minimapDigitTexts, readDigitFields, retargetDigitFonts } from "./minimap-digit-fields.js";

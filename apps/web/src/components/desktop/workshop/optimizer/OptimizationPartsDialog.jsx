@@ -79,7 +79,7 @@ function useRunningShare(jobId) {
 }
 
 /** Пункт карточки — плитка общей сетки (`PickTile`) с тумблером. */
-export function PartTile({ card, part, title, locale, copy, on, disabled, onToggle, readOnly = false, fromMod = "", status = null }) {
+export function PartTile({ card, part, title, locale, copy, on, disabled, onToggle, readOnly = false, fromMod = "", status = null, extraTags = [] }) {
   const fill = useRunningShare(
     !readOnly && status?.phase === "running" ? status.job.id : null,
   );
@@ -88,6 +88,8 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
   /* Слой, который делает и мод страницы, откуда пришли (`optimizer-focus.js`). */
   const tags = [
     fromMod && fillCopy(copy.fromMod, { name: fromMod }),
+    /* Метки от страницы («+FPS» на «Удалении объектов» каталога). */
+    ...extraTags,
     part.optional && copy.optional,
     text.settingsOnly && copy.settingsOnly,
   ].filter(Boolean);

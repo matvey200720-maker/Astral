@@ -31,6 +31,7 @@ import {
   Cube,
   DownloadSimple,
   FolderSimple,
+  Gauge,
   Heart,
   MagnifyingGlass,
   Package,
@@ -49,7 +50,9 @@ import { isGunpackMod } from "./catalogSections.js";
 import { isAuthorUnknown, modAuthor } from "../../../features/catalog/catalog-authors.js";
 import { modelScaleOf, packGuns, packWithoutGun, rememberSize } from "../../../features/library/pack-card-model.js";
 import { OPTIMIZER_ROW_ID } from "../../../features/library/optimization-units.js";
+import { optimizationCatalogLink } from "../../../features/catalog/optimization/optimization-places.js";
 import { libraryGroups } from "../../../features/library/library-groups.js";
+import { libraryOtherSlots as libraryOtherShelfSlots } from "../../../features/library/library-other-slots.js";
 import { useLibraryStatus } from "../../../features/library/useLibraryStatus.js";
 import { LIBRARY_NO_EDITOR_SLOT_IDS } from "../../../features/library/library-work-slots.js";
 import { isWorkshopEditorClosed } from "../../../features/workshop/hidden-editors.js";
@@ -184,10 +187,6 @@ const WeaponModelViewer = React.lazy(
 );
 /* «Мои работы» тянут модель проекта студии — своим куском, по нажатию. */
 const LibraryOptimizationTile = React.lazy(() => import("../../../features/library/LibraryOptimizationTile.jsx"));
-/* «Оптимизация» мастерской — страница под шапкой мастерской (дизайн 15.11.2026), а не редактор на весь экран. */
-const WorkshopOptimizer = React.lazy(
-  () => import("../workshop/optimizer/OptimizerPage.jsx"),
-);
 const WorkshopWorks = React.lazy(
   () => import("../../../features/workshop/works/WorkshopWorks.jsx"),
 );
@@ -1676,13 +1675,10 @@ export function Catalog({
   };
 
   /*
-   * «Оптимизация» — тоже сразу студия (ТЗ 22.10.2026, п. F): инструменты слева, кадр, настройки справа, как у
-   * оружия и одежды. Выход — в «Редакторы».
+   * «Оптимизация» живёт в каталоге (владелец, 13.12.2026): плитка в библиотеке ведёт на её первую страницу, а не в мастерскую.
    */
   const openOptimizerStudio = () => {
-    setSection("redux");
-    setReduxMode("selective");
-    editors.request({ section: "optimization" });
+    onNavigate?.("catalog", optimizationCatalogLink());
   };
 
   /* «Анимации» — тоже сразу студия (ТЗ 29.10.2026-d): список слева, два окна проигрывания справа. Выход — в «Редакторы». */
@@ -2669,27 +2665,34 @@ export function Catalog({
       text={
         libraryCopy.library.empty[sectionId] || libraryCopy.library.empty.redux
       }
-      actions={[
-        {
-          id: "workshop",
-          label: libraryCopy.library.empty.openWorkshop,
-          variant: "primary",
-          icon: <Wrench />,
-          onClick: () => onNavigate?.("workshop", { section: sectionId }),
-        },
-        /* Слои оптимизации ставятся из мастерской, в каталоге их нет — и
-           вести туда было бы тупиком. */
-        ...(sectionId === "optimization"
-          ? []
+      actions={
+        /* Оптимизация ставится из своей ветки каталога, а не из мастерской (13.12.2026). */
+        sectionId === "optimization"
+          ? [
+              {
+                id: "optimization",
+                label: tr("Открыть оптимизацию"),
+                variant: "primary",
+                icon: <Gauge />,
+                onClick: () => onNavigate?.("catalog", optimizationCatalogLink()),
+              },
+            ]
           : [
+              {
+                id: "workshop",
+                label: libraryCopy.library.empty.openWorkshop,
+                variant: "primary",
+                icon: <Wrench />,
+                onClick: () => onNavigate?.("workshop", { section: sectionId }),
+              },
               {
                 id: "catalog",
                 label: libraryCopy.library.empty.openCatalog,
                 icon: <SquaresFour />,
                 onClick: () => onNavigate?.("catalog"),
               },
-            ]),
-      ]}
+            ]
+      }
     />
   );
 
@@ -2720,9 +2723,12 @@ export function Catalog({
         (slot) => slot.id,
       ),
     );
-    return (catalogLandingSlots.other || []).filter(
-      (slot) => !onGraphicsShelf.has(slot.id) && slotInstalledIn("other")(slot),
-    );
+    /* Залазы лежат в разделе «other», а плитка стоит на полке графики: без своей строки они пропадали из «Загрузок» (`library-other-slots.js`). */
+    return libraryOtherShelfSlots(catalogLandingSlots.other || [], {
+      onGraphicsShelf,
+      standsInOther: slotInstalledIn("other"),
+      standsOnShelf: slotInstalledIn("redux"),
+    });
   };
   /*
    * Плитка, открытая карточкой, и установка за ней.
@@ -3582,15 +3588,8 @@ export function Catalog({
         </section>
       )}
 
-      {!isLibrary && section === "optimization" && !selectedSlot && (
-        <React.Suspense fallback={<WorkshopStudioFallback />}>
-          <WorkshopOptimizer embedded locale={copyLocale} onNotice={onNotice} isAdmin={isAdmin} />
-        </React.Suspense>
-      )}
-
       {section !== "gunpacks" &&
         section !== "settings" &&
-        section !== "optimization" &&
         section !== "redux" &&
         section !== "clothing" &&
         section !== "other" &&

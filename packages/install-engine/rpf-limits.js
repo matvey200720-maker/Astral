@@ -41,3 +41,23 @@ export function rpf7Room({ archiveBytes, releasedBytes = 0, wantedBytes = 0 }) {
     limitBytes: RPF7_ARCHIVE_LIMIT_BYTES,
   };
 }
+
+/**
+ * Собранный архив не меньше предела — по правилам движка (шапка файла) такой update.rpf игра не читает. Писатель движка
+ * отказывает, только когда НАЧАЛО записи за оглавлением, а длину готового файла не сверяет, и сборка помощником .NET тоже:
+ * в журнале тестера 13.12.2026 update.rpf дорос до 4101,1 МиБ и был принят. Равно пределу — тоже отказ.
+ */
+export const rpf7ArchiveTooLarge = (bytes, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES) => Number(bytes) >= limitBytes;
+
+/**
+ * Отказ «архив за пределом RPF7». Фраза английская и та же, что у писателя движка: по ней его узнают `isArchiveFull`
+ * (`update-room.js`, перенос дорог и растительности в полосы и повтор) и окно (`archive-full` в `installFailure.js`,
+ * слова на шести языках уже есть), поэтому новых строк интерфейса это не добавляет.
+ */
+export function rpf7TooLargeError(archive, bytes, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES) {
+  const mebibytes = (value) => (Number(value) / (1024 * 1024)).toFixed(1);
+  return Object.assign(
+    new Error(`The archive is too large for the RPF7 table of contents: ${archive} собран в ${mebibytes(bytes)} МиБ при пределе ${mebibytes(limitBytes)} МиБ, игра такой архив не откроет.`),
+    { code: "RPF7_ARCHIVE_TOO_LARGE", archive: String(archive), bytes: Number(bytes), limitBytes },
+  );
+}

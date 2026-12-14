@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { gameDigitlessFaces } from "./minimap-digit-font-guard.js";
 import {
   MINIMAP_SCREEN_ASPECTS,
   canvasForAspect,
@@ -449,6 +450,8 @@ async function materialize(input, context, stateDir, tools) {
          безопасная зона профиля — кадр встаёт на экран его игры, а не
          только «Экрана» редактора. Нет данных — экран редактора. */
       gameScreen: gameScreenOf(input),
+      /* Поля цифр HP и брони шрифтом без цифр — перешиваются на `$Font2_cond` (`minimap-digit-font-guard.js`, 13.12.2026); библиотека не прочиталась — как есть. */
+      digitlessFaces: await (tools.digitlessFaces || gameDigitlessFaces)(gameRoot).catch(() => null),
       cacheRoot: workDirectory,
     });
     return {

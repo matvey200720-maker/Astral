@@ -501,4 +501,12 @@ export const zoneVehicleSirens2611 = {
     "Die Blaulichter in diesen Dateien blieben unverändert, Astral konnte sie nicht lesen: {0}.",
     "Koguty w tych plikach zostały bez zmian, Astral nie mógł ich odczytać: {0}.",
   ],
+  /* Ядра эффектов заменил мод: клоны без доноров не ставятся, эффект остаётся штатным (13.12.2026). */
+  "Эти эффекты оставлены как в игре: в вашей игре их заменил мод, и штатных правил для них нет: {0}.":
+    [
+      "Ці ефекти залишено як у грі: у вашій грі їх замінив мод, і штатних правил для них немає: {0}.",
+      "These effects were left as in the game: a mod replaced them in your game and the stock rules for them are gone: {0}.",
+      "Diese Effekte bleiben wie im Spiel: Ein Mod hat sie in Ihrem Spiel ersetzt, die Originalregeln dafür fehlen: {0}.",
+      "Te efekty zostały jak w grze: w Twojej grze zastąpił je mod i nie ma dla nich standardowych reguł: {0}.",
+    ],
 };

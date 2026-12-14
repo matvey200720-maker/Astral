@@ -277,6 +277,9 @@ export function aloneKeep(local, place, slack = ALONE_SLACK) {
  * вписывает полосу фасада, а корпус мегамолла уходит от неё вглубь и наискось к камере — дальний угол выходил за кадр. Рамка кадра — рамка фасада вместе с восемью углами
  * высокой части корпуса (`local.crown`, иначе всего основания `local`; в осях корпуса через место здания `place`, в осях сцены от `origin`), середина — середина этой рамки;
  * курс и наклон — прежние. Низкое крыло за высокой частью в рамку не идёт: из-за фасада его не видно, а его дальние углы поднимали рамку и оставляли над зданием пустую полосу.
+ * Высота рамки — от низа стен всего корпуса (`local`), а не высокой части (13.12.2026, разбор мегамолла BUBLIK REDUX): пол студии встаёт по низу рамки
+ * (`orbit-stage.js: setFrame`), а стены высокой части начинаются на 6 м над землёй — под ними цоколь отдельными гранями. Пол на 6 м над землёй клал тень и
+ * сетку посередине цоколя, а не у его основания.
  */
 export function aloneFrame(view, local, place, origin) {
   if (!view?.bounds) return view;
@@ -286,7 +289,7 @@ export function aloneFrame(view, local, place, origin) {
   const corners = [];
   for (const x of [body.min[0], body.max[0]])
     for (const y of [body.min[1], body.max[1]])
-      for (const z of [body.min[2], body.max[2]]) {
+      for (const z of [Math.min(body.min[2], local.min[2]), Math.max(body.max[2], local.max[2])]) {
         const world = place([x * cos - y * sin, x * sin + y * cos, z]);
         corners.push([world[0] - origin[0], world[1] - origin[1], world[2] - origin[2]]);
       }

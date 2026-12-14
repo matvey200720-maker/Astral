@@ -2,7 +2,8 @@ import { useMemo } from "react";
 
 import { useRememberedReducer } from "../../section-memory.js";
 
-export function resolveWorkshopEntry(initialGroup) {
+/* `mode` — чья полка: у библиотеки «Оптимизация» осталась разделом (плитка снятых оптимизаций), у мастерской её больше нет — она в каталоге (13.12.2026). */
+export function resolveWorkshopEntry(initialGroup, mode = "workshop") {
   const requestedSlot =
     initialGroup && typeof initialGroup === "object"
       ? initialGroup.slot || null
@@ -16,9 +17,14 @@ export function resolveWorkshopEntry(initialGroup) {
       ? "gunpacks"
       : requestedSection === "graphics"
         ? "redux"
-        : ["redux", "gunpacks", "clothing", "animations", "other", "optimization"].includes(
-              requestedSection,
-            )
+        : [
+              "redux",
+              "gunpacks",
+              "clothing",
+              "animations",
+              "other",
+              ...(mode === "library" ? ["optimization"] : []),
+            ].includes(requestedSection)
           ? requestedSection
           : "redux";
 
@@ -98,7 +104,7 @@ const setterNames = {
  * страница (CatalogPages), потому что кроме этих полей ей есть что сбросить.
  */
 export function useWorkshopState(initialGroup, mode = "workshop") {
-  const entry = resolveWorkshopEntry(initialGroup);
+  const entry = resolveWorkshopEntry(initialGroup, mode);
   const [state, dispatch] = useRememberedReducer(
     `${mode}:state`,
     reducer,
@@ -116,8 +122,13 @@ export function useWorkshopState(initialGroup, mode = "workshop") {
     [dispatch],
   );
 
+  /* Раздел «Оптимизация» ушёл из мастерской в каталог (13.12.2026): запомненный раньше открывает «Редакторы» — вместе с их режимом, без него страница
+     встала бы на выбор направления. */
+  const moved = mode !== "library" && state.section === "optimization";
   return {
     ...state,
+    section: moved ? "redux" : state.section,
+    reduxMode: moved ? (state.reduxMode ?? "selective") : state.reduxMode,
     ...setters,
     normalizedInitial: entry.section,
     requestedWorkshopSlot: entry.requestedSlot,

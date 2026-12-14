@@ -21,6 +21,7 @@ import {
   serializeMutation,
 } from "./engine-state.js";
 import { ensureBaseFile } from "./base-recovery.js";
+import { ShiftBaseRefused } from "./direct-base-cleanup.js";
 import { adoptOutsideChanges } from "./target-repair.js";
 import { planOriginalRestore } from "./reset-plan.js";
 import { noteLiveBefore } from "./engine-steps.js";
@@ -41,6 +42,19 @@ const originalUnavailable = (relativePath) =>
       `Оригинал ${relativePath} не собрать: файл игры изменили снаружи, а кусков, которых в нём больше нет, у Astral нет. Игра не тронута. Проверьте файлы игры в Steam, Rockstar Games Launcher или Epic Games и повторите.`,
     ),
     { code: ORIGINAL_UNAVAILABLE, archive: relativePath },
+  );
+
+/* Отказ возврата: основы update.rpf в кэше нет, живой архив взят основой, а очистить его от записей Astral не вышло (`ShiftBaseRefused` из `ensureBaseFile`).
+   Тот же отказ у установки говорит про громкость из микшера звука (`shift-base-unclean`) — человеку, который жмёт «Вернуть без модов», это слово не про его дело:
+   причина остаётся в «Подробностях», а совет — проверить файлы игры (`installFailure.js`, семейство `restore-base-unclean`). Игра не тронута. */
+export const RESTORE_BASE_UNCLEAN = "ASTRAL_RESTORE_BASE_UNCLEAN";
+export const restoreBaseUnclean = (relativePath, refused) =>
+  Object.assign(
+    new Error(
+      `Копию ${relativePath} без записей Astral для возврата не собрать (${String(refused?.cause?.message || refused?.message || refused).slice(0, 240)}). Игра не тронута (restore-base-unclean).`,
+      { cause: refused },
+    ),
+    { code: RESTORE_BASE_UNCLEAN, archive: relativePath, reason: refused?.reason },
   );
 
 /*
@@ -233,6 +247,8 @@ export async function restoreTargetBaseline({
           paths,
           targetKey,
           signal,
+        }).catch((error) => {
+          throw error instanceof ShiftBaseRefused ? restoreBaseUnclean(relativePath, error) : error;
         });
     /* Следы управляемых DLC в newmods, о которых состояние забыло, возвращаются вместе со всем (`stale-managed-dlc.js`):
        иначе «без модов» оставляло бы игре пакет и строку в списке. Отказ чистки возврат не останавливает. */

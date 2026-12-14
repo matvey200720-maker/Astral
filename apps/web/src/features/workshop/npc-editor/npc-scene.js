@@ -26,6 +26,7 @@ import {
   VIEW_YAW,
   fitBodyView,
 } from "../animals-editor/animal-framing.js";
+import { bonesByTag, poseAt, trackSlots } from "./npc-pose.js";
 
 const FOV = VIEW_FOV;
 const MAX_RATIO = 2;
@@ -57,7 +58,7 @@ function shadowTexture() {
   return texture;
 }
 
-/** Вершины тела в осях сцены, прореженные до `FRAME_POINTS`: по ним камера ставит педа в кадр. */
+/** Вершины тела в осях сцены, прореженные до `FRAME_POINTS`: по ним камера ставит педа в кадр. Вершины скинованных сеток — в нынешней позе костей. */
 function bodyPoints(meshes) {
   let total = 0;
   for (const mesh of meshes)
@@ -71,7 +72,9 @@ function bodyPoints(meshes) {
     if (!position) continue;
     mesh.updateWorldMatrix(true, false);
     for (let index = 0; index < position.count; index += stride) {
-      point.fromBufferAttribute(position, index).applyMatrix4(mesh.matrixWorld);
+      if (mesh.isSkinnedMesh) mesh.getVertexPosition(index, point);
+      else point.fromBufferAttribute(position, index);
+      point.applyMatrix4(mesh.matrixWorld);
       out.push(point.x, point.y, point.z);
     }
   }
@@ -132,6 +135,14 @@ export function createNpcScene({ onChange = null } = {}) {
     points: null,
     meshes: [],
     materials: [],
+    /* Скелет педа и дорожка анимации: кости по тегам, их поза привязки, время кадра. */
+    bones: [],
+    bind: [],
+    byTag: new Map(),
+    track: null,
+    slots: null,
+    startedAt: null,
+    seconds: 0,
   };
   const view = {
     yaw: VIEW_YAW,
@@ -191,6 +202,14 @@ export function createNpcScene({ onChange = null } = {}) {
     }
     current.meshes = [];
     current.materials = [];
+    current.bones = [];
+    current.bind = [];
+    current.byTag = new Map();
+    current.track = null;
+    current.slots = null;
+    current.startedAt = null;
+    body.position.set(0, 0, 0);
+    body.quaternion.identity();
   }
 
   /** Тело из GLB игры: листы цвета запоминаются, чтобы перекраску можно было менять без перечитывания. */
@@ -206,6 +225,8 @@ export function createNpcScene({ onChange = null } = {}) {
       node.frustumCulled = false;
       const source = node.material;
       const image = source.map?.image;
+      /* Прозрачность листа — как в игре: пряди волос и ресницы — вырез по альфе (`ped_hair_*`), наклейки и стёкла — смешивание (`ped_decal`, `ped_alpha`).
+         Без этого волосы — сплошная шапка, а наклейки — сплошные заплатки. */
       const material = new THREE.MeshStandardMaterial({
         map: source.map || null,
         normalMap: source.normalMap || null,
@@ -213,10 +234,15 @@ export function createNpcScene({ onChange = null } = {}) {
         roughness: 0.82,
         metalness: 0,
         side: THREE.DoubleSide,
+        alphaTest: source.alphaTest || 0,
+        transparent: source.transparent === true,
+        depthWrite: source.depthWrite !== false,
       });
+      if (source.transparent === true) node.renderOrder = 2;
       if (material.map) material.map.colorSpace = SRGB;
       const entry = {
         material,
+        clear: source.transparent === true,
         name: String(source.name || ""),
         original: null,
         canvas: null,
@@ -251,6 +277,11 @@ export function createNpcScene({ onChange = null } = {}) {
       current.meshes.push(node);
     });
     body.add(gltf.scene);
+    /* Скелет педа: кости ставятся в позу дорожки по тегам; без скелета (пед не скинован) пед остаётся в позе привязки. */
+    const skinned = current.meshes.find((node) => node.isSkinnedMesh);
+    current.bones = skinned?.skeleton?.bones || [];
+    current.bind = current.bones.map((bone) => bone.quaternion.clone());
+    current.byTag = bonesByTag(current.bones);
     current.id = info.id;
     current.bounds = info.bounds;
     current.points = bodyPoints(current.meshes);
@@ -293,11 +324,73 @@ export function createNpcScene({ onChange = null } = {}) {
   function fade(opacity) {
     const value = opacity?.on ? opacity.value : 1;
     for (const entry of current.materials) {
-      entry.material.transparent = value < 1;
+      entry.material.transparent = entry.clear || value < 1;
       entry.material.opacity = value;
       entry.material.needsUpdate = true;
     }
   }
+
+  /** Кости — в позу момента `seconds` дорожки; тело — в поворот и высоту мувера. Без дорожки — поза привязки. */
+  function pose(seconds) {
+    current.bones.forEach((bone, index) =>
+      bone.quaternion.copy(current.bind[index]),
+    );
+    const track = current.track;
+    if (!track || !current.slots) {
+      body.position.set(0, 0, 0);
+      body.quaternion.identity();
+      return;
+    }
+    const moved = poseAt(track, seconds, (slot, rotation) =>
+      current.slots[slot]?.quaternion.set(
+        rotation[0],
+        rotation[1],
+        rotation[2],
+        rotation[3],
+      ),
+    );
+    body.quaternion.set(...moved.posture);
+    body.position.set(0, moved.height, 0);
+    body.updateMatrixWorld(true);
+  }
+
+  /**
+   * Анимация: дорожка `{ fps, duration, frames, tags, rotations, mover }` (`readNpcTrack`) — пед в кадре начинает её играть сразу. `null` —
+   * стойка привязки. Камера ставится по первой позе дорожки, а не по руками-в-стороны привязки.
+   */
+  function setTrack(track) {
+    if (!current.bones.length) return;
+    const same = track && current.track === track;
+    current.track =
+      track && track.frames > 0 && track.tags?.length ? track : null;
+    current.slots = current.track
+      ? trackSlots(current.track, current.byTag)
+      : null;
+    current.startedAt = null;
+    current.seconds = 0;
+    if (same) return;
+    pose(0);
+    if (current.meshes.length && current.bounds) {
+      current.points = bodyPoints(current.meshes);
+      refit();
+    }
+    onChange?.();
+  }
+
+  /** Время кадра: `now` — часы окна в миллисекундах; дорожка идёт по кругу. Правда, если кадр изменился. */
+  function advance(now) {
+    if (!current.track || current.track.frames < 2) return false;
+    if (current.startedAt === null) current.startedAt = now;
+    const seconds = Math.max(0, (now - current.startedAt) / 1000);
+    if (seconds === current.seconds) return false;
+    current.seconds = seconds;
+    pose(seconds);
+    return true;
+  }
+
+  /** Идёт ли анимация: тогда кадр просит следующий. */
+  const animating = () =>
+    Boolean(current.track && current.track.frames > 1 && holds());
 
   function aim(aspect) {
     if (Math.abs(aspect - view.aspect) > 0.001) {
@@ -375,6 +468,9 @@ export function createNpcScene({ onChange = null } = {}) {
     load,
     paint,
     fade,
+    setTrack,
+    advance,
+    animating,
     render,
     orbit,
     zoom,
