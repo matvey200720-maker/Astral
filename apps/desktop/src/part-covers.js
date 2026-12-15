@@ -30,6 +30,7 @@ import * as isolation from "./place-isolation.js";
 import * as mapEntities from "./map-entities-append.js";
 import * as stockBuilding from "./stock-building.js";
 import * as worldMarks from "./world-marks-cover.js";
+import * as mappingWorld from "./mapping-world-cover.js";
 import * as textureSheet from "./texture-sheet-cover.js";
 import * as skyObjects from "./sky-objects-cover.js";
 import { positionCaption } from "./minimap-position-cover.js";
@@ -41,6 +42,7 @@ import { blankRasterTiles, vectorTileFiles } from "./big-map-blank-tiles.js";
 import * as hudColours from "./hudcolor-cover.js";
 import { chooseMinimapRadar } from "./minimap-radar-source.js";
 import * as ownModels from "./own-model-cover.js";
+import * as lanternStreet from "./lantern-street-cover.js";
 import * as modelLights from "./model-lights.js";
 import * as fontCovers from "./font-cover.js";
 import * as cloudCovers from "./cloud-cover.js";
@@ -80,7 +82,7 @@ export const PART_COVER_FILES = Object.freeze(
     ["msl-zones", /^_manifest\.ymf$/i],
     /* Правка крови при ядре автора у соседа снимается этим ядром: печь кладёт файлы кадра «Эффектов (ядро)» (`cover-stage.js: routedAuthorHitFiles`). */
     ["blood-routing", /^(bloodfx-routing\.json|bloodfx-base\.dat|core-merge\.json|clip-grids\.json|own-export\.json|[a-z0-9_.-]+\.dds)$/i],
-    ["core-effects", /^(core-merge\.json|rules\.json|clip-rows\.json|clip-grids\.json|own-export\.json|[a-z0-9_.-]+\.dds)$/i],
+    ["core-effects", /^(core-merge\.json|rules\.json|clip-rows\.json|clip-grids\.json|own-export\.json|author-tracer\.json|[a-z0-9_.-]+\.dds)$/i],
     ["interiors", /\.(ymap|ydr|yft|ydd|ytd|ytyp)$/i],
     /* `.ycd` — клипы экранов зала (`clip@…`): по ним экран показывает первый кадр клипа, а не лист-раскладку кадров целиком. */
     ["arenas", /\.(ytd|ydr|yft|ydd|ytyp|ycd)$/i],
@@ -1608,6 +1610,7 @@ async function modelsShot(c, place) {
   const { built } = place;
   c.out = await consult(c.render, "scene", scenePack(place), c.name);
   if (c.out?.png?.length) {
+    if (c.out.eyeNote) debug(c.name, "кадр обложки:", c.out.eyeNote);
     c.onStaged?.(built.bare >= BARE_SHARE * (built.bare + built.textured + built.filled) ? "models-bare" : "models");
     if (c.out.gallery?.length && typeof c.onGallery === "function") await c.onGallery(c.out.gallery);
   }
@@ -1823,6 +1826,43 @@ async function emptyModelShot(job) {
 const GRASS_REMOVED_WHY = "часть оптимизации — картинка из программы (слово владельца 01.12): автор убрал траву";
 const NO_MODELS_WHY = "маппинг: кадра моделей нет, карту с точками не рисуем";
 
+/* Мир игры вокруг участка расстановки автора (`mapping-world-cover.js`): тот же ход, что у кадра меток. Ответ — кадр окна или `null` (причина — в журнал печи). */
+async function mappingWorldShot(job) {
+  if (typeof job.render !== "function") return null;
+  const say = (...parts) => debug(job.name, "мир вокруг расстановки:", ...parts);
+  const source = job.sheets || sheetSourceFromEnv();
+  if (!source?.root || !source?.keys) {
+    say("нет игры");
+    return null;
+  }
+  const files = await softFiles(named(job.files, /\.(ytd|ydd|ymap|ytyp)$/i));
+  const alongside = sheetsAlongside({ files: files.filter((file) => /\.(ytd|ydd)$/i.test(file.name)), root: source.root, keysDirectory: source.keys, size: stockBuilding.STOCK_SHEET_SIZE });
+  let answer;
+  try {
+    answer = await mappingWorld.mappingWorldCover({ files, source, indexFile: STOCK_INDEX_FILE, log: (line) => say(line), onTexture: alongside.onTexture });
+  } catch (failure) {
+    await alongside.drop();
+    say("сбой —", String(failure?.message || failure));
+    return null;
+  }
+  if (!answer?.bytes) {
+    await alongside.drop();
+    say("не собран —", answer?.reason || "нет ответа");
+    return null;
+  }
+  const game = await alongside.finish(answer.textures);
+  const sheets = (game?.sheets || []).filter((sheet) => sheet?.bytes?.length);
+  say("участок", answer.plot.origin.join(","), "сущностей", answer.plot.count, "листов игры", sheets.length, "нет листов", game?.missing?.length || 0);
+  const head = { scene: "mod", frame: "models", view: answer.plan.view };
+  const out = await consult(job.render, "scene", scenePack({ head, built: { bytes: answer.bytes, sheets } }), job.name).catch((failure) => ({ png: null, why: String(failure?.message || failure) }));
+  if (!out?.png?.length) {
+    say("окно не сняло —", out?.why || out?.reason || "нет кадра");
+    return null;
+  }
+  job.onStaged?.("models");
+  return out;
+}
+
 /*
  * Маппинг: обложка — кадр моделей автора, как он снят. Места на карте мира не показываются ни врезкой, ни кадром галереи, ни самой обложкой (слово хозяина каталога 26.11.2026):
  * нет кадра моделей — нет и обложки, `{ png: null, why }` (причина идёт в журнал печи). `deps` — шов для теста: чем читать места карт, как снимать кадр моделей и как считать
@@ -1830,7 +1870,7 @@ const NO_MODELS_WHY = "маппинг: кадра моделей нет, кар�
  */
 export async function drawMapping(job, deps = {}) {
   const { own, name } = job;
-  const { places: placesOf = mapPlaces.mappingPlaces, scene = modelScene, grass: grassOf = mapPlaces.grassAreas } = deps;
+  const { places: placesOf = mapPlaces.mappingPlaces, scene = modelScene, grass: grassOf = mapPlaces.grassAreas, world: worldOf = mappingWorldShot } = deps;
   const places = placesOf(own);
   const bare = !places.objects.length && !places.lights.length;
   const textures = await textureSheetShot(job, bare);
@@ -1842,6 +1882,9 @@ export async function drawMapping(job, deps = {}) {
     debug(name, "траву убрали:", grass.areas.join(", "), "— схему не рисуем");
     return { png: null, why: GRASS_REMOVED_WHY };
   }
+  /* Только карты расстановки, модели штатные (TEIKO forest_n/forest_s): мир игры вокруг самого плотного участка автора. Не вышло — прежний ход. */
+  const world = !bare && mappingWorld.mapsOnly(job.files || []) ? await worldOf(job) : null;
+  if (world?.png?.length) return world;
   const models = await scene(job);
   if (bare || models?.layout === "sky") return models;
   if (models?.png?.length) return models;
@@ -1864,7 +1907,25 @@ async function ownModelsRoute(job) {
   const source = job.sheets || sheetSourceFromEnv();
   const fill = source?.root ? gameFill(source) : null;
   const { kind, files, name, render, onGallery, onStaged } = job;
-  return ownModels.ownModelCover({ kind, files, name, render, fill, onGallery, onStaged, stockLights: source?.root && source?.keys ? stockLampLights(source) : null });
+  const own = { kind, files, name, render, fill, onGallery, onStaged, stockLights: source?.root && source?.keys ? stockLampLights(source) : null };
+  if (kind === "lanterns") return lanternsRoute(job, source, own);
+  return ownModels.ownModelCover(own);
+}
+
+/*
+ * «Фонари» редукса: обложка — столбы автора на ночной улице из игры, как вид «cover» мастерской фонарей (`lantern-street-cover.js`, лид 14.12.2026). Нет игры, столба или кадра улицы — ошибка
+ * с причиной (строка «кадр улицы не снят: …» в журнале печи, станция: `street-failed` в «доработать»): на студию мастерской обложка не откатывается. Галерея — прежние кадры студии
+ * (пара «из игры → из файла автора», голова с ореолом): это те же модели автора, и обложку они не подменяют; не снялись — галереи нет, причина в журнале.
+ */
+async function lanternsRoute(job, source, own) {
+  const street = await lanternStreet.lanternStreetCover({ files: own.files, name: own.name, render: own.render, fill: own.fill, gameRoot: source?.root && source?.keys ? source.root : "" });
+  debug(job.name, "фонари: кадр улицы снят, столб", street.pole, "огней в записи", street.lights, street.eyeNote ? `· ${street.eyeNote}` : "");
+  const studio = await ownModels.ownModelCover(own).catch((failure) => {
+    debug(job.name, "фонари: галерея студии не снята —", String(failure?.message || failure));
+    return null;
+  });
+  if (!studio) job.onStaged?.("models");
+  return { png: street.png, ...(studio?.gallery?.length ? { gallery: studio.gallery } : {}) };
 }
 
 /* Свет штатной модели фонаря из игры игрока (`x64h.rpf`, `v_traffic_lights.rpf`): сравнить свет автора с игровым, когда рядом нет штатного двойника `…_def`. Нет модели или игры — `null`. */
@@ -2006,7 +2067,8 @@ export async function drawHudColour(job, deps = {}) {
   const fontPiece = await minimapFontPiece(() => (deps.stockFont || (() => stockFontBytes(source)))());
   const files = [{ name: "minimap.gfx", bytes: film }, radarPiece, ...(fontPiece ? [fontPiece] : [])];
   /* Полосы изменены — обложка с полосами. Менялась только вспышка — обложка сама кадр попадания. */
-  const barsShot = hasBars ? await consult(job.render, "minimap", files, job.name, [["radarStrict", true, true], ["hudColours", true, palette]]) : null;
+  /* `hudFilm`: цвета таблицы красят фильм (его исполняет проигрыватель, как слайд) только у этой части — её кадр и есть «цвета HUD». У мини-карты части цвета соседа слайд не получает, и кадр печи тоже. */
+  const barsShot = hasBars ? await consult(job.render, "minimap", files, job.name, [["radarStrict", true, true], ["hudColours", true, palette], ["hudFilm", true, true]]) : null;
   if (barsShot) announce(barsShot, job.onFramed, job.onFxNote);
   if (hasBars) debug(job.name, "цвета HUD на мини-карте:", Object.keys(palette).join(", "), barsShot?.png?.length ? "кадр снят" : "кадра нет");
   if (!hasFlash) return barsShot;
@@ -2134,6 +2196,36 @@ export function windowKindOf(kind, own) {
   return kind === "blood-routing" && own.some((file) => String(file?.name || "").toLowerCase() === "core-merge.json") ? "core-effects" : kind;
 }
 
+/* Подписи второго кадра карточки ядра автора (переводы — `locales/ui-text/zone-redux-effects-1211.js`). */
+export const TRACER_FRAME_CAPTIONS = Object.freeze({ own: "След пули автора", off: "В ядре нет своего следа пули" });
+
+/* Что на втором кадре ядра на самом деле: след автора (`own`) — только когда окно не сняло вместо него вспышку без следа. */
+export const tracerFrameSeen = (state, note) => (state === "own" && !String(note || "").startsWith("вспышка без следа") ? "own" : "off");
+
+/*
+ * Второй кадр карточки «Эффекты (ядро)» редукса: выстрел со следом пули автора (`ptfx_bullet_tracer` в его ядре), чтобы переключатель версий показывал разницу и по оси
+ * «трейсеры» — на кадре попадания её не видно. Окно снимает его вслед за обложкой (`shooter-service.js: coreShot`, живая петля), а какой это кадр — след автора или вспышка без
+ * следа, — печь знает по своим файлам (`cover-stage.js: authorTracerFrameFiles`). Кадр идёт в галерею карточки сразу после обложки; не лёг — причина в журнал, обложка цела.
+ */
+async function keepTracerFrame(job, shot) {
+  const file = (job.own || []).find((item) => String(item?.name || "").toLowerCase() === "author-tracer.json");
+  if (!file) return;
+  let state = "";
+  try {
+    state = JSON.parse(new TextDecoder().decode(file.bytes))?.state;
+  } catch {
+    state = "";
+  }
+  if (!TRACER_FRAME_CAPTIONS[state]) return;
+  const bytes = (shot?.gallery || []).find((frame) => frame?.length);
+  if (!bytes) return debug(job.name, "кадр следа пули:", shot?.galleryNote || "окно кадра не вернуло", `(${state === "own" ? "след автора" : "следа у автора нет"})`);
+  /* Лист следа в ядре есть, но картинка пустая — окно сняло вспышку без следа и сказало это первым словом заметки: подпись честная, как у «нет следа». */
+  const seen = tracerFrameSeen(state, shot?.galleryNote);
+  const caption = TRACER_FRAME_CAPTIONS[seen];
+  debug(job.name, "кадр следа пули:", seen === "own" ? "след пули автора" : "след пули — у автора нет", "·", shot?.galleryNote || "");
+  if (typeof job.onGallery === "function") await job.onGallery([{ bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), caption, name: "core-tracer" }]);
+}
+
 async function windowRoute(job) {
   const { kind, own, name, render, radar, radarStrict, radarZoom, radarAuthor, palette, state, spot, fxFrames, fxClip, fxLoop, onFramed, onFxNote } = job;
   const radarPiece = kind === "minimap" && radar.length ? radarFile(radar) : null;
@@ -2169,6 +2261,7 @@ async function windowRoute(job) {
   ];
   const shot = await consult(render, windowKindOf(kind, own), [...own, ...(radarPiece ? [radarPiece] : []), ...(fontPiece ? [fontPiece] : [])], name, flags);
   announce(shot, onFramed, onFxNote);
+  if (kind === "core-effects") await keepTracerFrame(job, shot);
   /* `frontend.xml`, который карту не двигает, снимается тоже (кадр экрана с картой на штатном месте); подпись под кадром говорит об этом прямо. */
   const caption = kind === "minimap-position" && shot?.png?.length ? positionCaption(own[0].bytes) : null;
   return caption ? { ...shot, caption } : shot;
@@ -2204,7 +2297,17 @@ async function fastEntryRoute({ own }) {
   return groups.length ? optimizationCover.optimizationCoverPng(groups) : null;
 }
 
-async function reticleRoute({ own, name, render }) {
+/* Причина, если окно ответило без кадра и без причины: кадр прицела на живой петле обязателен, молчаливого отката на матовый вид нет. */
+const RETICLE_LOOP_SILENT = "окно не отдало кадр прицела на записи игры";
+
+async function reticleRoute({ own, name, render, fxLoop, onFramed, onFxNote }) {
+  /* Печь на живых петлях (`--fx-loops`, 14.12.2026): кадр прицела — кадр слайда (запись `aim` и `hud_reticle.gfx` автора поверх, лупа; `reticle-game-cover.js`). Он не лёг — отказ
+     с причиной (`cover-stage.js`: «живая петля не легла: …», в станции `loop-failed`), а не матовый вид `reticleWorkshopCoverPng`. */
+  if (fxLoop && typeof render === "function") {
+    const shot = verdictOf(await render({ kind: "redux-part", partKind: "crosshair", files: own, name, fxLoop: true }));
+    announce(shot, onFramed, onFxNote);
+    return shot?.png?.length ? shot : { png: null, fxReason: shot?.fxReason || RETICLE_LOOP_SILENT };
+  }
   const request = { kind: "redux-part", partKind: "crosshair", files: own, name };
   const drawn = typeof render === "function" ? await render(request).catch(() => null) : null;
   return drawn?.png?.length ? drawn : reticleCover.reticleWorkshopCoverPng(own[0].bytes, { frame: reticleCover.AUTHOR_RETICLE_FRAME });

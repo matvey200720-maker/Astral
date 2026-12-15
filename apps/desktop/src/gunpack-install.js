@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { normalizeModelScale } from "@modovik/rage-drawable";
 import { readResourceHeader } from "@modovik/ypt/resource-core";
 import * as engine from "@modovik/install-engine";
+import { cleanWeaponModel, weaponComponentModels } from "@modovik/rpf-inspector/weapon-identity";
 import * as attachmentKit from "./weapon-attachments.js";
 import * as bake from "./ytd-bake.js";
 import * as packParts from "./pack-attachments.js";
@@ -193,11 +194,32 @@ function attachmentGroup(attachment) {
   return { model: attachment.model, name: attachment.name, weapon: false, files };
 }
 
-// Одно имя — одна запись в архиве: владеет файл побольше, при равенстве — тот, что пришёл раньше.
+// Компоненты ствола, которые опись пака держит под соседним стволом. Тяжёлой винтовке игра вешает магазины специального карабина (`w_ar_specialcarbine_mag1`),
+// служебному карабину — магазины карабина: по имени файл чужой, и в описи он лежит у соседа, а то и один — «только детали». Поставь ствол без него, и штатный магазин, чёрный,
+// встанет в игре поверх магазина автора. Поэтому ствол берёт и эти файлы — копией записи с пометкой `borrowed`: негодный такой файл не губит ствол, как не губит его негодный обвес.
+function borrowedFiles(variant, model, own) {
+  const wanted = new Set(weaponComponentModels(model));
+  if (!wanted.size) return [];
+  const have = new Set(own.map((file) => file.name));
+  const found = [];
+  for (const other of variant.weapons) {
+    if (other.model === model) continue;
+    for (const file of other.files) {
+      const fits = usableAttachmentFile(file) && !have.has(file.name) && wanted.has(cleanWeaponModel(file.name));
+      if (!fits) continue;
+      have.add(file.name);
+      found.push({ ...file, borrowed: true });
+    }
+  }
+  return found;
+}
+
+// Одно имя — одна запись в архиве: владеет файл побольше, при равенстве — тот, что пришёл раньше, а своя запись ствола — раньше взятой у соседа.
 function dedupeGroups(found) {
+  const outranks = (file, holder) => file.size > holder.size || (file.size === holder.size && holder.borrowed && !file.borrowed);
   const keepBigger = (owners, file) => {
     const holder = owners.get(file.name);
-    return !holder || file.size > holder.size ? owners.set(file.name, file) : owners;
+    return !holder || outranks(file, holder) ? owners.set(file.name, file) : owners;
   };
   const owners = found.flatMap((group) => group.files).reduce(keepBigger, new Map());
   const ownedOnly = (group) => ({
@@ -225,7 +247,12 @@ export function selectGunpackFiles(pack, request) {
     .map(({ model, weapon, verdict }) => ({ model, name: weapon.name, reason: verdict.reason }));
   const found = verdicts
     .filter(({ verdict }) => verdict.files)
-    .map(({ model, weapon, verdict }) => ({ model, name: weapon.name, weapon: true, files: verdict.files }));
+    .map(({ model, weapon, verdict }) => ({
+      model,
+      name: weapon.name,
+      weapon: true,
+      files: [...verdict.files, ...borrowedFiles(variant, model, verdict.files)],
+    }));
   if (request.attachments) found.push(...(variant.attachments || []).map(attachmentGroup).filter(Boolean));
   return { variant, groups: dedupeGroups(found), skipped };
 }
@@ -515,8 +542,10 @@ async function readGroupFiles(job, group, counter) {
   let at = 0;
   while (at < group.files.length) {
     const loaded = await loadFile(job, group.files[at], counter);
-    if (loaded.problem) return loaded;
-    files.push(loaded.record);
+    // Файл, взятый у соседнего ствола, негодный — мимо: ствол от этого не пропадает.
+    const worthless = loaded.problem && !group.files[at].borrowed;
+    if (worthless) return loaded;
+    if (loaded.record) files.push(loaded.record);
     at += 1;
   }
   return { files };

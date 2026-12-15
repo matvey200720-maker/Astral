@@ -332,6 +332,7 @@ export async function restoreTargetBaseline({
       }
     target.dlcRegistrations = {};
     target.directDlcRegistrations = {};
+    target.carriedTraces = {};
     target.fastWeaponDlc = null;
     target.clothingDlc = null;
     target.installed = [];

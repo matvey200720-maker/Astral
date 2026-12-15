@@ -109,6 +109,12 @@ function absentHall(problems, server) {
   return refusal("ARENA_NO_HALL", NO_HALL_WORDS);
 }
 
+/** Поза первого взгляда зала мода (`{ eye, yaw, pitch, fov }`) или `null`. */
+export function firstLook(server, views) {
+  const pose = server === "majestic" ? views?.cover : views?.coverPool?.[0];
+  return Array.isArray(pose?.eye) && pose.eye.length === 3 ? pose : null;
+}
+
 const arrayBufferOf = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
 /**
@@ -136,6 +142,9 @@ export async function buildArenaModHall({ files = [], server = "gta5rp", source,
     sheets: hall.inside.sheets.map((sheet) => ({ key: sheet.key, bytes: arrayBufferOf(sheet.bytes) })),
     named: hall.inside.named || [],
     stats: hall.inside.stats,
+    /* Первый взгляд живого кадра — поза обложки (14.12.2026: на звезду): у стадиона GTA 5 RP — первая из `coverPool` (`arena-stadium-views.js: withStarCover`),
+       у зала Majestic — `cover` планировщика (`arena-view-plan.js: planMajesticViews`, широкий кадр на звезду). Нет плана — окно ставит глаз описи. */
+    ...(firstLook(server, hall.views) ? { pose: firstLook(server, hall.views) } : {}),
   };
 }
 

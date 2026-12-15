@@ -37,6 +37,8 @@ export async function provisionAstralLayer({
   force = false,
   /* Набор контейнеров, что на самом деле лежат в носителе `update2.rpf` (сторож носителя, `carriers-start-guard.js`): без него регистрации пишутся по состоянию. */
   carrierPresence = null,
+  /* Размер штатного update.rpf по описи игры — число или функция (`stock-reset/stock-update-size.js`): признак «игра изменена другой сборкой» (`install-engine/foreign-base.js`). */
+  stockUpdateBytes = null,
 }) {
   const helper = await resolveRpfHelperExecutable().catch(() => null);
   const result = await prepareAstralLayer({
@@ -56,6 +58,7 @@ export async function provisionAstralLayer({
     keepWorkOver,
     force,
     carrierPresence,
+    stockUpdateBytes,
   });
   /* Сторож подпакетов (`carriers-start-guard.js`) называет набор по носителям (`Map` цель → `Set` имён): хозяин собирается заново с регистрацией и числом «по факту» (`carrier-host-heal.js`).
      Набор `Set` (сторож update2) или его отсутствие — прежнее поведение, хозяев не трогаем. */

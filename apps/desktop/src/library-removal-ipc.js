@@ -376,29 +376,46 @@ export function registerLibraryRemovalIpc({
       const { game, tools } = await toolsFor(value);
       /* Какие архивы затрагивал каждый мод — до снятия: после него слоёв в состоянии движка уже нет. */
       const { removeLibraryItems, removalOutcomeLog, removalSummaryLog } = await loadRemoval();
-      const { archivesByMod, removalDetailLog } = await loadRemovalDetail();
+      const { archivesByMod, removalDetailLog, createPhaseTrail, removalArchiveLog, updateRpfStamp } = await loadRemovalDetail();
       const archivesOfMod = archivesByMod(
         await Promise.resolve(tools.readEngineState?.()).catch(() => null),
       );
-      const result = await removeLibraryItems(
-        { gameRoot: game.path, targetId: game.id, ...request(value) },
-        tools,
-      );
-      /* Что снято — строкой журнала (09.12.2026): по общему «готово за N с» нельзя сказать, какая работа ушла и из каких архивов. */
-      for (const line of removalDetailLog(result, { archivesOfMod })) appLog.record(line);
-      /* Не снятые моды и слои, что не встали обратно, — в журнал предупреждением: общая строка «готово» их не называет (разбор 23.11.2026). */
-      for (const line of removalOutcomeLog(result)) appLog.record(line);
-      const summary = removalSummaryLog(result);
-      if (summary) appLog.record(summary);
-      const rebuilt = await withRebuiltAfterRemoval(result, game, tools);
-      await healAfter(game, tools, "удаления из библиотеки");
-      /* Снята последняя работа, которой нужна пара загрузчиков, — пара уходит (только наша; 23.11.2026). */
-      await retireLoadersIfUnused({
-        game,
-        stateDir: tools.stateDir,
-        assertRuntimeSafety: async () => assertInstallRuntimeSafe(await findGame(game.id)),
-      });
-      return rebuilt;
+      /* `update.rpf` до и после, ход по фазам с командами движка — одной строкой (14.12.2026, тикет «зоны крашат игру»): по общему «Rust: …» нельзя сказать, переписан ли архив. */
+      const trail = createPhaseTrail();
+      const archiveBefore = await updateRpfStamp(game.path);
+      let completed = false;
+      try {
+        const result = await trail.phase("снятие", () =>
+          removeLibraryItems(
+            { gameRoot: game.path, targetId: game.id, ...request(value) },
+            tools,
+          ),
+        );
+        /* Что снято — строкой журнала (09.12.2026): по общему «готово за N с» нельзя сказать, какая работа ушла и из каких архивов. */
+        for (const line of removalDetailLog(result, { archivesOfMod })) appLog.record(line);
+        /* Не снятые моды и слои, что не встали обратно, — в журнал предупреждением: общая строка «готово» их не называет (разбор 23.11.2026). */
+        for (const line of removalOutcomeLog(result)) appLog.record(line);
+        const summary = removalSummaryLog(result);
+        if (summary) appLog.record(summary);
+        const rebuilt = await trail.phase("пересборка поверх", () => withRebuiltAfterRemoval(result, game, tools));
+        await trail.phase("сверка слоя", () => healAfter(game, tools, "удаления из библиотеки"));
+        /* Снята последняя работа, которой нужна пара загрузчиков, — пара уходит (только наша; 23.11.2026). */
+        await trail.phase("загрузчики", () =>
+          retireLoadersIfUnused({
+            game,
+            stateDir: tools.stateDir,
+            assertRuntimeSafety: async () => assertInstallRuntimeSafe(await findGame(game.id)),
+          }),
+        );
+        completed = true;
+        return rebuilt;
+      } finally {
+        /* Журнал снятию не мешает: не вышло записать — снятие идёт своим ответом. */
+        try {
+          const archiveAfter = await updateRpfStamp(game.path);
+          for (const line of removalArchiveLog({ before: archiveBefore, after: archiveAfter, phases: trail.phases, failed: !completed })) appLog.record(line);
+        } catch {}
+      }
     }),
   );
 

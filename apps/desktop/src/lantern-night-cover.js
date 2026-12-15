@@ -328,20 +328,10 @@ async function litLights(files, byName, name) {
 }
 
 /**
- * Обложка и галерея фонарей: `{ png, gallery, caption, galleryCaption, layout: "tall" }` или `null` (нет окна, нет столбов, сцена не собралась, окно не вернуло кадр).
- * `job`: `files`, `name`, `render`, `fill`, `onGallery`, `onStaged`, `stockLights(имя в игре)` — свет штатной модели игры (необязательно; у модели автора без двойника `…_def`).
+ * Столб-кандидат части: сводки моделей `rows`, столбы с их светом и светом штатного двойника, выбранный `pole` (или `null`). Тот же выбор у ночного кадра студии и у кадра улицы
+ * (`lantern-street-cover.js`): на обложке и в галерее стоит один и тот же столб.
  */
-export async function lanternNightCover(job) {
-  const {
-    files = [],
-    name = "",
-    render,
-    fill = null,
-    onGallery = null,
-    onStaged = null,
-    stockLights = null,
-  } = job;
-  if (typeof render !== "function") return null;
+export async function selectPole(files) {
   const rows = await modelRows(files);
   const byName = new Map(
     files.map((file) => [String(file.name).toLowerCase(), file]),
@@ -358,7 +348,25 @@ export async function lanternNightCover(job) {
       ? await litLights(files, byName, twin.fact.name)
       : null;
   }
-  const pole = pickPole(poles);
+  return { rows, poles, pole: pickPole(poles) };
+}
+
+/**
+ * Обложка и галерея фонарей: `{ png, gallery, caption, galleryCaption, layout: "tall" }` или `null` (нет окна, нет столбов, сцена не собралась, окно не вернуло кадр).
+ * `job`: `files`, `name`, `render`, `fill`, `onGallery`, `onStaged`, `stockLights(имя в игре)` — свет штатной модели игры (необязательно; у модели автора без двойника `…_def`).
+ */
+export async function lanternNightCover(job) {
+  const {
+    files = [],
+    name = "",
+    render,
+    fill = null,
+    onGallery = null,
+    onStaged = null,
+    stockLights = null,
+  } = job;
+  if (typeof render !== "function") return null;
+  const { rows, pole } = await selectPole(files);
   debugLine(
     name,
     "столб:",

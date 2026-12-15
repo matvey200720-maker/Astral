@@ -67,6 +67,16 @@ function modsText(result) {
   return "моды не снимались, слои Astral легли поверх нового архива";
 }
 
+/* Признак «игра изменена другой сборкой» (`foreignBase` ответа, `install-engine/foreign-base.js`): по каким числам решено. */
+function foreignBaseText(foreign) {
+  const parts = [];
+  if (foreign.reasons?.includes("dead-space") && Number.isFinite(foreign.deadBytes))
+    parts.push(`данных вне оглавления ${megabytesText(foreign.deadBytes)}`);
+  if (foreign.reasons?.includes("size") && Number.isFinite(foreign.liveBytes) && Number.isFinite(foreign.stockBytes))
+    parts.push(`update.rpf ${bytesText(foreign.liveBytes)} при штатных ${bytesText(foreign.stockBytes)}`);
+  return parts.join("; ") || "признак без чисел";
+}
+
 /**
  * Строки журнала по ответу подготовки.
  *
@@ -108,6 +118,13 @@ export function prepareLogEntries({ result, before = null, after = null, seconds
       level: "info",
       source: SOURCE,
       message: `подготовка игры: в архиве только правки мастерской, пересборка не нужна (${secondsText(seconds)}); update.rpf ${bytesText(after?.size)}`,
+    });
+  /* Игроку показана одна строка («Настройки → Игра → Сбросить GTA до стандартной»); здесь — на каких числах она стоит. Игра штатной после проверки магазином признака не несёт. */
+  if (result.foreignBase && result.status !== "stock")
+    entries.push({
+      level: "warn",
+      source: SOURCE,
+      message: `подготовка игры: игра изменена другой сборкой (${foreignBaseText(result.foreignBase)}) — окно советует сначала сбросить GTA до стандартной`,
     });
   return entries;
 }

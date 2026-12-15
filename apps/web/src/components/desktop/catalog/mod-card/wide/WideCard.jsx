@@ -566,6 +566,14 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     const own = page.contents.find((tile) => tile?.mod && `part:${tile.mod.id}` === entry.key);
     return own && loopCardModeOfPart(own.mod) ? own.mod : null;
   };
+  /* Часть, чьё небо стоит на кадре городком: кадр, у которого есть живой вид таймцикла. Ролики и сутки (`PLAYED`) сюда не попадают. */
+  const skyOf = (entry) => {
+    const found = previewFor(entry);
+    if (found.type === "mod") return previewKindOfMod(view.mod) === "timecycle" ? view.mod : null;
+    return found.type === "part" && found.kind === "timecycle" ? found.part : null;
+  };
+  /* Пока вид едет в кадр, на его месте стоит фото кадра; у неба фото из игры не показывается (владелец, 14.12.2026). */
+  const liveStillOf = (entry) => (skyOf(entry) ? "" : posterOf(entry.item, page.headCover));
   const badgeOf = (entry) => {
     const { item } = entry;
     if (item.type === "clip") return { play: true, label: clipName(item) };
@@ -589,7 +597,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     if (!entry) return;
     const found = previewFor(entry);
     if (found.type === "image") return;
-    setLive({ ...found, key: entry.key, entry, poster: posterOf(entry.item, page.headCover) });
+    setLive({ ...found, key: entry.key, entry, poster: liveStillOf(entry) });
   };
   const openAt = (index) => openEntry(frames[index]);
   /* Другой кадр — вид прежнего снимается: на месте снова картинка, сцена отпускает своё. */
@@ -631,7 +639,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
         ...wanted,
         key: entry.key,
         entry,
-        poster: posterOf(entry.item, page.headCover),
+        poster: liveStillOf(entry),
       });
     },
   };
@@ -694,6 +702,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
           node: liveNode(live),
           label: liveLabel(live),
           kind: live.type === "part" ? live.kind : live.type,
+          /* Какой вид сцены в кадре (`timecycle`, `arenas`…): у вида мода `kind` — просто «mod», а лист кадра должен знать, где у сцены свои органы. */
+          view: live.type === "mod" ? previewKindOfMod(view.mod) : live.kind,
         }
       : null;
 
@@ -807,10 +817,12 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
         onOpen={openAt}
         badgeOf={badgeOf}
         liveOf={liveOf}
+        skyOf={skyOf}
         cover={page.headCover}
         stage={stage}
         onStop={stopLive}
         onDead={dropSlide}
+        kindLabel={kind === WIDE_REDUX || kind === WIDE_GUN ? kicker : packContentsCopy(view.language).kinds?.[LIVE_KIND_WORDS[previewKindOfMod(view.mod)]] || ""}
         fit={Boolean(page.clothing)}
       />
     ) : (

@@ -34,7 +34,7 @@ import {
   TRACER_STYLES_SHOWN,
   tracerHueColour,
 } from "@modovik/ptfx-studio";
-import { TRACER_OWN_RADIUS, tracerShape } from "@modovik/tracer-contract";
+import { TRACER_HANG, TRACER_OWN_RADIUS, tracerShape } from "@modovik/tracer-contract";
 import Button from "../../ui/Button.jsx";
 import LayerList from "../../ui/LayerList.jsx";
 import NavRow from "../../ui/NavRow.jsx";
@@ -536,6 +536,51 @@ export function SizeSection({ profile, onChange }) {
   );
 }
 
+/* Секунды, с которых начинается «Задать секунды»: чуть меньше замера слота d (видим 1,9 с). */
+const HANG_START_SECONDS = 2;
+
+/*
+ * Сколько висит след (владелец, 13.12.2026). «Как в игре» — штатный след мелькает один кадр и поля нет; «Задать секунды» — след остаётся
+ * на месте выстрела и гаснет сам, секунды — пока он хорошо виден (`TRACER_HANG` в tracer-contract: замер слота d в игре, 14.12.2026).
+ */
+export function HangSection({ profile, onChange }) {
+  useTr();
+  const custom = profile.hangSeconds != null;
+  return (
+    <section className="ui-panel fx-section" aria-label={tr("Сколько висит след")}>
+      <SegmentedControl
+        label={tr("Сколько висит след")}
+        size="sm"
+        value={custom ? "custom" : "game"}
+        onChange={(mode) =>
+          onChange({ hangSeconds: mode === "custom" ? (profile.hangSeconds ?? HANG_START_SECONDS) : undefined })
+        }
+        options={[
+          { value: "game", label: tr("Как в игре") },
+          { value: "custom", label: tr("Задать секунды") },
+        ]}
+      />
+      {custom && (
+        <Slider
+          label={tr("Видно")}
+          min={TRACER_HANG.min}
+          max={TRACER_HANG.max}
+          step={TRACER_HANG.step}
+          unit={tr(" с")}
+          editable
+          value={profile.hangSeconds}
+          onChange={(value) => onChange({ hangSeconds: value })}
+        />
+      )}
+      <p className="fx-hint">
+        {custom
+          ? tr("След остаётся на месте выстрела и гаснет сам: секунды — пока он хорошо виден. У очереди следов много, на слабом ПК это нагрузка.")
+          : tr("Штатный след мелькает один миг и пропадает.")}
+      </p>
+    </section>
+  );
+}
+
 export function ChanceSection({ profile, onChange }) {
   useTr();
   const copy = useEffectsCopy();
@@ -800,7 +845,13 @@ export default function TracerInspector({
     return <StyleSection profile={profile} onChange={change} />;
   if (tool === "colour")
     return <ColourSection key={profile.id} profile={profile} onChange={change} />;
-  if (tool === "size") return <SizeSection profile={profile} onChange={change} />;
+  if (tool === "size")
+    return (
+      <>
+        <SizeSection profile={profile} onChange={change} />
+        <HangSection profile={profile} onChange={change} />
+      </>
+    );
   if (tool === "weapons")
     return (
       <WeaponSection tracer={tracer} profile={profile} onChange={onChange} />

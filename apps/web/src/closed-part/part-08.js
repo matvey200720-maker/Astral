@@ -3,6 +3,9 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const DEMO_ANIMATION = closedPart;
-export const DEMO_LIST = closedPart;
-export const npcQaDemo = closedPart;
+export const captureFrameElement = closedPart;
+export const captureVideoElement = closedPart;
+export const createTabCapture = closedPart;
+export const isBlankFrame = closedPart;
+export const loadImage = closedPart;
+export const normalizeImage = closedPart;

@@ -1138,6 +1138,128 @@ internal static class YptEffectClones
         return true;
     }
 
+    private static readonly uint ParticleLifeProp =
+        new ParticleKeyframePropName("ptxEmitterRule:m_particleLifeKFP").Hash;
+    private static readonly uint SpawnOverDistProp =
+        new ParticleKeyframePropName("ptxEmitterRule:m_spawnRateOverDistKFP").Hash;
+
+    /*
+     * ЖИЗНЬ СЛЕДА И ПРОБНЫЕ ПРАВКИ «ВИСЕНИЯ» (13.12.2026, проба tracer-hang).
+     *
+     * У штатного bullet_tracer частица живёт 0,05–0,07 с (кадр эмиттера
+     * `m_particleLifeKFP`), эффект — 0,1 с, `MatrixWeight` частицы — 1 всю жизнь
+     * (приклеена к эффекту, который ведёт сама игра), спавна по пути нет.
+     * Правится только слот Astral: эмиттер и частица у него свои, штатные
+     * правила не затрагиваются.
+     *   • жизнь — кадр `m_particleLifeKFP` эмиттера, длительность эффекта — не
+     *     короче жизни + 0,5 с (эффект обязан дожить до гибели частицы);
+     *   • `MatrixWeight` — кадры `ptxu_MatrixWeight:m_mtxWeightKFP` частицы;
+     *   • спавн по пути — кадр `m_spawnRateOverDistKFP` (частиц на метр пути
+     *     эффекта); без `KeepOneShot` эмиттер перестаёт быть одноразовым и
+     *     сыплет только по пути: кадр частоты по времени — нули.
+     * Возвращает число тронутых эмиттеров.
+     */
+    internal static int TuneTracerHang(YptFile ypt, string name, YptHang hang)
+    {
+        var life = (float)hang.Life;
+        if (!(life >= 0.05f && life <= 10f))
+            throw new InvalidDataException($"YPT tracer life must be 0.05…10 s: {name}");
+        if (hang.MatrixWeight is { } weight && !(weight >= 0m && weight <= 1m))
+            throw new InvalidDataException($"YPT tracer matrix weight must be 0…1: {name}");
+        if (hang.SpawnPerMetre is { } rate && !(rate > 0m && rate <= 20m))
+            throw new InvalidDataException($"YPT tracer spawn per metre must be 0…20: {name}");
+        var effect = (ypt.PtfxList?.EffectRuleDictionary?.EffectRules?.data_items ?? [])
+            .SingleOrDefault(item => item is not null && string.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"YPT effect rule does not exist: {name}");
+        var touched = 0;
+        foreach (var item in effect.EventEmitters?.data_items ?? [])
+        {
+            if (item?.EmitterRule is null || item.ParticleRule is null) continue;
+            SetEmitterFrame(item.EmitterRule, ParticleLifeProp, new SharpDX.Vector4(life, life, 0.01f, 0.01f), name);
+            if (hang.SpawnPerMetre is { } perMetre)
+            {
+                var value = (float)perMetre;
+                SetEmitterFrame(item.EmitterRule, SpawnOverDistProp, new SharpDX.Vector4(value, value, 1f, 0f), name);
+                if (hang.KeepOneShot != true)
+                {
+                    item.EmitterRule.IsOneShot = 0;
+                    SetEmitterFrame(item.EmitterRule, SpawnRateProp, new SharpDX.Vector4(0f, 0f, 1f, 0f), name);
+                }
+            }
+            if (hang.MatrixWeight is { } mtx)
+            {
+                var weights = TracerMatrixWeights(item.ParticleRule);
+                if (weights.Length == 0)
+                    throw new InvalidDataException($"YPT tracer particle has no matrix weight behaviour: {name}");
+                foreach (var behaviour in weights)
+                    behaviour.mtxWeightKFP.Values = new ResourceSimpleList64<ParticleKeyframePropValue>
+                    {
+                        data_items = BuildFrames([(0f, new SharpDX.Vector4((float)mtx, (float)mtx, 0f, 0f))], name),
+                    };
+            }
+            touched += 1;
+        }
+        if (touched == 0) throw new InvalidDataException($"YPT tracer has no emitter to tune: {name}");
+        effect.DurationMin = Math.Max(effect.DurationMin, life + 0.5f);
+        effect.DurationMax = Math.Max(effect.DurationMax, life + 0.5f);
+        return touched;
+    }
+
+    private static void SetEmitterFrame(ParticleEmitterRule emitter, uint prop, SharpDX.Vector4 value, string label)
+    {
+        var target = (emitter.KeyframeProps ?? []).FirstOrDefault(entry => entry is not null && entry.Name.Hash == prop)
+            ?? throw new InvalidDataException($"YPT tracer emitter lacks a keyframe property: {label}");
+        target.Values = new ResourceSimpleList64<ParticleKeyframePropValue>
+        {
+            data_items = BuildFrames([(0f, value)], label),
+        };
+    }
+
+    private static ParticleBehaviourMatrixWeight[] TracerMatrixWeights(ParticleRule rule) =>
+        new[] { rule.AllBehaviours, rule.InitBehaviours, rule.UpdateBehaviours, rule.UpdateFinalizeBehaviours, rule.DrawBehaviours }
+            .SelectMany(list => list?.data_items ?? [])
+            .OfType<ParticleBehaviourMatrixWeight>()
+            .Distinct()
+            .ToArray();
+
+    /// <summary>Пережили ли сохранение жизнь, вес матрицы и спавн по пути — сверка после записи.</summary>
+    internal static bool TracerHangSurvived(YptFile ypt, string name, YptHang hang)
+    {
+        var effect = (ypt.PtfxList?.EffectRuleDictionary?.EffectRules?.data_items ?? [])
+            .SingleOrDefault(item => item is not null && string.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase));
+        if (effect is null || effect.DurationMax < (float)hang.Life + 0.5f - 1e-3f) return false;
+        var seen = 0;
+        foreach (var item in effect.EventEmitters?.data_items ?? [])
+        {
+            if (item?.EmitterRule is null || item.ParticleRule is null) continue;
+            seen += 1;
+            if (!FrameIs(item.EmitterRule, ParticleLifeProp, (float)hang.Life)) return false;
+            if (hang.SpawnPerMetre is { } perMetre)
+            {
+                if (!FrameIs(item.EmitterRule, SpawnOverDistProp, (float)perMetre)) return false;
+                if (hang.KeepOneShot != true && item.EmitterRule.IsOneShot != 0) return false;
+            }
+            if (hang.MatrixWeight is { } mtx)
+            {
+                var weights = TracerMatrixWeights(item.ParticleRule);
+                if (weights.Length == 0) return false;
+                foreach (var behaviour in weights)
+                {
+                    var frames = behaviour.mtxWeightKFP?.Values?.data_items ?? [];
+                    if (frames.Length == 0 || frames.Any(frame => frame is null || Math.Abs(frame.KeyframeValue.X - (float)mtx) > 1e-4f))
+                        return false;
+                }
+            }
+        }
+        return seen > 0;
+    }
+
+    private static bool FrameIs(ParticleEmitterRule emitter, uint prop, float x)
+    {
+        var frames = (emitter.KeyframeProps ?? []).FirstOrDefault(entry => entry is not null && entry.Name.Hash == prop)?.Values?.data_items ?? [];
+        return frames.Length == 1 && frames[0] is not null && Math.Abs(frames[0].KeyframeValue.X - x) <= 1e-4f;
+    }
+
     /*
      * ОДИН СПИСОК ЭВОЛЮЦИЙ НА ПРАВИЛО.
      *

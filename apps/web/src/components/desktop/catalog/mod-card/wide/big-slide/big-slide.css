@@ -1,0 +1,252 @@
+/*
+ * Большой слайд открытой карточки мода — «витрина», тем же языком, что открытая карточка звуков (выбор 14.12.2026): текущий кадр по центру своей формы, соседние
+ * выглядывают по бокам (приглушает их `card-poster-motion.css`), под кадром — что на нём и чем открыть, ниже — остальные кадры. Кадры и их содержимое — `card-gallery.css`.
+ */
+
+@layer overrides {
+  .desktop-app .mod-wide .xw-gallery.is-stage {
+    display: flex;
+    flex-direction: column;
+    padding: 7px 0 0;
+    /* Без `overflow: hidden`: сезонный сугроб лежит поверх верхней кромки галереи и не должен срезаться; ряд кадров и лента режут лишнее сами. */
+    /*
+     * Рамка вынесена на пиксель наружу с каждой стороны, чтобы не отнимать ширину у кадра. Не `outline`: обводка рисуется поверх содержимого и на каждом кадре перерисовывала слой
+     * во всю галерею (замер покоя ×4, 14.12.2026: 2,7 с против 2,2 с с рамкой за 4 с).
+     */
+    margin-inline: -1px;
+    border: 1px solid var(--astral-line);
+    background: radial-gradient(
+        ellipse 62% 70% at 50% 38%,
+        color-mix(in srgb, var(--astral-ink) 6%, transparent),
+        transparent 74%
+      ),
+      var(--astral-void);
+  }
+
+  /* Кадр стоит своей формой (скруглён по картинке), чёрных полей по бокам нет. */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image {
+    inset: 0;
+    width: auto;
+    max-width: 100%;
+    height: 100%;
+    margin: auto;
+    border-radius: var(--astral-radius-lg);
+    object-fit: contain;
+  }
+
+  /* Ширина и высота кадра — те же, что у галереи без витрины (`card-gallery.css`: 76 % при 16 : 9, один кадр — во всю ширину): витрина кадр не уменьшает. */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-track {
+    --bs-w: 76%;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-single .xw-track {
+    --bs-w: 100%;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide {
+    background: transparent;
+  }
+
+  /* Кадры со стрелками: стрелки — по середине кадра, а не всей витрины с подписью и лентой. */
+  .desktop-app .mod-wide .xw-reel {
+    position: relative;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live {
+    right: auto;
+    left: calc((100% - var(--bs-w)) / 2);
+    width: var(--bs-w);
+  }
+
+  /* Что на кадре, говорит подпись под ним: метки на самом кадре убраны, счётчик остаётся только для чтения с экрана. */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-chip,
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-name,
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live-chip {
+    display: none;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-counter {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Значок «открыть вид» на текущем кадре: тот же круг, что у ролика (`.xw-slide-play`), виден под курсором и при фокусе с клавиатуры. */
+  .desktop-app .mod-wide .xw-slide-run {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    display: grid;
+    place-items: center;
+    width: 76px;
+    height: 76px;
+    margin: -38px 0 0 -38px;
+    border: 1px solid var(--astral-line-focus);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--astral-void) 62%, transparent);
+    color: var(--astral-ink);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .desktop-app .mod-wide .xw-slide-run svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .desktop-app .mod-wide .xw-slide:is(:hover, :focus-visible) .xw-slide-run {
+    opacity: 1;
+  }
+
+  /* ---------- подпись и миниатюры ---------- */
+
+  /* Две строки: название и под ним «что это · чем открыть». Лента с подписью помещается под кадром в окне 1440 × 900, а высота подписи не меняется при листании. */
+  .desktop-app .mod-wide .xw-cap {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: 2px 8px;
+    min-width: 0;
+    padding: 8px 16px;
+    text-align: center;
+    /* Смена подписи и метки в ленте не пересчитывает раскладку и отрисовку всей витрины (замер листания ×4, 14.12.2026). */
+    contain: layout paint;
+  }
+
+  .desktop-app .mod-wide .xw-cap > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .desktop-app .mod-wide .xw-cap-kind:not([aria-hidden]) ~ .xw-cap-meta:not([aria-hidden])::before {
+    content: "·";
+    margin-right: 8px;
+  }
+
+  .desktop-app .mod-wide .xw-cap-kind,
+  .desktop-app .mod-wide .xw-cap-meta {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .mod-wide .xw-cap-title {
+    order: -1;
+    flex: 0 0 100%;
+    font-size: var(--astral-text-title);
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .desktop-app .mod-wide .xw-film {
+    display: flex;
+    padding: 4px 12px;
+    overflow: clip;
+    border-top: 1px solid var(--astral-line);
+    contain: layout paint;
+    container-type: inline-size;
+  }
+
+  .desktop-app .mod-wide .xw-film-row {
+    --xw-thumb-w: 128px;
+    --xw-thumb-gap: 8px;
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    gap: var(--xw-thumb-gap);
+    margin-inline: auto;
+    transition: transform var(--astral-duration) var(--astral-ease);
+    will-change: transform;
+  }
+
+  /* Текущий кадр в ленте: рамка и лёгкая подсветка отдельным слоем, переезжает сдвигом. Стили самих миниатюр при листании не меняются. */
+  .desktop-app .mod-wide .xw-film-mark {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--xw-thumb-w);
+    border: 1px solid var(--astral-line-focus);
+    border-radius: var(--astral-radius);
+    background: color-mix(in srgb, var(--astral-ink) 7%, transparent);
+    pointer-events: none;
+    transition: transform var(--astral-duration) var(--astral-ease);
+    will-change: transform;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .desktop-app .mod-wide .xw-film-row,
+    .desktop-app .mod-wide .xw-film-mark {
+      transition: none;
+    }
+  }
+
+  .desktop-app .mod-wide .xw-thumb {
+    display: flex;
+    flex: 0 0 var(--xw-thumb-w);
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: var(--astral-radius);
+    background: transparent;
+    color: var(--astral-ink-muted);
+    font: inherit;
+    font-size: var(--astral-text-small);
+    cursor: pointer;
+  }
+
+  .desktop-app .mod-wide .xw-thumb:hover {
+    color: var(--astral-ink);
+  }
+
+  .desktop-app .mod-wide .xw-thumb:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: -2px;
+  }
+
+  .desktop-app .mod-wide .xw-thumb-picture {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface);
+  }
+
+  /* Скругляется сама картинка, а не обрезка на плитке: одиннадцать скруглённых обрезок в ленте удлиняли кадры листания. Знак части обрезается по-прежнему. */
+  /* Картинка вне потока: без обрезки на плитке её собственные размеры растянули бы плитку выше 16 : 9. */
+  .desktop-app .mod-wide .xw-thumb-picture img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+  }
+
+  .desktop-app .mod-wide .xw-thumb-picture.is-sign {
+    overflow: hidden;
+  }
+
+  .desktop-app .mod-wide .xw-thumb-picture svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .desktop-app .mod-wide .xw-thumb-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    min-width: 0;
+    overflow: hidden;
+    line-height: 1.25;
+  }
+}

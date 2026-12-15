@@ -52,6 +52,7 @@ const PATHS = [
   "layer.shadowed",
   "layer.stock",
   "layer.unavailable",
+  "layer.foreignBase",
 ];
 
 const TEXTS = {
@@ -90,6 +91,7 @@ const TEXTS = {
     "Дубликат mods/update/update.rpf перекрывает оригинал — удалите его или отключите загрузчик, иначе моды не появятся",
     "Игра штатная, без модов: Astral пока её не трогает и подготовит сам, когда вы что-нибудь установите",
     (reason) => `Слой Astral не подготовлен: ${reason}`,
+    "Игра изменена другой сборкой — сначала Настройки → Игра → Сбросить GTA до стандартной",
   ],
   uk: [
     " та ",
@@ -126,6 +128,7 @@ const TEXTS = {
     "Дублікат mods/update/update.rpf перекриває оригінал — видаліть його або вимкніть завантажувач, інакше модів не буде",
     "Гра штатна, без модів: Astral поки що її не чіпає й підготує сам, коли ви щось встановите",
     (reason) => `Шар Astral не підготовлено: ${reason}`,
+    "Гру змінено іншою збіркою — спершу Налаштування → Гра → Скинути GTA до стандартної",
   ],
   en: [
     " and ",
@@ -162,6 +165,7 @@ const TEXTS = {
     "The duplicate mods/update/update.rpf shadows the original — remove it or turn off the loader, or mods will not show up",
     "The game is stock, with no mods: Astral won’t touch it now and will prepare it when you install something",
     (reason) => `Astral layer not prepared: ${reason}`,
+    "The game was changed by another build — first go to Settings → Game → Reset GTA to stock",
   ],
   de: [
     " und ",
@@ -198,6 +202,7 @@ const TEXTS = {
     "Das Duplikat mods/update/update.rpf überdeckt das Original — lösche es oder deaktiviere den Loader, sonst fehlen die Mods",
     "Spiel im Originalzustand, ohne Mods: Astral lässt es vorerst unberührt und bereitet es selbst vor, sobald du etwas installierst",
     (reason) => `Astral-Ebene nicht vorbereitet: ${reason}`,
+    "Das Spiel wurde von einem anderen Build verändert – zuerst Einstellungen → Spiel → GTA auf Standard zurücksetzen",
   ],
   pl: [
     " i ",
@@ -234,6 +239,7 @@ const TEXTS = {
     "Duplikat mods/update/update.rpf przesłania oryginał — usuń go lub wyłącz loader, inaczej mody się nie pojawią",
     "Gra oryginalna, bez modów: Astral na razie jej nie rusza i sam ją przygotuje, gdy coś zainstalujesz",
     (reason) => `Nie przygotowano warstwy Astral: ${reason}`,
+    "Grę zmienił inny build – najpierw Ustawienia → Gra → Przywróć standardowe GTA",
   ],
   fr: [
     " et ",
@@ -271,6 +277,7 @@ const TEXTS = {
     "Le doublon mods/update/update.rpf masque l’original — supprimez-le ou désactivez le chargeur, sinon les mods n’apparaîtront pas",
     "Jeu d’origine, sans mods\u00a0: Astral n’y touche pas et le préparera dès votre première installation",
     (reason) => `Couche Astral non préparée\u00a0: ${reason}`,
+    "Le jeu a été modifié par un autre build\u00a0: d’abord Paramètres → Jeu → Rétablir GTA d’origine",
   ],
 };
 
@@ -312,6 +319,9 @@ export function describeAstralLayer(layer, language) {
             : String(layer.reason),
         )
       : "";
+  /* Игра изменена другой сборкой (`foreignBase` ответа подготовки, `install-engine/foreign-base.js`): слой готов, но совет сильнее «готово» — сначала вернуть игру к стандартной. */
+  if (layer.foreignBase && (status === "ready" || status === "backup-only"))
+    return words.foreignBase;
   return LAYER_STATUSES.includes(status) ? words[status] : "";
 }
 

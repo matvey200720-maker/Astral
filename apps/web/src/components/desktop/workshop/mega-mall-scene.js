@@ -179,7 +179,7 @@ const LAMP_BUDGET = Object.freeze({ low: 2, medium: 4, high: 8 });
 const LAMP_CANDELA = 90;
 /* Свечение вывесок и витрин из самой геометрии: у материалов игры с
    emissive-шейдером в бандле есть карта свечения. */
-const EMISSIVE_GLOW = 1.4;
+export const EMISSIVE_GLOW = 1.4;
 
 /* Порядок загрузки бандлов: сначала само здание — его ждут, — потом подмены
    издалека (лёгкие), потом соседи и пропы. */
@@ -875,6 +875,8 @@ export function createMegaMallScene({
   /* Краска столбов: числа (`PAINT_PARS`) — общие на кадр, какой экземпляр красить — таблица слоёв партии. */
   let paintUniforms = null;
   const paintSpecs = new Map();
+  /* Детали, чьи экземпляры спрятаны целиком (`setPieceHidden`): печь обложек ставит на их места модели автора. */
+  const hiddenPieces = new Set();
   let model = null;
   let modelRadius = 0;
   let mounted = false;
@@ -2204,11 +2206,13 @@ export function createMegaMallScene({
         let changed = force;
         for (let index = 0; index < runtime.placements.length; index += 1) {
           where.setFromMatrixPosition(runtime.bases[index]);
-          const visible = lodVisible(
-            runtime.placements[index],
-            where.distanceTo(camera),
-            options,
-          );
+          const visible =
+            !hiddenPieces.has(runtime.key) &&
+            lodVisible(
+              runtime.placements[index],
+              where.distanceTo(camera),
+              options,
+            );
           if (runtime.visible[index] !== visible) {
             runtime.visible[index] = visible;
             changed = true;
@@ -2799,6 +2803,17 @@ export function createMegaMallScene({
       else paintSpecs.delete(key);
       /* Без спецификации метки стираются: краски нет, экземпляры — как в игре. */
       applyPaint(key);
+    },
+
+    /**
+     * Спрятать (или вернуть) все экземпляры детали секции: матрицы остаются (`pieceMatrices`), рисоваться они перестают. Печь обложек «Фонарей» ставит на места столбов улицы столбы
+     * автора. Годится до приезда деталей: бандл, что встанет позже, пересчитывается с учётом спрятанных (`evaluateLod`). Мастерская этим не пользуется.
+     */
+    setPieceHidden(key, hidden = true) {
+      if (hidden) hiddenPieces.add(key);
+      else hiddenPieces.delete(key);
+      evaluateLod(true);
+      ctx?.requestRender?.();
     },
 
     /**

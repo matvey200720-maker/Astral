@@ -58,6 +58,7 @@ const loadable = {
   timecycle: () => import("@modovik/timecycle"),
   bloodImport: () => import("@modovik/ptfx-studio/mod-import.js"),
   bloodCover: () => import("@modovik/ptfx-studio/blood-cover-pick.js"),
+  bloodStock: () => import("@modovik/bloodfx"),
   ptfxBase: () => import("../../../components/desktop/workshop/ptfx/ptfx-base-store.js"),
   minimapContract: () => import("@modovik/minimap-contract"),
   minimapLayout: () => import("../../../components/desktop/workshop/minimap-layout.js"),
@@ -124,12 +125,10 @@ const withoutDigits = (project) => {
 
 const isBloodBase = (file) => fileName(file).toLowerCase() === "bloodfx-base.dat";
 
-/* Известные штатные `bloodfx.dat` (sha256 файла из update.rpf): Legacy 1.0.3889. Незнакомый файл игры — чужие правки или новая сборка. */
-const STOCK_BLOODFX = new Set(["9c728db91c01a95188faf03bba6d837669022a143c819d2ba54fd8d49fcc1827"]);
-
-/* Текст штатной базы: из файла-базы, а без него — из хранилища мастерской (отказ хранилища не страшен). С `stockOnly` файл игры берётся, только когда он штатный:
-   с чужими правками ответ `""`, и разбор идёт против эталона Astral. */
-const bloodBaseText = async (baseFile, stockOnly = false) => {
+/* База, с которой сравнивают правку мода: файл-база из пакета, а без него — `bloodfx.dat` игры, и только штатный (`STOCK_BLOODFX_SHA256`). С чужими
+   правками в игре ответ `""`, и разбор идёт против эталона Astral: у кого редукс уже стоит, там эти же правила, разницы нет ни в одной клетке, и предпросмотр,
+   «Редактировать» и обложка отвечали отказом (BUBLIK REDUX, владелец 14.12.2026). Отказ хранилища мастерской не страшен. */
+const bloodBaseText = async (baseFile) => {
   const own = baseFile ? asText(baseFile.bytes) : "";
   if (own) return own;
   const { loadPtfxBase } = await loadable.ptfxBase();
@@ -140,8 +139,9 @@ const bloodBaseText = async (baseFile, stockOnly = false) => {
     loaded = null;
   }
   const game = loaded?.base?.bloodfx || "";
-  if (!game || !stockOnly) return game;
-  return STOCK_BLOODFX.has(await sha256Hex(new TextEncoder().encode(game))) ? game : "";
+  if (!game) return "";
+  const { STOCK_BLOODFX_SHA256 } = await loadable.bloodStock();
+  return STOCK_BLOODFX_SHA256.includes(await sha256Hex(new TextEncoder().encode(game))) ? game : "";
 };
 
 /* ---------- ветки по видам ---------- */
@@ -194,12 +194,12 @@ const BRANCHES = {
     return pack({ ...slotCover("minimap", project), screen }, found.moved ? job("minimap", { project, position: { differs: found.differs } }) : null);
   },
 
-  async "blood-routing"({ files, name, stockBlood }) {
+  async "blood-routing"({ files, name }) {
     const patchFile = files.find((file) => !isBloodBase(file));
     if (!patchFile) return null;
     const [parsed, patch] = attempt(() => JSON.parse(asText(patchFile.bytes)));
     if (!parsed) return null;
-    const baseText = await bloodBaseText(files.find(isBloodBase), stockBlood);
+    const baseText = await bloodBaseText(files.find(isBloodBase));
     const { impactFromBloodRouting } = await loadable.bloodImport();
     const [computed, got] = attempt(() => impactFromBloodRouting(patch, { name, baseText }));
     if (!computed || !got) return null;
@@ -290,11 +290,11 @@ const BRANCHES = {
 const WORKSHOP_TILE_KINDS = new Set(["msl-zones"]);
 
 export const importPart = async (kind, files = [], options = {}) => {
-  const { name = "", sound = null, palette = "game", state = null, still = false, hud = null, stockBlood = false } = options;
+  const { name = "", sound = null, palette = "game", state = null, still = false, hud = null } = options;
   if (WORKSHOP_TILE_KINDS.has(kind)) return pack(slotCover(kind, null), null);
   const pattern = PART_FILES[kind];
   if (!pattern) return null;
   const mine = files.filter((file) => pattern.test(fileName(file)));
   const branch = mine.length ? BRANCHES[kind] : null;
-  return branch ? branch({ files: mine, name, sound, palette, state, still, hud, stockBlood }) : null;
+  return branch ? branch({ files: mine, name, sound, palette, state, still, hud }) : null;
 };

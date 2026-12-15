@@ -99,6 +99,17 @@ const RECORD_IDS = [
   "900 950 965",
 ].flatMap((group) => group.split(" "));
 
+/* Свободные записи для разбора чужой правки: номера из файла игры, на которые клетки эталона не ведут, — есть куда переставить спорные клетки. Без них часть
+   модов с эталоном не открывалась. В обычный эталон не входят: им пользуются мастерская без игры и стенды, где эти номера заводят отдельно. */
+const SPARE_IDS = [
+  "031 032 033 034 050 051 052 053 054",
+  "501 502 503 504 505 506 508 560 562 565 570 575 580 581 585 586",
+  "701 702 801 802 803 804 805 806 960",
+].flatMap((group) => group.split(" "));
+
+/** Известные штатные `bloodfx.dat` (sha256 файла из update.rpf): Legacy 1.0.3889. Незнакомый файл игры — чужие правки или другая сборка игры. */
+export const STOCK_BLOODFX_SHA256 = Object.freeze(["9c728db91c01a95188faf03bba6d837669022a143c819d2ba54fd8d49fcc1827"]);
+
 const recordValues = (id) => {
   const weight = Math.min(1, (Number(id) % 100) / 10);
   const small = (weight * 0.45 + 0.35).toFixed(2);
@@ -123,7 +134,7 @@ const ladderLine = `# ${"BONE".padEnd(20)}${columns(BLOOD_WEAPON_CLASSES, 18)}`;
 
 const block = (name, body) => [`${name}_START`, "", ...body, "", `${name}_END`, ""];
 
-const buildText = () => {
+const buildText = (ids) => {
   const { placeholder, note } = ASTRAL_BLOOD_REFERENCE;
   const header = [
     "10.00",
@@ -134,7 +145,7 @@ const buildText = () => {
     "",
   ];
   const tableBody = [ladderLine, ...BLOOD_BODY_PARTS.map((bone) => boneLine(bone))];
-  const recordBody = RECORD_IDS.map((id) => columns(recordValues(id), 24).trimEnd());
+  const recordBody = ids.map((id) => columns(recordValues(id), 24).trimEnd());
   const sections = [
     ...BLOODFX_TABLES.flatMap(({ section }) => block(section, tableBody)),
     ...BLOODFX_RECORD_SECTIONS.flatMap(({ section }) => block(section, recordBody)),
@@ -143,5 +154,8 @@ const buildText = () => {
 };
 
 let referenceText;
+let spareText;
 
-export const referenceBloodFxDocument = () => parseBloodFx((referenceText ??= buildText()));
+/** Эталон; `spare` — со свободными записями (разбор правки мода без файла игры). */
+export const referenceBloodFxDocument = ({ spare = false } = {}) =>
+  parseBloodFx(spare ? (spareText ??= buildText([...RECORD_IDS, ...SPARE_IDS].sort())) : (referenceText ??= buildText(RECORD_IDS)));

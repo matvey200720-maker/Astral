@@ -368,6 +368,18 @@ export function registerInstallerIpc({
         edition: game.edition,
         stateDir: storageOptions.stateDir,
         assertRuntimeSafety,
+        /* Размер штатного update.rpf по описи — только когда подготовка снимает новую основу: «игра изменена другой сборкой» (`foreign-base.js`). Описи нет или она не читается — признак решается мёртвым местом. */
+        stockUpdateBytes: async () => {
+          const { stockUpdateBytes } = await import("./stock-reset/stock-update-size.js");
+          const userData = app.getPath("userData");
+          return stockUpdateBytes(
+            { gameRoot: game.path, edition: game.edition, store: game.store, executable: game.executable },
+            {
+              cacheDir: path.join(userData, "stock-manifests"),
+              localDirs: [process.env.ASTRAL_STOCK_MANIFESTS, process.resourcesPath && path.join(process.resourcesPath, "stock-manifests")],
+            },
+          );
+        },
       }),
       { roots: [storageOptions.stateDir, game.path] },
     );

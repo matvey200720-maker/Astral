@@ -104,7 +104,7 @@ import { createPtfxBaseCache, sourceStampOf } from "./ptfx-base-cache.js";
 import { readClipGrids, upsertClipRegions } from "./ptfx-clip-regions.js";
 import { planLampLightsPackage, setLampLightsPackage } from "./lamp-lights-package.js";
 import { buildBridgeFiles } from "./lamp-bridges.js";
-import { buildHighwayFiles } from "./highway-lights.js";
+import { buildHighwayFiles, highwayLodLights } from "./highway-lights.js";
 import { buildPoleFiles } from "./lamp-poles.js";
 import { createGameReader } from "./optimization-layers.js";
 /* Огни вдали пака правят редко: модуль грузится при первой правке, а не на старте главного процесса (потолок `main-startup-imports`). */
@@ -132,6 +132,10 @@ const defaultTools = () => ({
   bridgeFiles: buildBridgeFiles,
   /* Столбы вдоль загородных дорог: карты районов с новыми сущностями (`highway-lights.js`). */
   highwayFiles: buildHighwayFiles,
+  /* Огни вдали у столбов трасс — для пересборки патча без сборки карт (`highway-lights.js`). */
+  highwayLodLights,
+  /* Запись огней вдали у столбов трасс: загружается, только когда столбы включены и есть что дописывать. */
+  highwayLod: () => import("./highway-lod-lights.js"),
   /* Столбы: краска корпуса, блеск, прозрачность, украшения (`lamp-poles.js`). */
   poleFiles: buildPoleFiles,
 });
@@ -720,8 +724,9 @@ function patchManifest(name, actions) {
  */
 async function lodActions(context) {
   const rule = compileLodRule(context.project, context.models);
-  const result = await updateLodActions({ ...context, rule });
-  const pack = await packLodActions({ ...context, rule });
+  const kit = await highwayLodKit(context.tools, context.highwayLights, rule);
+  const result = await updateLodActions({ ...context, rule, kit });
+  const pack = await packLodActions({ ...context, rule, kit });
   result.actions.push(...pack.actions);
   result.pending.push(...pack.pending);
   result.skipped.push(...pack.skipped);
@@ -729,12 +734,31 @@ async function lodActions(context) {
   result.lights += pack.lights;
   result.packPairs = pack.pairs;
   result.packError = pack.error;
+  result.packHighwayLights = pack.highwayLights;
   return result;
 }
 
+/*
+ * Огни вдали у столбов трасс (ТЗ 14.12.2026, `highway-lod-lights.js`): огни по правилу работы и запись в пары набора.
+ * Без столбов (выключатели не включены, свет убран, мест нет) — `null`, и пары правятся ровно как раньше.
+ */
+async function highwayLodKit(tools, lights, rule) {
+  if (!lights?.length) return null;
+  const kit = await tools.highwayLod();
+  return { ...kit, lights: lights.map((light) => kit.tuneHighwayLight(light, rule)) };
+}
+
+/* Огни, которым не нашлось пары, и пары, которых не прочитали, — в «пропущено» отчёта. */
+function highwayLodSkips(assigned, label) {
+  return [
+    ...assigned.unreadable.map((item) => ({ lod: label, reason: item.reason })),
+    ...(assigned.unplaced.length ? [{ lod: label, reason: `огням вдали у столбов трасс (${assigned.unplaced.length}) не нашлось пары` }] : []),
+  ];
+}
+
 /* Набор огней вдали пака — правка по правилу, заплаткой `dlc_patch/<пак>/…` в update.rpf (`LOD_PACK_SETS`). */
-async function packLodActions({ io, tools, store, rule, out }) {
-  const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: null };
+async function packLodActions({ io, tools, store, rule, kit = null, out }) {
+  const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: null, highwayLights: 0 };
   let reader = null;
   try {
     reader = await tools.openPack(io.gameRoot, io.keys);
@@ -755,17 +779,21 @@ async function packLodActions({ io, tools, store, rule, out }) {
       const drop = () => {
         if (ours) result.actions.push({ action: "Delete", entry: set.overlay, bytes: Buffer.alloc(0), restore: true });
       };
-      if (!rule) {
+      if (!rule && !kit) {
         drop();
         continue;
       }
       const directory = path.join(out, `lod-pack-${flatName(set.overlay)}`);
       await fs.mkdir(directory, { recursive: true });
       const request = [];
+      const originals = [];
       for (const [index, pair] of pairs.entries()) {
         const files = [pair.lod, pair.distant].map((entry) => path.join(directory, `${index}-${path.posix.basename(entry)}`));
-        await fs.writeFile(files[0], await reader.read(`${set.archive}:${pair.lod}`));
-        await fs.writeFile(files[1], await reader.read(`${set.archive}:${pair.distant}`));
+        const bytes = [await reader.read(`${set.archive}:${pair.lod}`), await reader.read(`${set.archive}:${pair.distant}`)];
+        originals.push({ lod: bytes[0], distant: bytes[1] });
+        if (!rule) continue;
+        await fs.writeFile(files[0], bytes[0]);
+        await fs.writeFile(files[1], bytes[1]);
         request.push({
           lodInput: files[0],
           distantInput: files[1],
@@ -773,19 +801,36 @@ async function packLodActions({ io, tools, store, rule, out }) {
           distantOutput: `${files[1]}.out`,
         });
       }
-      const patched = await tools.patchLod({ gameRoot: io.gameRoot, rule, pairs: request });
+      const patched = rule ? await tools.patchLod({ gameRoot: io.gameRoot, rule, pairs: request }) : null;
+      /* Огни у столбов трасс: пара берётся по чистой основе, дописываются огни в то, что вышло после правила. */
+      const assigned = kit ? kit.assignHighwayLights(originals, kit.lights) : null;
+      if (assigned) result.skipped.push(...highwayLodSkips(assigned, set.overlay));
       const edits = [];
       let changedPairs = 0;
       let changedLights = 0;
       for (const [index, pair] of pairs.entries()) {
         const report = patched?.pairs?.[index] || {};
         if (report.skipped) result.skipped.push({ lod: pair.lod, reason: report.skipped });
-        if (!(Number(report.changed) > 0)) continue;
+        const changed = Number(report.changed) > 0;
+        const added = assigned?.byPair.get(index) || [];
+        let bytes = changed
+          ? { lod: await fs.readFile(request[index].lodOutput), distant: await fs.readFile(request[index].distantOutput) }
+          : null;
+        if (added.length) {
+          try {
+            const next = kit.appendHighwayLights(bytes?.lod ?? originals[index].lod, bytes?.distant ?? originals[index].distant, added);
+            bytes = { lod: next.lod, distant: next.distant };
+            result.highwayLights += added.length;
+          } catch (error) {
+            result.skipped.push({ lod: pair.lod, reason: `огни вдали у столбов трасс: ${String(error?.message || error)}` });
+          }
+        }
+        if (!bytes) continue;
         changedPairs += 1;
-        changedLights += Number(report.changed);
+        if (changed) changedLights += Number(report.changed);
         edits.push(
-          { name: path.posix.basename(pair.lod), bytes: await fs.readFile(request[index].lodOutput) },
-          { name: path.posix.basename(pair.distant), bytes: await fs.readFile(request[index].distantOutput) },
+          { name: path.posix.basename(pair.lod), bytes: bytes.lod },
+          { name: path.posix.basename(pair.distant), bytes: bytes.distant },
         );
       }
       if (!edits.length) {
@@ -816,7 +861,7 @@ async function packLodActions({ io, tools, store, rule, out }) {
     }
   } catch (error) {
     /* Лишняя заплатка не стоит сорванной установки: огни update.rpf и модели встанут и без неё. */
-    return { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: String(error?.message || error) };
+    return { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], error: String(error?.message || error), highwayLights: 0 };
   } finally {
     await reader?.close?.();
   }
@@ -824,9 +869,9 @@ async function packLodActions({ io, tools, store, rule, out }) {
 }
 
 /* Наборы update.rpf: пары из основы, правка по правилу, возврат наших файлов. */
-async function updateLodActions({ io, tools, store, rule, read, out }) {
+async function updateLodActions({ io, tools, store, rule, kit = null, read, out }) {
   const pairs = await listLodPairs(io);
-  const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [] };
+  const result = { actions: [], pending: [], pairs: 0, lights: 0, skipped: [], highwayLights: 0, highwayWidened: 0 };
   if (!pairs.length) return result;
   const files = await extractEntries(
     io,
@@ -845,41 +890,67 @@ async function updateLodActions({ io, tools, store, rule, read, out }) {
   }
   const restore = (entry, base) => ({ entry, bytes: base.bytes, restore: true });
   const writes = [];
-  if (rule && bases.length) {
-    const baseDirectory = path.join(out, "lod-base");
-    const outputDirectory = path.join(out, "lod");
-    await fs.mkdir(baseDirectory, { recursive: true });
-    await fs.mkdir(outputDirectory, { recursive: true });
+  /* Огни у столбов трасс: пара берётся по чистой основе, дописываются огни в то, что вышло после правила. */
+  const assigned = kit && bases.length ? kit.assignHighwayLights(bases.map(({ lod, distant }) => ({ lod: lod.bytes, distant: distant.bytes })), kit.lights) : null;
+  if (assigned) result.skipped.push(...highwayLodSkips(assigned, "update.rpf"));
+  if ((rule || assigned?.byPair.size) && bases.length) {
     const request = [];
-    for (const { pair, lod, distant } of bases) {
-      const lodInput = path.join(baseDirectory, flatName(pair.lod));
-      const distantInput = path.join(baseDirectory, flatName(pair.distant));
-      await fs.writeFile(lodInput, lod.bytes);
-      await fs.writeFile(distantInput, distant.bytes);
-      request.push({
-        lodInput,
-        distantInput,
-        lodOutput: path.join(outputDirectory, flatName(pair.lod)),
-        distantOutput: path.join(outputDirectory, flatName(pair.distant)),
-      });
+    let reports = [];
+    if (rule) {
+      const baseDirectory = path.join(out, "lod-base");
+      const outputDirectory = path.join(out, "lod");
+      await fs.mkdir(baseDirectory, { recursive: true });
+      await fs.mkdir(outputDirectory, { recursive: true });
+      for (const { pair, lod, distant } of bases) {
+        const lodInput = path.join(baseDirectory, flatName(pair.lod));
+        const distantInput = path.join(baseDirectory, flatName(pair.distant));
+        await fs.writeFile(lodInput, lod.bytes);
+        await fs.writeFile(distantInput, distant.bytes);
+        request.push({
+          lodInput,
+          distantInput,
+          lodOutput: path.join(outputDirectory, flatName(pair.lod)),
+          distantOutput: path.join(outputDirectory, flatName(pair.distant)),
+        });
+      }
+      const patched = await tools.patchLod({ gameRoot: io.gameRoot, rule, pairs: request });
+      reports = patched?.pairs || [];
     }
-    const patched = await tools.patchLod({ gameRoot: io.gameRoot, rule, pairs: request });
-    const reports = patched?.pairs || [];
-    bases.forEach(({ pair, lod, distant }, index) => {
+    for (const [index, { pair, lod, distant }] of bases.entries()) {
       const report = reports[index] || {};
       if (report.skipped) result.skipped.push({ lod: pair.lod, reason: report.skipped });
-      if (Number(report.changed) > 0) {
+      const changed = Number(report.changed) > 0;
+      const added = assigned?.byPair.get(index) || [];
+      if (added.length) {
+        try {
+          const next = kit.appendHighwayLights(
+            changed ? await fs.readFile(request[index].lodOutput) : lod.bytes,
+            changed ? await fs.readFile(request[index].distantOutput) : distant.bytes,
+            added,
+          );
+          result.pairs += 1;
+          if (changed) result.lights += Number(report.changed);
+          result.highwayLights += added.length;
+          if (next.grown) result.highwayWidened += 1;
+          writes.push({ entry: pair.lod, bytes: next.lod, base: lod });
+          writes.push({ entry: pair.distant, bytes: next.distant, base: distant });
+          continue;
+        } catch (error) {
+          result.skipped.push({ lod: pair.lod, reason: `огни вдали у столбов трасс: ${String(error?.message || error)}` });
+        }
+      }
+      if (changed) {
         result.pairs += 1;
         result.lights += Number(report.changed);
         writes.push({ entry: pair.lod, file: request[index].lodOutput, base: lod });
         writes.push({ entry: pair.distant, file: request[index].distantOutput, base: distant });
-        return;
+        continue;
       }
       /* Этой паре по правилу менять нечего, а в игре лежит наша прежняя
          запись — она возвращается к основе. */
       if (lod.ours) writes.push(restore(pair.lod, lod));
       if (distant.ours) writes.push(restore(pair.distant, distant));
-    });
+    }
   } else {
     for (const { pair, lod, distant } of bases) {
       if (lod.ours) writes.push(restore(pair.lod, lod));
@@ -980,6 +1051,9 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
       highwayLights: 0,
       highwayMaps: 0,
       highwayMissing: 0,
+      highwayLodLights: 0,
+      highwayLodPackLights: 0,
+      highwayLodWidened: 0,
       poles: 0,
       poleDecorated: 0,
       poleMissing: 0,
@@ -991,6 +1065,8 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
     const described = await describeModels(io, t, path.join(read, "models"));
     const compiled = compileLampModels(described.models, project);
     const packageFiles = [];
+    /* Огни вдали у столбов трасс: те же столбы, что встали (1в), а при «Убрать свет» их нет вовсе. */
+    let highwayLights = [];
     if (models) {
       const glassByModel = new Map();
       const glassModels = compiled.filter((item) => item.glass && described.files.get(item.model));
@@ -1139,11 +1215,21 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
           summary.highwayLights = highway.lights;
           summary.highwayMaps = highway.maps;
           summary.highwayMissing = highway.missing?.length || 0;
+          highwayLights = highway.lodLights || [];
         } finally {
           await reader.close();
         }
       }
+    } else if (highwayChanged(project.highway)) {
+      /* Пересборка из библиотеки: пакет движок держит сам, а огни вдали — файлы update.rpf, их собираем заново. */
+      const reader = await t.openGame(gameRoot, keys);
+      try {
+        highwayLights = await t.highwayLodLights({ reader, project });
+      } finally {
+        await reader.close();
+      }
     }
+    if (normalizeLampProject(project).light.off) highwayLights = [];
 
     /* 2. Файлы update.rpf. */
     const actions = [];
@@ -1164,6 +1250,7 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
       store,
       project,
       models: described.models,
+      highwayLights,
       read: path.join(read, "lod"),
       out,
     });
@@ -1174,6 +1261,9 @@ async function materialize(input, context, stateDir, tools, { models = true } = 
     summary.lodSkipped = lod.skipped.length;
     summary.lodPackPairs = lod.packPairs;
     summary.lodPackError = lod.packError;
+    summary.highwayLodLights = lod.highwayLights;
+    summary.highwayLodPackLights = lod.packHighwayLights;
+    summary.highwayLodWidened = lod.highwayWidened;
 
     const visual = visualAction({
       store,

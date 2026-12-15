@@ -128,7 +128,7 @@
     height: 44px;
   }
 
-  /* Окно галереи (режет лишнее) и один движущийся ряд кадров `.xw-strip`: сдвиг и плавность — у ряда, а не у каждого кадра (см. `shiftOf` в `CardGallery.jsx`). */
+  /* Окно галереи (режет лишнее) и один движущийся ряд кадров `.xw-strip`: сдвиг и плавность — у ряда, а не у каждого кадра (см. `centredShift` в `CardGallery.jsx`). */
   .desktop-app .mod-wide .xw-track {
     position: relative;
     overflow: hidden;
@@ -217,6 +217,10 @@
 
   .desktop-app .mod-wide .xw-slide-live[data-shown] {
     opacity: 1;
+  }
+
+  .desktop-app .mod-wide .xw-slide-live[data-sky-card] .sky-frame {
+    cursor: inherit;
   }
 
   .desktop-app .mod-wide .xw-slide-live .fx-frame {
@@ -524,8 +528,8 @@
   }
 
   /*
-   * Вид в кадре (06.12.2026, слово владельца: «сразу в этой картинке без доп окна»): слой ровно на месте текущего кадра — 76 % ширины ряда у левого края, у последнего из
-   * нескольких — у правого (`shiftOf`), у единственного — во всю ширину; высота — высота кадра (16 : 9). Стрелки и счётчик галереи стоят поверх слоя (идут позже в
+   * Вид в кадре (06.12.2026, слово владельца: «сразу в этой картинке без доп окна»): слой ровно на месте текущего кадра (ширину и место задаёт `big-slide/big-slide.css`);
+   * высота — высота кадра. Стрелки галереи стоят поверх слоя (идут позже в
    * документе, свой `z-index` слою не нужен). Метка вида — вверху слева, «Остановить предпросмотр» — внизу справа, обе тем же языком, что метка и счётчик кадра.
    */
   .desktop-app .mod-wide .xw-live {
@@ -539,11 +543,6 @@
     background: var(--astral-void);
   }
 
-  .desktop-app .mod-wide .xw-live.is-end {
-    right: 0;
-    left: auto;
-  }
-
   .desktop-app .mod-wide .xw-gallery.is-single .xw-live {
     width: 100%;
   }
@@ -552,6 +551,11 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+
+  /* У неба верх кадра занят лентой суток во всю ширину (`StageBar wide`): метка вида и переключатели «Небо/Анимация», «Погода» встают под ней, а не под неё (14.12.2026). */
+  .desktop-app .mod-wide .xw-live[data-view="timecycle"] :is(.xw-live-chip, .pv-inline-controls) {
+    top: 84px;
   }
 
   .desktop-app .mod-wide .xw-live-chip {
@@ -588,11 +592,6 @@
     color: var(--astral-ink);
     cursor: pointer;
     transition: background var(--astral-duration-fast) var(--astral-ease);
-  }
-
-  /* У последнего кадра счётчик галереи стоит в том же углу: кнопка встаёт левее него. */
-  .desktop-app .mod-wide .xw-live.is-end .xw-live-stop {
-    right: 96px;
   }
 
   .desktop-app .mod-wide .xw-live-stop svg {

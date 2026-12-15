@@ -1,7 +1,8 @@
 import { useLoaderPace } from "./use-loader-pace.js";
 import { LOADER_STAGES, loaderKit } from "./loader-kits.js";
 import { tr, useTr } from "../../../locales/ui.js";
-import { createElement as h, useEffect, useRef, useState } from "react";
+import { createElement as h, useContext, useEffect, useRef, useState } from "react";
+import { StageLoaderSkin } from "./stage-loader-skin.js";
 
 const SLOW_MS = 12000;
 const STAR =
@@ -293,7 +294,7 @@ function footOf(kit, seconds) {
 
 /* ---------- компонент ---------- */
 
-const StageLoader = (props) => {
+const StageLoaderCard = (props) => {
   useTr();
   const slow = useSlowFlag();
   const view = withDefaults(props, PROP_DEFAULTS);
@@ -341,6 +342,12 @@ const StageLoader = (props) => {
       footOf(kit, seconds),
     ),
   );
+};
+
+/* Внутри предпросмотра каталога карточку заменяет его загрузка (`stage-loader-skin.js`); ошибку с «Повторить» всегда показывает карточка. */
+const StageLoader = (props) => {
+  const Skin = useContext(StageLoaderSkin);
+  return Skin && !props.error ? h(Skin, props) : h(StageLoaderCard, props);
 };
 
 export {

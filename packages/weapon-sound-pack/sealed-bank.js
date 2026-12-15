@@ -32,6 +32,7 @@ const unknown = (reason) => ({ state: "unknown", reason });
 /* Заголовок AWC: признаки стоят в 16-битном слове по смещению 6; 2 — «данные потоков зашифрованы», 8 — то же у многоканального. */
 const FLAGS_AT = 6;
 const STREAM_SEAL_FLAGS = 0x0002 | 0x0008;
+const FLAG_MULTICHANNEL = 0x0004;
 
 /*
  * У банка, зашифрованного целиком, эти два признака не означают второго слоя шифрования: после общей расшифровки данные потоков
@@ -47,6 +48,39 @@ function dropStreamSealFlags(clear) {
     true,
   );
   return clear;
+}
+
+/**
+ * Открытый банк с чужим признаком «данные дорожек зашифрованы» (14.12.2026, пост «bogowskiy kovak sounds»): автор сохранил банки без
+ * шифрования целиком, но оставил в заголовке игровые биты 2 и 8. Дорожки у таких банков открыты (после снятия битов они звучат как
+ * обычный звук), а сборка слоя, увидев биты, отказывалась от банка — и падал разбор всего пака. Многоканальный банк (бит 4) — музыка, его
+ * это не касается.
+ */
+export function hasStaleStreamSeal(info) {
+  return (
+    !info.encrypted &&
+    (info.flags & STREAM_SEAL_FLAGS) !== 0 &&
+    (info.flags & FLAG_MULTICHANNEL) === 0
+  );
+}
+
+/**
+ * Такой банк против таблицы штатного звука: `stock` — дорожки штатные, банк в пак не идёт; `changed` — `bytes` без признаков шифрования
+ * дорожек, банк берётся; банка нет в таблице (банк дополнения, чужое имя) — тоже `changed`: штатного, с чем сверять, у него нет.
+ */
+export function openFlaggedBank(
+  { archive, bank, bytes },
+  tables = [stockTable(), stockPlayerTable()],
+) {
+  const digests = awcStreamDigests(bytes);
+  const stock = tables
+    .map((table) => stockBankOf(archive, bank, table))
+    .find(Boolean);
+  if (stock && sameSound(digests, stock)) return { state: "stock" };
+  return {
+    state: "changed",
+    bytes: dropStreamSealFlags(Uint8Array.from(bytes)),
+  };
 }
 
 /* Расшифрованный банк и отпечатки его дорожек; null — ключ или файл не те (после расшифровки это не банк). */

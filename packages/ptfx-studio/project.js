@@ -17,6 +17,7 @@ import {
   STUDIO_TRACER_WEAPON_IDS,
   TRACER_OWN_RADIUS,
   TRACER_OWN_SHOTS,
+  normalizeTracerHang,
 } from "@modovik/tracer-contract";
 import {
   TRACER_COLOUR_LIMIT,
@@ -377,12 +378,25 @@ function parseTracerProfile(input, index) {
     ownShotsRadius: ownRadiusOf(input.ownShotsRadius, base.ownShotsRadius, index),
     mode,
     weapons,
+    /* «Сколько висит» (14.12.2026): видимые секунды следа. Поле есть только у трассера, которому его задали, — без смены схемы:
+       канонический вид прежних работ остаётся прежним, а нет поля — «как в игре» (`TRACER_HANG` в tracer-contract). */
+    ...hangOf(input.hangSeconds, index),
     /* «Без трассера» (ТЗ 17.10.2026, вечер): у стволов трассера в игре нет
        следа. Поле есть только у включённого — без смены схемы: канонический
        вид прежних работ остаётся прежним. Вид, цвета и размер хранятся, пока
        след выключен, и вернутся с ним. */
     ...(input.off === true ? { off: true } : {}),
   };
+}
+
+/* «Сколько висит»: пусто — как в игре (поля нет); иначе секунды на шаге 0,1 в пределах договора. */
+function hangOf(value, index) {
+  if (value === undefined || value === null || value === "") return {};
+  try {
+    return { hangSeconds: normalizeTracerHang(value) };
+  } catch {
+    throw new Error(`Трассер ${index + 1}: «сколько висит» — от 0,1 до 5 секунд.`);
+  }
 }
 
 /* Радиус своих выстрелов: метры на шаге 0,5 в пределах договора. */

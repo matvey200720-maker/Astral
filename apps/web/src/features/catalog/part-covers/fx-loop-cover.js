@@ -10,7 +10,7 @@
  *   kill   — плита на `KILL_COVER_MS` после падения (как кадр серии v1), экранный эффект автора на своём пике (`killEffectPeakFrame`).
  *
  * Запись у всех трёх видов одна и та же (рифл, вид от третьего лица), чтобы плитки различались только эффектом. Эффекта на кадре нет (клон не собрался, слой пуст) — `{ reason }`
- * и обложка остаётся прежней: кадр без эффекта не обложка эффекта.
+ * и печь с `--fx-loops` обложку прежним путём не пишет (`cover-stage.js: SAY.fxLoopMissed`, станция: `loop-failed` в «доработать»): кадр без эффекта не обложка эффекта.
  */
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,7 +20,7 @@ import { killAfterMs } from "../../live-loop/loop-burst.js";
 import { createLoopFxStage } from "../../live-loop/loop-fx-layer.js";
 import { pickLoop } from "../../live-loop/loop-pick.js";
 import { createLoopPlayer } from "../../live-loop/loop-player.js";
-import { createLoopSource, createPlateDecoder } from "../../live-loop/loop-source.js";
+import { manualClock, playFrames, until, windowLoopSource } from "./loop-stepping.js";
 
 /* Размер обложки части — как у остальных кадров окна-съёмщика. */
 export const LOOP_COVER = Object.freeze({ width: 1200, height: 800 });
@@ -47,17 +47,11 @@ export const TRACER_WINDOW = Object.freeze({ zoom: 1.7, x: 0.46, y: 0.56 });
 /* Попадание: жертва в записи далеко, эффект мелкий — крупный план по ней, одинаковый у всех карточек вида. */
 export const HIT_WINDOW = Object.freeze({ zoom: 1.8, x: 0.5, y: 0.5 });
 
-const STEP_MS = 1000 / 60;
-const WAIT_LIMIT_MS = 60_000;
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 const MODE_OF_KIND = Object.freeze({ tracers: "tracer", "hit-effects": "hit", "kill-effects": "kill" });
 export const loopModeOfSlot = (slot) => MODE_OF_KIND[slot] || "";
 
-let source = null;
-/* Источник петель окна печи: плиты разбираются на главном потоке — страница собрана одним файлом, поток из `import.meta.url` в ней не открыть. */
-const loops = () => (source ??= createLoopSource({ decoder: createPlateDecoder({ threads: false }) }));
+/* Источник петель окна печи и ход часов — `loop-stepping.js` (их же берёт кадр прицела). */
+const loops = windowLoopSource;
 
 /** Запись набора для вида: рифл, от третьего лица, у попаданий — вблизи в грудь (кость задаёт зона). */
 export async function loopEntryFor(mode, bone = "chest") {
@@ -67,44 +61,6 @@ export async function loopEntryFor(mode, bone = "chest") {
   const wanted = LOOP_ENTRY[mode] ? all.find((item) => item.id === LOOP_ENTRY[mode]) : null;
   const entry = wanted || picked.entry;
   return entry ? { loop: { status: "ready", ...picked, entry, neighbours: [] }, all } : null;
-}
-
-/* Ждём, пока условие не выполнится (часы тикает печь, а не окно): декод кадров идёт сам, мы лишь не уходим дальше. */
-async function until(check, what, limit = WAIT_LIMIT_MS) {
-  const started = Date.now();
-  for (;;) {
-    const value = check();
-    if (value) return value;
-    if (Date.now() - started > limit) throw new Error(`${what}: не дождались за ${Math.round(limit / 1000)} с`);
-    await sleep(8);
-  }
-}
-
-/* Подставные часы проигрывателя: кадр запрашивает следующий тик, а печь отвечает ему временем по своему счёту. */
-function manualClock() {
-  let pending = null;
-  let at = 1000;
-  return {
-    raf(callback) {
-      pending = callback;
-      return 1;
-    },
-    caf() {
-      pending = null;
-    },
-    /* Один тик: время идёт вперёд на кадр (`advance`) или стоит (`false`). */
-    tick(advance = true) {
-      if (!pending) return false;
-      const run = pending;
-      pending = null;
-      if (advance) at += STEP_MS;
-      run(at);
-      return true;
-    },
-    get pending() {
-      return pending !== null;
-    },
-  };
 }
 
 const copyOf = (canvas, size = null) => {
@@ -205,22 +161,6 @@ async function mount({ mode, loop, base, props, clock, killAfter = undefined }) 
   };
 }
 
-/* Играем `frames` кадров вперёд: часы идут по 1/60 с, пока декодер не успевает — стоят. `each(index)` — после каждого целого кадра (разведка). */
-async function playFrames(clock, player, frames, each = null) {
-  const target = frames * STEP_MS;
-  let shown = 0;
-  player.play();
-  await until(() => {
-    clock.tick(true);
-    const index = Math.floor(player.timeMs / STEP_MS + 1e-6);
-    if (each && index > shown) {
-      shown = index;
-      each(index);
-    }
-    return player.timeMs >= target - 1e-6;
-  }, "петля не доиграла");
-  player.pause();
-}
 
 const BLANK = (reason) => ({ reason });
 
@@ -250,7 +190,23 @@ const PROBE = Object.freeze({ tracer: { width: 1200, height: 800 }, hit: { width
 /* Порог отличия канала (0–255) и наименьшая площадь отличия (точек окна), с которой эффект считается видимым. */
 const DIFF_LEVEL = 30;
 /* У трассера порог нулевой: тонкий след — честная плитка того же ракурса и мига (вспышка у дула есть всегда); площадь отличия пишется в подпись для разбора. */
-export const MIN_CHANGED = Object.freeze({ tracer: 0, hit: 30 });
+/* След — не исключение: нулевой порог пропускал кадр без следа (STRUGGLE v1, 15.12.2026: картинка следа автора — чёрный лист с прозрачностью до 22 %, отличие 0 на всех кадрах, а обложка писалась как «след»).
+   Настоящий тонкий след на плитке даёт сотни–тысячи точек (TEIKO V2: 1583), тот же порог 30, что у попадания, оставляет двукратный запас на самый тонкий. Пустой кадр отказывает (`unseen`). */
+export const MIN_CHANGED = Object.freeze({ tracer: 30, hit: 30 });
+
+/* Картинка следа автора рисует хоть что-то: точки заметной яркости и непрозрачности. Лист автора из чёрных точек с прозрачностью ≤ 22 % (STRUGGLE v1) следа не даёт —
+   это «автор убрал трассер», кадр снимается как у профиля «без трассера», а не отказом «след не виден». */
+const PICTURE_LEVEL = 32;
+const PICTURE_MIN_PIXELS = 16;
+export function pictureVisible(rgba) {
+  let count = 0;
+  for (let at = 0; at < rgba.length; at += 4) {
+    if (rgba[at + 3] >= PICTURE_LEVEL && Math.max(rgba[at], rgba[at + 1], rgba[at + 2]) >= PICTURE_LEVEL && (count += 1) >= PICTURE_MIN_PIXELS) return true;
+  }
+  return false;
+}
+
+const canvasVisible = (canvas) => pictureVisible(canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data);
 
 function probeOf(canvas, window, size) {
   const small = document.createElement("canvas");
@@ -309,13 +265,15 @@ export async function fxLoopTracerCover({ tracer = null, dds = null, off = false
   const base = await loadBase();
   if (!base) return BLANK("базы эффектов игры нет");
   const bare = emptySlot(base);
-  if (off) {
+  const quiet = async (why) => {
     /* Нечего измерять: тот же ракурс и момент, вспышка без следа. */
     const shot = await shoot({ mode: "tracer", base, stageProps: { slot: bare }, after: afterOne(TRACER_FRAMES) });
-    return shot.frame ? { png: await pngOf(covered(shot.frame, TRACER_WINDOW)), note: `${shot.entry.id} · вспышка без следа`, framed: "tracer-off" } : shot;
-  }
+    return shot.frame ? { png: await pngOf(covered(shot.frame, TRACER_WINDOW)), note: `${shot.entry.id} · вспышка без следа${why}`, framed: "tracer-off" } : shot;
+  };
+  if (off) return quiet("");
   const slot = dds ? slotOf(dds, base) : tracer ? profileSlot(tracer) : null;
   if (!slot) return BLANK("у трассера нет ни картинки следа, ни профиля");
+  if (dds && !canvasVisible(slot.canvas)) return quiet(" · картинка следа автора пустая");
   const shot = await measuredShot({ mode: "tracer", plain: { base, props: { slot: bare } }, withEffect: { base, props: { slot } }, total: TRACER_SERIES, from: 1, prefix: "loop-tracer", window: TRACER_WINDOW });
   if (!shot.frame) return shot;
   if (shot.area < MIN_CHANGED.tracer) return unseen("след", shot);
@@ -393,11 +351,24 @@ export async function fxLoopHitCover({ zone, head = null, bodyOwn = true, kit = 
 }
 
 /**
+ * Зоны, с которыми петля играет выстрел «с эффектом» карточки ядра. Петля играет только включённые зоны (`FxLoopStage`: плейлист — `enabled`), а план кадра
+ * (`coreCoverPlan`, общий со сценой fx-scenes) для правила автора даёт зону «тело» выключенной: сцена fx-scenes играла клон зоны из ядра и так. В петле такая зона
+ * молчит — правило автора не играло вовсе, и кадр «с эффектом» был байт в байт выстрелом без него (STRUGGLE v1 leks11k_body, 15.12.2026: отличие 0 на всех кадрах,
+ * подпись «эффекта на кадре нет»). Правило автора (стратегия author-hit, не `blank`) играет, как в живой петле карточки (`author-hit-base.js: authorZones`):
+ * зона включена, своих слоёв нет — играет клон в ядре сцены. Автор убрал попадание (`blank`) — зона молчит, и это правда.
+ */
+export function playedZones(card, plan, authorHit) {
+  const zones = plan?.withZones || {};
+  if (!authorHit || card?.strategy !== authorHit || card?.merge?.blank) return zones;
+  return Object.fromEntries(Object.entries(zones).map(([id, zone]) => [id, { ...zone, enabled: true, layers: [] }]));
+}
+
+/**
  * Карточка ядра эффектов («Эффекты»): правка из файлов карточки (`coreCoverPlan`) играет на записи попадания (или трассера — если правка задевает вспышку и след).
  * Автор убрал эффект — выстрел без него, честная подпись `hit-off`.
  */
 export async function fxLoopCoreCover({ card }) {
-  const [{ coreCoverPlan }, base] = await Promise.all([import("./core-cover.js"), loadBase()]);
+  const [{ AUTHOR_HIT, coreCoverPlan }, base] = await Promise.all([import("./core-cover.js"), loadBase()]);
   if (!base?.impact?.model && !base?.tracerScene?.exports?.length) return BLANK("правил эффектов из игры нет (--game, --keys)");
   const known = { ...(base.tracerScene?.sheets || {}), ...(base.impact?.sheets || {}) };
   const sheets = {};
@@ -408,12 +379,13 @@ export async function fxLoopCoreCover({ card }) {
   const plan = coreCoverPlan(base, { ...card, sheets });
   if (!plan.scene) return BLANK(plan.reason);
   const tracer = plan.scene === "tracer";
+  const withZones = playedZones(card, plan, AUTHOR_HIT);
   const mode = tracer ? "tracer" : "hit";
   const window = tracer ? TRACER_WINDOW : HIT_WINDOW;
   const shot = await measuredShot({
     mode,
     plain: { base, props: tracer ? {} : { zones: plan.withoutZones || {}, zone: "body" } },
-    withEffect: { base: plan.base, props: tracer ? {} : { zones: plan.withZones || {}, zone: "body" } },
+    withEffect: { base: plan.base, props: tracer ? {} : { zones: withZones, zone: "body" } },
     total: tracer ? TRACER_SERIES : HIT_SERIES,
     from: tracer ? 1 : 2,
     prefix: "loop-core",

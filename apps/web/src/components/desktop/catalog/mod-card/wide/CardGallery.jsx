@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CaretLeft,
   CaretRight,
@@ -21,6 +21,8 @@ import {
 } from "../../../../../utils/stage-photo.js";
 import { knownWeaponGroups, loopCardModeOfPart, useKnownWeaponGroups } from "../../../../../features/live-loop/loop-preview-source.js";
 import { loopQueryOfMode, prepareCardLoop, useLoopPoster } from "../../../../../features/live-loop/loop-poster.js";
+import { FrameCaption, FrameList } from "./big-slide/BigSlideParts.jsx";
+import "./big-slide/big-slide.css";
 
 /*
  * Галерея страницы мода (21.11.2026, макет «карточки»): большой кадр и виден край следующего. Кадры стоят в один ряд по 76 % ширины, ряд сдвигается плавно (длительность и кривая —
@@ -50,9 +52,37 @@ import { loopQueryOfMode, prepareCardLoop, useLoopPoster } from "../../../../../
 
 /* Живая петля эффекта на кадре части (трассер, попадания, килл-эффект): грузится, когда такой кадр стал текущим. */
 const LoopCardFrame = lazy(() => import("../../../../../features/live-loop/LoopCardFrame.jsx"));
+/* Городок с небом таймцикла на кадре части (14.12.2026): так же, только на текущем кадре. */
+const SkyCardFrame = lazy(() => import("../../../../../features/catalog/preview/SkyCardFrame.jsx"));
 
-const SHARE = 76;
 const GAP_PX = 12;
+
+/* Городок на кадре таймцикла не запускается, пока открывается страница мода и пока кадры листают: раньше этих сроков его кадр не ставится вовсе. */
+const SKY_QUIET_MS = 1600;
+const SKY_SETTLE_MS = 1500;
+
+/*
+ * Пора ли ставить тяжёлый кадр (городок): страница открылась и кадры не листают. Срок лежит в `quiet.until` (его отодвигает галерея) и перечитывается по таймеру; ушёл кадр из соседних —
+ * в следующий раз ждём снова, чтобы городок не строился посреди листания.
+ */
+function useCalm(quiet, wanted) {
+  const [calm, setCalm] = useState(false);
+  useEffect(() => {
+    if (!wanted) {
+      setCalm(false);
+      return undefined;
+    }
+    let timer = 0;
+    const wait = () => {
+      const left = (quiet?.until ?? 0) - performance.now();
+      if (left > 0) timer = setTimeout(wait, left);
+      else setCalm(true);
+    };
+    timer = setTimeout(wait, 0);
+    return () => clearTimeout(timer);
+  }, [quiet, wanted]);
+  return wanted && calm;
+}
 
 /* Рендер вещи в кадре 16 : 9: `margin` — доля высоты кадра с каждой стороны (в `fitInset` она же берётся от ширины при одинаковых полях), 0,07 даёт 86 % по высоте и 92 % по ширине, как у обложки; `contain` — пока замера нет. */
 export const CLOTHING_FIT = Object.freeze({ fallback: "contain", margin: 0.07 });
@@ -66,27 +96,23 @@ const posterOf = (item, cover) => {
   return item.src;
 };
 
-// Сдвиг ряда: у первого кадра ноль, у последнего — его правый край у края галереи, между ними — по кадру. Один сдвиг на весь ряд (`.xw-strip`), проценты — от ширины самого ряда (= ширины
-// галереи), поэтому кадр — 76 % и шаг — «76 % + зазор» без замеров. Раньше сдвиг и анимацию имел каждый кадр отдельно (14 переходов сразу): под нагрузкой они отставали друг от друга, кадр
-// «не вставал на место», а щелчок по виду «текущему» попадал в соседний (жалоба владельца 22.11.2026: пустота рядом с шестым кадром, предпросмотр не открывается, листание рывками).
-export const shiftOf = (at, count) => {
-  if (count < 2 || at === 0) return "0px";
-  const step = `(${SHARE}% + ${GAP_PX}px)`;
-  if (at === count - 1)
-    return `calc(${-(count - 1)} * ${step} + ${100 - SHARE}%)`;
-  return `calc(${-at} * ${step})`;
-};
+/* Сдвиг ряда: текущий кадр стоит по центру, соседние выглядывают по бокам; ширина кадра — переменная `--bs-w` (`big-slide/big-slide.css`). Один сдвиг на весь ряд (`.xw-strip`). */
+export const centredShift = (at) => `calc((100% - var(--bs-w)) / 2 - ${at} * (var(--bs-w) + ${GAP_PX}px))`;
 
-function Slide({
+function SlideView({
   entry,
   index,
-  at,
+  current,
+  near,
   view,
   badge,
   cover,
   width,
   live = null,
   loopPart = null,
+  sky = null,
+  skyQuiet = null,
+  playing = false,
   fit = false,
   onPick,
   onDead,
@@ -116,12 +142,23 @@ function Slide({
   /* Манифест ещё не ответил: серое место, но не обложка, которая тут же сменится роликом. */
   const awaiting = still.status === "pending";
   const label = badge?.label || view.captionOf?.(item) || "";
-  const near = Math.abs(index - at) <= 1;
+  /*
+   * Городок с небом вместо фото (14.12.2026): на кадре таймцикла фото из игры не стоит вовсе, соседний кадр нарисован один раз, облака плывут только на текущем.
+   * Файлы части не прочитались — стоит прежняя картинка.
+   */
+  const [skyState, setSkyState] = useState("wait");
+  const skyWanted = Boolean(sky) && skyState !== "failed";
+  const skyMounted = useCalm(skyQuiet, skyWanted && near && !playing);
+  useEffect(() => setSkyState("wait"), [sky?.id]);
+  /* Кадр ушёл из соседних или в нём открылся живой вид: следующий городок рисуется заново, и до первого кадра снова стоит скелет. */
+  useEffect(() => {
+    if (!skyMounted) setSkyState((now) => (now === "failed" ? now : "wait"));
+  }, [skyMounted]);
   return (
     <button
       ref={frameRef}
       type="button"
-      className={`xw-slide${index === at ? " is-current" : ""}${badge?.play ? " is-video" : ""}${badge ? "" : " is-still"}`}
+      className={`xw-slide${current ? " is-current" : ""}${badge?.play ? " is-video" : ""}${badge ? "" : " is-still"}`}
       aria-label={
         badge?.play
           ? badge.label || view.cardCopy.watchVideo
@@ -130,7 +167,7 @@ function Slide({
               ? tr("Открыть живой предпросмотр")
               : `${tr("Кадр")} ${index + 1}`)
       }
-      aria-current={index === at ? "true" : undefined}
+      aria-current={current ? "true" : undefined}
       title={entry.name || view.captionOf?.(item) || undefined}
       onClick={() => onPick(index)}
       data-audit-ignore="box-overflow"
@@ -139,26 +176,26 @@ function Slide({
         <span className="xw-slide-sign" aria-hidden="true">
           {optimizationPart(item.part) ? <OptimizationNotes part={item.part} language={view.language} /> : <PartSign part={item.part} />}
         </span>
-      ) : src || clip || awaiting ? (
+      ) : src || clip || awaiting || skyWanted ? (
         <>
           {/* Серое место, пока кадр едет: плиты идут волной слева направо (скелет, `docs/3D.md`, правило 22). */}
-          <PhotoSkeleton delay={skeletonDelay(index)} />
+          {!(skyMounted && skyState === "ready") && <PhotoSkeleton delay={skeletonDelay(index)} />}
           {clip && (
             <img
               key="clip"
               className="xw-slide-image"
               src={clip}
-              alt={index === at ? view.mod.name : ""}
+              alt={current ? view.mod.name : ""}
               data-photo=""
               data-loop-poster=""
               draggable="false"
               loading={near ? "eager" : "lazy"}
               decoding="async"
-              fetchPriority={index === at ? "high" : "low"}
+              fetchPriority={current ? "high" : "low"}
               onError={() => setBrokenStill(clip)}
             />
           )}
-          {sized && !clip && !awaiting && (
+          {sized && !clip && !awaiting && !skyWanted && (
             <img
               ref={fit ? art.ref : undefined}
               className="xw-slide-image"
@@ -166,12 +203,12 @@ function Slide({
               data-fit-ready={fit ? String(art.ready) : undefined}
               style={fit && art.mode === "fill" ? art.style : undefined}
               src={sized}
-              alt={index === at ? view.mod.name : ""}
+              alt={current ? view.mod.name : ""}
               data-photo=""
               draggable="false"
               loading={near ? "eager" : "lazy"}
               decoding="async"
-              fetchPriority={index === at ? "high" : "low"}
+              fetchPriority={current ? "high" : "low"}
               onLoad={
                 tube
                   ? (event) => {
@@ -200,7 +237,12 @@ function Slide({
           )}
         </span>
       )}
-      {live && index === at ? (
+      {skyMounted ? (
+        <Suspense fallback={null}>
+          <SkyCardFrame part={sky} still={!current} onState={setSkyState} />
+        </Suspense>
+      ) : null}
+      {live && current ? (
         <Suspense fallback={null}>
           <LoopCardFrame part={live} />
         </Suspense>
@@ -210,8 +252,14 @@ function Slide({
           <Play weight="fill" />
         </span>
       )}
+      {/* Текущий кадр с видом: значок ▶ под курсором и при фокусе — отдельной кнопки под кадром нет (слово владельца, 14.12.2026). */}
+      {badge && !badge.play && current && (
+        <span className="xw-slide-run" aria-hidden="true">
+          <Play weight="fill" />
+        </span>
+      )}
       {/* На кадре с живой петлёй плашки нет (владелец, 12.12.2026): что за кадр — только в подсказке (`title`), надпись на картинке не нужна. */}
-      {label && badge && !loopPart && (
+      {label && badge && !loopPart && !skyWanted && (
         <span className="xw-slide-chip" data-audit-ignore="caps">
           {label}
         </span>
@@ -224,6 +272,10 @@ function Slide({
   );
 }
 
+/* Кадр перерисовывается, только когда меняется то, что на нём: при листании это два-три кадра из всей ленты, а не все (замер листания ×4, 14.12.2026). */
+const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live);
+const Slide = memo(SlideView, (before, after) => Object.keys(after).every((key) => (key === "badge" ? sameBadge(before.badge, after.badge) : Object.is(before[key], after[key]))));
+
 export default function CardGallery({
   view,
   items,
@@ -232,10 +284,12 @@ export default function CardGallery({
   onOpen,
   badgeOf,
   liveOf = null,
+  skyOf = null,
   cover = "",
   stage = null,
   onStop = null,
   onDead = null,
+  kindLabel = "",
   fit = false,
 }) {
   const count = items.length;
@@ -244,6 +298,17 @@ export default function CardGallery({
   const root = useRef(null);
   const width = useStageThumbWidth(first, count > 0);
   const playing = Boolean(stage);
+  const quiet = useMemo(() => ({ mod: view.mod.id, until: performance.now() + SKY_QUIET_MS }), [view.mod.id]);
+  /* Кадр сменили — городок ждёт, пока листание не кончится: срок сдвигается, `useCalm` перечитывает его по своему таймеру. */
+  const settled = useRef(at);
+  useEffect(() => {
+    if (settled.current === at) return;
+    settled.current = at;
+    quiet.until = Math.max(quiet.until, performance.now() + SKY_SETTLE_MS);
+  }, [at, quiet]);
+  /* Нажатие на кадр читает свежие обработчики, а сама функция для кадров не меняется: иначе каждый кадр перерисовывался бы при каждом листании. */
+  const latestPick = useRef(null);
+  const onPick = useCallback((index) => latestPick.current(index), []);
   /* Вид запустили из панели «Состав», когда страница прокручена ниже галереи: кадр выезжает в поле зрения. */
   useEffect(() => {
     if (playing) root.current?.scrollIntoView?.({ block: "nearest" });
@@ -260,6 +325,8 @@ export default function CardGallery({
     for (const [mode, weaponGroups] of JSON.parse(nearbyLoops)) void prepareCardLoop(mode, { weaponGroups });
   }, [nearbyLoops, at]);
   if (count === 0) return null;
+  /* Метка кадра считается один раз на всю галерею: её читают кадр, подпись и лента. */
+  const badges = items.map(badgeOf);
 
   const step = (shift) => onActive((at + shift + count) % count);
   const onKeyDown = (event) => {
@@ -270,29 +337,28 @@ export default function CardGallery({
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -1 : 1);
   };
-  const pick = (index) => (index === at ? onOpen(index) : onActive(index));
+  latestPick.current = (index) => (index === at ? onOpen(index) : onActive(index));
   const stop = () => {
     onStop?.();
     root.current?.focus({ preventScroll: true });
   };
-  /* Слой вида — ровно на месте текущего кадра: у последнего из нескольких кадр прижат к правому краю (`shiftOf`), у остальных — к левому. */
-  const place = count > 1 && at === count - 1 ? " is-end" : "";
-
   return (
     <div
       ref={root}
-      className={`xw-gallery${count === 1 ? " is-single" : ""}${playing ? " is-playing" : ""}`}
+      className={`xw-gallery is-stage${count === 1 ? " is-single" : ""}${playing ? " is-playing" : ""}`}
       role="group"
       aria-roledescription="carousel"
       aria-label={view.cardCopy.frames}
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
-      {/* Ряд режет лишнее сам (`overflow: hidden`), а сдвиг стоит на каждом кадре: кадры не «вылезают» за ячейку, как их видит сверка экрана. */}
+      {/* Ряд кадров со стрелками: стрелки стоят по середине кадра, а подпись и лента идут ниже. */}
+      <div className="xw-reel">
+      {/* Ряд режет лишнее сам (`overflow: hidden`): кадры не «вылезают» за ячейку, как их видит сверка экрана. */}
       <div className="xw-track">
         <div
           className="xw-strip"
-          style={{ "--xw-shift": shiftOf(at, count) }}
+          style={{ "--xw-shift": centredShift(at) }}
           data-audit-ignore="box-overflow"
         >
           {items.map((entry, index) => {
@@ -302,16 +368,20 @@ export default function CardGallery({
                 key={entry.key}
                 entry={entry}
                 index={index}
-                at={at}
+                current={index === at}
+                near={Math.abs(index - at) <= 1}
                 view={view}
-                badge={badgeOf(entry)}
+                badge={badges[index]}
                 /* Запущенный вид закрывает кадр целиком: петля под ним не крутится зря. */
                 live={playing && index === at ? null : part}
                 loopPart={part}
+                sky={skyOf ? skyOf(entry) : null}
+                skyQuiet={quiet}
+                playing={playing && index === at}
                 fit={fit}
                 cover={cover}
                 width={width}
-                onPick={pick}
+                onPick={onPick}
                 onDead={onDead}
                 frameRef={index === 0 ? first : undefined}
               />
@@ -320,10 +390,11 @@ export default function CardGallery({
         </div>
         {stage && (
           <div
-            className={`xw-live${place}`}
+            className="xw-live"
             role="region"
             aria-label={stage.label || view.mod.name}
             data-kind={stage.kind || undefined}
+            data-view={stage.view || undefined}
             data-audit-ignore="box-overflow"
           >
             {stage.node}
@@ -368,6 +439,9 @@ export default function CardGallery({
           >{`${at + 1} / ${count}`}</span>
         </>
       )}
+      </div>
+      <FrameCaption view={view} items={items} at={at} badges={badges} kindLabel={kindLabel} />
+      <FrameList view={view} items={items} at={at} cover={cover} badges={badges} onPick={onActive} />
     </div>
   );
 }

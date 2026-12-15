@@ -4,24 +4,22 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import Skeleton from "../../../components/ui/Skeleton.jsx";
 import DesktopOverlayPortal from "../../../components/desktop/overlays/DesktopOverlayPortal.jsx";
-import { ImageSquare, X } from "../../../components/ui/icons.jsx";
-import {
-  LightFinder,
-  LightSweep,
-} from "../../../components/ui/light/LightContour.jsx";
-import { currentUiLanguage, tr, useTr } from "../../../locales/ui.js";
-import { placeProgressWords, usePlaceProgress } from "./place-progress.js";
+import { X } from "../../../components/ui/icons.jsx";
+import { tr, useTr } from "../../../locales/ui.js";
+import { usePlaceProgress } from "./place-progress.js";
 import { partPreviewKey, partRevisionOf } from "./preview-revision.js";
 import { LOOP_PREVIEW_MODES } from "../../live-loop/loop-availability.js";
 import { usePreviewPoster } from "../../live-loop/loop-poster.js";
 import { loadPartPreview } from "./preview-source.js";
-import { formatSize } from "../../../catalog-utils.js";
-import { trFill } from "../../../locales/tr-fill.js";
+import { StageLoaderSkin } from "../../workshop/stage-loader/stage-loader-skin.js";
+import PreviewLoad, { makeStageSkin } from "./load/PreviewLoad.jsx";
+import { windowWords } from "./load/preview-load-words.js";
 
 /*
  * Полный предпросмотр на весь экран окна (Каталог 2.0, часть 2, доски `Preview-*`): заголовок — имя мода, справа органы вида и ✕. Виды — миникарта, таймцикл (небо),
@@ -61,16 +59,6 @@ const VIEWS = {
   kill: lazy(() => import("../../live-loop/LoopPreviewView.jsx")),
 };
 
-/* Подпись загрузчика по виду: у арены — честно про минуты (подпись берётся при показе, язык окна уже известен). */
-const waitText = (kind) => {
-  if (kind === "arenas") return tr("Собираем зал арены — в первый раз это занимает несколько минут");
-  return LOOP_PREVIEW_MODES.includes(kind) ? tr("Загружаем живой кадр игры…") : tr("Загружаем живой предпросмотр");
-};
-
-/* Ход чтения файлов части: «0,2 МБ из 0,4 МБ»; размера в манифесте нет — строки нет. */
-const progressText = (progress) =>
-  progress && progress.total > 0 ? trFill("{0} из {1}", formatSize(progress.done, currentUiLanguage()), formatSize(progress.total, currentUiLanguage())) : "";
-
 // Часть читается один раз за показ: статус и данные. Часть — по номеру и версии, а не по объекту записи: каталог обновляет записи на ходу, и новая запись той же части с тем
 // же релизом не должна пересобирать вид (у арены это зал на минуты и сцена в видеокарте), а вышедшая новая версия — должна (`partRevisionOf`).
 export function usePartData(part, kind) {
@@ -98,32 +86,14 @@ export function usePartData(part, kind) {
   return state;
 }
 
-/* Подпись плашки: у места — честный ход Desktop («МБ из МБ» пока качает, «Разбираем файлы» после); пока он молчит (нет Desktop, часть из кэша) — общая подпись.
-   У видов петли — ход чтения файлов части (`progress`, «0,2 МБ из 0,4 МБ») рядом с подписью. */
-function WaitChip({ kind, progress = null }) {
-  const words = placeProgressWords(usePlaceProgress(kind === "places"));
-  const reading = progressText(progress);
-  return (
-    <span className="pv-loader-chip" data-long={kind === "arenas" ? "" : undefined}>
-      <ImageSquare aria-hidden="true" />
-      {words?.key === "download"
-        ? trFill("Загружаем файлы части: {0} МБ из {1} МБ", words.done, words.total)
-        : words?.key === "read"
-          ? tr("Разбираем файлы части")
-          : waitText(kind)}
-      {reading ? <span className="pv-loader-progress">{reading}</span> : null}
-      <i
-        className="pv-loader-bar"
-        aria-hidden="true"
-        data-determinate={words?.key === "download" ? "" : undefined}
-        style={words?.key === "download" ? { "--pv-fraction": words.fraction.toFixed(3) } : undefined}
-      />
-    </span>
-  );
+/* Загрузка предпросмотра (`load/`), одна во всех вкладках: слова по ходу окна — чтение файлов, ход Desktop у места, сборка вида. */
+function LoadNow({ kind, status, progress }) {
+  const place = usePlaceProgress(kind === "places");
+  return <PreviewLoad words={windowWords({ kind, status, progress, place })} />;
 }
 
-// Фото кадра (или серая плита) и загрузчик по центру: стоят, пока живая сцена не нарисовала первый кадр. Вид отказался (`note`) — вместо загрузчика слова, фото остаётся.
-function Waiting({ poster, shown, kind, note = "", progress = null }) {
+// Фото кадра (или серая плита) и загрузка у нижнего края: стоят, пока живая сцена не нарисовала первый кадр. Вид отказался (`note`) — вместо загрузчика слова, фото остаётся.
+function Waiting({ poster, shown, kind, note = "", progress = null, status = "loading" }) {
   return (
     <div className="pv-wait" aria-hidden={shown ? "true" : undefined}>
       {poster ? (
@@ -144,13 +114,7 @@ function Waiting({ poster, shown, kind, note = "", progress = null }) {
           </p>
         </div>
       ) : (
-        <>
-          {/* Ожидание кадра — язык «контур и свет» (макеты r8/loaders): видоискатель, светлый проход по кадру, подпись-плашка с бегущей чертой. */}
-          <LightFinder />
-          <LightSweep period={2.6} />
-          <div className="pv-loader" role="status">
-            <WaitChip kind={kind} progress={progress} />          </div>
-        </>
+        <LoadNow kind={kind} status={status} progress={progress} />
       )}
     </div>
   );
@@ -173,6 +137,8 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
   const limit = ARRIVE_LIMITS[kind] ?? ARRIVE_LIMIT_MS;
   const still = usePreviewPoster(LOOP_PREVIEW_MODES.includes(kind) ? kind : "", state.data?.weaponGroups);
   const picture = still.url || (still.status === "pending" ? "" : poster);
+  /* Сцена (арена, место) догружает листы под той же загрузкой, а не под карточкой мастерской «Накладываем текстуры». */
+  const skin = useMemo(() => makeStageSkin({ kind, poster: picture }), [kind, picture]);
 
   // Сцена не отозвалась — проявляем её всё равно (отказ сцены виден на ней самой). Виды без срока (арена) отвечают сами.
   useEffect(() => {
@@ -195,19 +161,21 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
   const View = VIEWS[kind];
   return (
     <div className="pv-stage" data-shown={shown ? "" : undefined} data-loop-poster={still.url ? "" : undefined}>
-      {!photoGone && <Waiting poster={picture} shown={shown} kind={kind} note={note} progress={state.progress} />}
+      {!photoGone && <Waiting poster={picture} shown={shown} kind={kind} note={note} progress={state.progress} status={state.status} />}
       {ready && !note && (
         <Suspense fallback={null}>
-          <div className="pv-live">
-            <View
-              data={state.data}
-              language={language}
-              slot={slot}
-              onReady={onShown}
-              onFail={fail}
-              registerEscape={registerEscape}
-            />
-          </div>
+          <StageLoaderSkin.Provider value={skin}>
+            <div className="pv-live">
+              <View
+                data={state.data}
+                language={language}
+                slot={slot}
+                onReady={onShown}
+                onFail={fail}
+                registerEscape={registerEscape}
+              />
+            </div>
+          </StageLoaderSkin.Provider>
         </Suspense>
       )}
     </div>

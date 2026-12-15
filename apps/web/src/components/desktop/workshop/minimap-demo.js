@@ -76,7 +76,8 @@ export function nextDemoTick(current) {
   const base = current.completed
     ? {
         ...current,
-        health: DEMO_HEALTH_MAX,
+        /* Запас начала: предпросмотр карточки начинает не с полного здоровья (`healthStart`, 70 — владелец 14.12.2026). */
+        health: current.healthStart ?? DEMO_HEALTH_MAX,
         armor: current.armorStart ?? DEMO_ARMOR_MAX,
         armorTick: 0,
         healthTick: 0,

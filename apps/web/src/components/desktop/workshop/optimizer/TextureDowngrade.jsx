@@ -241,6 +241,7 @@ export default function TextureDowngrade({
     <div className="texture-downgrade-panel opf-pane">
       <h3>{copy.title}</h3>
       <p className="opf-lead">{copy.lead}</p>
+      {/* Порядок — как просил владелец 14.12.2026: ступень и вес пакета, сразу под ними «Установить» и «Стандарт» (со строкой состояния рядом), и только потом пояснение, заметки и шаги. */}
       <div className="opf-sel">
         <div className="opf-sel-head">
           <span className="opf-sel-big">{copy.levels[shown]}</span>
@@ -248,17 +249,36 @@ export default function TextureDowngrade({
             {tr("Весит пакет: {0}").replace("{0}", sizeOf(shown))}
           </span>
         </div>
-        <p className="opf-sel-text">{copy.details[shown]}</p>
       </div>
-      <StatusLine tone={statusTone} failed={Boolean(failure)}>
-        {failure ? (
-          fillCopy(copy.failed, { reason: failureText(failure, gameRunning) })
-        ) : shown !== target && !job && supported ? (
-          <SelectedText text={status} />
-        ) : (
-          status
-        )}
-      </StatusLine>
+      <div className="opf-acts">
+        <Button
+          icon={<DownloadSimple />}
+          variant="primary"
+          title={pending ? copy.installHint : copy.installedSame}
+          disabled={!supported || !pending}
+          onClick={() => install(shown)}
+        >
+          {copy.install}
+        </Button>
+        <Button
+          icon={<ArrowCounterClockwise />}
+          title={copy.standardHint}
+          disabled={shown === 0}
+          onClick={() => choose(0)}
+        >
+          {copy.standard}
+        </Button>
+        <StatusLine tone={statusTone} failed={Boolean(failure)}>
+          {failure ? (
+            fillCopy(copy.failed, { reason: failureText(failure, gameRunning) })
+          ) : shown !== target && !job && supported ? (
+            <SelectedText text={status} />
+          ) : (
+            status
+          )}
+        </StatusLine>
+      </div>
+      <p className="opf-sel-text">{copy.details[shown]}</p>
       {legacy && !job && (
         <p className="texture-downgrade-legacy">
           {fillCopy(copy.legacy, { level: copy.levels[installed] })}
@@ -278,25 +298,6 @@ export default function TextureDowngrade({
           )}
         </p>
       )}
-      <div className="opf-acts">
-        <Button
-          icon={<DownloadSimple />}
-          variant="primary"
-          title={pending ? copy.installHint : copy.installedSame}
-          disabled={!supported || !pending}
-          onClick={() => install(shown)}
-        >
-          {copy.install}
-        </Button>
-        <Button
-          icon={<ArrowCounterClockwise />}
-          title={copy.standardHint}
-          disabled={shown === 0}
-          onClick={() => choose(0)}
-        >
-          {copy.standard}
-        </Button>
-      </div>
       {job ? (
         <InstallProgress job={job} lockLabel={tr("прервать нельзя")} />
       ) : (

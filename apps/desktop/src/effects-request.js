@@ -31,9 +31,11 @@
  * готовится заранее, чтобы в момент публикации хватило одной кнопки.
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { STOCK_BLOODFX_SHA256 } from "@modovik/bloodfx";
 import { readYptTextures } from "@modovik/ypt";
 import { BLOCK_FORMATS, decodeDds, wholeMipLevels, writeDdsHeader } from "@modovik/dds";
 import { fitDdsLayout } from "./dds-fit.js";
@@ -267,7 +269,16 @@ export function textureLayerSpec({
  * Сам файл собирает установщик у игрока (`blood-routing-v1`).
  */
 
-/** Файлы чистой игры для сравнения: ядро, weapons.meta, bloodfx.dat. */
+/**
+ * Текст `bloodfx.dat` игры, только когда он штатный, иначе `null`. С изменённым файлом (на этой машине уже стоит редукс) разница автора с игрой
+ * вышла бы пустой или чужой.
+ */
+export async function stockBloodText(file, known = STOCK_BLOODFX_SHA256) {
+  const bytes = await fs.readFile(file);
+  return known.includes(createHash("sha256").update(bytes).digest("hex")) ? bytes.toString("utf8") : null;
+}
+
+/** Файлы игры для сравнения: ядро, weapons.meta, bloodfx.dat. */
 async function gameFiles({ native, gameRoot, keys, context, stage, entries }) {
   if (!gameRoot || !native) return {};
   try {
@@ -683,13 +694,13 @@ export async function buildEffectsRequest({
 
     /* Кровь: правка bloodfx.dat слоем маршрутов поверх файла игрока. */
     let blood = null;
+    let bloodNotStock = false;
     if (authorBlood) {
       try {
         const gameBlood = game[BLOODFX_ENTRY.toLowerCase()];
-        blood = analyzeBloodRouting(
-          await fs.readFile(authorBlood, "utf8"),
-          gameBlood ? await fs.readFile(gameBlood, "utf8") : null,
-        );
+        const stockBlood = gameBlood ? await stockBloodText(gameBlood) : null;
+        if (gameBlood && stockBlood === null) bloodNotStock = true;
+        blood = analyzeBloodRouting(await fs.readFile(authorBlood, "utf8"), stockBlood);
       } catch (error) {
         notes.push(`bloodfx.dat автора не читается: ${error.message}`);
       }
@@ -703,7 +714,9 @@ export async function buildEffectsRequest({
     );
     if (blood && !blood.compared)
       notes.push(
-        "bloodfx.dat игры под рукой нет — правку крови не выделить, слой крови не собран.",
+        bloodNotStock
+          ? "bloodfx.dat в игре изменён или от другой сборки — правку крови не выделить, слой крови не собран. Разберите на чистой игре."
+          : "bloodfx.dat игры под рукой нет — правку крови не выделить, слой крови не собран.",
       );
     if (blood?.error) notes.push(`Правка крови не собирается: ${blood.error}`);
     let bloodLayer = null;

@@ -286,15 +286,8 @@
 
     & > .ui-media-card-like {
       right: 10px;
-      opacity: 0;
       top: 10px;
       transition: var(--astral-ease) opacity var(--astral-duration-fast), var(--astral-ease) color var(--astral-duration-fast), var(--astral-ease) border-color var(--astral-duration-fast);
-    }
-
-    &:hover > .ui-media-card-like,
-    &:focus-within > .ui-media-card-like,
-    & > .ui-media-card-like.is-liked {
-      opacity: 1;
     }
 
     &:focus-visible {
@@ -319,6 +312,29 @@
         opacity: 0;
       }
     }
+  }
+}
+
+/*
+ * Сердце и корзина на плитке мода — одно правило на все вкладки и полки (слово владельца 14.12.2026: «чтобы они нигде не
+ * отображались… но если наводишь, тогда появляется, и это везде»). Видны под курсором и по фокусу с клавиатуры (на карточке или
+ * на самом значке); отмеченные — в избранном, в корзине — видны всегда: это состояние. Щелчок мышью фокуса на значке не оставляет
+ * (`keepFocusAway`, MediaCard.jsx), а карточка, сфокусированная щелчком, значков не держит — поэтому `:focus-within:not(:focus)`,
+ * а не просто `:focus-within`. На сенсоре навести нечем — значки видны сразу.
+ */
+@media (hover: hover) {
+  /* Ход появления — тот же, что у строки цифр «Афиши» (`poster-card.css`: вход с задержкой, уход короче): значения берут листы сердца и корзины. */
+  .ui-media-card.is-store > :is(.ui-media-card-like, .cart-card-button) {
+    opacity: 0;
+    --tile-fade: var(--cm-leave, var(--astral-duration-slow));
+    --tile-wait: 0s;
+  }
+
+  .ui-media-card.is-store:is(:hover, :focus-visible, :focus-within:not(:focus)) > :is(.ui-media-card-like, .cart-card-button),
+  .ui-media-card.is-store > :is(.ui-media-card-like.is-liked, .cart-card-button.is-in-cart) {
+    opacity: 1;
+    --tile-fade: var(--cm-hover, var(--astral-duration-slow));
+    --tile-wait: 70ms;
   }
 }
 

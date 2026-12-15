@@ -3,4 +3,4 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const mountQaLiveModel = closedPart;
+export const prepareQaFixtures = closedPart;

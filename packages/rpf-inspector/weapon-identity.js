@@ -613,6 +613,71 @@ export function defaultMagazineModel(model) {
   return ODD_MAGAZINES[base] || `${base}_mag1`;
 }
 
+/*
+ * Компоненты ствола, которые игра вешает на него под ЧУЖИМ именем.
+ *
+ * Обычный компонент назван от ствола — `w_ar_carbinerifle_mag1` — и по
+ * имени файла видно, чей он. Но у части стволов игра берёт модель компонента
+ * у соседа (`COMPONENT_HEAVYRIFLE_CLIP_01` → `w_ar_specialcarbine_mag1`,
+ * служебный карабин — магазины карабина) или под именем, из которого ствол не
+ * вывести (`w_pi_ceramic_mag1`, `w_lr_40mm`). Автор пака прячет штатный
+ * магазин пустышкой с этим именем или кладёт свой; опись относила такой файл
+ * к соседнему стволу или к «неизвестным», и вместе со своим стволом он не
+ * ставился — в игре поверх магазина автора вставал штатный, чёрный.
+ *
+ * Список — из данных игры (`tools/data/weapon_data_v3717.json`, компоненты
+ * `*_CLIP_*` и `*_VARMOD_*` без `w_at_`): ключ — модель ствола, значение —
+ * модели его компонентов, чьё имя не начинается с модели ствола. Сверяет
+ * тест `tests/gunpack-attach.test.js`: каждый компонент из данных игры здесь
+ * есть. Сверх данных — пара к магазину, которую авторы кладут рядом (у
+ * точной винтовки в игре один магазин, а в паках лежат `_mag1` и `_mag2`):
+ * игра её не грузит, но файл не «опечатка». Модели, названные от ствола, и общие
+ * обвесы `w_at_*` здесь не нужны: их узнаёт `identifyWeaponModel`. Не
+ * входят барабаны-пустышки без `w_`-имени (`p_w_ar_musket_chrg`) — их файл
+ * ставить некуда — и стволы-обвесы MK2 (`w_ar_sc_barrel_1`): они едут как
+ * обвесы пака.
+ */
+const FOREIGN_COMPONENTS = Object.freeze({
+  w_ar_heavyrifleh: ["w_ar_specialcarbine_mag1", "w_ar_specialcarbine_mag2"],
+  w_ar_carbinerifle_reh: ["w_ar_carbinerifle_mag1", "w_ar_carbinerifle_mag2"],
+  w_ar_assaultrifle_smg: ["w_ar_assaultrifle_boxmag"],
+  w_ar_railgun_xm3: ["w_ar_railgun_mag1"],
+  w_pi_ceramic_pistol: ["w_pi_ceramic_mag1", "w_pi_sns_pistol_mag2"],
+  w_sr_precisionrifle_reh: [
+    "w_sr_w_sr_precisionrifle_reh_mag1",
+    "w_sr_w_sr_precisionrifle_reh_mag2",
+  ],
+  w_pi_wep1_gun: ["w_pi_wep1_mag1"],
+  w_lr_grenadelauncher: ["w_lr_40mm"],
+  w_me_knife_01: [
+    "w_me_knife_xm3",
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `w_me_knife_xm3_0${n}`),
+  ],
+});
+
+/* Модель компонента → ствол, которому он принадлежит по имени, когда имя
+   ни с каким стволом не совпадает (`identifyWeaponModel` отдаёт его ему). */
+const FOREIGN_OWNER = new Map();
+for (const [owner, names] of Object.entries(FOREIGN_COMPONENTS))
+  for (const name of names)
+    if (!FOREIGN_OWNER.has(name)) FOREIGN_OWNER.set(name, owner);
+
+/**
+ * Модели компонентов ствола, названные не от него (`w_ar_specialcarbine_mag1`
+ * у тяжёлой винтовки): они ставятся вместе со стволом, чьё бы имя ни стояло
+ * в файле. Для остальных стволов — пусто.
+ */
+export const weaponComponentModels = (model) =>
+  FOREIGN_COMPONENTS[cleanWeaponModel(model)] || [];
+
+/**
+ * Имя файла — настоящее имя компонента из данных игры под чужим стволом или
+ * с «лишней» приставкой (`w_sr_w_sr_precisionrifle_reh_mag1` у Rockstar именно
+ * такое): опечаткой автора оно не является и переименованию не подлежит.
+ */
+export const isGameComponentName = (name) =>
+  FOREIGN_OWNER.has(cleanWeaponModel(name));
+
 /**
  * Что это за модель.
  *
@@ -623,6 +688,9 @@ export function defaultMagazineModel(model) {
  *    известной модели в начале имени — на границе подчёркивания или цифры,
  *    чтобы `w_pi_pistolx` не стал пистолетом.
  *  • `unknown` — модель, которой в таблице нет.
+ *
+ * Компонент, названный не от ствола (`w_pi_ceramic_mag1`), узнаётся по
+ * таблице `FOREIGN_COMPONENTS` — как деталь своего ствола.
  */
 export function identifyWeaponModel(name) {
   const model = cleanWeaponModel(name);
@@ -636,6 +704,10 @@ export function identifyWeaponModel(name) {
   );
   if (known)
     return { kind: "weapon", model: known, weapon: byModel.get(known) };
+  /* Компонент под именем, из которого ствол не вывести (`w_pi_ceramic_mag1`):
+     он принадлежит стволу по данным игры. */
+  const owner = byModel.get(FOREIGN_OWNER.get(model));
+  if (owner) return { kind: "weapon", model: owner.model, weapon: owner };
   return { kind: "unknown", model };
 }
 

@@ -22,15 +22,30 @@ const FILE_ROUTE = /^\/api\/fx-scenes\/file\/([a-z-]+)\/([a-z]+)\/([A-Za-z0-9_-]
 
 const typeOf = (name) => (name.endsWith(".json") ? "application/json" : "image/png");
 
+/*
+ * Набор обложек «вечер» (14.12.2026): тот же формат v1 и те же сцены, что у набора сборки (`FX_SCENES_SET`, 25.10), но трассер сбоку
+ * (`tracer/rifle/rifle_tracer_side_01`) снят вечером, 20:30, видом от стрелка (аэропорт Сэнди-Шорс вместо дневного LSIA). Отличаются ровно три
+ * файла этой сцены (`scene.json`, `clean.png`, `depth.png`) и, значит, манифест. Только печь обложек: мастерская у людей по-прежнему берёт
+ * набор с CDN по `FX_SCENES_SET` (`apps/api/src/fx-scenes-set.js`) и этим набором не затронута. Печи сеть не нужна, поэтому SET здесь,
+ * а не в API; когда набор уйдёт на CDN и войдёт в `FX_SCENES_SET`, эта константа лишняя.
+ */
+export const FX_COVER_EVENING_SET = "f26d229e74021fd90f52300d13c0a5f6ce1d70c5b25303250d563322bb7ce6ba";
+
+/** SET'ы, которые печь принимает: набор сборки и вечерний набор обложек. Каждая папка набора сверяется только со своим SET, подмены нет. */
+export function acceptedCoverSets(buildSet) {
+  return [...new Set([buildSet, FX_COVER_EVENING_SET].filter((item) => HEX.test(String(item || ""))))];
+}
+
 /**
  * Открыть набор в папке `dir`.
  * @param {object} options
  * @param {string} options.dir — папка набора (`…/fx-scenes/v1`)
- * @param {string} options.set — sha256 манифеста, который принимает сборка
+ * @param {string|string[]} options.set — sha256 манифеста, который принимает сборка (или список принимаемых: `acceptedCoverSets`)
  * @returns {Promise<{ manifest: object, scenes: number, respond: (url: URL) => Promise<{ status: number, type?: string, body?: Buffer|string }> }>}
  */
 export async function openFxCoverSet({ dir, set }) {
-  if (!HEX.test(String(set || ""))) throw new Error("Для набора сцен нужен SET — sha256 манифеста (apps/api/src/fx-scenes-set.js).");
+  const accepted = (Array.isArray(set) ? set : [set]).map(String);
+  if (!accepted.length || !accepted.every((item) => HEX.test(item))) throw new Error("Для набора сцен нужен SET — sha256 манифеста (apps/api/src/fx-scenes-set.js).");
   const root = path.resolve(dir);
   let manifestBytes;
   try {
@@ -38,7 +53,7 @@ export async function openFxCoverSet({ dir, set }) {
   } catch {
     throw new Error(`В папке набора сцен нет manifest.json: ${root}`);
   }
-  if (sha256(manifestBytes) !== set) throw new Error(`Манифест набора сцен не тот, что в сборке: sha256 ${sha256(manifestBytes)}, в сборке ${set}. Набор неизменяем — нужна сборка с его SET.`);
+  if (!accepted.includes(sha256(manifestBytes))) throw new Error(`Манифест набора сцен не тот, что в сборке: sha256 ${sha256(manifestBytes)}, в сборке ${accepted.join(", ")}. Набор неизменяем — нужна сборка с его SET.`);
   const manifest = parseManifest(manifestBytes.toString("utf8"));
   const manifestJson = JSON.stringify(manifest);
   /* Файл, прошедший сверку, второй раз не читается: окно просит одни и те же кадры у каждой части. */

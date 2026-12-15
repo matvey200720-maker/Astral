@@ -55,6 +55,8 @@ const WHEEL_ZOOM = 0.0016;
  */
 const CLOUD_FRAME_MS = 1000 / 30 - 4;
 const CLOUD_MAX_STEP_MS = 100;
+/* Кадр слайда (`bare`): двенадцати кадров в секунду медленным облакам хватает, а видеочипу вдвое легче. */
+const BARE_CLOUD_FRAME_MS = 1000 / 12 - 4;
 
 /* Шаг ленты — три минуты; стрелки в поле часов шагают так же, с Shift — по
    полчаса. Набранное время держится с точностью до минуты. */
@@ -308,6 +310,10 @@ export default function SkyStage({
   city = true,
   /* Кадр — жилец рендерера окна (шаг Б фазы 5), а не свой контекст WebGL. */
   share = false,
+  /* Только кадр, без ленты суток и кнопки вида: слайд карточки каталога (`SkyCardFrame`). Облака там плывут реже (`BARE_CLOUD_FRAME_MS`): кадр не правят, на него смотрят. */
+  bare = false,
+  /* Нарисован один раз и стоит (соседний кадр карточки): облака не плывут. */
+  still = false,
   /* Прогон суток: `{ autoStart, loop }` — предпросмотр каталога гонит сутки сам и по кругу; у мастерской `null`. */
   dayPlay = null,
   /* Прогон суток пошёл или встал: `(идёт) => void` — редактор не трогает ленту, пока человек гонит сутки. */
@@ -336,6 +342,9 @@ export default function SkyStage({
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const sceneTimeRef = useRef(0);
+  const stillRef = useRef(still);
+  stillRef.current = still;
+  const cloudFrameRef = useRef(bare ? BARE_CLOUD_FRAME_MS : CLOUD_FRAME_MS);
   const loopingRef = useRef(false);
   const dirtyRef = useRef(false);
   const [camera, setCamera] = useState(DEFAULT_CAMERA);
@@ -468,10 +477,11 @@ export default function SkyStage({
     let frame = 0;
     const loop = (now) => {
       frame = requestAnimationFrame(loop);
+      if (stillRef.current && !dirtyRef.current) return;
       if (last)
         sceneTimeRef.current += Math.min(now - last, CLOUD_MAX_STEP_MS) / 1000;
       last = now;
-      if (!dirtyRef.current && now - drawnAt < CLOUD_FRAME_MS) return;
+      if (!dirtyRef.current && now - drawnAt < cloudFrameRef.current) return;
       dirtyRef.current = false;
       drawnAt = now;
       drawRef.current?.();
@@ -573,6 +583,7 @@ export default function SkyStage({
           </p>
         )}
       </div>
+      {!bare && (
       <StageBar wide className="sky-stage-bar" label={tr("Время суток")}>
         <SkyTimebar
           hour={hour}
@@ -595,6 +606,7 @@ export default function SkyStage({
           />
         )}
       </StageBar>
+      )}
     </div>
   );
 }

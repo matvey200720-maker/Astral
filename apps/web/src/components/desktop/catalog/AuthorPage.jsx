@@ -133,7 +133,7 @@ export default function AuthorPage({ mod, allMods = [], catalogMods = [], langua
   const cardOf = (one) => {
     const group = one.reduxLead && showcase.groups.find(({ id }) => id === one.reduxGroup);
     if (group) {
-      return <ReduxGroupCard key={one.id} group={group} lead={one} components={showcase.componentCounts.get(group.id) || 0} words={words} onOpen={openGroup} />;
+      return <ReduxGroupCard key={one.id} group={group} lead={one} components={showcase.componentCounts.get(group.id) || 0} words={words} onOpen={openGroup} liked={liked.has(one.id)} onFavorite={onFavorite} />;
     }
     const shared = { mods: showcase.pageMods, redux: showcase.parents.get(one.id) || null, liked: liked.has(one.id) };
     return <CatalogModCard key={one.id} mod={one} {...shared} language={language} words={words} onFavorite={onFavorite} onSelect={openMod} />;

@@ -302,8 +302,12 @@ export function fittedFrame(spec) {
   return { ...spec, fit: spec.fit || true, view: { ...spec.view, zoom: Math.max(1, spec.view?.zoom ?? 1) } };
 }
 
+/* Строка о ближней плоскости последнего снимка (`coverNote` кадра): печь пишет её в журнал рядом с обложкой. */
+let lastShotNote = "";
+export const shotNote = () => lastShotNote;
+
 /* Сам снимок — шаг очереди: кадр, облик, свои объекты, ожидание листов. */
-async function shoot({ url, look, frame, parts = null, hidden = null, objects = null, daylight = null, lamps = null, width = 480, height = 300 }, live, hold = null) {
+async function shoot({ url, look, frame, parts = null, hidden = null, objects = null, daylight = null, lamps = null, coverDepth = false, width = 480, height = 300 }, live, hold = null) {
   /* Кадр снимков заводится в тихую минуту: новый контекст WebGL и отражения
      студии — ~150 мс главного потока, и посреди прокрутки полки это рывок
      (стенд, ночь 12.10.2026). */
@@ -324,6 +328,8 @@ async function shoot({ url, look, frame, parts = null, hidden = null, objects = 
   stage.setFrame(spec);
   /* Фон кадра — светлый для прозрачных и тёмных объёмов (`backdrop: "light"` в рамке плана обложки); у остальных снимков — тёмный пол, как всегда. */
   stage.setBackdrop?.(spec?.backdrop);
+  /* Ближняя плоскость от сцены (`cover-near.js`) — только по просьбе вызова (`coverDepth`: обложки сцен из мода, орбитальный кадр здания/места); остальным кадр сам сбрасывает на 0,05. */
+  stage.setCoverDepth?.(coverDepth === true);
   /* Свой свет кадра (зал арены: экспозиция по яркости, холодный фон) — после рамки: расстановка света берёт её центр и размах. */
   if (daylight) stage.setDaylight(daylightFor(asset, daylight));
   /* Лампы кадра (ночной кадр фонаря: свет из записей модели) — слоты ближних к камере, `lamp-slots.js`; снимаются вместе со снимком. */
@@ -357,6 +363,7 @@ async function shoot({ url, look, frame, parts = null, hidden = null, objects = 
       return { held: await hold({ stage, asset, live, complete: absent === 0, missing: absent }) };
     }
     stage.render();
+    lastShotNote = stage.coverNote?.() || "";
     /* Контекст потерян — снимка нет (и в хранилище не ляжет пустая плитка). */
     if (stage.lost) return null;
     /* Листы игры, что не дошли и могут дойти, — кадр неполный (поверхности

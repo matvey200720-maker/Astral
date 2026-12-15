@@ -123,6 +123,61 @@ export function tracerNearHide(radius = TRACER_OWN_RADIUS.standard) {
 
 export const TRACER_NEAR_HIDE = tracerNearHide(TRACER_OWN_RADIUS.standard);
 
+/*
+ * Сколько висит след (владелец, 13.12.2026: «поставили 3 секунды — он не пропадает»).
+ *
+ * Штатный след живёт один кадр. Замер в игре 14.12.2026 (проба `tools/ingame-qa/tracer-hang-*`, заходы 4–5, статуи в 5 м, итог — в
+ * `docs/PTFX-TRACERS-EFFECTS.md`): правило слота с жизнью частицы 3 с, весом матрицы 0, частицами по пути выстрела и «одиночный остаётся»
+ * (слот d пробы) держит полосу на месте — границы следа не сдвинулись ни на пиксель, пуля с ним не уходит — и гасит её по альфе:
+ * хорошо виден ≈ 1,9 с из 3 (0,64 жизни), следы гаснут к 2,3 с. Кривую альфы не трогаем: затухание «как в игре».
+ *
+ * Поэтому в проекте — ВИДИМЫЕ секунды (`hangSeconds`), а помощнику уходит жизнь частицы: секунды ÷ `visibleShare`.
+ * Нет поля — след как в игре, правило слота не меняется. Предел 5 с: замерено до жизни 3 с, дальше экстраполяция коэффициента, и каждый
+ * висящий след — отдельный эффект в пуле игры (очередь 13 выстрелов в секунду × 5 с = 65 живых эффектов на ствол).
+ */
+export const TRACER_HANG = Object.freeze({
+  min: 0.1,
+  max: 5,
+  step: 0.1,
+  /* Доля жизни частицы, пока след ещё хорошо виден (замер: жизнь 3 с — виден до 1,9 с). */
+  visibleShare: 0.64,
+  /* Частиц на метр пути и «одиночный остаётся» — как у слота d пробы, единственного видного и очередью, и одиночным. */
+  spawnPerMetre: 0.34,
+  /* Кривая для превью: полная яркость до `holdShare` видимого срока, к `endShare` — ноль (замер слота d: 80 % на 0,62, 21 % на 1,0). */
+  holdShare: 0.45,
+  endShare: 1.15,
+});
+
+/** Секунды «сколько висит» перед записью в проект или патч: шаг 0,1 с в пределах договора; не число или вне предела — ошибка. */
+export function normalizeTracerHang(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value < TRACER_HANG.min - 1e-9 || value > TRACER_HANG.max + 1e-9)
+    throw new Error("Сколько висит след: от 0,1 до 5 секунд.");
+  return Number((Math.round(value / TRACER_HANG.step) * TRACER_HANG.step).toFixed(1));
+}
+
+/** Правка правила слота для помощника (`rulePatches[].hang`): жизнь частицы по видимым секундам и приёмы слота d пробы. */
+export function tracerHangRule(seconds) {
+  const visible = normalizeTracerHang(seconds);
+  return Object.freeze({
+    life: Number((visible / TRACER_HANG.visibleShare).toFixed(3)),
+    matrixWeight: 0,
+    spawnPerMetre: TRACER_HANG.spawnPerMetre,
+    keepOneShot: true,
+  });
+}
+
+/** Яркость висящего следа (0…1) через `age` секунд после выстрела, если он виден `seconds` секунд: ровно, потом спад к нулю. */
+export function tracerHangAlpha(age, seconds) {
+  const visible = Number(seconds);
+  const at = Number(age);
+  if (!(visible > 0) || !Number.isFinite(at) || at < 0) return 0;
+  const share = at / visible;
+  if (share <= TRACER_HANG.holdShare) return 1;
+  if (share >= TRACER_HANG.endShare) return 0;
+  return 1 - (share - TRACER_HANG.holdShare) / (TRACER_HANG.endShare - TRACER_HANG.holdShare);
+}
+
 /** Дальность «вблизи следа нет» перед патчем ядра: `{ from, to }` в метрах. */
 export function normalizeTracerNearHide(input = {}) {
   const from = Number(input?.from);

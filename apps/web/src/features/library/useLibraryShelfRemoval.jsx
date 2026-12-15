@@ -6,6 +6,7 @@ import {
   LibraryTrashButton,
 } from "./LibraryRemoval.jsx";
 import { libraryDuplicates } from "./library-duplicates.js";
+import { rowIdOf, unitsOfRow } from "./library-rows.js";
 import { entriesCarrying, libraryRemovalRequest } from "./removal-request.js";
 import { extrasLeaving } from "./gunpack-state.js";
 import { tr } from "../../locales/ui.js";
@@ -77,16 +78,20 @@ export function useLibraryShelfRemoval({
     );
   const entryFor = (slot, sectionId) => {
     const slotIds = slotIdsIn(sectionId, slot.id);
+    /* Строка-вещь (`library-rows.js`) снимает только свою вещь; обычная плитка — всё, что стоит на месте. */
     const units = new Map(
-      [
-        ...modUnits(sectionId, slotIds),
-        ...installUnits.filter((unit) =>
-          unit.slots.some((slotId) => slotIds.includes(slotId)),
-        ),
-      ].map((unit) => [unit.key, unit]),
+      (
+        unitsOfRow(slot) || [
+          ...modUnits(sectionId, slotIds),
+          ...installUnits.filter((unit) =>
+            unit.slots.some((slotId) => slotIds.includes(slotId)),
+          ),
+        ]
+      ).map((unit) => [unit.key, unit]),
     );
     return {
-      id: slot.id,
+      id: rowIdOf(slot),
+      tile: slot.id,
       title: localized(slot.title || slot.labels),
       slots: slotIds,
       units: [...units.values()],
@@ -117,13 +122,13 @@ export function useLibraryShelfRemoval({
 
   const librarySelectionFor = (slot) => {
     const entry = selection.active
-      ? entries.find((item) => item.id === slot.id)
+      ? entries.find((item) => item.id === rowIdOf(slot))
       : null;
     if (!entry)
       return {
         selecting: false,
         selected: false,
-        removing: removingIds.has(slot.id),
+        removing: removingIds.has(rowIdOf(slot)),
       };
     return {
       selecting: true,
@@ -218,11 +223,15 @@ export function useLibraryShelfRemoval({
       ["redux", shelves.redux],
       ["other", shelves.other],
     ]) {
-      const slot = list().find(
+      const rows = list().filter(
         (item) => item.id === slotId || slotIdsIn(sectionId, item.id).includes(slotId),
       );
-      if (!slot) continue;
-      const entry = entryFor(slot, sectionId);
+      if (!rows.length) continue;
+      /* Редактор снимает свою работу, а не мод каталога на том же месте (строки-вещи, `library-rows.js`); работы нет — всё, что стоит на месте. */
+      const works = rows.filter((item) => item.focus?.kind === "work").map((item) => entryFor(item, sectionId));
+      const entry = works.length
+        ? { ...works[0], units: works.flatMap((item) => item.units) }
+        : entryFor({ ...rows[0], focus: undefined, rowKey: undefined }, sectionId);
       return entry.units.length ? entry : null;
     }
     return null;

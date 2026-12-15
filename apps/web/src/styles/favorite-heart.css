@@ -103,7 +103,7 @@
 .ui-media-card-like,
 .ui-media-card.is-store > .ui-media-card-like {
   transition:
-    opacity var(--astral-duration-fast) var(--astral-ease),
+    opacity var(--tile-fade, var(--astral-duration-fast)) var(--astral-ease) var(--tile-wait, 0s),
     color var(--astral-duration) var(--astral-ease),
     background-color var(--astral-duration) var(--astral-ease),
     border-color var(--astral-duration) var(--astral-ease);

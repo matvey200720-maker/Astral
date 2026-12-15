@@ -502,6 +502,7 @@ const snapshotShape = (target, copy) => ({
   archives: copy(target?.archives || {}),
   dlcRegistrations: copy(target?.dlcRegistrations || {}),
   directDlcRegistrations: copy(target?.directDlcRegistrations || {}),
+  carriedTraces: copy(target?.carriedTraces || {}),
   fastWeaponDlc: copy(target?.fastWeaponDlc || null),
   clothingDlc: copy(target?.clothingDlc || null),
   astralLayer: copy(target?.astralLayer || null),

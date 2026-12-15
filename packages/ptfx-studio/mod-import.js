@@ -230,7 +230,7 @@ function normalizeOrNull(input) {
 }
 
 export function impactFromBloodRouting(input, { name = "", baseText = "" } = {}) {
-  const fresh = () => (baseText ? parseBloodFx(baseText) : referenceBloodFxDocument());
+  const fresh = () => (baseText ? parseBloodFx(baseText) : referenceBloodFxDocument({ spare: true }));
   const base = fresh();
   const patch = normalizeOrNull(input);
   if (patch === null) return null;

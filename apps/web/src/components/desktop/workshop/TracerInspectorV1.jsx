@@ -35,6 +35,7 @@ import {
 import {
   ChanceSection,
   ColourSection,
+  HangSection,
   SizeSection,
   WeaponSection,
 } from "./TracerInspector.jsx";
@@ -217,8 +218,9 @@ function TracerBody({ tracer, profile, onChange, fineOpen, onFineOpen }) {
             onChange={(style) => change({ style })}
           />
           <ColourSection key={profile.id} profile={profile} onChange={change} />
-          <V1Fine count={7} open={fine} onOpenChange={onFineOpen}>
+          <V1Fine count={8} open={fine} onOpenChange={onFineOpen}>
             <SizeSection profile={profile} onChange={change} />
+            <HangSection profile={profile} onChange={change} />
             {weapons}
             <ChanceSection profile={profile} onChange={change} />
           </V1Fine>

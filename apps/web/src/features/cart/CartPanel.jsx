@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import Button from "../../components/ui/Button.jsx";
 import Dialog from "../../components/ui/Dialog.jsx";
-import { ArrowRight, DownloadSimple, PencilSimpleLine, Trash, X } from "../../components/ui/icons.jsx";
+import EmptyState from "../../components/ui/EmptyState.jsx";
+import { ArrowRight, DownloadSimple, ShoppingBag, Trash } from "../../components/ui/icons.jsx";
 import { modCardKickerParts, modSizeBytes, formatSize } from "../../catalog-utils.js";
 import { tr, useTr, useUiLanguage } from "../../locales/ui.js";
 import { trFill } from "../../locales/tr-fill.js";
@@ -12,6 +13,7 @@ import { partInstallArgs } from "../catalog/bundles/component-groups.js";
 import { CHOOSING_WORK_KINDS, cartKindOf, isWorkKey, needsChoice, parsePartKey } from "./cart-eligibility.js";
 import { rememberCartOrigin } from "./cart-return.js";
 import { clearCart, closeCart, openCart, removeFromCart, useCart } from "./cart-store.js";
+import CartKindList from "./CartKindList.jsx";
 
 /* Окна выбора цели для одежды — отдельным куском и только когда человек нажал «Установить» у вещи. */
 const CartClothingChoice = lazy(() => import("./CartClothingChoice.jsx"));
@@ -48,7 +50,7 @@ function useCartWorks(open, keys) {
  *  - сборка ставится со своей карточки: «Установить» открывает её (`onOpenMod`);
  *  - работа мастерской ссылается на сохранённую работу: «Установить» ставит её последнюю сохранённую версию тем же путём, что работы сборок (`cart-works.js`), щелчок по названию открывает редактор на этой
  *    работе, и «назад» из него приводит обратно в корзину (`cart-return.js`); работа одежды и ствола ставится только через выбор цели в редакторе — «Установить» открывает его; удалённая работа — «Работа удалена» и только «Убрать».
- * «Скачать всё» ставит всё, что ставится одним нажатием; позиции, где нужен выбор, и работы (они уже на компьютере) не трогает, а говорит об этом словами. Что встало в очередь или уже стоит в игре, из корзины уходит;
+ * Позиции разложены по тому, как ставятся (`CartKindList.jsx`, вид «По видам» — выбор владельца 15.12.2026). «Установить всё» ставит всё, что ставится одним нажатием; позиции, где нужен выбор, и работы (они уже на компьютере) не трогает, а говорит об этом словами. Что встало в очередь или уже стоит в игре, из корзины уходит;
  * что не вышло (не вошёл в аккаунт, игра не готова), остаётся — нажать ещё раз можно, когда причина снята.
  */
 export default function CartPanel({ mods, installed, queue, onInstall, onOpenMod, onNavigate, onNotice, page = "" }) {
@@ -56,12 +58,24 @@ export default function CartPanel({ mods, installed, queue, onInstall, onOpenMod
   const code = useUiLanguage();
   const { ids, open } = useCart();
   const [busy, setBusy] = useState(false);
-  /* Вещь, которой выбирают цель (окно поверх корзины), и слова после «Скачать всё». */
+  /* Вещь, которой выбирают цель (окно поверх корзины), и слова после «Установить всё». */
   const [choosing, setChoosing] = useState(null);
   const [said, setSaid] = useState("");
   /* Свежие очередь и список установленного нужны после цикла, когда React уже применил их, — не снимок из замыкания. */
   const latest = useRef({ installed, queue });
   latest.current = { installed, queue };
+  /* Песочница: `qa-cart=empty|one|many|run` кладёт в корзину нужное состояние и открывает её (`dev/qa-cart-seed.js`), когда каталог пришёл. */
+  const seeded = useRef(false);
+  useEffect(() => {
+    /* Условие целиком внутри `if`, как в `main.jsx`: Vite сворачивает его, и в выпуск `dev/qa-cart-seed.js` не попадает. */
+    if (import.meta.env.DEV || import.meta.env.MODE === "perf") {
+      if (seeded.current || !new URLSearchParams(window.location.search).has("qa-cart")) return;
+      import("../../closed-part/part-03.js").then(({ qaCartScene, seedQaCart }) => {
+        const scene = qaCartScene();
+        if (scene && !seeded.current && seedQaCart(scene, mods)) seeded.current = true;
+      });
+    }
+  }, [mods]);
 
   const byId = useMemo(() => new Map((mods || []).map((mod) => [mod.id, mod])), [mods]);
   /* Пока каталог не пришёл, id без карточки не выбрасываем: корзина переживает запуск, а каталог догружается позже. */
@@ -224,145 +238,129 @@ export default function CartPanel({ mods, installed, queue, onInstall, onOpenMod
     removeFromCart(id);
   };
 
-  const removeButton = (id, name) => (
-    <button type="button" className="cart-row-icon cart-row-remove" aria-label={trFill("Убрать из корзины: {0}", name)} title={tr("Убрать из корзины")} onClick={() => forget(id)}>
-      <X aria-hidden="true" />
-    </button>
+  /* Позиция для списка «По видам» (`CartKindList.jsx`): группа — как она ставится, и всё, что строке нужно нажать. */
+  const queued = (mod) => queue.find((item) => item.id === mod.id && item.operation === "install" && !item.failed) || null;
+  const items = entries.map((entry) => {
+    if (entry.mod) {
+      const { mod, owner, id } = entry;
+      const row = queued(mod);
+      const cover = coverFor(entry.part && owner && !coverFor(mod) ? owner : mod);
+      /* Часть мода: «Часть: <имя> · из <мод>»; карточка, куда ведёт строка, — самого мода. */
+      const title = entry.part ? trFill("Часть: {0}", mod.name) : mod.name;
+      return {
+        id,
+        kind: entry.part ? "part" : cartKindOf(mod),
+        group: entry.part ? "mod" : cartKindOf(mod),
+        title,
+        kicker: entry.part ? (owner ? trFill("из «{0}»", owner.name) : "") : modCardKickerParts(mod, "", code).text,
+        sizeBytes: modSizeBytes(mod, mods) || 0,
+        cover: cover ? coverThumbUrl(cover) : "",
+        state: isInstalled(mod) ? "installed" : row ? "queued" : "",
+        queueRow: isInstalled(mod) ? null : row,
+        openTitle: tr("Открыть карточку"),
+        openAria: trFill("Открыть карточку: {0}", title),
+        install: () => installRow(entry),
+        open: () => openCard(entry.part && owner ? owner : mod),
+        remove: () => forget(id),
+      };
+    }
+    /* Работу удалили из «Моих работ»: позиция остаётся словом и одной кнопкой «Убрать». */
+    const { id, work } = entry;
+    const kind = work ? cartWorks.lib?.workKindLabel(work, code) || "" : "";
+    const title = work ? work.name || kind || tr("Работа") : tr("Работа удалена");
+    return {
+      id,
+      kind: "work",
+      group: !work ? "gone" : CHOOSING_WORK_KINDS.includes(work.workKind) ? "clothing" : "work",
+      title,
+      kicker: kind,
+      sizeBytes: 0,
+      cover: "",
+      glyph: true,
+      state: work?.installed ? "installed" : "",
+      queueRow: null,
+      openTitle: tr("Открыть в редакторе"),
+      openAria: trFill("Открыть в редакторе: {0}", title),
+      install: () => work && installWork(work),
+      open: () => work && openWork(work),
+      remove: () => forget(id),
+    };
+  });
+  /* «Установить всё» считает то, что ставится одним нажатием; без них кнопка всё равно жива, пока есть что ждёт, — нажатие объясняет словами, что ставится иначе. */
+  const oneClick = waiting.filter(({ mod }) => !needsChoice(mod)).length;
+  const filled = entries.length > 0;
+  const openCatalog = () => {
+    closeCart();
+    onNavigate?.("catalog");
+  };
+
+  const choiceDialog = choosing && (
+    <Suspense fallback={null}>
+      <CartClothingChoice
+        mod={choosing.mod}
+        catalog={mods}
+        onDone={(requests) => chosen(choosing, requests)}
+        onClose={() => setChoosing(null)}
+        onNoDialog={() => {
+          setChoosing(null);
+          openCard(choosing.mod);
+        }}
+      />
+    </Suspense>
   );
 
-  const modRow = (entry) => {
-    const { mod, owner, id } = entry;
-    const size = modSizeBytes(mod, mods) ? formatSize(modSizeBytes(mod, mods), locale) : "";
-    const state = isInstalled(mod) ? tr("Уже установлено") : queuedInstall(queue, mod) ? tr("В очереди") : "";
-    /* Часть мода: «Часть: <имя> · из <мод>»; карточка, куда ведёт строка, — самого мода. */
-    const title = entry.part ? trFill("Часть: {0}", mod.name) : mod.name;
-    const kind = entry.part ? (owner ? trFill("из «{0}»", owner.name) : "") : modCardKickerParts(mod, "", code).text;
-    const cover = coverFor(mod);
-    const card = entry.part && owner ? owner : mod;
-    return (
-      <li className="cart-row" key={id} data-kind={entry.part ? "part" : cartKindOf(mod)}>
-        <span className="cart-row-cover" aria-hidden="true">
-          {cover ? <img src={coverThumbUrl(cover)} alt="" loading="lazy" decoding="async" draggable="false" /> : null}
-        </span>
-        <span className="cart-row-copy">
-          <button type="button" className="cart-row-name" title={tr("Открыть карточку")} onClick={() => openCard(card)}>
-            {title}
-          </button>
-          <small>{[kind, size, state].filter(Boolean).join(" · ")}</small>
-        </span>
-        <span className="cart-row-actions">
-          <Button size="sm" variant="primary" className="cart-row-install" disabled={busy || Boolean(state)} ariaLabel={trFill("Установить: {0}", title)} onClick={() => installRow(entry)}>
-            {tr("Установить")}
-          </Button>
-          <button type="button" className="cart-row-icon" aria-label={trFill("Открыть карточку: {0}", title)} title={tr("Открыть карточку")} onClick={() => openCard(card)}>
-            <ArrowRight aria-hidden="true" />
-          </button>
-          {removeButton(id, title)}
-        </span>
-      </li>
-    );
-  };
-
-  const workRow = ({ id, work }) => {
-    /* Работу удалили из «Моих работ»: позиция остаётся словом и одной кнопкой «Убрать». */
-    if (!work)
-      return (
-        <li className="cart-row is-deleted" key={id} data-kind="work">
-          <span className="cart-row-cover is-glyph" aria-hidden="true">
-            <PencilSimpleLine />
-          </span>
-          <span className="cart-row-copy">
-            <b>{tr("Работа удалена")}</b>
-          </span>
-          <span className="cart-row-actions">{removeButton(id, tr("Работа удалена"))}</span>
-        </li>
-      );
-    const kind = cartWorks.lib?.workKindLabel(work, code) || "";
-    const name = work.name || kind || tr("Работа");
-    const state = work.installed ? tr("Уже установлено") : "";
-    return (
-      <li className="cart-row" key={id} data-kind="work">
-        <span className="cart-row-cover is-glyph" aria-hidden="true">
-          <PencilSimpleLine />
-        </span>
-        <span className="cart-row-copy">
-          <button type="button" className="cart-row-name" title={tr("Открыть в редакторе")} onClick={() => openWork(work)}>
-            {name}
-          </button>
-          <small>{[kind, state].filter(Boolean).join(" · ")}</small>
-        </span>
-        <span className="cart-row-actions">
-          <Button size="sm" variant="primary" className="cart-row-install" disabled={busy || Boolean(state)} ariaLabel={trFill("Установить: {0}", name)} onClick={() => installWork(work)}>
-            {tr("Установить")}
-          </Button>
-          <button type="button" className="cart-row-icon" aria-label={trFill("Открыть в редакторе: {0}", name)} title={tr("Открыть в редакторе")} onClick={() => openWork(work)}>
-            <ArrowRight aria-hidden="true" />
-          </button>
-          {removeButton(id, name)}
-        </span>
-      </li>
-    );
-  };
-
-  const status = entries.length ? `${trFill("Позиций: {0}", entries.length)}${total ? ` · ${formatSize(total, locale)}` : ""}` : null;
   return (
     <>
       <Dialog
         open={open}
         onClose={closeCart}
         title={tr("Корзина")}
-        description={entries.length ? tr("«Скачать всё» ставит то, что ставится одним нажатием. Одежду, сборки и работы ставят кнопкой «Установить» у самой позиции.") : null}
+        description={filled ? `${trFill("Позиций: {0}", entries.length)}${total ? ` · ${formatSize(total, locale)}` : ""}` : null}
         size="drawer"
         className="cart-drawer"
         backdropClassName="cart-drawer-backdrop"
         bodyClassName="cart-drawer-body"
-        status={status}
-        actions={
-          entries.length ? (
-            <>
+        footer={
+          filled ? (
+            <footer className="cart-foot">
               <Button variant="secondary" icon={<Trash />} disabled={busy} onClick={clearCart}>
                 {tr("Очистить")}
               </Button>
-              <Button variant="primary" icon={<DownloadSimple />} disabled={busy || !(waiting.length || waitingWorks.length)} aria-busy={busy || undefined} onClick={downloadAll}>
-                {tr("Скачать всё")}
+              <Button variant="primary" icon={<DownloadSimple />} className="cart-install-all" disabled={busy || !(waiting.length || waitingWorks.length)} aria-busy={busy || undefined} onClick={downloadAll}>
+                {tr("Установить всё")}
+                {oneClick ? <span className="cart-install-all-count">{oneClick}</span> : null}
               </Button>
-            </>
+            </footer>
           ) : null
         }
       >
-        {entries.length ? (
+        {filled ? (
           <>
-            <ul className="cart-list">{entries.map((entry) => (entry.mod ? modRow(entry) : workRow(entry)))}</ul>
+            <CartKindList items={items} locale={locale} busy={busy} />
             {said ? (
               <p className="cart-said" role="status">
                 {said}
               </p>
             ) : null}
           </>
+        ) : ids.length && workKeys.length && !cartWorks.ready ? null : ids.length && !catalogReady ? (
+          <p className="cart-wait">{tr("Каталог ещё не загрузился — отложенные моды появятся здесь, как только он придёт.")}</p>
         ) : (
-          <p className="cart-empty">
-            {ids.length && workKeys.length && !cartWorks.ready
-              ? ""
-              : ids.length && !catalogReady
-                ? tr("Каталог ещё не загрузился — отложенные моды появятся здесь, как только он придёт.")
-                : tr("Сюда кладут моды, одежду, сборки и работы: нажмите значок корзины на карточке. У каждой позиции здесь своя «Установить» и переход на карточку.")}
-          </p>
+          <EmptyState
+            size="panel"
+            className="cart-empty"
+            icon={ShoppingBag}
+            title={tr("Корзина пуста")}
+            text={tr("Отложите мод значком корзины на карточке — здесь его можно поставить вместе с остальными.")}
+            actions={
+              <Button variant="secondary" icon={<ArrowRight />} onClick={openCatalog}>
+                {tr("Открыть каталог")}
+              </Button>
+            }
+          />
         )}
       </Dialog>
-      {choosing && (
-        <Suspense fallback={null}>
-          <CartClothingChoice
-            mod={choosing.mod}
-            catalog={mods}
-            onDone={(requests) => chosen(choosing, requests)}
-            onClose={() => setChoosing(null)}
-            onNoDialog={() => {
-              setChoosing(null);
-              openCard(choosing.mod);
-            }}
-          />
-        </Suspense>
-      )}
+      {choiceDialog}
     </>
   );
 }

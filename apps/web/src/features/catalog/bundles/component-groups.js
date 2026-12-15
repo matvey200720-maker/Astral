@@ -14,6 +14,7 @@
  *    «Основа редукса»: её можно выключить и включить, но взять чужую основу или сделать её в мастерской нельзя (`isReduxBase`). Полка его карточки — полка маппинга
  *    (`catalogSlot: "mapping"`, нарочно: прежнее окно прячет такие части), поэтому по полке основу узнавать нельзя — только по `manifest.slots`, `kind`, `domain.anatomy`.
  */
+import { astralHomeSlot } from "../astral-optimization.js";
 
 const INTERIOR = /^interior-/;
 
@@ -31,7 +32,7 @@ export const MERGED_GROUPS = Object.freeze({
 const GROUP_OF_SLOT = new Map(Object.entries(MERGED_GROUPS).flatMap(([group, spec]) => spec.slots.map((slot) => [slot, group])));
 
 /** Ключ склеенной группы, в которую входит слот, либо сам слот. Ключ группы переводится в себя же. */
-export const groupKeyOf = (slot) => GROUP_OF_SLOT.get(slot) || slot;
+export const groupKeyOf = (slot) => GROUP_OF_SLOT.get(slot) || astralHomeSlot(slot);
 
 /** Слоты, которые заменяет своя работа в компоненте `key`: у склеенной группы — часть слотов, у остальных все (`null`). */
 export const workSlotsOf = (key) => MERGED_GROUPS[key]?.work || null;

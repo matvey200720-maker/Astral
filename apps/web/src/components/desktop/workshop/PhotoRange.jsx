@@ -1,5 +1,5 @@
 import { tr, useUiLanguage } from "../../../locales/ui.js";
-import { ASTRAL_TRACER_SHAPE, tracerShape } from "@modovik/tracer-contract";
+import { ASTRAL_TRACER_SHAPE, TRACER_HANG, tracerHangAlpha, tracerShape } from "@modovik/tracer-contract";
 import { useStageLoop } from "./stage-loop.js";
 import { memo, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import HudPreviewWindow from "./hud-preview/HudPreviewWindow.jsx";
@@ -11,7 +11,7 @@ import {
   tracerPreviewCanvas,
   tracerTextureKey,
 } from "./effects-preview.js";
-import TracerRange, { frozenClock } from "./TracerRange.jsx";
+import TracerRange, { frozenClock, hangOf } from "./TracerRange.jsx";
 import { StageNote } from "../../ui/StageOverlay.jsx";
 import { HUD_STREET_SCENE } from "./hud-preview/hud-scenes.js";
 import { useEffectsCopy } from "./effects-lang.js";
@@ -160,13 +160,14 @@ const flashOps = (g, c, age) => {
 };
 
 // След: текстура режется на десять горизонтальных полос вдоль луча, голова сверху.
-const trailOps = (c, age, since, goal, distance) => {
+// `hung` — яркость следа, что висит («Сколько висит»): её задаёт возраст выстрела, а не угасание после полёта.
+const trailOps = (c, age, since, goal, distance, hung = null) => {
   const [mx, my] = c.muzzle;
   const way = [goal[0] - mx, goal[1] - my];
   const lead = Math.min(age / CLOCKWORK.flight, 1);
   const share = LOOK.shareBase + LOOK.shareGain * (c.shape.length / LENGTH_PEAK) ** LOOK.shareCurve;
   const tail = atLeast(0, lead - share);
-  const fade = since <= 0 ? 1 : atLeast(0, 1 - since / CLOCKWORK.fade);
+  const fade = hung ?? (since <= 0 ? 1 : atLeast(0, 1 - since / CLOCKWORK.fade));
   if (!(fade > 0 && lead > tail)) return [];
   const span = atLeast(LOOK.minSpan, lead - tail);
   const girth = c.rect.width * LOOK.widthFrac * (c.shape.width / WIDTH_PEAK) ** LOOK.widthCurve;
@@ -201,7 +202,7 @@ const hitOps = (g, c, since, goal, distance) => {
   ]);
 };
 
-class Gunfire {
+export class Gunfire {
   constructor(g, canvas, scene, live) {
     Object.assign(this, { g, canvas, scene, live });
     this.tone = toneOf(scene.ambient?.tone);
@@ -218,10 +219,17 @@ class Gunfire {
   step(t, stopped) {
     this.nextAt ??= t + CLOCKWORK.first;
     if (!stopped && t >= this.nextAt) this.spawn(t);
-    this.shots = this.shots.filter((shot) => t - shot.born <= SHOT_LIFE);
+    const life = this.lifeOf();
+    this.shots = this.shots.filter((shot) => t - shot.born <= life);
     this.shake(t, stopped);
     this.repaint(t, stopped);
     return this.shots.length > 0 || t < this.shakeEnd ? 0 : atLeast(0, this.nextAt - t);
+  }
+
+  // Сколько живёт выстрел: полёт, угасание и попадание; у висящего следа — пока он не погаснет сам (`tracerHangAlpha`).
+  lifeOf() {
+    const hang = hangOf(this.live.current.tracer);
+    return hang ? atLeast(SHOT_LIFE, hang * TRACER_HANG.endShare * 1000) : SHOT_LIFE;
   }
 
   // За один кадр рождается не больше одного выстрела.
@@ -272,6 +280,7 @@ class Gunfire {
     const rect = geometry.frame;
     const spot = ([fx, fy]) => [rect.x + fx * rect.width, rect.y + fy * rect.height];
     const c = { rect, texture, tone: this.tone, muzzle: spot(this.scene.muzzle), shape: tracerShape(tracer), glow: tracer.glow };
+    const hang = hangOf(tracer);
     const perShot = (shot) => {
       const { born, visible } = shot;
       const age = t - born;
@@ -283,7 +292,7 @@ class Gunfire {
       const since = age - CLOCKWORK.flight;
       return [
         ...flash,
-        ...(texture ? trailOps(c, age, since, goal, distance) : []),
+        ...(texture ? trailOps(c, age, since, goal, distance, hang ? tracerHangAlpha(age / 1000, hang) : null) : []),
         ...hitOps(this.g, c, since, goal, distance),
       ];
     };

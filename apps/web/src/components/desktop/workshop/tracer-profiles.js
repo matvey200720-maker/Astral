@@ -29,7 +29,9 @@ import { effectsCopyFor } from "./effects-lang.js";
 
 /* Трассер игры — один пустой трассер окна без стволов: от него считается «Изменено» у «Вернуть всё». */
 const { id: _stockId, ...STOCK_PROFILE } = defaultTracer().profiles[0];
+/* «Сколько висит» — поле только у того, кому его задали: оно уже правка, штатного следа с ним нет. */
 const asStock = (profile) =>
+  profile.hangSeconds == null &&
   Object.keys(STOCK_PROFILE).every(
     (key) =>
       JSON.stringify(profile[key]) === JSON.stringify(STOCK_PROFILE[key]),
@@ -193,10 +195,16 @@ export function updateProfile(tracer, id, values) {
   return {
     ...tracer,
     profiles: (tracer?.profiles || []).map((profile) =>
-      profile.id === id ? { ...profile, ...values } : profile,
+      profile.id === id ? withoutUnset({ ...profile, ...values }) : profile,
     ),
   };
 }
+
+/* Значение `undefined` снимает поле (так «Как в игре» убирает `hangSeconds`): в проекте у такого трассера поля нет совсем. */
+const withoutUnset = (profile) =>
+  Object.fromEntries(
+    Object.entries(profile).filter(([, value]) => value !== undefined),
+  );
 
 /*
  * Отметить или снять стволы у трассера.

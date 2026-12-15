@@ -98,6 +98,8 @@ const REQUEST_FIELDS = [
   ["radarAuthor", (request) => (request?.radarStrict === true && request?.radarAuthor === true ? true : OMIT)],
   /* Цвета HUD части (`hudcolor.dat`), которыми окно красит полосы мини-карты: `{ HUD_COLOUR_X: [r, g, b] }`, негодное поля не даёт. */
   ["hudColours", (request) => hudColoursOf(request?.hudColours) ?? OMIT],
+  /* Цвета HUD красят фильм мини-карты, который исполняет проигрыватель (только маршрут «Цвета HUD»); только строго true. */
+  ["hudFilm", (request) => (request?.hudFilm === true ? true : OMIT)],
   /* Кадр мини-карты «в момент попадания» (маршрут «Цвета HUD»): окно кладёт вспышку урона поверх радара; только строго true (`MinimapPreview`: `hitFlash`). */
   ["hitFlash", (request) => (request?.hitFlash === true ? true : OMIT)],
   ["exact", (request) => (request?.exact === true ? true : OMIT)],
@@ -225,6 +227,8 @@ const STATUS_RULES = [
         ]
       : [],
   (result) => (result?.fxReason ? [["fxReason", clipped(200)(result.fxReason)]] : []),
+  /* Второй кадр карточки ядра автора (след пули): что с ним стало — печь пишет строку в журнал. */
+  (result) => (result?.galleryNote ? [["galleryNote", clipped(240)(result.galleryNote)]] : []),
   /* Кадр меток в мире: место камеры и решение экспозиции одной строкой (`marks-compositor.js`, `marksNote`) — печь пишет её в журнал. */
   (result) => (result?.eyeNote ? [["eyeNote", clipped(320)(result.eyeNote)]] : []),
 ];

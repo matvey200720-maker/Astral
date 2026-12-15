@@ -168,6 +168,17 @@ export default function LibraryRows({
 }) {
   const rc = useMemo(() => ribbonCopyFor(language), [language]);
   const layout = useMemo(() => libraryLayout(cards, groups), [cards, groups]);
+  /* Две строки с одним `id` (мод раздела «Прочее» и работа студии на одной плитке) не делят ключ: при смене списка React путает дубли. */
+  const keys = useMemo(() => {
+    const seen = new Map();
+    return layout.map((item) => {
+      const base =
+        item.type === "group" ? `group:${item.group.id}` : item.card.id;
+      const count = seen.get(base) || 0;
+      seen.set(base, count + 1);
+      return count ? `${base}#${count}` : base;
+    });
+  }, [layout]);
   const [choosing, setChoosing] = useState(null);
   /* Карандаш: у вещи одежды — окно выбора цели, у работы — редактор на странице мастерской. */
   const onEdit = (card) => {
@@ -201,10 +212,10 @@ export default function LibraryRows({
         before={notices}
       >
         {cards.length ? (
-          layout.map((item) =>
+          layout.map((item, at) =>
             item.type === "group" ? (
               <LibraryGroupHead
-                key={`group:${item.group.id}`}
+                key={keys[at]}
                 group={item.group}
                 language={language}
                 removing={item.group.cardIds.every((id) => removingIds.has(id))}
@@ -212,7 +223,7 @@ export default function LibraryRows({
               />
             ) : (
               <LibraryRow
-                key={item.card.id}
+                key={keys[at]}
                 card={item.card}
                 mods={mods}
                 language={language}

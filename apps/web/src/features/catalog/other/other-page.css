@@ -1,0 +1,216 @@
+/*
+  «Прочее» каталога (ТЗ владельца 14.12.2026): быстрые настройки игры плитками, вид A (выбор лида 14.12) с подвкладками разделов и
+  строкой «То же в …». Лист ленивый — едет с `OtherPage.jsx`.
+*/
+@layer overrides {
+  .oth-page {
+    display: grid;
+    gap: 22px;
+    align-content: start;
+    min-width: 0;
+    padding-bottom: 32px;
+  }
+
+  .oth-head h1 {
+    margin: 0 0 4px;
+    font: var(--astral-type-display-weight) var(--astral-text-page) /
+      var(--astral-line-tight) var(--astral-font-display);
+  }
+
+  .oth-head p {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  .oth-head .oth-note {
+    margin-top: 8px;
+  }
+
+  .oth-section {
+    display: grid;
+    gap: 12px;
+  }
+
+  .oth-section h2 {
+    margin: 0;
+    font: var(--astral-type-display-weight) var(--astral-text-title) /
+      var(--astral-line-tight) var(--astral-font-display);
+  }
+
+  .oth-section h2 small {
+    margin-inline-start: 6px;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+    font-weight: 600;
+  }
+
+  .oth-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 14px;
+  }
+
+
+  /* ---------- плитка ---------- */
+  .oth-tile {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 10px;
+    padding: 8px 8px 10px;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-surface-raised);
+    transition: border-color var(--astral-duration-fast);
+  }
+
+  .oth-tile:hover {
+    border-color: var(--astral-line-strong);
+  }
+
+  .oth-tile[data-on] {
+    border-color: rgba(var(--astral-positive-rgb), 0.55);
+  }
+
+  .oth-frame {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 16 / 10;
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-sunken);
+  }
+
+  .oth-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .oth-copy {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    min-width: 0;
+    padding: 0 4px;
+  }
+
+  .oth-copy h3 {
+    margin: 0;
+    font-size: var(--astral-text-strong);
+    font-weight: 700;
+  }
+
+  .oth-copy p {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    line-height: 1.4;
+  }
+
+  .oth-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+  }
+
+  .oth-actions > .ui-button:first-child {
+    flex: 1 1 auto;
+  }
+
+  .oth-done {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px;
+    color: var(--astral-positive);
+    font-size: var(--astral-text-body);
+    font-weight: 700;
+  }
+
+  .oth-done svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .oth-progress {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .oth-progress i {
+    position: relative;
+    overflow: hidden;
+    flex: 1 1 auto;
+    height: 4px;
+    border-radius: var(--astral-radius-xs);
+    background: var(--astral-surface-strong);
+  }
+
+
+  .oth-progress i::after {
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    border-radius: inherit;
+    background: var(--astral-accent);
+    content: "";
+    animation: oth-run var(--astral-duration-slow) linear infinite;
+  }
+
+  @keyframes oth-run {
+    from {
+      transform: translateX(-100%);
+    }
+
+    to {
+      transform: translateX(250%);
+    }
+  }
+
+  .oth-pencil {
+    flex: none;
+  }
+
+
+  .oth-also {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+  }
+
+  .oth-tabs {
+    flex-wrap: wrap;
+    justify-self: start;
+  }
+
+  /* ---------- окна ---------- */
+  .oth-note {
+    margin: 0;
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+  }
+
+  /* Строки — по содержимому: у кадра `overflow: hidden`, и в низком окне строка с ним сжималась, а цвета и ползунки наезжали на картинку.
+     Не влезает — тело окна прокручивается. */
+  .oth-zones-dialog .ui-dialog-body {
+    display: grid;
+    grid-auto-rows: max-content;
+    gap: 12px;
+  }
+
+  /* Девять образцов зон — одной строкой (у общего ряда восемь в строке, девятый уезжал вниз один); «Свой цвет» — своей строкой. */
+  .oth-zones-dialog .ui-color-swatches.is-quick {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
+  .oth-zones-dialog .ui-color-swatches.is-quick > .is-custom.is-wide {
+    grid-column: 1 / -1;
+  }
+}

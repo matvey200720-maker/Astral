@@ -23,6 +23,8 @@ import { trackedWorker } from "../worker-census.js";
 import { runStockScan } from "./stock-scan.js";
 import { listQuarantine, moveToQuarantine, restoreFromQuarantine } from "./stock-quarantine.js";
 import { isVerifyUrl, platformVerifyAction } from "./platform-verify.js";
+import { appLog } from "../app-log.js";
+import { applyEntries, refusalEntries, restoreEntries, scanEntries, scanFailureEntries, updateRpfOf, verifyEntries } from "./stock-reset-log.js";
 
 const WORKER_URL = new URL("./stock-scan-worker.js", import.meta.url);
 const GAME_RUNNING = "Закройте GTA V: пока игра запущена, её файлы заняты.";
@@ -94,12 +96,25 @@ export function registerStockResetIpc({
   readProfile = inspectProfile,
   verifyAction = platformVerifyAction,
   markModified = async ({ modified }) => modified,
+  /* Журнал приложения: ход сброса пишется строками (`stock-reset-log.js`), окно их не показывает. */
+  log = appLog,
 }) {
   const jobs = new Map();
+  /* `began` — `update.rpf` в начале последнего переноса: следующие сверки сравнивают с ним (заменил ли магазин файл). */
   const job = (targetId) => {
-    if (!jobs.has(targetId)) jobs.set(targetId, { progress: null, running: null, last: null });
+    if (!jobs.has(targetId)) jobs.set(targetId, { progress: null, running: null, last: null, began: null, scans: 0 });
     return jobs.get(targetId);
   };
+  /* Строка журнала — не часть сброса: сбой записи ход не останавливает. */
+  const note = (entries) => {
+    try {
+      for (const item of entries) log.record(item);
+    } catch {
+      /* журнал недоступен */
+    }
+  };
+  /* Размер и время живого `update/update.rpf`; файла нет или не прочитался — `null`. */
+  const updateFile = (gameRoot) => fs.stat(path.join(gameRoot, "update", "update.rpf")).catch(() => null);
   const dataDir = () => userDataDir();
   const quarantineRoot = () => path.join(dataDir(), "stock-quarantine");
   const manifestCache = () => path.join(dataDir(), "stock-manifests");
@@ -197,7 +212,27 @@ export function registerStockResetIpc({
   handleIpc(IPC.STOCK_RESET_SCAN, (event, input) =>
     trusted(event, async () => {
       const { targetId, mode } = safeInput(input);
-      return view(await scan(String(targetId || ""), mode));
+      const id = String(targetId || "");
+      const started = Date.now();
+      let result;
+      try {
+        result = await scan(id, mode);
+      } catch (error) {
+        note(scanFailureEntries({ error, ms: Date.now() - started }));
+        throw error;
+      }
+      const state = job(id);
+      state.scans += 1;
+      note(
+        scanEntries({
+          result,
+          update: updateRpfOf(await updateFile(result.gameRoot), result),
+          ms: Date.now() - started,
+          began: state.began,
+          again: state.scans > 1,
+        }),
+      );
+      return view(result);
     }),
   );
 
@@ -213,22 +248,50 @@ export function registerStockResetIpc({
       const { targetId: rawId, skip = [] } = safeInput(input);
       const targetId = String(rawId || "");
       const game = await findGame(targetId);
-      if (await gameProcessRunning(game)) throw new Error(GAME_RUNNING);
+      /* Отказ идёт в журнал той же строкой, что и в окно. */
+      const refuse = (reason) => {
+        note(refusalEntries({ reason }));
+        throw new Error(reason);
+      };
+      if (await gameProcessRunning(game)) refuse(GAME_RUNNING);
       const footprint = astralFootprint(await targetRecord(targetId));
-      if (footprint.vanillaGuard) throw new Error("Сейчас идёт игра без модов: дождитесь её конца.");
-      if (footprint.mods) throw new Error("Сначала Astral снимает свои моды: «Вернуть GTA V без модов».");
+      if (footprint.vanillaGuard) refuse("Сейчас идёт игра без модов: дождитесь её конца.");
+      if (footprint.mods) refuse("Сначала Astral снимает свои моды: «Вернуть GTA V без модов».");
+      const started = Date.now();
       /* Свежая сверка: «Вернуть без модов» только что вернул в игру то, что Astral откладывал. */
       const before = await scan(targetId, job(targetId).last?.mode);
+      const updateBefore = updateRpfOf(await updateFile(game.path), before);
       const skipped = new Set((Array.isArray(skip) ? skip : []).map((item) => String(item).toLowerCase()));
       const units = before.allExtras.filter((unit) => !skipped.has(unit.path.toLowerCase()));
       const moved = await moveToQuarantine({ root: quarantineRoot(), gameRoot: game.path, targetId, units });
       const after = await scan(targetId, before.mode);
       const needed = Boolean(after.totals.modified || after.totals.missing || after.manifest.status !== "matched");
       const opened = needed ? await openVerify(after.verify) : false;
+      const movedUnits = units.filter((unit) => moved.moved.includes(unit.path));
+      const movedFiles = movedUnits.reduce((sum, unit) => sum + unit.files, 0);
+      const movedBytes = movedUnits.reduce((sum, unit) => sum + unit.bytes, 0);
+      const updateAfter = updateRpfOf(await updateFile(game.path), after);
+      Object.assign(job(targetId), { began: updateBefore, scans: 0 });
+      note(
+        applyEntries({
+          units: before.allExtras.length,
+          skipped: before.allExtras.length - units.length,
+          moved,
+          movedFiles,
+          movedBytes,
+          before: updateBefore,
+          after: updateAfter,
+          needed,
+          opened,
+          verify: after.verify,
+          remaining: after.totals.modified,
+          ms: Date.now() - started,
+        }),
+      );
       return {
         moved: moved.moved.length,
-        movedFiles: units.filter((unit) => moved.moved.includes(unit.path)).reduce((sum, unit) => sum + unit.files, 0),
-        movedBytes: units.filter((unit) => moved.moved.includes(unit.path)).reduce((sum, unit) => sum + unit.bytes, 0),
+        movedFiles,
+        movedBytes,
         failed: moved.failed,
         sessionId: moved.sessionId,
         verify: { ...after.verify, needed, opened },
@@ -240,8 +303,11 @@ export function registerStockResetIpc({
   handleIpc(IPC.STOCK_RESET_VERIFY, (event, input) =>
     trusted(event, async () => {
       const { targetId } = safeInput(input);
-      const action = await verifyAction(await findGame(String(targetId || "")));
-      return { ...action, opened: await openVerify(action) };
+      const game = await findGame(String(targetId || ""));
+      const action = await verifyAction(game);
+      const opened = await openVerify(action);
+      note(verifyEntries({ action, opened, update: updateRpfOf(await updateFile(game.path)), began: job(String(targetId || "")).began }));
+      return { ...action, opened };
     }),
   );
 
@@ -269,6 +335,7 @@ export function registerStockResetIpc({
         total.failed += result.failed.length;
         total.remaining += result.remaining;
       }
+      note(restoreEntries({ total, sessions: sessions.length }));
       return total;
     }),
   );

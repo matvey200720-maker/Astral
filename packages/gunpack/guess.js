@@ -1,5 +1,8 @@
 // Игровые имена для файлов с произвольными именами, когда канал говорит ровно об одном стволе.
-import { weaponById } from "@modovik/rpf-inspector/weapon-identity";
+import {
+  isGameComponentName,
+  weaponById,
+} from "@modovik/rpf-inspector/weapon-identity";
 
 const GAME_NAME = /^w_[a-z]{2}_/i;
 const MODEL_FILE = { suffix: /\.ydr$/i, extension: ".ydr", separators: ["_"] };
@@ -53,6 +56,7 @@ export function guessRenamed(files, channel) {
 /*
  * Опечатка автора — приставка ствола дважды: «w_sr_w_sr_precisionrifle_reh_mag1.ydr» (пак «702 v2 gp», 04.12.2026).
  * Игра ищет файл по имени модели и такой не загрузит, а опись считает его незнакомой моделью — в пак он не входил.
+ * Имена из таблицы компонентов (`weapon-identity.js`, по данным игры) — не опечатка: их не трогаем.
  * Пары «исходный путь — имя без повтора» или null. Если рядом уже лежит файл с исправленным именем, автор положил
  * оба — этот файл не трогаем.
  */
@@ -65,6 +69,8 @@ export function typoRenamed(files) {
   for (const file of described) {
     const match = DOUBLED_PREFIX.exec(file.name);
     if (!match) continue;
+    /* Двойная приставка бывает настоящей: `w_sr_w_sr_precisionrifle_reh_mag1` — компонент точной винтовки в данных игры (v3717), под другим именем игра его не возьмёт. */
+    if (isGameComponentName(file.name)) continue;
     const target = `${match[1]}${match[2]}`;
     const folder = file.text.slice(0, Math.max(file.text.lastIndexOf("/"), 0));
     const full = (folder ? `${folder}/${target}` : target).toLowerCase();

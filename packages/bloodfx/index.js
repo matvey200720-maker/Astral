@@ -3,7 +3,7 @@ export {
   normalizeBloodRouting, revertBloodRouting, skippedRoutingNotes,
 } from "./routing.js";
 export {
-  ASTRAL_BLOOD_REFERENCE, referenceBloodFxDocument, referenceRoutingFor,
+  ASTRAL_BLOOD_REFERENCE, referenceBloodFxDocument, referenceRoutingFor, STOCK_BLOODFX_SHA256,
 } from "./reference.js";
 export { healOrphanedBloodRules } from "./orphans.js";
 export {

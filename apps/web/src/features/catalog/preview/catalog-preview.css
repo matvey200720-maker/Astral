@@ -165,19 +165,15 @@
     opacity: 0;
   }
 
-  /* Фото кадра целиком по центру, чуть притушено: загрузчик над ним читается. */
+  /* Фото кадра целиком по центру, не притушено: загрузка (`load/preview-load.css`) — строкой у нижнего края и кадр не закрывает. */
   .desktop-app .pv-poster {
     grid-area: 1 / 1;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    filter: brightness(0.62);
   }
 
-  /* Постер ролика — тот же кадр, что и сцена: не притушен и стоит непрозрачным, пока сцена проявляется над ним; гаснут только загрузчик и контур. */
-  .desktop-app .pv-stage[data-loop-poster] .pv-poster {
-    filter: none;
-  }
+  /* Постер ролика — тот же кадр, что и сцена: стоит непрозрачным, пока сцена проявляется над ним; гаснет только загрузка. */
 
   .desktop-app [data-shown] .pv-stage[data-loop-poster] .pv-wait {
     opacity: 1;
@@ -194,7 +190,7 @@
     justify-self: stretch;
   }
 
-  /* Подпись ожидания — плашка макета «Загружаем кадр…» (r8/loaders): 26 px, радиус 8, полупрозрачная тёмная, тонкая обводка, бегущая черта снизу. Стоит по центру кадра. */
+  /* Слова отказа вида по центру кадра (`.pv-refusal`). */
   .desktop-app .pv-loader {
     position: absolute;
     inset: 0;
@@ -202,81 +198,7 @@
     place-items: center;
   }
 
-  .desktop-app .pv-loader-chip {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 10px 0 8px;
-    overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: var(--astral-radius);
-    background: rgba(0, 0, 0, 0.66);
-    color: var(--astral-ink);
-    font-size: var(--astral-text-small);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .desktop-app .pv-loader-chip > svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  /* Ход чтения файлов части («0,2 МБ из 0,4 МБ»): цифры не прыгают по ширине. */
-  .desktop-app .pv-loader-progress {
-    color: var(--astral-ink-muted, var(--astral-ink));
-    font-variant-numeric: tabular-nums;
-    font-weight: 500;
-  }
-
-  .desktop-app .pv-loader-bar {
-    position: absolute;
-    right: 8px;
-    bottom: 0;
-    left: 8px;
-    height: 2px;
-    overflow: hidden;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.14);
-  }
-
-  .desktop-app .pv-loader-bar::after {
-    position: absolute;
-    inset: 0;
-    width: 40%;
-    border-radius: 2px;
-    background: var(--astral-ink);
-    transform: translateX(-100%);
-    animation: pv-bar 1400ms linear 12;
-    content: "";
-  }
-
-  /* Ход известен (Desktop качает файлы части): полоса показывает долю, а не бежит. */
-  .desktop-app .pv-loader-bar[data-determinate]::after {
-    width: calc(var(--pv-fraction, 0) * 100%);
-    transform: none;
-    animation: none;
-    transition: width var(--astral-duration-fast) linear;
-  }
-
-  @keyframes pv-bar {
-    to {
-      transform: translateX(250%);
-    }
-  }
-
-  /* Арена: подпись ждёт минуты и длиннее обычной — плашка переносит строки и не шире кадра. */
-  .desktop-app .pv-loader-chip[data-long] {
-    height: auto;
-    max-width: min(560px, calc(100% - 32px));
-    padding-block: 7px 9px;
-    line-height: 1.35;
-    white-space: normal;
-  }
-
-  /* Вид отказался: слова причины вместо загрузчика, фото части остаётся под ними (притушено, как под загрузчиком). */
+  /* Вид отказался: слова причины вместо загрузчика, фото части остаётся под ними. */
   .desktop-app .pv-refusal {
     margin: 0;
     max-width: min(560px, calc(100% - 32px));
@@ -300,12 +222,6 @@
     opacity: 1;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .desktop-app .pv-loader-bar::after {
-      animation-duration: 2800ms;
-    }
-  }
-
   .desktop-app .pv-failure {
     margin: auto;
     max-width: 52ch;
@@ -314,7 +230,7 @@
     text-align: center;
   }
 
-  /* Миникарта: слева «в игре, 1:1», справа крупно; подписи под кадрами. */
+  /* Мини-карта: один кадр по центру окна. */
   .desktop-app .pv-minimap {
     display: flex;
     flex: 1 1 auto;
@@ -331,25 +247,17 @@
     min-width: 0;
   }
 
-  /* Развёрнутый радар (как по Z) — 115 × 120 точек из сцены 191 × 136: по высоте он занимает 120/191 ширины фигуры. Окно отдаёт ему всё место справа
-     от малой карты, но не выше окна: ширина фигуры не больше (высота окна − 220 px) × 191 / 120, иначе радар вышел бы мельче прежней увеличенной карты. */
-  .desktop-app .pv-minimap-big {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: min(980px, calc((100vh - 220px) * 191 / 120));
-  }
-
-  /* Сцена мини-карты сама ограничена шириной 384 px (`minimap-customizer.css`, `.mmc-map`): без этого развёрнутый радар оставался в 230 px при любой ширине фигуры. */
-  .desktop-app .pv-minimap-big .mmc-map {
-    width: 100%;
-  }
-
-  /* «Как в игре»: холст проигрывателя `minimap.gfx` (`MinimapGfxLive`), сцена 191 × 136 на чёрном фоне. */
+  /* Мини-карта (один вид с 14.12.2026): холст проигрывателя `minimap.gfx` (`MinimapGfxLive`), сцена 191 × 136 на чёрном фоне; без файла — прежний рисунок
+     (`MinimapPreview`) в ту же ширину: сам он ограничен 384 px (`minimap-customizer.css`, `.mmc-map`). */
   .desktop-app .pv-minimap-gfx {
     flex: 1 1 0;
     min-width: 0;
     max-width: min(980px, calc((100vh - 220px) * 191 / 136));
     margin: 0;
+  }
+
+  .desktop-app .pv-minimap-gfx .mmc-map {
+    width: 100%;
   }
 
   .desktop-app .pv-minimap-gfx-canvas {
@@ -358,12 +266,6 @@
     height: auto;
     aspect-ratio: 191 / 136;
     background: #000;
-  }
-
-  .desktop-app .pv-minimap figcaption {
-    color: var(--astral-ink-muted);
-    font-size: var(--astral-text-small);
-    text-align: center;
   }
 
   /* Петля суток неба («Анимация»): холст на весь кадр окна, небо без земли. */
@@ -494,8 +396,9 @@
     border-radius: 0;
   }
 
+  /* Фото под загрузкой стоит так же, как фото в галерее (одиночный кадр — целиком, `card-gallery.css`): нажатие на кадр картинку не увеличивает и не сдвигает. */
   .desktop-app .pv-inline .pv-poster {
-    object-fit: cover;
+    object-fit: contain;
   }
 
   .desktop-app .pv-inline .pv-minimap {
@@ -528,5 +431,61 @@
 
   .desktop-app .pv-inline[data-shown] .pv-inline-controls {
     opacity: 1;
+  }
+
+  /*
+   * Прицел на кадре игры (`ReticleGameView`): запись стрельбы во весь кадр, прицел автора в размере игры, лупа в правом нижнем углу кадра.
+   */
+  .desktop-app .pv-reticle-game {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    container-type: size;
+  }
+
+  .desktop-app .pv-reticle-game-frame {
+    position: relative;
+    flex: none;
+    width: min(100cqw, calc(100cqh * 16 / 9));
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-void);
+  }
+
+  .desktop-app .pv-reticle-game canvas,
+  .desktop-app .pv-reticle-game-art {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .desktop-app .pv-reticle-game-loupe {
+    position: absolute;
+    right: 2.5%;
+    bottom: 4%;
+    width: 30%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border: 2px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-void);
+    box-shadow: var(--astral-shadow-float);
+  }
+
+  .desktop-app .pv-reticle-game-zoom {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    padding: 2px 8px;
+    border-radius: var(--astral-radius-sm);
+    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-small);
   }
 }

@@ -38,6 +38,7 @@ import {
   LEFTOVERS_KEPT_MESSAGE,
   leftoversKept,
 } from "../library/retire-previous.js";
+import { retireModsInPlace } from "../library/supersede.js";
 import { tr } from "../../locales/ui.js";
 
 /**
@@ -170,7 +171,22 @@ function subscribeInstallRecords(listener) {
  * проход по архиву, такой же долгий, как запись, и очередь показывает его
  * отдельным шагом. `report` — от неё же.
  */
-export async function rememberInstallRecord(
+export async function rememberInstallRecord(storageKey, installed, extra = {}, options = {}) {
+  const record = await rememberRecord(storageKey, installed, extra, options);
+  if (!record) return record;
+  /* Одно место — одна вещь (14.12.2026): моды каталога, что целиком стоят на месте этой работы, уходят из игры (`supersede.js`).
+     Сбой не ломает установку: мод остаётся стоять и виден своей строкой. */
+  const gameRoot = String(installed?.gameRoot || extra?.gameRoot || "");
+  const replaced = await retireModsInPlace({
+    storageKey,
+    gameRoot,
+    targetId: String(installed?.targetId || extra?.targetId || ""),
+    except: record.layerModId ? [record.layerModId] : [],
+  }).catch(() => false);
+  return replaced ? readRecord(storageKey) || record : record;
+}
+
+async function rememberRecord(
   storageKey,
   installed,
   extra = {},

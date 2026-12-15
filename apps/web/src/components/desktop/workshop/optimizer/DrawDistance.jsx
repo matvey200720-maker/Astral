@@ -458,17 +458,8 @@ export default function DrawDistance({
             </span>
           )}
         </div>
-        {ruler}
       </div>
-      <StatusLine tone={statusTone} failed={Boolean(failure)}>
-        {failure ? (
-          fillCopy(copy.failed, { reason: failureText(failure, gameRunning) })
-        ) : pending && !job && supported ? (
-          <SelectedText text={status} />
-        ) : (
-          status
-        )}
-      </StatusLine>
+      {/* «Установить» и «Как в игре» — сразу под выбором (владелец 14.12.2026), строка состояния рядом; линейка и шаги — ниже. */}
       <div className="opf-acts">
         <Button
           icon={<DownloadSimple />}
@@ -487,7 +478,17 @@ export default function DrawDistance({
         >
           {copy.standardButton}
         </Button>
+        <StatusLine tone={statusTone} failed={Boolean(failure)}>
+          {failure ? (
+            fillCopy(copy.failed, { reason: failureText(failure, gameRunning) })
+          ) : pending && !job && supported ? (
+            <SelectedText text={status} />
+          ) : (
+            status
+          )}
+        </StatusLine>
       </div>
+      {ruler}
       {job ? (
         <InstallProgress job={job} lockLabel={tr("прервать нельзя")} />
       ) : (
@@ -571,7 +572,7 @@ export default function DrawDistance({
     >
       <FilmTiles
         items={items}
-        gap={14}
+        gap={8}
         tileHeight={80}
         onPick={(index) =>
           index === 0
@@ -581,7 +582,7 @@ export default function DrawDistance({
       />
       <FilmRail
         count={count}
-        gap={14}
+        gap={8}
         value={knobOf(shown.distance)}
         label={copy.distance}
         valueText={
@@ -601,7 +602,7 @@ export default function DrawDistance({
         }
       />
       <FilmLabels
-        gap={14}
+        gap={8}
         items={items.map((item, index) => ({
           label: item.label,
           on: index === selectedIndex,

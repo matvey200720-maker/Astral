@@ -309,6 +309,11 @@ export function createBlockScene({ canvas, sky, quality = "medium", onStatus = n
     pieceLights: (key) => compositor.view.adapter.pieceLights(key),
     /** Меши детали секции: `[{ geometry, material, local }]` — столбы фонарей: профиль для украшения и листы для краски. */
     pieceParts: (key) => compositor.view.adapter.pieceParts(key),
+    /** Спрятать все экземпляры детали квартала (печь обложек ставит на их места модели автора, `mega-mall-scene.js`, `setPieceHidden`). */
+    setPieceHidden(key, hidden = true) {
+      compositor.view.adapter.setPieceHidden?.(key, hidden);
+      dirty = true;
+    },
     /** Краска корпуса детали по экземплярам (`mega-mall-scene.js`, `setPiecePaint`); `null` — как в игре. */
     setPiecePaint(key, spec) {
       compositor.view.adapter.setPiecePaint(key, spec);

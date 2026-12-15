@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { resolveInside } from "./manifest.js";
+import { adoptedContainerNames, carryPresentTraces, dropVanishedAdopted } from "./carried-traces.js";
 import { fingerprintSha256 } from "./file-fingerprint.js";
 import {
   ASTRAL_CONTAINER_ROOT,
@@ -225,9 +226,13 @@ async function readLiveRegistrations({ target, archiveTarget, livePath, liveHash
       edition: target.edition,
       output: contentStage,
     });
-    const owned = ownedAstralContainers(target.archives?.[archiveTarget]).map(
-      (entry) => entry.slice(ASTRAL_CONTAINER_ROOT.length + 1),
-    );
+    const owned = [
+      ...ownedAstralContainers(target.archives?.[archiveTarget]).map(
+        (entry) => entry.slice(ASTRAL_CONTAINER_ROOT.length + 1),
+      ),
+      /* Усыновлённые чужие контейнеры Astral (`carried-traces.js`): строки в живом content.xml — их. */
+      ...adoptedContainerNames(target),
+    ];
     liveContainers = astralContentRegistrations(
       await fs.readFile(contentStage, "utf8"),
     );
@@ -675,7 +680,7 @@ async function rebaseDirectUpdate({
    * (`cleanDirectUpdateBase`, `foreignContainers`), строки — из реестров,
    * которые собираются заново без строк Astral, — и это пишется в отчёт.
    */
-  const { foreignContainers, foreignDlcs, liveContainers, liveDlcs } = await readLiveRegistrations({
+  const live = await readLiveRegistrations({
     target,
     archiveTarget,
     livePath,
@@ -684,7 +689,22 @@ async function rebaseDirectUpdate({
     contentXmlProvider,
     dlcListProvider,
   });
+  const { liveContainers, liveDlcs } = live;
   throwIfAborted(signal);
+  /* Прежнее усыновлённое, чего в новом архиве нет, из состояния уходит; чужие строки, за которыми лежат файлы, усыновляются и следами не считаются
+     (`carried-traces.js`: правило 10.10.2026 остаётся для строк без файлов). */
+  const vanished = await dropVanishedAdopted({ target, root: target.gameRoot || root, archivePath: livePath, contentXmlProvider, dlcListProvider });
+  const { foreignContainers, foreignDlcs } = await (async () => {
+    const { rest } = await carryPresentTraces({
+      target,
+      root: target.gameRoot || root,
+      archivePath: livePath,
+      contentXmlProvider,
+      dlcListProvider,
+      traces: { containers: live.foreignContainers, dlcs: live.foreignDlcs },
+    });
+    return { foreignContainers: rest.containers, foreignDlcs: rest.dlcs };
+  })();
   if (parkRestored)
     await parkIfAstralLeft({ target, archiveTarget, resource, livePath, liveHash, liveContainers, liveDlcs, baseTools, signal });
   /*
@@ -861,12 +881,13 @@ async function rebaseDirectUpdate({
   /* Следы Astral, которых состояние не знает: строки реестров собираются
      заново без них (основа реестра — без строк Astral), и человеку —
      строка в отчёте, что Astral их нашёл и убрал. */
-  if (foreignContainers.length || foreignDlcs.length) {
-    noteReconcile(target, {
-      kind: "astral-traces-removed",
-      containers: foreignContainers,
-      dlcs: foreignDlcs,
-    });
+  if (foreignContainers.length || foreignDlcs.length || vanished.containers.length || vanished.dlcs.length) {
+    if (foreignContainers.length || foreignDlcs.length)
+      noteReconcile(target, {
+        kind: "astral-traces-removed",
+        containers: foreignContainers,
+        dlcs: foreignDlcs,
+      });
     await composeAstralContentRegistry({
       target,
       targetKey,
@@ -874,7 +895,7 @@ async function rebaseDirectUpdate({
       contentXmlProvider,
       archiveTarget,
     });
-    if (foreignDlcs.length && typeof dlcListProvider === "function")
+    if ((foreignDlcs.length || vanished.dlcs.length) && typeof dlcListProvider === "function")
       await composeDirectDlcRegistry({
         target,
         targetKey,

@@ -1018,12 +1018,9 @@
     color: #fff;
   }
 
-  /* ---------- «ЧБ-мир»: кадры предпросмотра и чёткость ---------- */
+  /* ---------- «ЧБ-мир»: кадры предпросмотра (плёнка) и чёткость (панель) ---------- */
   .opf-gray-strip {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    gap: 24px;
-    align-items: start;
+    display: block;
   }
 
   .opf-scenes {
@@ -1313,10 +1310,6 @@
   @media (max-width: 1300px) {
     .opf-styles {
       grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .opf-gray-strip {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 

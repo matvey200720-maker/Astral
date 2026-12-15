@@ -8,7 +8,7 @@ import {
   stripAstralContentXml,
   stripAstralDlcListXml,
 } from "./manifest.js";
-import { astralContainerOf } from "./astral-paths.js";
+import { ASTRAL_CONTAINER_ROOT, astralContainerOf } from "./astral-paths.js";
 import { noteShadowedFiles, orderedAstralContainers } from "./container-order.js";
 import { UPDATE_CONTENT_CARRIER_TARGETS } from "./carrier-targets.js";
 import { parkLostCarrierMods } from "./carrier-follow.js";
@@ -17,6 +17,7 @@ import { exists } from "./storage-state.js";
 import { setRecordValue } from "./state-record.js";
 import { dropLostLayers, ensureBaseFile } from "./base-recovery.js";
 import { relocateSharedManifests } from "./manifest-containers.js";
+import { adoptBaseTraces, adoptedContainerNames } from "./carried-traces.js";
 
 export const MANAGED_DLC_LIST_TARGET = "newmods/common/data/dlclist.xml";
 export const ASTRAL_UPDATE_TARGET = "update/update.rpf";
@@ -338,6 +339,21 @@ export async function composeAstralContentRegistry({
     archiveTarget,
   });
   if (!registrations.length && !carrierRegistrations.length && !base.removed.length) return true;
+  /* Основа не очищалась (первая сборка по живому архиву, хост оружия): строки прежних контейнеров Astral, что лежат в архиве, — не следы, а чужие пакеты (`carried-traces.js`). */
+  const baseArchive = compositionBaseArchive(target, archiveTarget);
+  await adoptBaseTraces({
+    target,
+    archiveTarget,
+    kind: "content",
+    baseSha256: baseArchive.sha256,
+    baseArchivePath: baseArchive.path,
+    removed: base.removed,
+    contentXmlProvider,
+  });
+  for (const name of adoptedContainerNames(target)) {
+    const container = `${ASTRAL_CONTAINER_ROOT}/${name}`;
+    if (!registrations.includes(container)) registrations.push(container);
+  }
   const baseXml = base.path;
   const fingerprint = createHash("sha256")
     .update(JSON.stringify({ base: await sha256File(baseXml), registrations, ...(carrierRegistrations.length ? { carrierRegistrations } : {}) }))
@@ -395,10 +411,11 @@ export async function composeDirectDlcRegistry({
   listEntry.layers = (listEntry.layers || []).filter(
     (layer) => layer.modId !== ASTRAL_DIRECT_DLC_LAYER,
   );
-  const registrations = Object.keys(target.directDlcRegistrations || {}).sort(
-    (a, b) => a.localeCompare(b),
-  );
-  if (!registrations.length && typeof dlcListProvider !== "function")
+  const registered = () =>
+    Object.keys(target.directDlcRegistrations || {}).sort((a, b) =>
+      a.localeCompare(b),
+    );
+  if (!registered().length && typeof dlcListProvider !== "function")
     return true;
   const base = await ensureDirectDlcListBase({
     target,
@@ -407,6 +424,18 @@ export async function composeDirectDlcRegistry({
     dlcListProvider,
     archiveTarget,
   });
+  /* Основа не очищалась: DLC прежних слоёв Astral, чьи хосты лежат на диске, — чужие пакеты, а не следы (`carried-traces.js`). */
+  const baseArchive = compositionBaseArchive(target, archiveTarget);
+  await adoptBaseTraces({
+    target,
+    archiveTarget,
+    kind: "dlc",
+    baseSha256: baseArchive.sha256,
+    baseArchivePath: baseArchive.path,
+    removed: base.removed,
+    dlcListProvider,
+  });
+  const registrations = registered();
   if (!registrations.length && !base.removed.length) return true;
   const baseXml = base.path;
   const fingerprint = createHash("sha256")

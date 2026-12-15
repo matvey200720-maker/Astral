@@ -32,7 +32,7 @@ function readBoth(input, baseText) {
   } catch {
     return null;
   }
-  const fresh = () => (baseText ? parseBloodFx(baseText) : referenceBloodFxDocument());
+  const fresh = () => (baseText ? parseBloodFx(baseText) : referenceBloodFxDocument({ spare: true }));
   const base = fresh();
   const effects = patch.effects.filter(({ section, id }) => base.records[section]?.rows.has(id));
   const routes = patch.routes.filter((route) => base.records.entry.rows.has(route.entry));

@@ -111,7 +111,8 @@ function compileEffect(name, raw) {
       end: Number(event.EndRatio) || 0,
       playback: pair(event.PlaybackRateScalarMin ?? 1, event.PlaybackRateScalarMax ?? 1),
       zoom: pair(event.ZoomScalarMin ?? 1, event.ZoomScalarMax ?? 1),
-      tint: Object.freeze([unpackArgb(event.ColourTintMin), unpackArgb(event.ColourTintMax)]),
+      /* Нет поля оттенка события — оттенка нет (белый непрозрачный): с 14.12 он красит частицы всегда, и ноль вместо «нет» гасил бы кадр целиком. */
+      tint: Object.freeze([unpackArgb(event.ColourTintMin ?? 0xffffffff), unpackArgb(event.ColourTintMax ?? 0xffffffff)]),
       evolutions: compileEvolutions(event.EvolutionList),
     }),
   );

@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DEMO_ANIMATION, DEMO_LIST, npcQaDemo } from "../../../closed-part/part-13.js";
+import { DEMO_ANIMATION, DEMO_LIST, npcQaDemo } from "../../../closed-part/part-14.js";
 import {
   hasDesktopBridge,
   listNpc,

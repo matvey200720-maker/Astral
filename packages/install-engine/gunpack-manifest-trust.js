@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cleanWeaponModel, weaponComponentModels } from "@modovik/rpf-inspector/weapon-identity";
 import {
   WEAPON_SKIN_CAPABILITIES,
   WEAPON_SKIN_DLC_TARGET,
@@ -74,6 +75,8 @@ export const isGunpackAttachment = (name) => isGunpackLeaf(name) && name.startsW
 
 // Самая длинная модель из набора, которой принадлежит файл; при равной длине первая.
 // Ложная находка ("" или 0) уступает любому следующему подходящему кандидату.
+// Не нашлась — файл может быть деталью, которую игра вешает на ствол под чужим именем
+// (`w_ar_specialcarbine_mag1` у тяжёлой винтовки, `weaponComponentModels`).
 export function gunpackModelOfFile(name, models) {
   const stem = String(name || "").replace(MODEL_EXTENSION, "");
   let owner = null;
@@ -82,7 +85,11 @@ export function gunpackModelOfFile(name, models) {
       owner = candidate;
     }
   }
-  return owner;
+  if (owner) {
+    return owner;
+  }
+  const component = cleanWeaponModel(stem);
+  return [...models].find((model) => weaponComponentModels(model).includes(component)) ?? null;
 }
 
 export function gunpackSourceDigest(files) {

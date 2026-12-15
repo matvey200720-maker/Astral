@@ -1,9 +1,10 @@
-import { variantOf } from "./closed-part/part-17.js";
+import { variantOf } from "./closed-part/part-18.js";
 import { GENDER_LABELS } from "@modovik/clothing/taxonomy";
 import { withoutAttachmentCards } from "./features/catalog/attachment-cards.js";
 import { catalogLabel } from "./features/catalog/catalog-words.js";
 import { isReduxBase } from "./features/catalog/bundles/component-groups.js";
 import { isHudColour } from "./features/catalog/hud-colour-hidden.js";
+import { isAstralOptimization } from "./features/catalog/astral-optimization.js";
 import { tr } from "./locales/ui.js";
 
 // Модуль не знает ни оболочки, ни окружения сборки: его грузят и проверки ядра
@@ -162,15 +163,16 @@ export const listedCatalogMods = (mods = []) => {
 
 // Карточки обвесов живут в студии ствола (ТЗ 24.10.2026, п. 4), витрина игрока их
 // скрывает; лидер-карточка уносит с собой группу. «Основа редукса» (`redux-base`) карточкой
-// не идёт нигде — ни на Главной, ни среди похожих: она живёт только внутри своего редукса.
-export const shelfCatalogMods = (mods = [], options) => withoutAttachmentCards(listedCatalogMods(mods, options)).filter((mod) => !isReduxBase(mod) && !isHudColour(mod));
+// не идёт нигде — ни на Главной, ни среди похожих: она живёт только внутри своего редукса. Так же «Оптимизация Astral» (`astral-optimization.js`).
+export const shelfCatalogMods = (mods = [], options) => withoutAttachmentCards(listedCatalogMods(mods, options)).filter((mod) => !isReduxBase(mod) && !isHudColour(mod) && !isAstralOptimization(mod));
 
 // Подпись варианта — слова через « · »: части переводятся по отдельности, число
 // идёт в готовый перевод, незнакомая часть остаётся как есть.
 export const variantLabelText = (label) =>
   label
     ? String(label).split(" · ").map((part) => {
-        const m = /^(Обновление |ред\. )(\d+)$/.exec(part);
+        /* «Версия N» — подпись версии редукса, когда папки автора назвать нечем (`versionLabels`, 14.12.2026). */
+        const m = /^(Обновление |ред\. |Версия )(\d+)$/.exec(part);
         return m ? tr(m[1] + "{count}").replace("{count}", m[2]) : tr(part);
       }).join(" · ")
     : "";

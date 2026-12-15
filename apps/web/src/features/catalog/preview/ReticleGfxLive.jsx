@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createCanvasPainter, createReticleMovie, filmBitmapPixels } from "@modovik/gfx/player";
 import { useTr } from "../../../locales/ui.js";
 import { hudColourOf, layerCanvas, pictureCanvas } from "./gfx-live-shared.js";
+import { backingScale, backingSize, screenRatio, watchShownWidth } from "./shown-scale.js";
 
 /*
  * Прицел «как в игре» (шаг 2 задачи владельца от 06.12.2026): сам `hud_reticle.gfx` автора исполняет проигрыватель `@modovik/gfx/player` (класс `HUD_RETICLE`),
@@ -81,10 +82,11 @@ export default function ReticleGfxLive({ gfx, weapon = null, target = false, sho
     let frame = 0;
     let shown = false;
     const backdrops = new Map();
+    let cssWidth = 0;
     const draw = () => {
-      const ratio = Math.max(1, Math.round(globalThis.devicePixelRatio || 1));
-      const width = Math.round(sceneWidth * ratio);
-      const height = Math.round(sceneHeight * ratio);
+      /* Холст — в размер кадра на экране × плотность (сцена 1280 × 720 — нижняя граница): прицел в 20 точек сцены не дотягивается браузером (`shown-scale.js`). */
+      const ratio = backingScale(cssWidth, screenRatio(), sceneWidth);
+      const { width, height } = backingSize({ width: sceneWidth, height: sceneHeight }, ratio);
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -111,8 +113,13 @@ export default function ReticleGfxLive({ gfx, weapon = null, target = false, sho
       if (ticked || !shown) draw();
       frame = requestAnimationFrame(loop);
     };
+    const unwatch = watchShownWidth(canvas, (next) => {
+      cssWidth = next;
+      if (shown) draw();
+    });
     frame = requestAnimationFrame(loop);
     return () => {
+      unwatch();
       cancelAnimationFrame(frame);
       playerRef.current = null;
     };

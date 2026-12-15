@@ -4,7 +4,7 @@ import {
   getCloudDownloadGrant,
   readArenaModHall,
 } from "../../../api.js";
-import { hallErrorText } from "../../workshop/arena-editor/arena-mod-hall.js";
+import { hallErrorText, hallPose } from "../../workshop/arena-editor/arena-mod-hall.js";
 import { detectLegacyGame } from "../../workshop/install-queue/game-root.js";
 import {
   releaseSceneSheetSource,
@@ -150,7 +150,7 @@ export function useArenaPreviewHall(part, deps = {}) {
         return bytes ? createImageBitmap(new Blob([bytes], { type: "image/webp" })) : null;
       };
       setSceneSheetSource(source);
-      setState({ status: "ready", hall: { url, server: answer.server || server }, reason: "", detail: "" });
+      setState({ status: "ready", hall: { url, server: answer.server || server, ...hallPose(answer) }, reason: "", detail: "" });
     })().catch((error) => {
       if (!live) return;
       const { reason, detail } = hallReasonOf(error);

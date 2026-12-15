@@ -4,5 +4,7 @@
 
 export const frZoneReduxEffects1211 = {
   "Автор убрал эффект попадания": "L'auteur a retiré l'effet d'impact",
+  "След пули автора": "La traînée de balle de l'auteur",
+  "В ядре нет своего следа пули": "Le cœur n'a pas sa propre traînée de balle",
   "Трейсеры и текстуры выйдут отдельными карточками": "Les traceurs et les textures sortiront en cartes séparées",
 };

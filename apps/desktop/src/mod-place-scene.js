@@ -63,13 +63,25 @@ export function firstDrawable(bytes) {
 }
 
 // Что нужно знать о материале сетки: имя листа, вид прозрачности, признаки и палитра.
-function plainSurface(material, { alphaOf, textureOf }) {
+function plainSurface(material, { alphaOf, textureOf, emissionOf }) {
   const name = diffuseNameOf(material);
   let texture = null;
   if (name) texture = textureOf(name);
   const alpha = alphaOf(material || {});
-  return { name, alpha, texture, flags: null };
+  return { name, alpha, texture, flags: null, emission: emissionOf(material || {}) };
 }
+
+/**
+ * Свечение материала модели из его же шейдера: у `emissive*` (в том числе `emissivenight*`, `emissivestrong*`) оно есть, сила — `emissiveMultiplier` материала (1…16). Доля цвета листа — та же
+ * формула, что у вещей карты (`recolor-shops-scene.js: shopMaterialClass`), чтобы колпак столба светился в окне так же, как у штатного столба в квартале. Нет свечения у шейдера — 0.
+ */
+export function materialEmission(material) {
+  if (!material?.emissive) return 0;
+  const multiplier = Number.isFinite(material.emissiveMultiplier) ? material.emissiveMultiplier : 4;
+  return Math.round(Math.min(2.4, 0.35 + 0.12 * multiplier) * 100) / 100;
+}
+
+const noEmission = () => 0;
 
 function paletteOf(material, tint) {
   const samplers = material?.samplers || [];
@@ -93,11 +105,12 @@ function shopSurface(material, { textureOf, tint }) {
 const describeSurface = (material, settings) => (settings.tint ? shopSurface : plainSurface)(material, settings);
 
 function materialRecord(state, surface, slot) {
-  const { name, alpha, flags } = surface;
+  const { name, alpha, flags, emission } = surface;
   const where = slot ?? "none";
   const finish = { colour: state.colour, texture: slot };
   if (!flags) {
-    return { id: glue("|", where, alpha), name, alpha, doubleSided: alpha !== "opaque", ...finish };
+    const glow = emission ? { emissive: true, emission } : {};
+    return { id: emission ? glue("|", where, alpha, "e", emission) : glue("|", where, alpha), name, alpha, ...glow, doubleSided: alpha !== "opaque", ...finish };
   }
   const { shopClass, vertex } = flags;
   const decal = Boolean(shopClass.decal);
@@ -185,7 +198,7 @@ function sealScene(state, part) {
   return new Uint8Array(shops.encodeShopScene(scene));
 }
 
-const ADD_DEFAULTS = { move: keepPoint, turn: keepPoint, alphaOf: alphaKindOf, keep: keepEverything, tint: null };
+const ADD_DEFAULTS = { move: keepPoint, turn: keepPoint, alphaOf: alphaKindOf, keep: keepEverything, tint: null, emissionOf: noEmission };
 const settingsOf = (options) => ({ textureOf: options.textureOf, ...withDefaults(options, ADD_DEFAULTS) });
 
 export function sceneBuilder(options = {}) {

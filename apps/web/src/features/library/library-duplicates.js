@@ -9,7 +9,13 @@
  * Только читает и возвращает карту «карточка → что за дубль»; ничего не отмечает и не удаляет: что из двух лишнее, решает человек.
  */
 
-/** @param {{ id: string, title?: string, slots?: string[], units?: { kind?: string, modId?: string }[] }[]} entries */
+/*
+ * Строки одной плитки (`library-rows.js`: мини-карта, масштаб и положение — три вещи на одной плитке) делят слоты плитки, но это разные места игры,
+ * а не двойники: у записи есть `tile`, и две записи одной плитки друг другу двойниками не считаются.
+ */
+const sameTile = (one, other) => one.tile != null && one.tile === other.tile;
+
+/** @param {{ id: string, tile?: string, title?: string, slots?: string[], units?: { kind?: string, modId?: string }[] }[]} entries */
 export function libraryDuplicates(entries) {
   const found = new Map();
   const list = Array.isArray(entries) ? entries : [];
@@ -35,8 +41,10 @@ export function libraryDuplicates(entries) {
     if (sharing.length < 2) continue;
     for (const entry of sharing) {
       if (found.has(entry.id)) continue;
-      const other = sharing.find((item) => item.id !== entry.id);
-      found.set(entry.id, { kind: "twin", with: other?.title || "" });
+      const other = sharing.find(
+        (item) => item.id !== entry.id && !sameTile(item, entry),
+      );
+      if (other) found.set(entry.id, { kind: "twin", with: other.title || "" });
     }
   }
   return found;

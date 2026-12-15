@@ -58,8 +58,9 @@ import WorldDetail, { useWorldDetail } from "./WorldDetail.jsx";
  * через таймцикл (`tasks/gray-frame.js`), поэтому серыми становятся и люди, машины, небо и вода. По умолчанию
  * выключен; подпись честно говорит, что в игре это не проверено.
  *
- * Вид — дизайн 15.11.2026, вариант A «Сцена и плёнка»: сцена с подписью на своей полосе, справа два выключателя карточками и этапы
- * установки, под ними плёнка — четыре кадра предпросмотра (серыми, когда ЧБ-мир или серый кадр включены) и две карточки чёткости мира.
+ * Вид — дизайн 15.11.2026, вариант A «Сцена и плёнка»: сцена с подписью на своей полосе, справа два выключателя карточками, две карточки
+ * чёткости мира (128 и 256 px, одного размера — слово владельца 14.12.2026) и этапы установки, под ними плёнка — четыре кадра
+ * предпросмотра (серыми, когда ЧБ-мир или серый кадр включены). В узкой колонке каталога порядок: сцена, панель, плёнка.
  *
  * Тексты — через `tr()`, словарь `locales/ui-text/zone-optim1710.js` и `zone-s1-gear1910.js`.
  */
@@ -377,6 +378,21 @@ export default function GrayWorld({
           disabled={!supported}
         />
       </label>
+      {/* «Чёткость мира» — выбор, а не кадр предпросмотра: стоит в панели под выключателями (владелец 14.12.2026: карточки одного ряда — одного размера, а 128 и 256 px рядом с кадрами были меньше), две карточки одного размера. */}
+      <div className="opf-detail-group">
+        <p className="opf-detail-title">
+          {tr("Чёткость мира")}
+          <span>{tr("128 или 256 px")}</span>
+        </p>
+        <WorldDetail
+          locale={locale}
+          supported={supported}
+          editor={editor}
+          gameRunning={gameRunning}
+          onNotice={onNotice}
+          megabytes={(value) => lookMegabytes(look.style, true, value)}
+        />
+      </div>
       <Facts
         rows={[
           [tr("Чёткость"), sharpness],
@@ -530,20 +546,6 @@ export default function GrayWorld({
               <span className="opf-scene-name">{tr(item.label)}</span>
             </button>
           ))}
-        </div>
-        <div>
-          <p className="opf-detail-title">
-            {tr("Чёткость мира")}
-            <span>{tr("128 или 256 px")}</span>
-          </p>
-          <WorldDetail
-            locale={locale}
-            supported={supported}
-            editor={editor}
-            gameRunning={gameRunning}
-            onNotice={onNotice}
-            megabytes={(value) => lookMegabytes(look.style, true, value)}
-          />
         </div>
       </div>
     </FilmCard>

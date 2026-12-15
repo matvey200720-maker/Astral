@@ -6,7 +6,7 @@
  * Петли нет или она не открылась — компонент показывает `fallback` (хозяин: прежнюю сцену), и разницы для человека нет.
  * Пока ролик грузится (открытие, смена расстояния, ракурса или зоны), поверх холста стоит постер этой записи — первый кадр того же ролика, а не пустой холст.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { IMPACT_ZONES, placementLayers } from "@modovik/ptfx-studio";
 import { tracerShape } from "@modovik/tracer-contract";
 import { ArrowCounterClockwise } from "../../components/ui/icons.jsx";
@@ -18,6 +18,7 @@ import { impactZoneSprites } from "../../components/desktop/workshop/impact-sim.
 import { tracerPreviewCanvas, tracerTextureKey } from "../../components/desktop/workshop/effects-preview.js";
 import { tr, useTr } from "../../locales/ui.js";
 import FxSceneWait from "../workshop/fx-frame/FxSceneWait.jsx";
+import { StageLoaderSkin } from "../workshop/stage-loader/stage-loader-skin.js";
 import { FRAME_DISTANCE_OPTIONS, FRAME_VIEW_OPTIONS, FRAME_WEAPON_OPTIONS, choiceOptions } from "../workshop/fx-frame/frame-choices.js";
 import { useFrameBox } from "../workshop/fx-frame/useFrameBox.js";
 import { burstLoop } from "./loop-burst.js";
@@ -256,6 +257,8 @@ function FxLoopStage({
   }, [sharper, ready, live]);
 
   const again = useCallback(() => playerRef.current?.seek(0), []);
+  /* В предпросмотре каталога ролик качается под его загрузкой («строка снизу», одна во всех вкладках), а не под своей подписью. */
+  const Skin = useContext(StageLoaderSkin);
 
   if (!entry) return fallback;
   if (failed) return fallback;
@@ -276,7 +279,9 @@ function FxLoopStage({
         {children}
       </div>
       {/* С постером кадр уже на месте: непрозрачная заставка закрыла бы его, остаётся только подпись поверх. */}
-      {!waiting || plateSize === "card" ? null : poster ? (
+      {!waiting || plateSize === "card" ? null : Skin ? (
+        <Skin progress={state.total > 0 ? { done: state.done, total: state.total } : null} />
+      ) : poster ? (
         <span className="fx-poster-wait" role="status">{tr("Загружаем живой кадр игры…")}</span>
       ) : (
         <FxSceneWait title="Загружаем живой кадр игры…" progress={{ known: state.total > 0, done: state.done, total: state.total }} />

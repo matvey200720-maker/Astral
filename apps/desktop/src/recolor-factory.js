@@ -75,6 +75,7 @@ import {
   hexBytes,
   normalizeFactoryProject,
 } from "@modovik/climb-contract/recolor";
+import { BUILDING_TINT_LIFT } from "@modovik/climb-contract/recolor/buildings";
 import { bakeSheetFinish, finishSource } from "./finish-bake.js";
 import { buildAssetPlates } from "./recolor-emblem.js";
 import { hideGrimeDecals } from "./recolor-grime.js";
@@ -390,11 +391,19 @@ function sourceColour(source) {
 }
 
 /*
+ * Подъём тёмного у тона дальнего листа (пересъёмка 14.12.2026, «тёмные силосы завода на 400–900 м»): вблизи лист завода — ровная заливка цвета, а
+ * у дальнего листа тон шёл по светотени без подъёма, и корпуса бункеров (тёмный штатный металл) оставались почти чёрными: с 125 м из красного завода
+ * торчали тёмно-бордовые силосы. Тот же подъём, что у зданий (`BUILDING_TINT_LIFT`: Мегамолл в синий, часть листа оставалась чёрной, 05.10.2026) —
+ * только у ровного цвета: узор отделки и серый «как в моде» не трогаются.
+ */
+export const FACTORY_LOD_TINT_LIFT = BUILDING_TINT_LIFT;
+
+/*
  * Операция дальнего листа по листу HD: свой цвет и радуга — тон их цвета,
  * отделка — тон её среднего цвета (с сотни метров узор не различить), «как
  * в моде» — серый, «Стандарт» — не трогать. Контейнеры — цвет своей модели.
  */
-function lodOpOf(project, group, textureName, model, sourceOf) {
+export function lodOpOf(project, group, textureName, model, sourceOf) {
   const name = String(textureName || "").toLowerCase();
   const own = project[group];
   if (!own) return null;
@@ -402,7 +411,7 @@ function lodOpOf(project, group, textureName, model, sourceOf) {
     if (own.mode === "standard") return null;
     if (own.mode === "mod") return { kind: "grey" };
     if (FACTORY_FINISH_MODES.includes(own.mode)) return { kind: "tint", colour: sourceColour(sourceOf(own)) };
-    return { kind: "tint", colour: factoryContainerColour(project, model) };
+    return { kind: "tint", colour: factoryContainerColour(project, model), lift: FACTORY_LOD_TINT_LIFT };
   }
   const settings = factoryTextureSettings(project, group, name);
   if (!settings || settings.mode === "standard") return null;
@@ -416,7 +425,7 @@ function lodOpOf(project, group, textureName, model, sourceOf) {
     mod: "#7b797b",
   };
   const look = factoryTextureLook(project, texture);
-  return look ? { kind: "tint", colour: look.colour } : { kind: "grey" };
+  return look ? { kind: "tint", colour: look.colour, lift: FACTORY_LOD_TINT_LIFT } : { kind: "grey" };
 }
 
 /**

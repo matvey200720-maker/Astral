@@ -62,22 +62,29 @@ export const MAX_TRACER_STROKES = 128;
  * @param {number} options.length — длина штриха слота автора, м
  * @param {number} options.speed — скорость пули, м/с
  * @param {number} options.fps — кадров игры в секунду
+ * @param {number} [options.maxStrokes] — больше стольких штрихов на выстрел не ставить (по умолчанию `MAX_TRACER_STROKES`); у висящего следа
+ *   («Сколько висит») их меньше — по шагу спавна по пути, иначе секунды жизни дали бы тысячи копий эффекта
  * @returns {Array<{ at: number, origin: number[], direction: number[], length: number, start: number }>}
  *   `origin` — середина штриха (спрайт слота стоит центром на точке), `start` — расстояние от дула до его начала
  */
-export function tracerStrokes({ from, direction, reach, length, speed, fps }) {
+export function tracerStrokes({ from, direction, reach, length, speed, fps, maxStrokes = MAX_TRACER_STROKES }) {
   if (!(reach > 0) || !(length > 0) || !(speed > 0) || !(fps > 0)) return [];
   const step = speed / fps;
-  const count = Math.min(Math.ceil(reach / length - 1e-9), MAX_TRACER_STROKES);
+  const tiled = Math.ceil(reach / length - 1e-9);
+  const limit = Math.max(1, Math.min(MAX_TRACER_STROKES, Math.floor(maxStrokes) || MAX_TRACER_STROKES));
+  const count = Math.min(tiled, limit);
   const pitch = reach / count;
+  /* Щелей обычный след не оставляет никогда: сверх предела штрихи тянутся на свой шаг. Исключение — висящий след («Сколько висит»):
+     его штрихов столько, сколько игра спавнит на метр пути (`TRACER_HANG.spawnPerMetre`), и каждый остаётся своей длины, как в игре. */
+  const stroke = tiled > limit && limit < MAX_TRACER_STROKES ? length : pitch;
   const strokes = [];
   for (let index = 0; index < count; index += 1) {
     const start = index * pitch;
     strokes.push({
       at: Math.max(1, Math.ceil(start / step - 1e-9)) / fps,
-      origin: add(from, scale(direction, start + pitch / 2)),
+      origin: add(from, scale(direction, start + stroke / 2)),
       direction,
-      length: pitch,
+      length: stroke,
       start,
     });
   }

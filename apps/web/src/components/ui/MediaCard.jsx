@@ -66,6 +66,13 @@ export function holdCardStill(event) {
   PRESS_ENDS.forEach((type) => window.addEventListener(type, release, true));
 }
 
+/* Щелчок мышью по значку в углу не оставляет на нём фокуса: иначе снятое сердце или пустая корзина так и стояли бы на карточке
+   после ухода курсора (значки видны под курсором и по фокусу, `styles/media-card.css`). С клавиатуры фокус приходит как прежде. */
+export function keepFocusAway(event) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 // Жесты на сердце остаются на нём; зажатое сердце метит карточку, а окно снимает метку при отпускании где угодно.
 function heartGestures(onFavorite) {
   const choose = (event) => {
@@ -76,7 +83,7 @@ function heartGestures(onFavorite) {
   return {
     onPointerDown: holdCardStill,
     onPointerUp: swallow,
-    onMouseDown: swallow,
+    onMouseDown: keepFocusAway,
     onMouseUp: swallow,
     onKeyUp: swallow,
     onClick: choose,
@@ -148,7 +155,7 @@ export default function MediaCard(props) {
   ];
   const root = {
     type: "button",
-    className: joinClasses("ui-media-card", trailing && "has-trailing", cornerless && "is-cornerless", own.className),
+    className: joinClasses("ui-media-card", description && "has-line", trailing && "has-trailing", cornerless && "is-cornerless", own.className),
     "aria-pressed": editing ? selected : undefined,
     ...rest,
     onClick: props.onClick,

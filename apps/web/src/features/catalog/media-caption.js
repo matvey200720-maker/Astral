@@ -5,7 +5,7 @@ import {
   originCaption,
   SERVER_CAPTIONS,
   serverCaptionKey,
-} from "../../closed-part/part-17.js";
+} from "../../closed-part/part-18.js";
 import { tr } from "../../locales/ui.js";
 
 // Кавычки названия по параметру языка: открывающая и закрывающая; неизвестный язык — как английский.

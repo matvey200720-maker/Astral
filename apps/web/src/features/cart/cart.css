@@ -1,1 +1,394 @@
-/* Закрытая часть Astral: этих стилей нет в открытом репозитории. */
+/*
+ * Корзина загрузок (ТЗ 03.11.2026): значок на карточке, кнопка на странице мода, кнопка в рейке и окно со списком.
+ * Устройство — `features/cart/`. Кегли, радиусы и длительности — из словаря.
+ */
+
+/* Значок на карточке каталога: рядом с сердцем (34 px + 10 px воздуха). Когда виден — одно правило с сердцем, `styles/media-card.css`. */
+.ui-media-card.is-store > .cart-card-button {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  right: 54px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--astral-radius);
+  color: rgba(249, 250, 252, 0.9);
+  background: rgba(13, 13, 13, 0.74);
+  cursor: pointer;
+  transition:
+    opacity var(--tile-fade, var(--astral-duration-fast)) var(--astral-ease) var(--tile-wait, 0s),
+    color var(--astral-duration-fast) var(--astral-ease),
+    border-color var(--astral-duration-fast) var(--astral-ease);
+}
+
+.ui-media-card.is-store > .cart-card-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ui-media-card.is-store > .cart-card-button:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: var(--astral-ink);
+}
+
+.ui-media-card.is-store > .cart-card-button.is-in-cart {
+  border-color: var(--astral-line-focus);
+  color: var(--astral-accent);
+}
+
+.ui-media-card.is-store > .cart-card-button:focus-visible {
+  outline: 2px solid var(--astral-line-focus);
+  outline-offset: 2px;
+}
+
+/*
+ * Корзина — панель, что выезжает от левой рейки (замечание к 1.0.3, 23.11.2026: «окошко прям максимально стрёмное: маленький текст, большие отступы… выплывала»). Подложка начинается у правого края
+ * рейки (72 px — колонка `.desktop-app` в `product-v5.css`): рейка остаётся живой, щелчок по другому её значку закрывает панель (`CartPanel.jsx`), по значку корзины — сама кнопка.
+ * Устройство то же, что у боковой панели профиля (`profile.css`, `pf-drawer`): орган `Dialog` с размером `drawer`, Esc, щелчок мимо и ловушка фокуса — его. Движение гасит `[data-motion="off"]`.
+ * Вид «По видам» (выбор владельца 15.12.2026 из трёх вариантов): узкая панель, позиции разложены группами по тому, как ставятся (`CartKindList.jsx`), у строки — обложка, имя с видом и размером,
+ * значки «Установить» и «Убрать», полоса хода установки; внизу «Очистить» и «Установить всё» со счётом того, что ставится одним нажатием.
+ */
+.desktop-app > .desktop-overlay-host > .cart-drawer-backdrop {
+  inset: 40px 0 0 72px;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0;
+  background: var(--astral-scrim);
+}
+
+.cart-drawer.ui-dialog {
+  inline-size: min(420px, 100%);
+  block-size: 100%;
+  max-block-size: none;
+  border-width: 0 1px 0 0;
+  border-style: solid;
+  border-color: var(--astral-line-strong);
+  border-radius: 0;
+  background: var(--astral-surface-strong);
+  box-shadow: var(--astral-shadow);
+  animation: cart-drawer-in var(--astral-duration-slow) var(--astral-ease) both;
+}
+
+@keyframes cart-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Отступы панели — 20 px, а не 22 px окна: шапка и подвал не выше нужного. Под заголовком — сколько позиций и сколько весят. */
+.cart-drawer.ui-dialog > header {
+  padding: 16px 20px 14px;
+}
+
+.cart-drawer.ui-dialog > header p {
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.cart-drawer-body.ui-dialog-body {
+  min-block-size: 0;
+  padding: 6px 0 10px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+/* Группа: заголовок со счётом и строка пояснения, как ставится то, что в ней. */
+.cart-group {
+  padding: 12px 12px 4px;
+}
+
+.cart-group + .cart-group {
+  border-top: 1px solid var(--astral-line);
+}
+
+.cart-group > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+}
+
+.cart-group h3 {
+  margin: 0;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-body);
+  font-weight: 600;
+}
+
+.cart-group-count {
+  display: inline-grid;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  place-items: center;
+  border-radius: var(--astral-radius-xs);
+  color: var(--astral-ink-muted);
+  background: var(--astral-surface-hover);
+  font-size: var(--astral-text-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cart-group-hint {
+  margin: 2px 0 6px;
+  padding-inline: 8px;
+  color: var(--astral-ink-faint);
+  font-size: var(--astral-text-micro);
+}
+
+.cart-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Строки, что вне экрана, не раскладываются: корзина на двухстах позициях открывается так же быстро, как на двух. */
+.cart-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--astral-radius-sm);
+  transition: background var(--astral-duration-fast) var(--astral-ease);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+.cart-row:hover {
+  background: var(--astral-surface);
+}
+
+/* Обложка — настоящая картинка мода; у работы мастерской — знак редактора. Ставится или стоит — обложка тише. */
+.cart-row-cover {
+  display: block;
+  width: 52px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: var(--astral-radius-xs);
+  background: var(--astral-surface-hover);
+}
+
+.cart-row-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cart-row[data-state] .cart-row-cover {
+  opacity: 0.55;
+}
+
+.cart-row-cover.is-glyph {
+  display: grid;
+  place-items: center;
+  color: var(--astral-ink-faint);
+}
+
+.cart-row-cover.is-glyph svg {
+  width: 18px;
+  height: 18px;
+}
+
+.cart-row-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cart-row-copy b {
+  overflow: hidden;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cart-row-copy small {
+  overflow: hidden;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-micro);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Название — кнопка: у мода открывает карточку, у работы — её редактор. Мишень не ниже 28 px (сверка `hit-target`). */
+.cart-row-name {
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  color: var(--astral-ink);
+  background: transparent;
+  font: inherit;
+  font-size: var(--astral-text-body);
+  font-weight: 600;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cart-row-name:hover,
+.cart-row-name:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cart-row-actions {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.cart-row-icon {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--astral-radius-sm);
+  color: var(--astral-ink-muted);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color var(--astral-duration-fast) var(--astral-ease),
+    background var(--astral-duration-fast) var(--astral-ease);
+}
+
+.cart-row-icon.cart-row-install:not(:disabled) {
+  color: var(--astral-ink);
+}
+
+.cart-row-icon:hover:not(:disabled),
+.cart-row-icon:focus-visible {
+  color: var(--astral-ink);
+  background: var(--astral-surface-hover);
+}
+
+.cart-row-icon:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.cart-row-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Работу удалили: позиция остаётся словом и одной кнопкой «Убрать». */
+.cart-row.is-deleted .cart-row-copy b {
+  color: var(--astral-ink-muted);
+  font-weight: 500;
+}
+
+/* Ход установки — тонкая полоса под строкой, от начала имени. */
+.cart-row-meter {
+  position: absolute;
+  right: 8px;
+  bottom: 1px;
+  left: 70px;
+  display: block;
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--astral-radius-xs);
+  background: var(--astral-surface-hover);
+}
+
+.cart-row-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--astral-accent);
+  transition: inline-size var(--astral-duration-slow) var(--astral-ease);
+}
+
+/* Подвал: «Очистить» и «Установить всё» во всю оставшуюся ширину, со счётом того, что ставится одним нажатием. */
+.cart-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--astral-line);
+}
+
+.cart-foot .cart-install-all {
+  flex: 1;
+}
+
+.cart-install-all-count {
+  display: inline-grid;
+  min-width: 20px;
+  height: 20px;
+  margin-inline-start: 8px;
+  padding: 0 6px;
+  place-items: center;
+  border-radius: var(--astral-radius-xs);
+  color: var(--astral-accent-ink);
+  background: rgba(10, 10, 11, 0.12);
+  font-size: var(--astral-text-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+/* Слова после «Установить всё»: что молча не поставилось и почему. */
+.cart-said {
+  margin: 0;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--astral-line);
+  color: var(--astral-ink-muted);
+  line-height: 1.5;
+}
+
+/* Каталог ещё не пришёл. 16.11.2026 владелец просил текст пустой корзины спокойно: «шрифтом тела, не заголовочным, вторичным цветом» — шрифт тела, обычный вес, вторичный цвет. 23.11.2026: «маленький
+   текст, большие отступы» — кегль `--astral-text-strong` (14 px), отступ 20 px. */
+.cart-wait {
+  margin: 0;
+  padding: 20px;
+  color: var(--astral-ink-muted);
+  font-family: var(--astral-font);
+  font-size: var(--astral-text-strong);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.55;
+  text-align: start;
+  text-wrap: pretty;
+}
+
+/* Пустая корзина: значок, «Корзина пуста», строка, как сюда класть, и «Открыть каталог» — посередине панели. Строка — те же слова владельца: шрифт тела, обычный вес, вторичный цвет. */
+.cart-drawer-body:has(> .cart-empty) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px;
+}
+
+.cart-empty {
+  margin-block: auto;
+}
+
+.cart-empty .ui-empty-text {
+  color: var(--astral-ink-muted);
+  font-family: var(--astral-font);
+  font-size: var(--astral-text-strong);
+  font-weight: 400;
+}

@@ -11,6 +11,19 @@ export const zoneReduxEffects1211 = {
     "Der Autor hat den Treffereffekt entfernt",
     "Autor usunął efekt trafienia",
   ],
+  /* Подписи второго кадра карточки ядра автора — выстрел со следом пули (`part-covers.js: TRACER_FRAME_CAPTIONS`). */
+  "След пули автора": [
+    "Слід кулі автора",
+    "The author's bullet trail",
+    "Die Geschossspur des Autors",
+    "Ślad pocisku autora",
+  ],
+  "В ядре нет своего следа пули": [
+    "У ядрі немає власного сліду кулі",
+    "The core has no bullet trail of its own",
+    "Der Kern hat keine eigene Geschossspur",
+    "Rdzeń nie ma własnego śladu pocisku",
+  ],
   "Трейсеры и текстуры выйдут отдельными карточками": [
     "Трасери й текстури вийдуть окремими картками",
     "Tracers and textures will be released as separate cards",

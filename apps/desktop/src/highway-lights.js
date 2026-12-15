@@ -26,6 +26,7 @@ import {
   highwayChanged,
   highwayChoose,
   highwayEntity,
+  highwayLodLight,
   highwayModelAt,
   normalizeHighwaySection,
 } from "@modovik/street-light-contract/lamps";
@@ -81,9 +82,11 @@ export function highwaySelection(plan, input) {
     const [name, address] = plan.hosts[row.host] || [];
     if (!name) continue;
     const model = highwayModelAt(section, row.chain);
-    if (!hosts.has(name)) hosts.set(name, { name, at: address, entities: [], lights: 0 });
+    if (!hosts.has(name)) hosts.set(name, { name, at: address, entities: [], lodLights: [], lights: 0 });
     const host = hosts.get(name);
     host.entities.push(highwayEntity(section, row, model));
+    /* Огонь вдали столба (`highwayLodLight`): номер — порядок столба в работе, из него хеш огня. */
+    host.lodLights.push(highwayLodLight(row, model, poles));
     host.lights += HIGHWAY_PLAN.lights?.[model] || 0;
     perModel[model] = (perModel[model] || 0) + 1;
     poles += 1;
@@ -94,8 +97,9 @@ export function highwaySelection(plan, input) {
 
 /**
  * Карты со столбами для пакета фонарей: `reader` — чтение архивов игры (`createGameReader`), `out` — папка. Возвращает
- * `{ files: [{ name, source }], poles, lights, maps, missing }`; карта, которой нет у игрока, пропускается и называется
- * в `missing` (её столбы не встают, остальные ждут).
+ * `{ files: [{ name, source }], poles, lights, maps, missing, lodLights }`; карта, которой нет у игрока, пропускается и
+ * называется в `missing` (её столбы не встают, остальные ждут). `lodLights` — огни вдали (`highwayLodLight`) только тех
+ * столбов, что встали: у столба, которого в игре нет, огня на горизонте быть не должно.
  */
 export async function buildHighwayFiles({ reader, project, out, plan = null }) {
   const section = normalizeHighwaySection(project?.highway ?? project);
@@ -104,6 +108,7 @@ export async function buildHighwayFiles({ reader, project, out, plan = null }) {
   await fs.mkdir(out, { recursive: true });
   const files = [];
   const missing = [];
+  const lodLights = [];
   let poles = 0;
   let lights = 0;
   for (const host of [...selection.hosts.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
@@ -127,6 +132,22 @@ export async function buildHighwayFiles({ reader, project, out, plan = null }) {
     files.push({ name: host.name, source });
     poles += host.entities.length;
     lights += host.lights;
+    lodLights.push(...host.lodLights);
   }
-  return { files, poles, lights, maps: files.length, missing };
+  return { files, poles, lights, maps: files.length, missing, lodLights };
+}
+
+/**
+ * Огни вдали столбов без сборки карт (пересборка патча из библиотеки: пакет фонарей движок держит сам, а огни вдали едут
+ * файлами `update.rpf`). Места те же, что у `buildHighwayFiles`, а столб без своей карты у игрока огня не получает:
+ * наличие карты — по чтению (`reader.read`), как там. Выключатели не включены — пусто.
+ */
+export async function highwayLodLights({ reader, project, plan = null }) {
+  const section = normalizeHighwaySection(project?.highway ?? project);
+  if (!highwayChanged(section)) return [];
+  const selection = highwaySelection(plan || (await openHighwayPlan()), section);
+  const lights = [];
+  for (const host of [...selection.hosts.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)))
+    if (await reader.read(host.at).catch(() => null)) lights.push(...host.lodLights);
+  return lights;
 }

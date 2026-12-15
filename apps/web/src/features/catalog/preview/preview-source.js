@@ -3,6 +3,7 @@ import { importPart } from "../part-covers/part-import.js";
 import { LOOP_PREVIEW_MODES } from "../../live-loop/loop-availability.js";
 import { loadLoopPreview } from "../../live-loop/loop-preview-source.js";
 import { cloudSourcesOf } from "../part-covers/cloud-sky-project.js";
+import { forgetSkyFiles, readSkyFiles } from "./card-sky-source.js";
 import { partPreviewKey } from "./preview-revision.js";
 
 /*
@@ -101,7 +102,8 @@ export function loadPartPreview(part, kind, deps = {}) {
     const read = deps.readPartFiles || readPartFiles;
     const parse = deps.importPart || importPart;
     const job = (async () => {
-      const files = await read(part, kind);
+      /* Небо читается одним запросом с кадром карточки (`card-sky-source.js`): часть качается один раз. */
+      const files = await (kind === "timecycle" ? readSkyFiles(part, read) : read(part, kind));
       const data = viewDataOf(
         kind,
         await parse(kind, files, { name: part.name || "" }),
@@ -122,4 +124,7 @@ export function loadPartPreview(part, kind, deps = {}) {
 }
 
 /** Только для тестов. */
-export const forgetPreviews = () => cache.clear();
+export const forgetPreviews = () => {
+  cache.clear();
+  forgetSkyFiles();
+};

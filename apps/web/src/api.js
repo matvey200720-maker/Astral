@@ -1,4 +1,4 @@
-import { qaDesktopBridge } from "./closed-part/part-16.js";
+import { qaDesktopBridge } from "./closed-part/part-17.js";
 import { API_ROUTES } from "@modovik/contracts/api";
 import { downloadsAcceleratedNow } from "./features/downloads/accelerated.js";
 import { tr } from "./locales/ui.js";

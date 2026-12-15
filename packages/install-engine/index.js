@@ -903,6 +903,7 @@ export async function restorePoint({
     desired.directDlcRegistrations = structuredClone(
       snapshot.directDlcRegistrations || {},
     );
+    desired.carriedTraces = structuredClone(snapshot.carriedTraces || {});
     desired.fastWeaponDlc = structuredClone(snapshot.fastWeaponDlc || null);
     desired.clothingDlc = structuredClone(snapshot.clothingDlc || null);
     // Контрольные точки старого формата не знали о слое Astral: его

@@ -1,4 +1,4 @@
-import { variantOf } from "../../closed-part/part-17.js";
+import { variantOf } from "../../closed-part/part-18.js";
 import { catalogCategoryForMod, isCatalogBundle, listedCatalogMods, postKeyOf } from "../../catalog-utils.js";
 import {
   catalogKinds,
@@ -11,6 +11,7 @@ import { EFFECTS_LEAD_ORDER, TRACERS_SLOT, effectsSlotOf, isReduxBase, plainEffe
 import { UNLISTED_PART_EDITORS, columnEditorOf, reduxEditorOf } from "./redux-editors.js";
 import { menuEditorOf } from "./menu/menu-editors.js";
 import { isHudColour } from "./hud-colour-hidden.js";
+import { isAstralOptimization } from "./astral-optimization.js";
 import { groupReduxes } from "./redux-groups.js";
 import { arenaTwinsQuiet } from "./arena-twins.js";
 
@@ -193,6 +194,8 @@ class Showcase {
     if (isReduxBase(mod)) shown.catalogUnlisted = true;
     /* Цвета интерфейса (HUD) в каталоге не показываются (`hud-colour-hidden.js`); в составе сборки они остаются. */
     if (isHudColour(mod)) shown.catalogUnlisted = true;
+    /* «Оптимизация Astral» — только в составе редукса (`astral-optimization.js`). */
+    if (isAstralOptimization(mod)) shown.catalogUnlisted = true;
     if (groupId === undefined) return shown;
     const extra = { reduxGroup: groupId, reduxPartKind: kindIds.has(mod.catalogCategory) ? mod.catalogCategory : catalogCategoryForMod(mod) };
     if (lead) extra.reduxLead = true;

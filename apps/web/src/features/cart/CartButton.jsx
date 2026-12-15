@@ -1,5 +1,5 @@
 import Button from "../../components/ui/Button.jsx";
-import { holdCardStill } from "../../components/ui/MediaCard.jsx";
+import { holdCardStill, keepFocusAway } from "../../components/ui/MediaCard.jsx";
 import { Check, ShoppingCart } from "../../components/ui/icons.jsx";
 import { tr, useTr } from "../../locales/ui.js";
 import { canGoToCart, partKeyOf } from "./cart-eligibility.js";
@@ -7,7 +7,7 @@ import { toggleCart, useInCart } from "./cart-store.js";
 
 /*
  * «В корзину» на странице мода (квадратный значок рядом с «Установить») и значок на карточке каталога. Второй путь рядом с обычным «Скачать»: мод откладывается, ставится из
- * корзины («Скачать всё»). У набора, работы и вещи одежды кнопки нет (`canGoToCart`).
+ * корзины («Установить всё»). У набора, работы и вещи одежды кнопки нет (`canGoToCart`).
  *
  * `compact` — круглый значок в углу карточки; нажатие не открывает карточку.
  */
@@ -44,7 +44,7 @@ export default function CartButton({
         title={label}
         onPointerDown={holdCardStill}
         onPointerUp={stop}
-        onMouseDown={stop}
+        onMouseDown={keepFocusAway}
         onMouseUp={stop}
         onKeyUp={stop}
         onClick={act}

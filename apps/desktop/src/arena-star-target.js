@@ -28,6 +28,9 @@ import { boundsCentre, boundsSize, placedBounds } from "./arena-bounds.js";
 const STAR_MODEL = "v_62_fos_props01";
 /* Свои модели автора дальше этого от места звезды мода (по горизонтали, м) звездой не считаются: кресла, вывески, оболочка. */
 const REACH = 14;
+/* Заменённая штатная звезда с границами не больше этого (м) — компактная модель автора, цель кадра сама она; штатный реквизит зала — ~40 м. */
+const COMPACT_STAR = 10;
+export const STAR_STOCK_MODEL = STAR_MODEL;
 
 const stemOf = (name) =>
   String(name || "")
@@ -85,8 +88,13 @@ export function arenaStarTarget(
   /* Мод заменил штатную звезду (`v_62_fos_props01`, у Tiffany и Barbie — своя модель под тем же именем): это и есть звезда автора. Модель у штатной —
      «реквизит зала» шириной в сорок метров, звезда в нём стоит на месте штатной статуи (`place`), поэтому целью кадра служит оно, а не центр модели. */
   const kept = stockModel ? placements.find((entity) => pieces[entity.piece]?.stem === stockModel) : null;
-  if (kept && pieces[kept.piece]?.overlay && !pieces[kept.piece]?.stub && !gone.has(stockModel))
+  if (kept && pieces[kept.piece]?.overlay && !pieces[kept.piece]?.stub && !gone.has(stockModel)) {
+    /* Своя модель автора под штатным именем бывает компактной и стоять не на месте штатной статуи (TEIKO V2, 14.12.2026: 6 м, в 10 м от `place`, круг у штатного
+       места не цеплял ни одной вершины, кадр уходил в коридор). Границы известны и малы — цель сама модель; крупная (штатный реквизит) — прежний круг у `place`. */
+    const found = measured(kept);
+    if (found.bounds && found.size <= COMPACT_STAR) return { at: centreOf(kept), from: "mod", model: stockModel, piece: kept.piece, replaced: true, ...turned(kept), ...found };
     return { at: [...place], from: "mod", model: stockModel, piece: kept.piece, replaced: true };
+  }
   let best = null;
   for (const entity of placements) {
     const piece = pieces[entity.piece];

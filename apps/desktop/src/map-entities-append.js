@@ -32,7 +32,7 @@ import { deflateRaw, inflateResource } from "@modovik/native-rs";
 const ENTITY_BYTES = 128;
 /* Сущностей в блоке — как у Rockstar (16 КБ). */
 const ENTITIES_PER_BLOCK = 128;
-const BLOCK_BYTES = 16;
+export const BLOCK_BYTES = 16;
 const PAGE_BASE = 0x200;
 
 /* Поля `CEntityDef` (CodeWalker `MetaTypes.cs`). */
@@ -62,8 +62,8 @@ const MAP_ENTITIES = 96;
 /* Уровень дальности «самостоятельная» (без родителя LOD). */
 export const LOD_ORPHAN_HD = 5;
 
-const align = (value, step = 16) => Math.ceil(value / step) * step;
-const metaPointer = (blockIndex, offset) => (BigInt(offset) << 12n) | BigInt(blockIndex + 1);
+export const align = (value, step = 16) => Math.ceil(value / step) * step;
+export const metaPointer = (blockIndex, offset) => (BigInt(offset) << 12n) | BigInt(blockIndex + 1);
 
 /*
  * Флаги страниц RSC7 для одной страницы `size` байт (степень двойки от 512):
@@ -81,7 +81,7 @@ export function singlePageFlags(size, versionNibble = 0) {
   return { flags: ((versionNibble & 0xf) << 28) | flags, size: PAGE_BASE << power };
 }
 
-function openMetaParts(resource) {
+export function openMetaParts(resource) {
   const { view } = resource;
   const rootAt = resource.at(resource.root);
   const blocksAt = resource.at(view.getBigUint64(rootAt + 0x30, true));

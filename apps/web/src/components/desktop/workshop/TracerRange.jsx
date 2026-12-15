@@ -1,5 +1,5 @@
 import { useStageLoop } from "./stage-loop.js";
-import { ASTRAL_TRACER_SHAPE, tracerShape } from "@modovik/tracer-contract";
+import { ASTRAL_TRACER_SHAPE, TRACER_HANG, tracerHangAlpha, tracerShape } from "@modovik/tracer-contract";
 import { context2d, layerBitmap, previewRatio, tracerHeadColour } from "./effects-preview.js";
 import { useLayoutEffect, useRef } from "react";
 
@@ -209,28 +209,41 @@ function nightKeeper() {
   };
 }
 
+// Секунды, пока след хорошо виден («Сколько висит»); 0 — поля нет, след как в игре.
+export const hangOf = (tracer) => (tracer?.hangSeconds > 0 ? tracer.hangSeconds : 0);
+
 // Выстрелы в воздухе от самого нового к старому: номер, возраст, пройденный путь и голова пули.
-// Заодно возраст самого свежего выстрела: по нему гаснет вспышка дула.
-function flightsAt({ ms, w, h }) {
+// Заодно возраст самого свежего выстрела: по нему гаснет вспышка дула. `keep` — секунды, сколько ещё смотрим назад ради висящих следов
+// («Сколько висит», 14.12.2026): `landed` — выстрелы, чей след держится на месте попадания.
+function flightsAt({ ms, w, h, keep = 0 }) {
   const ts = ms / 1000;
   const muzzle = [GUN.x * w, GUN.y * h];
   const speed = RANGE.speed * w; // пикселей в секунду
   const newest = Math.floor(ts * RANGE.rate);
-  const air = Array.from({ length: RANGE.lookback }, (_, back) => newest - back)
+  const count = Math.max(RANGE.lookback, Math.ceil(keep * RANGE.rate) + 1);
+  const shots = Array.from({ length: count }, (_, back) => newest - back)
     .filter((n) => n >= 0)
     .map((n) => {
       const age = ts - n / RANGE.rate;
       const run = age * speed;
       // Дрейф нарастает с путём: в конце полёта по ширине слоя проявлен целиком.
       const drift = (noise(n + RANGE.driftSeed) - 0.5) * h * RANGE.driftFrac;
-      return { n, age, run, x: muzzle[0] + run, y: muzzle[1] + drift * (run / w) };
-    })
-    .filter((shot) => !(shot.run > RANGE.vanish * w));
-  return { air, freshAge: ts - newest / RANGE.rate };
+      return { n, age, run, drift, x: muzzle[0] + run, y: muzzle[1] + drift * (run / w) };
+    });
+  const air = shots.slice(0, RANGE.lookback).filter((shot) => !(shot.run > RANGE.vanish * w));
+  const landed = keep > 0 ? shots.filter((shot) => shot.age < keep).map((shot) => landing(shot, muzzle, w)) : [];
+  return { air, landed, freshAge: ts - newest / RANGE.rate };
 }
 
-const trailOps = (texture, shot, k) => {
-  const fade = atLeast(0, 1 - shot.run / (RANGE.fadeOver * k.w));
+// Висящий след: голова — у мишени этого выстрела, на пути, который прошла бы пуля; след на месте, пока не погаснет.
+function landing(shot, muzzle, w) {
+  const x = w * TARGETS[shot.n % TARGETS.length][0];
+  const run = Math.max(0, x - muzzle[0]);
+  return { n: shot.n, age: shot.age, run, x, y: muzzle[1] + shot.drift * (run / w) };
+}
+
+const trailOps = (texture, shot, k, hung = null) => {
+  const fade = hung ?? atLeast(0, 1 - shot.run / (RANGE.fadeOver * k.w));
   const reach = Math.min(k.cap, shot.run);
   const [cx, cy] = k.muzzle;
   const { thick } = k;
@@ -291,7 +304,9 @@ function frameOf({ snap, canvas, g }) {
     const shape = tracerShape(tracer);
     const { glow, coreColour } = tracer;
     const colour = tracerHeadColour(tracer);
-    const { air, freshAge } = flightsAt({ ms, w, h });
+    // Висит ли след, и сколько секунд виден: без поля — как в игре, кадр прежний (пуля летит со следом и исчезает).
+    const hang = hangOf(tracer);
+    const { air, landed, freshAge } = flightsAt({ ms, w, h, keep: hang * TRACER_HANG.endShare });
     const k = {
       w,
       h,
@@ -302,7 +317,11 @@ function frameOf({ snap, canvas, g }) {
     };
     // След виден у номера, чьё «случайное» меньше большего из 0,02 и шанса.
     const shows = (n) => chance > 0 && atLeast(0.02, chance) > noise(n);
-    const trails = texture ? air.filter((s) => shows(s.n)).flatMap((s) => trailOps(texture, s, k)) : [];
+    const trails = !texture
+      ? []
+      : hang
+        ? landed.filter((s) => shows(s.n)).flatMap((s) => trailOps(texture, s, k, tracerHangAlpha(s.age, hang)))
+        : air.filter((s) => shows(s.n)).flatMap((s) => trailOps(texture, s, k));
     // Попадания рисуются и у невидимых выстрелов, и без текстуры (шанс 0 их не гасит).
     const hits = air.flatMap((s) => hitOps(g, s, k, colour));
     play(g, [

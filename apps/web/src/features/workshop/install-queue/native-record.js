@@ -22,6 +22,7 @@ import {
 } from "../../library/retire-previous.js";
 import { readWorkshopProjects } from "../../../components/desktop/workshop/workshop-project.js";
 import { STUDIO_TRACE_RECORDS } from "../../../workshop-library.js";
+import { retireSourceMod } from "../../library/supersede.js";
 import { recordProjectInstallation } from "./project-installs.js";
 import { tr } from "../../../locales/ui.js";
 
@@ -88,7 +89,15 @@ function tracedInstalls(kind, successorId) {
  * }} input
  * @returns {Promise<object>} запись установки, какой она осталась в проекте
  */
-export async function recordNativeInstall({
+export async function recordNativeInstall(input) {
+  const record = await recordNativeVersion(input);
+  /* Работа сделана из мода каталога (`sourceModId`) и встала на его место — мод-источник уходит из игры (`supersede.js`, 14.12.2026). Сбой не ломает установку. */
+  const source = readWorkshopProjects().find((item) => item.id === input.projectId)?.sourceModId;
+  await retireSourceMod({ sourceModId: source, gameRoot: input.gameRoot || "" }).catch(() => false);
+  return record;
+}
+
+async function recordNativeVersion({
   projectId,
   kind,
   installed,

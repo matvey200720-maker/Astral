@@ -46,6 +46,7 @@ import {
   ASTRAL_PTFX_CORE_VERSION,
   ASTRAL_TRACER_SLOTS,
   ASTRAL_TRACER_TEXTURE_LAYOUT,
+  tracerHangRule,
   tracerNearHide,
   tracerShape,
   tracerWeaponSource,
@@ -578,6 +579,8 @@ export function planProject({
       /* Только чужие выстрелы (задача 14 ТЗ 10.10.2026): след, прошедший у
          камеры (свой ствол), не рисуется — дальность LOD правила слота. */
       ...(profile.ownShots === "hide" ? { nearHide: { ...tracerNearHide(profile.ownShotsRadius) } } : {}),
+      /* «Сколько висит» (14.12.2026): жизнь частицы слота по видимым секундам. Нет поля — правило как в игре. */
+      ...(profile.hangSeconds != null ? { hang: { ...tracerHangRule(profile.hangSeconds) } } : {}),
     });
     assignments.tracers.push({
       profile: profile.id,
@@ -1168,6 +1171,8 @@ export function planProject({
         : []),
       ...(clones.some((item) => item.lod) ? ["effect-clone-lod"] : []),
       ...(tracerRules.some((item) => item.nearHide) ? ["tracer-rule-near-hide"] : []),
+      /* Жизнь частицы следа и спавн по пути (`hang`): прежний помощник молча оставил бы след на один кадр. */
+      ...(tracerRules.some((item) => item.hang) ? ["tracer-rule-hang"] : []),
       /* Один список эволюций на правило: прежний помощник оставлял слоям и
          достроенной дальности свои списки, и игра падала при попадании
          (24.09.2026). Одинокому донору без дальности сводить нечего. */

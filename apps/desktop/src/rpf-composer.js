@@ -1171,11 +1171,16 @@ const touchesGrenadeSmoke = (request) =>
   (request?.effectCloneReset ?? []).some((prefix) => String(prefix).toLowerCase().startsWith(GRENADE_SMOKE_PREFIX)) ||
   (request?.effectClones ?? []).some((clone) => String(clone?.effect || "").toLowerCase().startsWith(GRENADE_SMOKE_PREFIX));
 
+/* «Сколько висит» (14.12.2026, решение ведущей): жизнь частицы, вес матрицы и спавн по пути пишет только помощник — `ypt-patch` поле `hang`
+   молча пропустил бы, и след остался бы на один кадр при ответе «готово». Запрос с `hang` — помощнику, пока движок его не знает. */
+const touchesTracerHang = (request) => (request?.rulePatches ?? []).some((rule) => rule?.hang != null);
+
 export function yptRulesOnEngine(request, env = process.env) {
   if (String(request?.mode || "") !== "ypt-texture-patch") return false;
   if (!rustYptRulesEnabled(env)) return false;
   if (isEnhancedEdition(request)) return false;
   if (touchesGrenadeSmoke(request)) return false;
+  if (touchesTracerHang(request)) return false;
   if (!YPT_PATCH_WORK.some((name) => listed(request, name))) return false;
   return rustEngineEnabled(env);
 }
@@ -1953,6 +1958,23 @@ export function provideLegacyDlcList({
   });
 }
 
+/*
+ * Живой ли хост своего DLC — вопрос движка к провайдеру dlclist.xml (`carried-traces.js`, `ownHostAlive`): сигнатуру RPF7 и размер движок смотрит
+ * сам, здесь — читается ли архив помощником и есть ли в нём `setup2.xml` (без него игра пакет не смонтирует). `false` — явный ответ «нет», хост мёртв;
+ * исключение (таймаут, ArchiveFix, антивирус держит файл) ответом не считается — движок тогда решает по размеру и сигнатуре, живые моды не выключаются.
+ */
+provideLegacyDlcList.hostReadable = async function hostReadable({ hostArchive, gameRoot, edition, name, signal }) {
+  const result = await probeRpfArchive({
+    archivePath: hostArchive,
+    archiveTarget: `update/x64/dlcpacks/${String(name).toLowerCase()}/dlc.rpf`,
+    gameRoot,
+    edition,
+    operations: [{ entry: "setup2.xml", action: "upsert" }],
+    signal,
+  });
+  return (result?.operations || []).some((item) => String(item?.entry || "").toLowerCase() === "setup2.xml" && item?.exists === true);
+};
+
 export function provideUpdateContentXml({
   baseArchive,
   gameRoot,
@@ -1968,6 +1990,33 @@ export function provideUpdateContentXml({
     edition,
   });
 }
+
+/*
+ * Какие контейнеры слоя Astral лежат в архиве с файлами — вопрос движка к провайдеру content.xml (`carried-traces.js`):
+ * строки `update:/%PLATFORM%/astral/<имя>.rpf`, за которыми контейнер на месте, не следы прежней установки, а чужой
+ * пакет Astral, и его регистрация переживает снятие других работ. Поиск помощника по `x64/astral/<имя>/` — тот же
+ * вопрос, что задаёт очистка основы (`direct-base-tools.js`). Пустой контейнер не в счёт: регистрация пустого роняет
+ * игру (ERR_SYS_FILELOAD). Ошибка поиска уходит вызывающему, он считает контейнер отсутствующим.
+ */
+provideUpdateContentXml.containerPresence = async function containerPresence({ baseArchive, gameRoot, edition, names, signal }) {
+  const present = new Set();
+  for (const name of names || []) {
+    const container = String(name).toLowerCase();
+    const prefix = `x64/astral/${container}/`;
+    const result = await searchRpfArchive({
+      archivePath: baseArchive,
+      archiveTarget: "update/update.rpf",
+      gameRoot,
+      edition,
+      query: prefix,
+      maxMatches: 8,
+      signal,
+    });
+    if ((result?.matches || []).some((item) => String(item?.entry || "").replaceAll("\\", "/").toLowerCase().startsWith(prefix)))
+      present.add(container);
+  }
+  return present;
+};
 
 /**
  * Помощник отвечает на нечитаемый `.ypt` текстом исключения CodeWalker — сорок
@@ -2250,6 +2299,29 @@ export function yptRulePatch(rule) {
     neutralColour: rule.neutralColour === true ? true : null,
     /* Свой выстрел без следа (задача 14 ТЗ 10.10.2026). */
     nearHide: rule.nearHide ? normalizeTracerNearHide(rule.nearHide) : null,
+    /* Жизнь следа и пробные правки «висения» (проба tracer-hang 13.12.2026,
+       `tools/ingame-qa/tracer-hang-stand.sh`). Только слот Astral. */
+    ...(rule.hang ? { hang: yptTracerHang(rule.hang) } : {}),
+  };
+}
+
+/** Жизнь следа, секунды (0,05…10), и необязательные `matrixWeight` (0…1), `spawnPerMetre` (0…20), `keepOneShot`. */
+export function yptTracerHang(input) {
+  const life = Number(input?.life);
+  if (!Number.isFinite(life) || life < 0.05 || life > 10)
+    throw new Error("Жизнь следа: от 0,05 до 10 секунд.");
+  const optional = (value, min, max, label) => {
+    if (value == null) return null;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < min || number > max)
+      throw new Error(`${label}: от ${min} до ${max}.`);
+    return Number(number.toFixed(4));
+  };
+  return {
+    life: Number(life.toFixed(3)),
+    matrixWeight: optional(input.matrixWeight, 0, 1, "Вес матрицы частицы"),
+    spawnPerMetre: optional(input.spawnPerMetre, 0.0001, 20, "Частиц на метр пути"),
+    keepOneShot: input.keepOneShot === true ? true : null,
   };
 }
 

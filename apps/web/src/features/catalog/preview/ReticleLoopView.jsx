@@ -19,6 +19,7 @@ import {
   reticleStateOfFrame,
 } from "../../live-loop/hud-loop.js";
 import "../../live-loop/hud-loop.css";
+import { backingScale, backingSize, screenRatio, useShownWidth } from "./shown-scale.js";
 
 /*
  * Живая петля прицела «как гифка» (05.12.2026): сетка оружий, у каждого прицел проходит «обычный» → «нацелен» → «попадание». Картинки состояний — те же, что у
@@ -40,6 +41,9 @@ import "../../live-loop/hud-loop.css";
 
 const MATTE_SIZE = Object.freeze({ width: RETICLE_LOOP.width, height: RETICLE_LOOP.height });
 const PLATE_SIZE = Object.freeze({ full: Object.freeze({ width: 1280, height: 720 }), card: Object.freeze({ width: 960, height: 540 }) });
+/* Холст и картинки состояний — не меньше размеров выше, а кадр на экране крупнее — в его ширину × плотность экрана, шагом в четверть
+   (14.12.2026: сетка 960 × 540 на кадре 1860 пикселей мылила векторный прицел; `shown-scale.js`). */
+const DETAIL_STEP = 0.25;
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 
 /** Ячейка с картинками состояния: под «попаданием» — «нацелен», отметка входит с яркостью `alpha`. */
@@ -59,6 +63,8 @@ function drawSprites(context, sprites, cellId, rect, state, alpha) {
 export default function ReticleLoopView({ data, onReady, onShown = null, size = "full", source = null, createPlayer = createLoopPlayer }) {
   useTr();
   const canvasRef = useRef(null);
+  const frameRef = useRef(null);
+  const shownWidth = useShownWidth(frameRef);
   const handlersRef = useRef({ onReady, onShown });
   handlersRef.current = { onReady, onShown };
   /* Записи под ячейками: `undefined` — манифест ещё читается, `{ [ячейка]: петля | null }` — открытые петли (`openReticleLoops`). */
@@ -88,12 +94,14 @@ export default function ReticleLoopView({ data, onReady, onShown = null, size = 
   }, [source]);
 
   const onGame = Boolean(plates && Object.values(plates).some(Boolean));
+  const base = onGame ? PLATE_SIZE[plateSize] : MATTE_SIZE;
+  const detail = backingScale(shownWidth, screenRatio(), base.width, { step: DETAIL_STEP });
 
   /* Картинки состояний: модель и файл автора → слой. Собираются мимо первого кадра окна и заново на каждую правку. */
   useEffect(() => {
     if (plates === undefined) return undefined;
     let alive = true;
-    const frameSize = onGame ? PLATE_SIZE[plateSize] : MATTE_SIZE;
+    const frameSize = backingSize(onGame ? PLATE_SIZE[plateSize] : MATTE_SIZE, detail);
     (async () => {
       const kit = await import("../part-covers/reticle-loop-clip.js");
       const grid = onGame ? reticleGridRects(RETICLE_LOOP_CELLS.length, frameSize) : null;
@@ -118,7 +126,7 @@ export default function ReticleLoopView({ data, onReady, onShown = null, size = 
     return () => {
       alive = false;
     };
-  }, [data?.gfx, data?.config, plates, onGame, plateSize]);
+  }, [data?.gfx, data?.config, plates, onGame, plateSize, detail]);
 
   /* Матовый фон: часы петли считает `reticleLoopState`, рисует слой. */
   useEffect(() => {
@@ -136,7 +144,7 @@ export default function ReticleLoopView({ data, onReady, onShown = null, size = 
       const key = clock.hit ? `hit:${clock.alpha.toFixed(2)}` : clock.state;
       if (key !== last) {
         last = key;
-        built.layer.draw(context, { index: 0, tMs, cycle: 0, size: MATTE_SIZE });
+        built.layer.draw(context, { index: 0, tMs, cycle: 0, size: built.size });
         setState((held) => (held === clock.state ? held : clock.state));
       }
     };
@@ -231,7 +239,7 @@ export default function ReticleLoopView({ data, onReady, onShown = null, size = 
   const box = built?.size || MATTE_SIZE;
   return (
     <div className={`pv-reticle-loop hud-loop${built?.onGame ? " is-game" : ""}`} data-reticle-loop={built ? (built.onGame ? "game" : "matte") : undefined}>
-      <div className="hud-loop-frame">
+      <div ref={frameRef} className="hud-loop-frame">
         <canvas ref={canvasRef} width={box.width} height={box.height} aria-hidden="true" />
         {labels.map(({ cell, rect }) => (
           <span

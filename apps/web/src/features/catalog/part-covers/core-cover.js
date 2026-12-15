@@ -239,7 +239,7 @@ export function coreCardOf(files) {
   const prefix = `${head.merge?.prefix || ""}t_`;
   const dds = [];
   for (const file of files) {
-    if (!/\.dds$/i.test(file.name)) continue;
+    if (!/\.dds$/i.test(file.name) || AUTHOR_TRACER_SLOT.test(file.name)) continue;
     const name = head.strategy === "ypt-texture-layer-v1" ? String(head.merge?.texture || "") : file.name.replace(/^sheet-/i, "").replace(/\.dds$/i, "");
     if (!dds.some((item) => item.name === name)) dds.push({ name, bytes: file.bytes });
   }
@@ -264,5 +264,23 @@ export function coreCardOf(files) {
     dds,
     grids,
     ownExport: json(byName.get("own-export.json")),
+    tracerFrame: tracerFrameOf(byName),
   };
+}
+
+/* Второй кадр карточки ядра автора — выстрел со следом пули автора. Файлы кладёт печь (`cover-stage.js: authorTracerFrameFiles`). */
+export const AUTHOR_TRACER_FILE = "author-tracer.json";
+export const AUTHOR_TRACER_DDS = "author-tracer.dds";
+const AUTHOR_TRACER_SLOT = /^author-tracer\.dds$/i;
+
+/**
+ * Что снимать вторым кадром: `{ state: "own", dds }` — след автора (картинка слота, как у карточки «Трейсеры»), `{ state: "off", reason }` — следа у автора
+ * нет (лист — пустышка или его нет в ядре): кадр «вспышка без следа». `null` — файлов нет, второго кадра у карточки нет.
+ */
+function tracerFrameOf(byName) {
+  const head = json(byName.get(AUTHOR_TRACER_FILE));
+  if (head?.state !== "own" && head?.state !== "off") return null;
+  if (head.state === "off") return { state: "off", reason: String(head.reason || "") };
+  const sheet = byName.get(AUTHOR_TRACER_DDS);
+  return sheet?.bytes?.length ? { state: "own", dds: sheet.bytes } : null;
 }

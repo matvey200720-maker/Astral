@@ -26,6 +26,35 @@ const HEADS_POLL_MS = 250;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * Кадр вида «cover» для `captureBlockFrame`: час, глаз и рамка вида, места под прожекторы ламп, объём улицы и полная детализация. Тот же набор берёт печь обложек, когда ставит на ту же улицу
+ * столбы автора (`catalog/part-covers/lantern-street-cover.js`): улица, камера и час у них одни.
+ */
+export function lampCoverShot() {
+  const view = streetPose("cover");
+  return {
+    hour: LAMP_COVER_HOUR,
+    pose: view.pose,
+    frame: { target: view.frame.target, radius: view.frame.radius, floor: view.frame.floor },
+    lampSlots: STREET_SLOTS,
+    extraPlacements: extrasOfSection(DAVIS_SECTION),
+    /* Объём улицы и полная детализация — как в кадре редактора: за краями чёрная пустота, а не небо над городом (снимок ref/7). */
+    volume: volumesOfSection(DAVIS_SECTION).visible,
+    fixedDetail: true,
+  };
+}
+
+/** Ждать столбы улицы: `find()` отдаёт список голов, пока он пуст — опрос раз в `HEADS_POLL_MS`, не дольше `HEADS_WAIT_MS`. Пустой список на выходе — столбов нет. */
+export async function waitForHeads(find) {
+  let heads = [];
+  for (let waited = 0; waited < HEADS_WAIT_MS; waited += HEADS_POLL_MS) {
+    heads = find();
+    if (heads.length) break;
+    await pause(HEADS_POLL_MS);
+  }
+  return heads;
+}
+
+/**
  * Кадр обложки ночью (вид «cover») — `{ url }` или `{ reason }`, когда снять нельзя.
  *
  * @param {object} input
@@ -40,27 +69,14 @@ export async function captureLampCoverFrame({ gameRoot, project }) {
   const { captureBlockFrame } = await import("../timecycle-block/block-capture.js");
   const lights = streetLights(models);
   const style = lampStyle(models, project);
-  const view = streetPose("cover");
   let missing = false;
 
   const result = await captureBlockFrame({
     gameRoot,
-    hour: LAMP_COVER_HOUR,
-    pose: view.pose,
-    frame: { target: view.frame.target, radius: view.frame.radius, floor: view.frame.floor },
-    lampSlots: STREET_SLOTS,
-    extraPlacements: extrasOfSection(DAVIS_SECTION),
-    /* Объём улицы и полная детализация — как в кадре редактора: за краями чёрная пустота, а не небо над городом (снимок ref/7). */
-    volume: volumesOfSection(DAVIS_SECTION).visible,
-    fixedDetail: true,
+    ...lampCoverShot(),
     prepare: async (scene) => {
       /* Столбы — в бандле пропов: квартал уже «готов», а они ещё едут. */
-      let heads = [];
-      for (let waited = 0; waited < HEADS_WAIT_MS; waited += HEADS_POLL_MS) {
-        heads = lampHeads(lights, (model) => scene.pieceMatrices(model));
-        if (heads.length) break;
-        await pause(HEADS_POLL_MS);
-      }
+      const heads = await waitForHeads(() => lampHeads(lights, (model) => scene.pieceMatrices(model)));
       if (!heads.length) {
         missing = true;
         return;

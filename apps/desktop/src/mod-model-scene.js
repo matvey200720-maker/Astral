@@ -20,7 +20,7 @@ import sharp from "sharp";
 import { inflateRawNode } from "@modovik/rpf7/node";
 import { decodeTextureRef, readDrawable, readTextureDictionary } from "@modovik/rage-drawable";
 import { facadeOf } from "./building-facade.js";
-import { sceneBuilder } from "./mod-place-scene.js";
+import { materialEmission, sceneBuilder } from "./mod-place-scene.js";
 import { PROP_EXTENT, planMainObjectCover, planModelCover, usableModel } from "./model-cover-plan.js";
 
 /** Лист крупнее этого сжимается: окну хватает, а 2048² на каждую модель — десятки мегабайт. */
@@ -348,7 +348,7 @@ const FILL_LIMIT = 48;
  * листы игры тем, чего в моде нет (печь с `--game`; без неё модель без листа серая — листов Rockstar в поставке нет). `null`, если ни одна
  * модель плана не собралась.
  */
-export async function modelsScene({ files, plan, fill = null, asScene = false }) {
+export async function modelsScene({ files, plan, fill = null, asScene = false, emissive = false }) {
   const byName = new Map(files.map((file) => [String(file.name).toLowerCase(), file]));
   const dictionary = await dictionaryRefs(files);
   const sheets = new Map();
@@ -415,6 +415,8 @@ export async function modelsScene({ files, plan, fill = null, asScene = false })
         return true;
       },
       alphaOf: item.alpha ? () => item.alpha : alphaOf,
+      /* Свечение шейдера самой модели (колпак столба — `emissivenight_geomnightonly`): только когда его просит вызов (кадр улицы ночью); студийные кадры остаются как были. */
+      ...(emissive ? { emissionOf: materialEmission } : {}),
       textureOf: (name) => {
         const index = found.get(name);
         if (index !== null && index !== undefined) return { key: `m${index}`, entry: { name: `m:${index}`, set: "mod", resource: "models", texture: `m${index}` } };

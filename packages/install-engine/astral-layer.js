@@ -36,6 +36,12 @@
  * следов: файлы контейнеров уходят из копии (`cleanDirectUpdateBase`), строки
  * — из реестров, и это пишется в отчёт цели (`reconcile-report.js`). Цель,
  * переехавшая с игрой в другую папку, узнаётся раньше (`moved-target.js`).
+ *
+ * Не всё в игре — след (14.12.2026): строка, за которой лежат файлы (хост DLC в
+ * `update/x64/dlcpacks/`, контейнер с файлами в update.rpf), — чужой пакет Astral,
+ * и он остаётся в реестрах: движок усыновляет его (`carried-traces.js`), снятие
+ * одной работы регистраций других пакетов не трогает. Строка без файлов — след,
+ * как и прежде.
  */
 
 import fs from "node:fs/promises";
@@ -68,6 +74,18 @@ import { packedManifestPath } from "./chunk-store.js";
 import { exists } from "./storage-state.js";
 import { noteReconcile, reconcileEventsSince } from "./reconcile-report.js";
 import { findMovedTarget, moveTarget, repointTarget } from "./moved-target.js";
+import { foreignBaseOf, foreignBaseVerdict } from "./foreign-base.js";
+import { adoptedContainerNames, carryPresentTraces } from "./carried-traces.js";
+
+/* Размер штатного update.rpf для признака чужой сборки: число, функция или ничего. Опись не нашлась или не прочиталась — сказать нечем, подготовка идёт дальше. */
+async function stockUpdateBytesOf(source, context) {
+  try {
+    const value = typeof source === "function" ? await source(context) : source;
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 /*
  * Основа новой цели — игра без следов прежней установки Astral. Очищенная
@@ -295,9 +313,13 @@ export async function inspectAstralRegistrations({
 export function ownedAstralRegistrations(target) {
   const archive = target?.archives?.[ASTRAL_UPDATE_TARGET];
   return {
-    containers: ownedAstralContainers(archive).map((entry) =>
-      entry.slice(`${ASTRAL_CONTAINER_ROOT}/`.length).toLowerCase(),
-    ),
+    containers: unique([
+      ...ownedAstralContainers(archive).map((entry) =>
+        entry.slice(`${ASTRAL_CONTAINER_ROOT}/`.length).toLowerCase(),
+      ),
+      /* Усыновлённые чужие контейнеры Astral, чьи файлы лежат в архиве (`carried-traces.js`). */
+      ...adoptedContainerNames(target),
+    ]),
     dlcs: unique(Object.keys(target?.directDlcRegistrations || {})),
   };
 }
@@ -335,12 +357,17 @@ export async function assertNoForeignAstralLayer({
   });
   if (!live) return null;
   const owned = ownedAstralRegistrations(target);
-  const foreign = {
+  let foreign = {
     containers: live.containers.filter(
       (name) => !owned.containers.includes(name),
     ),
     dlcs: live.dlcs.filter((name) => !owned.dlcs.includes(name)),
   };
+  /* Строки, за которыми лежат файлы (хост DLC на диске, контейнер в архиве), — чужие пакеты Astral, а не следы: усыновляются, основа их не теряет (`carried-traces.js`). */
+  if (foreign.containers.length || foreign.dlcs.length)
+    foreign = (
+      await carryPresentTraces({ target, root, archivePath: livePath, contentXmlProvider, dlcListProvider, traces: foreign })
+    ).rest;
   if (foreign.containers.length || foreign.dlcs.length) {
     throw new AstralLayerError(
       foreignLayerMessage(foreign),
@@ -588,6 +615,7 @@ function summarize(target, status, extra = {}) {
     ),
     directDlcs: owned.dlcs,
     preparedAt: target?.astralLayer?.preparedAt || null,
+    ...(foreignBaseOf(target) ? { foreignBase: foreignBaseOf(target) } : {}),
     ...extra,
   };
 }
@@ -676,6 +704,9 @@ export async function prepareAstralLayerCore(
     force = false,
     /* Носитель `update2.rpf` (`carrier-guard.js`): `async ({ target }) => Set<имя> | null` — какие контейнеры лежат в нём сейчас. Нет — регистрации по состоянию. */
     carrierPresence = null,
+    /* Размер штатного `update/update.rpf` из описи игры (`stock-reset/stock-manifest.js`), если опись известна: сверка размера для признака «игра изменена другой сборкой» (`foreign-base.js`).
+       Число или функция `async ({ gameRoot, edition }) => число | null`: её зовут только на событии с новой основой (первая основа, подмена снаружи), не на каждом запуске. */
+    stockUpdateBytes = null,
   },
   deps,
 ) {
@@ -1066,6 +1097,17 @@ export async function prepareAstralLayerCore(
       });
       if (change) affected.push(change);
     }
+    /* «Игра изменена другой сборкой» (`foreign-base.js`): признак ставит и снимает событие с новой основой — первая основа и подмена снаружи (проверка файлов магазином вернула штатный архив — признак уходит). Остальные подготовки несут прежний. */
+    const measureSize = !liveMarker && !foreignTraces;
+    const foreignBase =
+      freshBaseline || swap
+        ? foreignBaseVerdict({
+            compose: composeCounts,
+            liveBytes: identityFound?.size ?? null,
+            stockBytes: measureSize ? await stockUpdateBytesOf(stockUpdateBytes, { gameRoot: root, edition }) : null,
+            measureSize,
+          })
+        : foreignBaseOf(currentTarget);
     target.astralLayer = {
       schema: ASTRAL_LAYER_SCHEMA,
       container: ASTRAL_CONTAINER_ROOT,
@@ -1075,6 +1117,7 @@ export async function prepareAstralLayerCore(
       updateIdentity: await liveIdentity(
         resolveInside(root, ASTRAL_UPDATE_TARGET),
       ),
+      ...(foreignBase ? { foreignBase } : {}),
     };
     let result;
     if (affected.length) {

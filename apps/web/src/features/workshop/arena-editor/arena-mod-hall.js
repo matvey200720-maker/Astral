@@ -45,6 +45,17 @@ export function sheetAreas(asset) {
   return areas;
 }
 
+/**
+ * Первый взгляд зала из ответа Desktop (`apps/desktop/src/arena-mod-hall.js`, 14.12.2026): поза обложки стадиона — широкий кадр на звезду (`arena-stadium-views.js: withStarCover`).
+ * `{ pose: { eye, yaw, pitch, fov } }` или `{}` — позы нет или она не числа: кадр ставит глаз описи (`ArenaModStage`).
+ */
+export function hallPose(answer) {
+  const pose = answer?.pose;
+  const finite = (value) => typeof value === "number" && Number.isFinite(value);
+  if (!pose || !Array.isArray(pose.eye) || pose.eye.length !== 3 || !pose.eye.every(finite) || !finite(pose.yaw)) return {};
+  return { pose: { eye: [...pose.eye], yaw: pose.yaw, pitch: finite(pose.pitch) ? pose.pitch : 0, fov: finite(pose.fov) ? pose.fov : 72 } };
+}
+
 /** Слова причины из отказа канала: «Error invoking remote method …: Error: причина» → причина. */
 export function hallErrorText(error) {
   const text = String(error?.message || error || "");
@@ -90,7 +101,7 @@ export function useArenaModHall(mod, server = "gta5rp", deps = {}) {
         const bytes = sheets.get(sheetSourceKey(entry));
         return bytes ? createImageBitmap(new Blob([bytes], { type: "image/webp" })) : null;
       });
-      setState({ status: "ready", hall: { url, server: answer.server, named: answer.named || [], thumbs }, error: "" });
+      setState({ status: "ready", hall: { url, server: answer.server, named: answer.named || [], thumbs, ...hallPose(answer) }, error: "" });
     })().catch((error) => {
       if (live) setState({ status: "failed", hall: null, error: hallErrorText(error), gone });
     });

@@ -249,3 +249,106 @@ export function highwayEntity(input, row, model) {
     flags: HIGHWAY_ENTITY_FLAGS,
   };
 }
+
+/**
+ * Огни вдали столбов трасс (ТЗ 14.12.2026): у штатных столбов дорог игра рисует издали огонь в `lodlights` (пары
+ * `lodlights_*` / `distlodlights_*`), у наших столбов такого огня нет, и цепочка не видна дальше `lodDist` самого столба.
+ * Запись огня — по штатным огням тех же моделей: в наборе `m25_2_` (Legacy) у 3 273 огней в 3 м от штатного столба
+ * семи моделей трасс (опись мира, огонь на высоте 0…16 м над пропом) подписи, флаги, конус, блик и яркость берутся
+ * самыми частыми (замер 14.12.2026):
+ *
+ *   модель   огней  спад/показатель  конус вн./внеш.  блик  яркость  цвет            плечо / высота лампы
+ *   01       1 257  18 / 96           14 / 99          0     170      255, 104, 0     2,18 / 9,11
+ *   01b        488  14 / 128           0 / 99          0     170      120, 255, 232   2,27 / 9,11
+ *   03         986  18 / 96           14 / 99          1     170      255, 120, 10    2,23 / 8,65
+ *   11a        243  9 / 45            12 / 113         7      15      221, 236, 231   0,45 / 3,55
+ *   11b        298  11 / 64           35 / 113         7      42      221, 236, 231   0,44 / 5,77
+ *
+ * У 03b и 03c штатных огней у столбов нет (у 03c один), они берут запись модели 03; плечо и высота лампы у них свои
+ * (замер ламп модели `scripts/probe-highway-lights.mjs`: 4,98 / 8,63 и 4,98 / 8,65). Плечо и высота у остальных
+ * совпали с замером ламп моделей и с расстоянием до штатного огня (медиана) до сотых.
+ *
+ * Флаги — штатные `0x9f0003f` без бита «уличный» (`0x01000000`): огонь вдали узнаётся и красится по подписи и по
+ * точке, а `numStreetLights` пары не меняется. `tilt` — на сколько лампа наклонена от вертикали в сторону консоли
+ * (горизонтальная доля единичного направления: у 01, 03, 03b, 03c — 0,26, у 01b — 0,09, у бетонных — 0,09).
+ */
+export const HIGHWAY_LOD_STREET_BIT = 0x01000000;
+const lodTemplate = (fields) => Object.freeze(fields);
+const LOD_01 = { falloff: 18, exponent: 96, coneInner: 14, coneOuter: 99, corona: 0, level: 170, colour: [255, 104, 0] };
+const LOD_03 = { falloff: 18, exponent: 96, coneInner: 14, coneOuter: 99, corona: 1, level: 170, colour: [255, 120, 10] };
+export const HIGHWAY_LOD_LIGHTS = Object.freeze({
+  prop_streetlight_01: lodTemplate({ ...LOD_01, flags: 0x08f0003f, arm: 2.18, lift: 9.11, tilt: 0.26 }),
+  prop_streetlight_01b: lodTemplate({
+    falloff: 14,
+    exponent: 128,
+    coneInner: 0,
+    coneOuter: 99,
+    corona: 0,
+    level: 170,
+    colour: [120, 255, 232],
+    flags: 0x08f0003f,
+    arm: 2.27,
+    lift: 9.11,
+    tilt: 0.09,
+  }),
+  prop_streetlight_03: lodTemplate({ ...LOD_03, flags: 0x08f0003f, arm: 2.23, lift: 8.65, tilt: 0.26 }),
+  prop_streetlight_03b: lodTemplate({ ...LOD_03, flags: 0x08f0003f, arm: 4.98, lift: 8.63, tilt: 0.26 }),
+  prop_streetlight_03c: lodTemplate({ ...LOD_03, flags: 0x08f0003f, arm: 4.98, lift: 8.65, tilt: 0.26 }),
+  prop_streetlight_11a: lodTemplate({
+    falloff: 9,
+    exponent: 45,
+    coneInner: 12,
+    coneOuter: 113,
+    corona: 7,
+    level: 15,
+    colour: [221, 236, 231],
+    flags: 0x08f0003f,
+    arm: 0.45,
+    lift: 3.55,
+    tilt: 0.09,
+  }),
+  prop_streetlight_11b: lodTemplate({
+    falloff: 11,
+    exponent: 64,
+    coneInner: 35,
+    coneOuter: 113,
+    corona: 7,
+    level: 42,
+    colour: [221, 236, 231],
+    flags: 0x08f0003f,
+    arm: 0.44,
+    lift: 5.77,
+    tilt: 0.09,
+  }),
+});
+
+const roundTo = (value, step) => Math.round(value / step) * step;
+
+/**
+ * Огонь вдали для столба на месте плана: `{ model, position, direction, falloff, falloffExponent, flags, coneInnerAngle,
+ * coneOuterAngle, coronaIntensity, intensity, colour: { r, g, b }, hash }`. Лампа стоит на конце консоли: от основания
+ * столба на плечо модели в сторону `row.facing` (куда смотрит консоль), на высоту лампы над землёй столба
+ * (`highwayEntity` кладёт столб на 3 см ниже земли). `index` — номер столба в работе: из него `hash` огня, чтобы у огней
+ * вдали одной пары хеши не совпадали (у штатных это случайные числа; игра по ним узнаёт огонь, чужого столба с таким
+ * хешем нет).
+ */
+export function highwayLodLight(row, model, index) {
+  const template = HIGHWAY_LOD_LIGHTS[model] ?? HIGHWAY_LOD_LIGHTS.prop_streetlight_03;
+  const phi = (row.facing * Math.PI) / 180;
+  const [c, s] = [Math.cos(phi), Math.sin(phi)];
+  const ground = Math.round((row.z - 0.03) * 100) / 100;
+  return {
+    model,
+    position: [roundTo(row.x + template.arm * c, 0.01), roundTo(row.y + template.arm * s, 0.01), roundTo(ground + template.lift, 0.01)],
+    direction: [roundTo(template.tilt * c, 0.001), roundTo(template.tilt * s, 0.001), -roundTo(Math.sqrt(1 - template.tilt * template.tilt), 0.001)],
+    falloff: template.falloff,
+    falloffExponent: template.exponent,
+    flags: template.flags,
+    coneInnerAngle: template.coneInner,
+    coneOuterAngle: template.coneOuter,
+    coronaIntensity: template.corona,
+    intensity: template.level,
+    colour: { r: template.colour[0], g: template.colour[1], b: template.colour[2] },
+    hash: highwayHash(`astral_highway_lod_${index}`),
+  };
+}

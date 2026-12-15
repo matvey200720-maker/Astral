@@ -48,20 +48,22 @@ export default function ArenaModStage({ mod, hall, sheet = "", textures = null, 
     [hall.server, majestic],
   );
   const look = useCallback((_index, info) => arenaModLook(mod, info, textures), [mod, textures]);
+  /* Первый взгляд: готовая поза (`pose`), иначе поза зала (`hall.pose`, 14.12.2026: стадион смотрит на звезду, а не в коридор холла — `arena-mod-hall.js: hallPose`). */
+  const start = pose || hall.pose || null;
   const frame = useCallback(
     (loaded) => ({
       bounds: loaded.bounds,
       ground: false,
-      /* `pose` — готовый глаз (предпросмотр зала места: лучший кадр плана печи, `{ eye, yaw, pitch, fov }`); у арены его нет. */
-      inside: pose
-        ? { eye: pose.eye, yaw: pose.yaw, pitch: pose.pitch || 0, fov: pose.fov || 72 }
+      /* `start` — готовый глаз (предпросмотр зала места: лучший кадр плана печи; зал стадиона: кадр на звезду), `{ eye, yaw, pitch, fov }`. */
+      inside: start
+        ? { eye: start.eye, yaw: start.yaw, pitch: start.pitch || 0, fov: start.fov || 72 }
         : majestic
           ? { ...view, fov: 80 }
           : { ...view, yaw: view.yaw + START_TURN.yaw, pitch: (view.pitch || 0) + START_TURN.pitch, fov: 72 },
       lighting: "interior",
       ambient: loaded.lamps?.length ? ARENA_AMBIENT : 1,
     }),
-    [view, majestic, pose],
+    [view, majestic, start],
   );
   /* Взятый лист обведён во всех местах, где он стоит. */
   const highlight = useMemo(() => (sheet ? { where: (info) => info?.sheet === sheet } : null), [sheet]);

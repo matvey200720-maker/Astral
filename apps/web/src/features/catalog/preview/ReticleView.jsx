@@ -11,6 +11,7 @@ import { useArrived } from "./use-arrived.js";
 
 const ReticleLoopView = lazy(() => import("./ReticleLoopView.jsx"));
 const ReticleGfxLive = lazy(() => import("./ReticleGfxLive.jsx"));
+const ReticleGameView = lazy(() => import("./ReticleGameView.jsx"));
 
 /*
  * Предпросмотр прицела (Каталог 2.0, часть 2, доска `Preview-cr`): те же фигуры, что уйдут в `hud_reticle.gfx`, рисует готовая сцена мастерской (`ReticleStage`) на весь кадр.
@@ -19,6 +20,9 @@ const ReticleGfxLive = lazy(() => import("./ReticleGfxLive.jsx"));
  * «Анимация» (05.12.2026) — петля «как гифка»: сетка оружий, у каждого обычный → нацелен → попадание (`ReticleLoopView`, те же картинки, что у ролика каталога).
  * «Как в игре» (07.12.2026, шаг 2 задачи владельца): сам `hud_reticle.gfx` автора исполняет проигрыватель (`ReticleGfxLive`) на чёрном фоне; оружие — только то, чьи кадры
  * есть в файле, включая оптику снайперок. Открывается первым, когда файл пришёл (`data.gfx`); не исполнился — вид уходит на прежние.
+ *
+ * С 14.12.2026 (ролик владельца со слайда HyperKry Archive, «никаких лишних кнопок»): слайд — прицел автора на кадре игры в размере игры и лупа в углу
+ * (`ReticleGameView`), без кнопок и служебного текста. Виды ниже остаются, только когда записи под прицелом нет (набор петель не выложен).
  */
 
 /*
@@ -71,6 +75,7 @@ export default function ReticleView({ data, slot, onReady }) {
     }, AUTO_STEP_MS);
     return () => clearInterval(timer);
   }, [mode, auto, weapons]);
+  const [gameMissing, setGameMissing] = useState(false);
   const by = (act) => (value) => {
     setAuto(false);
     act(value);
@@ -108,6 +113,14 @@ export default function ReticleView({ data, slot, onReady }) {
       )}
     </>
   );
+  if (!gameMissing)
+    return (
+      <div className="pv-reticle" data-view="game-frame">
+        <Suspense fallback={null}>
+          <ReticleGameView data={data} onMissing={() => setGameMissing(true)} />
+        </Suspense>
+      </div>
+    );
   return (
     <div className="pv-reticle" data-view={mode}>
       {slot ? createPortal(controls, slot) : controls}

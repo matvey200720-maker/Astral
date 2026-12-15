@@ -81,11 +81,14 @@
     overflow-y: auto;
     overflow-x: hidden;
     margin-inline: -4px;
-    margin-block: -4px;
+    /* Подушку страницы снизу (`--astral-page-pad-bottom`) меню у неё занимает: его низ — край видимого, ниже него страницу листать незачем (слово владельца 14.12.2026: «чтобы нельзя было ниже листать, оно останавливалось ровно там, где раскрываешь»). Без минуса страница листалась на высоту подушки только ради пустого места под последним пунктом. */
+    margin-block: -4px calc(-1 * var(--astral-page-pad-bottom));
     padding-inline: 4px;
-    padding-block: 4px 28px;
+    /* Хвост под последним пунктом — как отступ сверху, а не 28 px пустоты: прокрутка меню кончается ровно на пункте. */
+    padding-block: 4px;
     box-sizing: border-box;
-    max-height: calc(100vh - 72px);
+    /* Низ меню — в окне и на странице без прокрутки (верх стоит на 58 px), и когда оно прилипло (верх 12 px): 68 px — запас снизу в 10 px. */
+    max-height: calc(100vh - 68px);
     min-width: 0;
     width: calc(var(--catalog-rail) + 8px);
     z-index: 2;
@@ -99,17 +102,9 @@
       display: none;
     }
 
-    &[data-scroll~=bottom] {
-      --catalog-fade-bottom: 36px;
-    }
-
+    /* Затухает только верх, когда меню прокручено вниз. Низ не затухает (слово владельца 14.12.2026: «чтобы было нормально видно ЧБ-мир, надпись и плашку»): последний пункт, его подпись и плашка выбора видны целиком, а меню, что листается, обрезается краем без тени. */
     &[data-scroll~=top] {
-      --catalog-fade-top: 22px;
-    }
-
-    /* затухание краёв, когда есть что прокручивать */
-    &:is([data-scroll~=bottom], [data-scroll~=top]) {
-      --catalog-fade-mask: linear-gradient(to bottom, transparent 0, #000000 var(--catalog-fade-top, 0px), #000000 calc(100% - var(--catalog-fade-bottom, 0px)), transparent 100%);
+      --catalog-fade-mask: linear-gradient(to bottom, transparent 0, #000000 22px);
 
       -webkit-mask-image: var(--catalog-fade-mask);
       mask-image: var(--catalog-fade-mask);

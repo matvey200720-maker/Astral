@@ -97,7 +97,7 @@
 @import "../components/desktop/catalog/mod-sounds.css" layer(overrides);
 @import "../components/desktop/catalog/sound-face.css" layer(overrides);
 @import "../features/home/home-poster.css" layer(overrides);
-@import "../closed-part/part-12.css" layer(overrides);
+@import "../closed-part/part-13.css" layer(overrides);
 /* Страница мода (`mod-card/mod-card.css`) — ленивым листом с самой
    страницей (16.10); «Что внутри» — здесь, после листов каталога. */
 @import "../components/desktop/catalog/mod-card/mod-contents.css" layer(overrides);
@@ -110,10 +110,10 @@
 @import "../loader-setup.css" layer(components);
 @import "../vanilla-guard.css" layer(components);
 @import "../build-passport.css" layer(components);
-@import "../closed-part/part-15.css" layer(components);
-@import "../closed-part/part-08.css" layer(components);
+@import "../closed-part/part-16.css" layer(components);
+@import "../closed-part/part-09.css" layer(components);
+@import "../closed-part/part-12.css" layer(components);
 @import "../closed-part/part-11.css" layer(components);
-@import "../closed-part/part-10.css" layer(components);
 @import "../desktop-game-selector.css" layer(components);
 @import "../product-onboarding.css" layer(components);
 @import "../regional-settings.css" layer(components);

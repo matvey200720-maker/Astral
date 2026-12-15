@@ -1,7 +1,7 @@
-import { WORK_CATALOG_CARDS } from "../../../closed-part/part-17.js";
-import { isBlankFrame, loadImage } from "../../../closed-part/part-07.js";
+import { WORK_CATALOG_CARDS } from "../../../closed-part/part-18.js";
+import { isBlankFrame, loadImage } from "../../../closed-part/part-08.js";
 
-export { WORK_CATALOG_CARDS, workCatalogDescription } from "../../../closed-part/part-17.js";
+export { WORK_CATALOG_CARDS, workCatalogDescription } from "../../../closed-part/part-18.js";
 
 const [FRAME_W, FRAME_H] = [1200, 675];
 const PROBE = 64;

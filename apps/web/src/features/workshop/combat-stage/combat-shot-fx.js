@@ -16,6 +16,7 @@
 import * as THREE from "three";
 import { EffectInstance, effectFrame, loadModel, modelBatches, spriteBatches, trailBatches } from "@modovik/ptfx-runtime";
 import { buildTracerSlot } from "@modovik/ptfx-studio/tracer-slot.js";
+import { TRACER_HANG } from "@modovik/tracer-contract";
 import { shotLod } from "./combat-schedule.js";
 import { MAX_TRACER_STROKES, tracerSegments, tracerStrokes } from "./combat-tracer-plan.js";
 
@@ -30,6 +31,8 @@ const TRACER_TEXTURE = "ptfx_bullet_tracer";
 const SLOT_ASPECT = 2;
 /* Все штрихи одного выстрела плюс вспышки и попадания: меньше — и начало следа пропадало бы, пока дорисовывается конец. */
 const MAX_LIVE = MAX_TRACER_STROKES + 80;
+/* «Сколько висит»: штрихи следа остаются на секунды, живых копий в разы больше (`setSlot({ hang })`); предел шире, чтобы старые следы не рвались раньше срока. */
+const MAX_LIVE_HANG = 640;
 
 const rotateTo = (from, to, vector) => {
   const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...from), new THREE.Vector3(...to));
@@ -69,7 +72,7 @@ export function createShotFx(ctx) {
   let slotModel = null;
   /* Слоты другой длины (штрих, подогнанный под путь пули — `tracerStrokes`): длина с точностью до 2,5 см → модель. */
   let slotModels = new Map();
-  let slotRequest = { width: 0.05, length: 0.7, nearHide: null };
+  let slotRequest = { width: 0.05, length: 0.7, nearHide: null, hang: null };
   /* Режим заказал свой слот (трейсеры): след собирается по его размерам, а не штатным. */
   let slotWanted = false;
   let canvas = null;
@@ -167,6 +170,9 @@ export function createShotFx(ctx) {
 
   const trackerModel = () => slotModel || fxModel;
 
+  /* Штрихов на выстрел: обычно до `MAX_TRACER_STROKES` встык, у висящего следа — по шагу спавна по пути (`TRACER_HANG.spawnPerMetre`, как в правиле для игры). */
+  const strokeLimit = (reach) => (slotRequest.hang ? Math.max(1, Math.ceil(reach * TRACER_HANG.spawnPerMetre - 1e-9)) : undefined);
+
   /* Слот, чей штрих на кадре длиной `length` метров: тот же, что у автора, с другой длиной; почти та же длина — слот автора как есть. */
   function slotModelFor(length) {
     if (!slotModel || !(length > 0) || Math.abs(length - slotRequest.length) <= slotRequest.length * 0.02) return slotModel;
@@ -245,17 +251,19 @@ export function createShotFx(ctx) {
       rebuild();
     },
     /**
-     * Свой слот следа: `{ canvas, width, length, nearHide }`; `canvas` — текстура
-     * 128×256. Возвращает `true`, если модели пересобраны.
+     * Свой слот следа: `{ canvas, width, length, nearHide, hang }`; `canvas` — текстура
+     * 128×256, `hang` — «Сколько висит» (`tracerHangRule`: `{ life, … }`). Возвращает `true`, если модели пересобраны.
      */
     setSlot(next = {}) {
       const nextHide = next.nearHide || null;
+      const nextHang = next.hang?.life > 0 ? { life: next.hang.life } : null;
       const same =
         slotWanted &&
         (next.canvas || null) === canvas &&
         next.width === slotRequest.width &&
         next.length === slotRequest.length &&
-        JSON.stringify(nextHide) === JSON.stringify(slotRequest.nearHide);
+        JSON.stringify(nextHide) === JSON.stringify(slotRequest.nearHide) &&
+        JSON.stringify(nextHang) === JSON.stringify(slotRequest.hang);
       if ((next.canvas || null) !== canvas) canvasVersion += 1;
       slotWanted = true;
       canvas = next.canvas || null;
@@ -263,6 +271,7 @@ export function createShotFx(ctx) {
         width: Number.isFinite(next.width) ? next.width : 0.05,
         length: Number.isFinite(next.length) ? next.length : 0.7,
         nearHide: nextHide,
+        hang: nextHang,
       };
       if (same) return false;
       /* Только слот: идущий выстрел не стирается — вспышка, попадание и штрихи в воздухе остаются, штрихи следа встают на новую модель в том же кадре. */
@@ -308,7 +317,7 @@ export function createShotFx(ctx) {
     tracer({ from, direction, reach, fps, seed, lag = 0, speed = BULLET_SPEED, cover = false }) {
       if (!this.hasTracer) return;
       if (cover && slotModel) {
-        tracerStrokes({ from, direction, reach, length: slotRequest.length, speed, fps }).forEach((stroke, index) =>
+        tracerStrokes({ from, direction, reach, length: slotRequest.length, speed, fps, maxStrokes: strokeLimit(reach) }).forEach((stroke, index) =>
           /* Модель штриха берётся в момент его старта (`step`), а не здесь: правка слота между выстрелом и стартом штриха ложится на него. */
           pending.push({ at: time - lag + stroke.at, kind: "tracer", origin: stroke.origin, direction: stroke.direction, seed: seed + index + 1, slotted: true, length: stroke.length }),
         );
@@ -346,7 +355,8 @@ export function createShotFx(ctx) {
           changed = true;
         }
       }
-      while (live.length > MAX_LIVE) live.shift();
+      const cap = slotRequest.hang ? MAX_LIVE_HANG : MAX_LIVE;
+      while (live.length > cap) live.shift();
       return changed;
     },
     collect(camera) {

@@ -7,7 +7,17 @@
  * по семейству папки патча и по набору из id мода движка — и архивы, в
  * которых лежали слои снятых модов (по состоянию движка ДО снятия).
  * Только имена работ, id и относительные цели архивов: ни путей, ни людей.
+ *
+ * Вторая строка (14.12.2026, тикет игрока GTA 5 RP «зоны крашат игру»): каким был
+ * `update/update.rpf` до снятия и после (размер и время изменения) и сколько шла
+ * каждая фаза с командами движка. По одной строке «Rust: …» нельзя было сказать,
+ * переписан ли архив: установка и дозапись идут мимо заметок маршрута
+ * (`engine-run.js`), и compose-rpf в строке не появляется.
  */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { bytesText } from "./prepare-log.js";
+import { noteRoute, routeSummary, withRouteSession } from "./rust-routes.js";
 
 /* Семейство папки патча → работа. */
 const FAMILY_LABELS = Object.freeze({
@@ -174,6 +184,103 @@ export function removalDetailLog(result, { archivesOfMod = {} } = {}) {
       level: "info",
       source: "install",
       message: `удаление из библиотеки, подробно: ${parts.join("; ")}`,
+    },
+  ];
+}
+
+/**
+ * `update/update.rpf` на диске: размер и время изменения; `null`, если файла нет или он не читается.
+ * Читать архив нельзя — только `stat`: снятие трогает файл на несколько гигабайт.
+ */
+export async function updateRpfStamp(gameRoot, stat = fs.stat) {
+  try {
+    const info = await stat(
+      path.join(String(gameRoot), "update", "update.rpf"),
+    );
+    return Number.isFinite(info?.size)
+      ? { size: info.size, mtimeMs: info.mtimeMs }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Фазы снятия по порядку: имя, сколько шла и какие команды движка в ней прошли (`routeSummary`).
+ * Заметки маршрута из фазы передаются внешней сессии (`observeIpc` пишет по ним общее «Rust: …»), так что
+ * общая строка остаётся прежней. Ошибка фазы идёт дальше как есть, фаза в списке остаётся.
+ *
+ * @param {() => number} [now] часы (для тестов)
+ * @returns {{ phase: <T>(name: string, run: () => Promise<T>|T) => Promise<T>, phases: Array<{ name: string, ms: number, route: string }> }}
+ */
+export function createPhaseTrail(now = Date.now) {
+  const phases = [];
+  const phase = async (name, run) => {
+    const began = now();
+    let notes = [];
+    let route = "";
+    try {
+      return await withRouteSession(async (session) => {
+        try {
+          return await run();
+        } finally {
+          notes = [...session.routes];
+          route = routeSummary(session);
+        }
+      });
+    } finally {
+      for (const note of notes) noteRoute(note);
+      phases.push({ name, ms: now() - began, route });
+    }
+  };
+  return { phase, phases };
+}
+
+const clockText = (ms) =>
+  Number.isFinite(ms)
+    ? `${new Date(ms).toISOString().slice(11, 19)} UTC`
+    : "время неизвестно";
+const stampText = (stamp) =>
+  stamp
+    ? `${bytesText(stamp.size)} от ${clockText(stamp.mtimeMs)}`
+    : "не найден";
+const secondsText = (ms) =>
+  `${(Math.max(0, ms) / 1000).toFixed(1).replace(".", ",")} с`;
+
+/** Фаза попадает в строку, если шла заметное время или звала движок: пустые нули её только удлиняют. */
+const NOTABLE_PHASE_MS = 100;
+
+/**
+ * Строка журнала о `update.rpf` вокруг снятия: до, после, тронут ли файл, ход по фазам.
+ * Ни путей, ни имён: размеры, время и названия фаз. Оборванное снятие — уровень warn.
+ *
+ * @param {{ before?: {size:number,mtimeMs:number}|null, after?: {size:number,mtimeMs:number}|null, phases?: Array<{name:string,ms:number,route:string}>, failed?: boolean }} input
+ * @returns {Array<{ level: "info"|"warn", source: "install", message: string }>}
+ */
+export function removalArchiveLog({
+  before = null,
+  after = null,
+  phases = [],
+  failed = false,
+} = {}) {
+  const verdict =
+    before && after
+      ? before.size !== after.size || before.mtimeMs !== after.mtimeMs
+        ? "файл изменён"
+        : "файл не тронут"
+      : "сравнить нельзя";
+  const steps = phases
+    .filter((item) => item.ms >= NOTABLE_PHASE_MS || item.route)
+    .map(
+      (item) =>
+        `${item.name} ${secondsText(item.ms)}${item.route ? ` (${item.route})` : ""}`,
+    );
+  const tail = steps.length ? `; ход: ${steps.join("; ")}` : "";
+  return [
+    {
+      level: failed ? "warn" : "info",
+      source: "install",
+      message: `удаление из библиотеки${failed ? " оборвалось" : ""}, update.rpf: до — ${stampText(before)}; после — ${stampText(after)}; ${verdict}${tail}`,
     },
   ];
 }

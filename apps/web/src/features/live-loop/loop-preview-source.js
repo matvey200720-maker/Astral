@@ -148,24 +148,11 @@ export async function withoutDictionaryLayers(zones) {
   return { zones: withheld.length ? next : zones, withheld };
 }
 
-/*
- * Разбор правил крови для петли. Разница с игрой считается против ШТАТНОЙ базы, а не против того, что лежит в игре человека: у кого редукс уже стоит,
- * там эти же правила, разницы нет ни в одной клетке, и окно отвечало «файлы не удалось прочитать» (BUBLIK REDUX, владелец 14.12.2026). Файл игры
- * берётся, только когда он штатный, иначе эталон Astral. Запасной разбор против файла игры — как было — на случай, когда с эталоном не вышло
- * (blink x skye: свободные записи эталона кончаются).
- */
-async function hitImport(files, name) {
-  const first = await importPart("blood-routing", files, { name, stockBlood: true });
-  if (first?.cover) return first;
-  const second = await importPart("blood-routing", files, { name });
-  return second?.cover ? second : (first ?? second);
-}
-
 /* Ответ `hitData`: редактор отказал, потому что эффект — свои частицы автора. Файлы прочитаны, показать его без кита нечем. */
 const OWN_EFFECT = Object.freeze({ ownEffect: true });
 
 async function hitData(files, name) {
-  const imported = await hitImport(files, name);
+  const imported = await importPart("blood-routing", files, { name });
   if (imported?.refused === "blood") return OWN_EFFECT;
   const state = imported?.cover?.state;
   const project = typeof state === "string" ? jsonOf(state) : state;

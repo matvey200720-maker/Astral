@@ -58,11 +58,27 @@ internal sealed record YptRulePatch(
     bool? NeutralColour = null,
     // Свой выстрел без следа (задача 14 ТЗ 10.10.2026): след, прошедший
     // ближе From метров к камере, не рисуется, к To — полного размера.
-    YptNearHide? NearHide = null
+    YptNearHide? NearHide = null,
+    // Сколько живёт частица следа, и пробные правки «висения» (13.12.2026,
+    // проба tracer-hang): без них след живёт как у донора, 0,05–0,07 с.
+    YptHang? Hang = null
 );
 
 /// <summary>Дальность «вблизи следа нет», метры от камеры.</summary>
 internal sealed record YptNearHide(decimal From, decimal To);
+
+/// <summary>
+/// Жизнь следа в секундах (`Life`) и пробные правки поверх неё:
+/// `MatrixWeight` частицы (0 — частица не приклеена к эффекту, остаётся в мире),
+/// частиц на метр пройденного эффектом пути (`SpawnPerMetre`; `KeepOneShot`
+/// — оставить эмиттер одноразовым, иначе он сыплет только по пути).
+/// </summary>
+internal sealed record YptHang(
+    decimal Life,
+    decimal? MatrixWeight = null,
+    decimal? SpawnPerMetre = null,
+    bool? KeepOneShot = null
+);
 
 /// <summary>
 /// Привязка ствола: след (<c>TracerFx</c> и шансы) и вспышка у дула
@@ -302,6 +318,8 @@ internal static class Program
         "tracer-rule-colour",
         // След не рисуется вблизи камеры — свой выстрел (`nearHide`).
         "tracer-rule-near-hide",
+        // Жизнь частицы следа, MatrixWeight и спавн по пути (`hang` в rulePatches; проба tracer-hang 13.12.2026).
+        "tracer-rule-hang",
         // Пустой TracerFx в weapons-meta-tracer-patch: ствол без следа.
         "weapons-meta-tracer-clear",
         // Пачка файлов оружия одним запуском (`weaponMetaFiles`).
@@ -1871,6 +1889,8 @@ internal static class Program
                 if (report.NearHideEmitters > 0 &&
                     !YptEffectClones.TracerHiddenNearCamera(verified, report.Rule, report.NearFrom, report.NearTo))
                     throw new InvalidDataException($"YPT rule near-hide did not survive the save: {report.Rule}");
+                if (report.Hang is not null && !YptEffectClones.TracerHangSurvived(verified, report.Rule, report.Hang))
+                    throw new InvalidDataException($"YPT rule hang did not survive the save: {report.Rule}");
             }
             // Штатные правила и текстуры перечитанного ядра сверяются с
             // отпечатками исходника; меняться вправе только то, что заказано.
@@ -1916,6 +1936,8 @@ internal static class Program
                 length = report.Length,
                 proportional = report.Proportional,
                 keyframes = report.Keyframes,
+                hang = report.Hang,
+                hangEmitters = report.HangEmitters,
             }).ToArray(),
             slotReservations = reservationDigest is null
                 ? null
@@ -1982,7 +2004,9 @@ internal static class Program
         int NeutralColourFrames = 0,
         int NearHideEmitters = 0,
         float NearFrom = 0f,
-        float NearTo = 0f);
+        float NearTo = 0f,
+        YptHang? Hang = null,
+        int HangEmitters = 0);
 
     private sealed record TracerShape(
         double Width,
@@ -2101,6 +2125,7 @@ internal static class Program
         var nearFrom = patch.NearHide is { } near ? (float)near.From : 0f;
         var nearTo = patch.NearHide is { } far ? (float)far.To : 0f;
         var hidden = patch.NearHide is not null ? YptEffectClones.HideTracerNearCamera(ypt, name, nearFrom, nearTo) : 0;
+        var hang = patch.Hang is not null ? YptEffectClones.TuneTracerHang(ypt, name, patch.Hang) : 0;
         return new TracerShapeReport(
             name,
             current.Width,
@@ -2112,7 +2137,9 @@ internal static class Program
             neutral,
             hidden,
             nearFrom,
-            nearTo);
+            nearTo,
+            patch.Hang,
+            hang);
     }
 
     /// <summary>Поведения цвета частицы правила следа.</summary>

@@ -21,3 +21,23 @@ export function announceInstallRecordsChanged() {
     /* окно без событий — редактор прочтёт записи при следующем открытии */
   }
 }
+
+/*
+ * Установленные моды поменялись без участия оболочки (14.12.2026): работа мастерской встала на место мода каталога и сняла его
+ * (`supersede.js`). Оболочка слушает это событие и читает профиль установок заново — иначе «Загрузки» показали бы снятый мод.
+ */
+export const INSTALLED_MODS_CHANGED_EVENT = "astral:installed-mods-changed";
+
+/** Сказать оболочке, что список установленных модов поменялся. Вне окна (тесты ядра) — ничего. */
+export function announceInstalledModsChanged() {
+  try {
+    if (
+      typeof window === "undefined" ||
+      typeof window.dispatchEvent !== "function"
+    )
+      return;
+    window.dispatchEvent(new Event(INSTALLED_MODS_CHANGED_EVENT));
+  } catch {
+    /* окно без событий — список обновится при следующей сверке профиля */
+  }
+}

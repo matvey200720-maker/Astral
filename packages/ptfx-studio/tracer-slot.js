@@ -17,12 +17,21 @@
  * Это числа помощника; в метрах игры они вдвое меньше (`TRACER_INSTALL_UNITS_PER_METRE`),
  * и здесь, как в проекте и в подписи «В игре ≈», размер — в метрах игры.
  *
+ * «Сколько висит» (`hang`): тот же заказ, что уходит помощнику (`tracerHangRule`): жизнь частицы слота и срок
+ * жизни правила (`TuneTracerHang`). Вес матрицы и спавн по пути тут не нужны — штрихи кадра игры стоят на месте
+ * (`combat-tracer-plan.js`), а одноразовый эмиттер слота рождает свою частицу в начале штриха, как и в игре.
+ *
  * Функции чистые: выписка не меняется, возвращается копия с правкой.
  */
 import { TRACER_INSTALL_UNITS_PER_METRE } from "@modovik/tracer-contract";
 
 /** Размер тела слота 128×256: высота / ширина. */
 export const TRACER_SLOT_ASPECT = 2;
+
+/** Свойство эмиттера «сколько живёт частица»: у помощника то же (`ParticleLifeProp`). */
+const PARTICLE_LIFE_PROP = "ptxEmitterRule:m_particleLifeKFP";
+/** Пределы жизни частицы слота, секунды: как в помощнике (`TuneTracerHang`). */
+const HANG_LIFE_RANGE = Object.freeze({ min: 0.05, max: 10 });
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -68,11 +77,12 @@ const isTracerEvent = (event, particleName) => String(event?.ParticleRule || "")
  * @param {boolean} [options.neutralColour] — цвет целиком из текстуры
  * @param {{from:number,to:number}|null} [options.nearHide] — «свои без следа»
  * @param {number} [options.aspect] — пропорция текстуры слота
+ * @param {{life:number}|null} [options.hang] — «Сколько висит» (`tracerHangRule`): сколько живёт частица слота, секунды
  * @returns {object} выписка со слотом под именем донора
  */
 export function buildTracerSlot(
   exported,
-  { effect = "bullet_tracer", particle = "bullet_tracer", width, length, neutralColour = true, nearHide = null, aspect = TRACER_SLOT_ASPECT } = {},
+  { effect = "bullet_tracer", particle = "bullet_tracer", width, length, neutralColour = true, nearHide = null, aspect = TRACER_SLOT_ASPECT, hang = null } = {},
 ) {
   const donor = exported?.effects?.[effect];
   const rule = exported?.particles?.[particle];
@@ -128,6 +138,24 @@ export function buildTracerSlot(
       for (const evolved of event.EvolutionList?.EvolvedKeyframeProps || [])
         if (evolved?.Name === "ptxEmitterRule:m_sizeScalarKFP")
           for (const item of evolved.Items || []) if (item?.IsLodEvolution) item.Keyframes = [[0, 100, 100, 100, 0]];
+    }
+  }
+
+  if (hang) {
+    const life = Number(hang.life);
+    if (!(life >= HANG_LIFE_RANGE.min && life <= HANG_LIFE_RANGE.max)) throw new Error("Жизнь следа: от 0,05 до 10 секунд.");
+    /* Как помощник: правило живёт не меньше жизни частицы и полсекунды сверху, иначе игра убрала бы эффект раньше следа. */
+    slotEffect.DurationMin = Math.max(Number(slotEffect.DurationMin) || 0, life + 0.5);
+    slotEffect.DurationMax = Math.max(Number(slotEffect.DurationMax) || 0, life + 0.5);
+    for (const event of slotEffect.EventEmitters) {
+      const name = event.EmitterRule;
+      const emitter = clone(emitters[name] ?? exported.emitters?.[name] ?? {});
+      const frames = [[0, life, life, 0.01, 0.01]];
+      const props = (emitter.KeyframeProps ||= []);
+      const prop = props.find((item) => item?.Name === PARTICLE_LIFE_PROP);
+      if (prop) prop.Keyframes = frames;
+      else props.push({ Name: PARTICLE_LIFE_PROP, Keyframes: frames });
+      emitters[name] = emitter;
     }
   }
 

@@ -11,7 +11,7 @@
  * каждое «семейство» своих моделей автора (лобби, туннели, студия, лестницы), потом самые широкие из оставшихся, всё без близнецов. Свет и цвет здесь не трогаются: это геометрия.
  */
 
-import { buildRaster, rasterize } from "./arena-view-plan.js";
+import { buildRaster, planTargetViews, rasterize } from "./arena-view-plan.js";
 
 export const STADIUM_FOV = 80;
 /* Высота глаза над полом и наклон: чуть вниз, чтобы в кадре был пол, а не одни потолочные балки. */
@@ -276,8 +276,60 @@ const twinOf = (one, other) => {
   );
 };
 
+/*
+ * Обложка — на звезду (слово владельца 14.12.2026: «чтобы она на звезду смотрела, а не на коридор. Потому что именно её меняют на прикольные модельки»;
+ * эталон — плитка «rew Arena»: звезда, ряды стульев, стенд с оружием, зал вокруг). Звезда зала — статуя `v_62_fos_props01` у входа в лобби или модель автора на её
+ * месте (`arena-star-target.js`). Самый широкий кадр зала по геометрии был коридором холла с автоматами, звезды в нём нет. Поэтому обложка — широкий кадр на звезду
+ * (`arena-view-plan.js: planTargetViews`, `close`: ближний план — звезда открыта, целиком в кадре, занимает 30–50 % кадра, глаз на высоте человека в комнате звезды; нет
+ * ближнего кадра — `wide`, звезда не больше 30 % кадра). Прежний широкий кадр зала идёт первым кадром галереи (вторым кадром превью). Звезду не видно ни из одной позы
+ * (закрыта, спрятана) — обложка прежняя.
+ */
+export const STAR_COVERS = 3;
+
+/* Круг цели вокруг звезды: у штатной модели звезда — малая часть реквизита холла, кадр целится в неё, а не во всю модель. */
+const starCircle = (star) => (Array.isArray(star.at) && star.at.length >= 2 ? { near: star.at, reach: Math.max(STAR_REACH, (Number(star.size) || 0) / 2 + 1) } : {});
+/* Звезда 3,7 × 5,1 м: в круге 4 м она вся, стойки и вывески холла — нет. */
+export const STAR_REACH = 4;
+
+function withStarCover(plan, solids, { star, rooms, fov }) {
+  if (!plan || !star?.model) return plan;
+  /* Обложка — ближний план звезды (решение лида 14.12.2026): `close`, глаз на высоте человека, звезда занимает 30–50 % кадра. Ближнего кадра нет (звезду
+     окружает тесное, закрытое место) — прежний широкий кадр на звезду; общий вид зала всё равно идёт первым в галерее. */
+  const circle = starCircle(star);
+  const near = planTargetViews(solids, { stems: [star.model], count: STAR_COVERS, fov, rooms, close: true, ...circle });
+  const views = near.length ? near : planTargetViews(solids, { stems: [star.model], count: STAR_COVERS, fov, rooms, wide: true, ...circle });
+  const report = [
+    ...plan.report,
+    {
+      id: "star",
+      stem: String(star.model),
+      ...(near.length ? { shot: "close" } : {}),
+      picked: views.length,
+      ...(views[0] ? { seen: Math.round(views[0].metrics.seen * 100) / 100, coverage: Math.round(views[0].metrics.coverage * 100) / 100 } : {}),
+    },
+  ];
+  if (!views.length) return { ...plan, report };
+  const hall = plan.cover;
+  return {
+    ...plan,
+    cover: views[0].pose,
+    coverPool: views.map((item) => ({ ...item.pose, weight: 1 })),
+    frames: hall ? [hall, ...plan.frames] : plan.frames,
+    labels: hall ? ["hall-wide", ...(plan.labels || [])] : plan.labels,
+    report,
+  };
+}
+
 /**
- * Ракурсы стадиона: `{ cover, coverPool, frames, pool, report }` или `null`, если сеток нет.
+ * Ракурсы стадиона: `{ cover, coverPool, frames, pool, report }` или `null`, если сеток нет. `star` (`{ model }`, `arena-star-target.js`) — обложка на звезду
+ * (`withStarCover`), `rooms` — границы комнат MLO: глаз кадра звезды стоит в её комнате.
+ */
+export function planStadiumViews({ star = null, rooms = [], ...input } = {}) {
+  return withStarCover(planHallViews(input), input.solids, { star, rooms, fov: input.fov ?? STADIUM_FOV });
+}
+
+/**
+ * Ракурсы зала по геометрии, без звезды: `{ cover, coverPool, frames, pool, report }` или `null`, если сеток нет.
  *
  *   • `cover` — лучший широкий кадр (`overallScore`, дальняя точка не меньше `WIDE_DEPTH`; нет такого — лучший из годных);
  *   • `coverPool` — он и ещё несколько самых широких кадров из других мест: окно выберет из них по картинке, где зал не чёрный (`arena-frame-score.js`);
@@ -288,7 +340,7 @@ const twinOf = (one, other) => {
  * @param {{ solids: object[], ownStems?: Iterable<string>, families?: object[], gallery?: number, eyes?: number, yaws?: number, fov?: number }} input
  *   `solids` — сетки зала (`hallScene({ keepSolids: true })`), `ownStems` — модели автора (его файл или его словарь у штатной модели)
  */
-export function planStadiumViews({
+function planHallViews({
   solids,
   ownStems = [],
   families = STADIUM_FAMILIES,

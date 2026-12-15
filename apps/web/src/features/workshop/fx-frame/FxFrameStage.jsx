@@ -13,7 +13,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IMPACT_ZONES, placementLayers } from "@modovik/ptfx-studio";
-import { tracerShape } from "@modovik/tracer-contract";
+import { tracerHangRule, tracerShape } from "@modovik/tracer-contract";
 import { ArrowCounterClockwise } from "../../../components/ui/icons.jsx";
 import Button from "../../../components/ui/Button.jsx";
 import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
@@ -171,11 +171,13 @@ function FxSceneFrameStage({
     [textureKey],
   );
   const shape = tracer ? tracerShape(tracer) : null;
+  /* «Сколько висит»: жизнь частицы слота по секундам автора; без поля — штатная. */
+  const hangLife = tracer?.hangSeconds > 0 ? tracerHangRule(tracer.hangSeconds).life : 0;
   useEffect(() => {
     const stage = stageRef.current;
     if (!ready || !stage || !slotCanvas || mode !== "tracer") return;
-    stage.setSlot({ canvas: slotCanvas, width: shape.width, length: shape.length });
-  }, [ready, mode, slotCanvas, shape?.width, shape?.length, scene.frame, base]);
+    stage.setSlot({ canvas: slotCanvas, width: shape.width, length: shape.length, hang: hangLife > 0 ? { life: hangLife } : null });
+  }, [ready, mode, slotCanvas, shape?.width, shape?.length, hangLife, scene.frame, base]);
 
   /* Рамка по пропорции кадра, вписанная в место, которое дал редактор. */
   const aspect = scene.frame ? scene.frame.scene.resolution.width / scene.frame.scene.resolution.height : 16 / 9;

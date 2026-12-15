@@ -266,10 +266,12 @@ export function usePreparationFlow({
         retryRef.current.waitLogged = false;
         retryRef.current.exitLoops = 0;
         retryRef.current.loopLogged = false;
+        /* Игра изменена другой сборкой (`astralLayer.foreignBase`): подготовка готова и установка не заперта, но подпись дока — совет вернуть игру к стандартной, а не «всё готово». */
+        const foreignLine = !stockHold && astralLayer?.foreignBase ? layerDetail : "";
         setPreparation({
           status: "ready",
           progress: 100,
-          message: prepMessages[6],
+          message: foreignLine || prepMessages[6],
           steps,
           stockHold,
         });

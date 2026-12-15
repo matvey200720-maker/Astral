@@ -1,4 +1,4 @@
-/* Колонка каталога «2.0»: три группы через черту. Остальное (рамка, рейка, строки) — из catalog-browse.css. */
+/* Колонка каталога «2.0»: группы через черту. Остальное (рамка, рейка, строки) — из catalog-browse.css. */
 @layer overrides {
   .catalog-menu {
     & [data-menu-group] + [data-menu-group] {
@@ -6,6 +6,12 @@
       margin-top: 6px;
       padding-top: 8px;
     }
+  }
+
+  /* Знаки пунктов — итоговый набор владельца (15.12.2026, `glyphs/`): залитые, 20 px, без плашки; строка прежняя. */
+  .desktop-app .catalog-menu :is(.catalog-tree-icon, .catalog-tree-icon svg) {
+    width: 20px;
+    height: 20px;
   }
 
   /*

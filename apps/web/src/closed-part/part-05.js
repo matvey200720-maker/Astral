@@ -3,5 +3,4 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const QA_REDUX_ROWS = closedPart;
-export const mountQaReduxLayerScene = closedPart;
+export const mountQaLiveModel = closedPart;
