@@ -321,6 +321,34 @@ const coverPixel = (plan, mx, my) => {
   return [...shades.map((v) => curve[v]), Math.round(opacity * 255)];
 };
 
+/*
+ * Вектор поверх растра — как карта паузы в игре (путь А, 15.12.2026, слово лида 1). Игра рисует растр `minimap[_sea]_<ряд>_<колонка>.ytd`, а над ним
+ * векторные плитки `minimap.rpf` с их собственной непрозрачностью: где суша вектора непрозрачна, заливка растра под ней не видна. Кадры сюжета GTA V
+ * 15.12 с модами авторов: у VODITELPOGUBAM зоны залиты только в растре, а тёмная суша вектора их закрывает — в игре одни тонкие границы зон;
+ * у MAKESIZEGREATAGAIN v1 и 0-38 зоны видны. `overlay` — вектор на всю сетку плиток мозаики (`{ rgba, width, height }`, прямая альфа), любого
+ * размера: точка берётся ближайшая. Мозаика меняется на месте.
+ */
+export const mapOverlayVector = (mosaic, overlay) => {
+  if (!overlay?.rgba || !(overlay.width > 0) || !(overlay.height > 0)) return mosaic;
+  const { width, height, rgba } = mosaic;
+  const sx = overlay.width / width;
+  const sy = overlay.height / height;
+  for (let y = 0; y < height; y += 1) {
+    const oy = Math.min(overlay.height - 1, Math.floor((y + 0.5) * sy));
+    for (let x = 0; x < width; x += 1) {
+      const from = (oy * overlay.width + Math.min(overlay.width - 1, Math.floor((x + 0.5) * sx))) * 4;
+      const top = overlay.rgba[from + 3] / 255;
+      if (top <= 0) continue;
+      const at = offsetOf(width, x, y);
+      const below = (rgba[at + 3] / 255) * (1 - top);
+      const alpha = top + below;
+      for (let k = 0; k < 3; k += 1) rgba[at + k] = Math.round((overlay.rgba[from + k] * top + rgba[at + k] * below) / alpha);
+      rgba[at + 3] = Math.round(alpha * 255);
+    }
+  }
+  return mosaic;
+};
+
 export const mapPackCover = (files, options = {}) => {
   const settings = Object.fromEntries(
     Object.entries(COVER_DEFAULTS).map(([key, fallback]) => [key, orDefault(options[key], fallback)]),
@@ -330,6 +358,7 @@ export const mapPackCover = (files, options = {}) => {
   if (tiles.length === 0) return null;
 
   const mosaic = stitchMapPack({ tiles }, { side: settings.side, inflateRaw: options.inflateRaw });
+  if (options.overlay) mapOverlayVector(mosaic, options.overlay);
   const { rimmed, island } = locateIsland(mosaic, options.exact === true);
   const sizeShare = rimmed ? 0.005 : 0.04;
   const pad = island ? Math.round(Math.max(island.width, island.height) * sizeShare) : 0;

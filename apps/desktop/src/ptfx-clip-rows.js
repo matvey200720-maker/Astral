@@ -48,11 +48,24 @@ async function readTable(file) {
   return fs.readFile(file, "latin1");
 }
 
+/*
+ * Таблица автора целиком под строками (15.12.2026, §1с): «Эффекты (ядро)» ставит ptxclipregions.dat файлом, строки своих листов ложатся на
+ * него, как модификаторы таймцикла (`merge-compatibility.js`). Основа — верхний такой файл, слои под ним им закрыты.
+ */
+function wholeTableBase(layers, entry) {
+  const at = layers.findLastIndex((layer) => !layer.merge || layer.action === "delete");
+  if (at < 0) return { whole: null, layers };
+  const whole = layers[at];
+  if (whole.action === "delete" || !whole.cachePath) throw new Error(`Под строками кадров в ${entry} запись удалена — собрать таблицу не на чем.`);
+  return { whole, layers: layers.slice(at + 1).filter((layer) => layer.action !== "delete") };
+}
+
 export async function materializeClipRowsEntry(
-  { layers, entry, archiveTarget, baseArchive, targetKey, edition, gameRoot, stateDir, signal },
+  { layers: allLayers, entry, archiveTarget, baseArchive, baseSource = null, targetKey, edition, gameRoot, stateDir, signal },
   { extract = extractRpfEntry } = {},
 ) {
   if (signal?.aborted) throw signal.reason || new Error("Операция отменена.");
+  const { whole, layers } = wholeTableBase(allLayers || [], entry);
   if (!layers?.length || layers.some((layer) => layer.merge?.strategy !== CLIP_ROWS_STRATEGY))
     throw new Error(`Несовместимые слои строк кадров в ${entry}.`);
   const ordered = [...layers].sort((left, right) => left.modId.localeCompare(right.modId));
@@ -60,6 +73,9 @@ export async function materializeClipRowsEntry(
     .update(
       JSON.stringify({
         base: await sha256File(baseArchive),
+        ...(whole ? { whole: { modId: whole.modId, sha256: whole.sha256 } } : {}),
+        /* Файла в update.rpf нет — таблица из common.rpf (`@modovik/install-engine/common-base.js`). */
+        ...(baseSource ? { common: await sha256File(baseSource.archivePath) } : {}),
         entry,
         layers: ordered.map((layer) => ({ modId: layer.modId, sha256: layer.sha256, merge: layer.merge })),
       }),
@@ -79,7 +95,12 @@ export async function materializeClipRowsEntry(
   await fs.mkdir(work, { recursive: true });
   try {
     const base = path.join(work, "ptxclipregions.dat");
-    await extract({ archivePath: baseArchive, entry, output: base, archiveTarget, edition, gameRoot });
+    if (whole) {
+      const bytes = await fs.readFile(whole.cachePath);
+      if (whole.sha256 && createHash("sha256").update(bytes).digest("hex") !== String(whole.sha256).toLowerCase())
+        throw new Error(`Таблица кадров «${whole.modId}» в ${entry} повреждена. Переустановите её из каталога.`);
+      await fs.writeFile(base, bytes);
+    } else await extract({ archivePath: baseArchive, entry, archiveTarget, ...baseSource, output: base, edition, gameRoot });
     const result = upsertClipRegions(await readTable(base), rows, { reset: [OWN_FAMILY] });
     const staged = path.join(work, "result.dat");
     await fs.writeFile(staged, result.text, "latin1");

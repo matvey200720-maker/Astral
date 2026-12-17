@@ -169,7 +169,7 @@ function readMaterial(resource, shaderAt) {
     shaderFile: shaderName(shader.fileHash),
     shaderFileHash: shader.fileHash,
     renderBucket: shader.bucket,
-    alphaMode: alphaModeOf(shader.nameHash, shader.fileHash),
+    alphaMode: alphaModeOf(shader.nameHash, shader.fileHash, shader.bucket),
     emissive,
     ...Object.fromEntries(measured),
     textures: block.textures,

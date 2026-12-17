@@ -1,4 +1,4 @@
-import { variantOf } from "../../../closed-part/part-18.js";
+import { variantOf } from "../../../closed-part/part-15.js";
 import {
   catalogModsById,
   isCatalogBundle,

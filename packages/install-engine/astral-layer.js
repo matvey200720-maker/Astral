@@ -702,6 +702,8 @@ export async function prepareAstralLayerCore(
     keepWorkOver = {},
     /* Сверка нашла, что живой архив не несёт записанного движком (`engine-layer-gaps.js`): быстрый путь «ready» пропускается, слой собирается заново. */
     force = false,
+    /* Правка слоёв цели перед сборкой (`workshop-yield.js`); с ней нужен `force`. */
+    adjustLayers = null,
     /* Носитель `update2.rpf` (`carrier-guard.js`): `async ({ target }) => Set<имя> | null` — какие контейнеры лежат в нём сейчас. Нет — регистрации по состоянию. */
     carrierPresence = null,
     /* Размер штатного `update/update.rpf` из описи игры (`stock-reset/stock-manifest.js`), если опись известна: сверка размера для признака «игра изменена другой сборкой» (`foreign-base.js`).
@@ -957,6 +959,7 @@ export async function prepareAstralLayerCore(
     });
     if (layersOverEntries.length)
       forgetWorkOverOn(target.resources?.[ASTRAL_UPDATE_TARGET], layersOverEntries, keepWorkOver, target.archives?.[ASTRAL_UPDATE_TARGET]);
+    if (typeof adjustLayers === "function") await adjustLayers(target);
     /* Проверка файлов (задача 2 ТЗ 10.10.2026) вернула и другие архивы с
        модами — их моды тоже уходят в «снятые». Сняла всё — игра остаётся
        штатной, как после «Вернуть GTA V без модов»: ни метки слоя, ни

@@ -401,7 +401,15 @@ class AgeLimitedCache extends Map {
 
 export const GUN_ASSET_PREFIX = "asset:gun:";
 const EMBLEM_PREFIX = "emblem:";
-const THUMB_PREFIX = "gunthumb3:";
+/*
+ * Версия снимка модели в ключе. `gunthumb4` (15.12.2026, аудит текстур): снимки,
+ * сделанные по GLB прежнего читателя, несли сплошные квадраты на месте вырезов
+ * и рельеф с обратной стороны (нормали DirectX в glTF). Сменился читатель
+ * моделей (`DRAWABLE_BUILD`) — сменился ключ: окно не видит версию GLB, которую
+ * собирает главный процесс, поэтому номер здесь прибавляют вместе с ней.
+ */
+export const MODEL_THUMBNAIL_BUILD = "gunthumb4";
+const THUMB_PREFIX = `${MODEL_THUMBNAIL_BUILD}:`;
 
 const IMAGE_EXTENSIONS = new Set("png jpg jpeg webp".split(" "));
 const ORIGIN = [0, 0];

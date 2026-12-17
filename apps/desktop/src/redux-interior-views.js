@@ -46,13 +46,24 @@ const TWIN_TURN = 1;
 const ALONG_TURN = 0.35;
 const ALONG_GAP = 4;
 const SAME_VIEW = 0.8;
+/* Нужная вещь (`focus`) в мелком кадре оценки: меньше этого числа точек — она в кадре далеко или краем и обложку не ведёт (касса 0,4 м — до ~6 м). */
+const FOCUS_PIXELS = 10;
+/* Доля кадра у краёв, где нужная вещь не считается: касса 24/7 была обрезана нижним краем обложки (SMOG KILLA, 16.12.2026). */
+const FOCUS_EDGE = 0.15;
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const turnOf = (one, other) =>
   Math.abs(Math.atan2(Math.sin(one - other), Math.cos(one - other)));
 
 /** Метрики кадра z-буфера (`rasterize`): глубина по процентилям, доли пустого, задних граней, своих моделей автора и разнообразие. */
-export function roomMetrics(raster, pose, ownOf, size = SIZE, bareOf = null) {
+export function roomMetrics(
+  raster,
+  pose,
+  ownOf,
+  size = SIZE,
+  bareOf = null,
+  focusOf = null,
+) {
   const { depth, hit, behind, width, height } = rasterize(raster, pose, size);
   const total = width * height;
   const left = Math.floor(width * 0.25);
@@ -65,6 +76,7 @@ export function roomMetrics(raster, pose, ownOf, size = SIZE, bareOf = null) {
   let back = 0;
   let own = 0;
   let bare = 0;
+  let focus = 0;
   let nearCentre = Infinity;
   for (let y = 0; y < height; y += 1)
     for (let x = 0; x < width; x += 1) {
@@ -81,6 +93,14 @@ export function roomMetrics(raster, pose, ownOf, size = SIZE, bareOf = null) {
       counts.set(hit[at], (counts.get(hit[at]) || 0) + 1);
       if (ownOf[hit[at]]) own += 1;
       if (bareOf?.[hit[at]]) bare += 1;
+      if (
+        focusOf?.[hit[at]] &&
+        x >= width * FOCUS_EDGE &&
+        x < width * (1 - FOCUS_EDGE) &&
+        y >= height * FOCUS_EDGE &&
+        y < height * (1 - FOCUS_EDGE)
+      )
+        focus += 1;
     }
   const seen = depths.length;
   depths.sort((one, other) => one - other);
@@ -101,6 +121,7 @@ export function roomMetrics(raster, pose, ownOf, size = SIZE, bareOf = null) {
     stems: stems.size,
     stemList: stems,
     top: seen ? top1 / seen : 1,
+    focus,
   };
 }
 
@@ -229,7 +250,8 @@ export function eyePlaces(
  *   • `pool` — остальные годные с весом `weight` (0…1): окно добирает ими галерею по картинке.
  * @param {{ solids: object[], ownStems?: Iterable<string>, gallery?: number, eyes?: number, yaws?: number, fov?: number, pitch?: number, rules?: { minStems?: number, topStem?: number, ceilingMax?: number } }} input
  *   `rules` — мерки зала (`ROOM_RULES`): у комнаты из десятков моделей они прежние, у зала из крупных оболочек — свои. `groupOf(поза)` — в какой комнате зала стоит глаз:
- *   кадры галереи берутся по одному из разных комнат, пока они есть.
+ *   кадры галереи берутся по одному из разных комнат, пока они есть. `focus` — выражение по имени модели, которую обложка обязана показать (касса магазина):
+ *   обложка и её пул — только из поз, где она видна; не видна ни в одной — выбор обычный. У арен и залов `focus` нет, и отбор у них прежний.
  */
 export function planInteriorViews({
   solids,
@@ -241,6 +263,7 @@ export function planInteriorViews({
   pitch = PITCH,
   rules = {},
   groupOf = null,
+  focus = null,
 } = {}) {
   const solid = (solids || []).filter(
     (item) => !item.blend && item.indices?.length,
@@ -253,6 +276,9 @@ export function planInteriorViews({
   );
   /* Сетки растра идут в порядке `solid`: `bare` — у кого материал без листа. */
   const bareOf = Uint8Array.from(solid, (item) => (item.bare ? 1 : 0));
+  const focusOf = focus
+    ? Uint8Array.from(solid, (item) => (focus.test(item.stem) ? 1 : 0))
+    : null;
   const places = eyePlaces(solid, raster, {
     eyes,
     ...(rules.ceilingMax ? { ceilingMax: rules.ceilingMax } : {}),
@@ -263,7 +289,7 @@ export function planInteriorViews({
   for (const place of places)
     for (let side = 0; side < yaws; side += 1) {
       const pose = lookAt(place.eye, (side * 2 * Math.PI) / yaws, pitch, fov);
-      const metrics = roomMetrics(raster, pose, ownOf, SIZE, bareOf);
+      const metrics = roomMetrics(raster, pose, ownOf, SIZE, bareOf, focusOf);
       tried += 1;
       if (roomUsable(metrics, rules))
         valid.push({ pose, metrics, score: roomScore(metrics) });
@@ -286,7 +312,12 @@ export function planInteriorViews({
     return { cover: null, coverPool: [], frames: [], pool: [], report };
 
   const byScore = [...valid].sort((left, right) => right.score - left.score);
-  const cover = byScore[0];
+  /* Обложка — среди кадров с нужной вещью (`focus`), пока такие есть; без неё выбор прежний, по одной оценке. */
+  const focused = focus
+    ? byScore.filter((item) => item.metrics.focus >= FOCUS_PIXELS)
+    : [];
+  const covers = focused.length ? focused : byScore;
+  const cover = covers[0];
   const picked = [cover];
   const free = (item) => !picked.some((other) => twinOf(item, other));
   /* Галерея — не похожие на лучший кадр и друг на друга; обложка на выбор окна — он и непохожие на галерею, чтобы выбранная по картинке обложка не повторила кадр галереи. */
@@ -309,7 +340,7 @@ export function planInteriorViews({
     frames.push(item);
   }
   const coverPool = [cover];
-  for (const item of byScore) {
+  for (const item of covers) {
     if (coverPool.length >= 4) break;
     if (
       picked.includes(item) ||
@@ -350,6 +381,9 @@ export function planInteriorViews({
         p90: Math.round(cover.metrics.p90 * 10) / 10,
         own: Math.round(cover.metrics.own * 100) / 100,
         stems: cover.metrics.stems,
+        ...(focus
+          ? { focus: cover.metrics.focus, focused: focused.length }
+          : {}),
       },
       {
         id: "frames",

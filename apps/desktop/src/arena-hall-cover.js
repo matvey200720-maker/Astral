@@ -11,6 +11,7 @@ export const MAJESTIC_STAR_PLACE = closedPart;
 export const MAJESTIC_STAR_SLOT = closedPart;
 export const arenaHallCover = closedPart;
 export const coverGameArchives = closedPart;
+export const embeddedSheetsOf = closedPart;
 export const hasOwnFacade = closedPart;
 export const ownStemsOf = closedPart;
 export const stockLamps = closedPart;

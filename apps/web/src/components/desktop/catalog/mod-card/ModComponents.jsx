@@ -1,6 +1,6 @@
 import "./mod-components.css";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { variantOf } from "../../../../closed-part/part-18.js";
+import { variantOf } from "../../../../closed-part/part-15.js";
 import { PencilSimpleLine, SlidersHorizontal } from "../../../ui/icons.jsx";
 import Button from "../../../ui/Button.jsx";
 import Dialog from "../../../ui/Dialog.jsx";

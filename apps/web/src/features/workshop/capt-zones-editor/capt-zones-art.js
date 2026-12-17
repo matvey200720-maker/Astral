@@ -11,8 +11,11 @@
  * тёмная дымка, как в игре).
  *
  * «Все зоны» — обзор: четырнадцать шайб на своих местах карты с подписями,
- * под ними — схема штата (`MAP_SCHEMATIC` из `@modovik/vector-map`: свой
- * обвод берега Astral, а не карта Rockstar); север — вверху кадра.
+ * под ними — настоящая большая карта из игры человека (`capt-zones-map.js`:
+ * плитки карты паузы и привязка атласа к миру, те же, что у редактора «Большая
+ * карта»); север — вверху кадра. Без игры — тёмная земля с километровой сеткой:
+ * схему берега на её место никто не рисует, кадр честно называется постановочной
+ * сценой (подпись в панели редактора).
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -32,6 +35,7 @@ import { captZonePick } from "./capt-zones-aim.js";
 import { ALL_ZONES } from "./capt-zones-text.js";
 import { tr } from "../../../locales/ui.js";
 import { tileCanvas } from "../preset-tiles.js";
+import { DEFAULT_MAP_RECT, WHOLE_MAP, loadCaptZonesMap } from "./capt-zones-map.js";
 
 /* Обзор: середина рамки всех зон — в начале координат кадра. */
 export const OVERVIEW = (() => {
@@ -46,6 +50,9 @@ export const OVERVIEW = (() => {
   return Object.freeze({ centre, min: [min[0] - centre[0], min[1] - centre[1]], max: [max[0] - centre[0], max[1] - centre[1]] });
 })();
 export const overviewOffset = (zone) => [zone.position[0] - OVERVIEW.centre[0], zone.position[1] - OVERVIEW.centre[1], 0];
+
+/* Мир под обзором: весь атлас карты игры — карта с игрой и тёмная земля с сеткой без неё лежат на одной рамке. */
+export const OVERVIEW_RECT = DEFAULT_MAP_RECT;
 
 /* Яркость кадра по свечению шейдера: ×2 мода — цвет листа как есть. */
 export const glowShade = (glow) => Math.min(3, Math.max(0, glow / 2));
@@ -105,39 +112,66 @@ export function captZoneObject(zone, input, { offset = [0, 0, 0], underground = 
  * Обзор «Все зоны»: схема штата и подписи зон
  * ------------------------------------------------------------------ */
 
-/* Цвета схемы — тёмные, под матовой плашкой кадра: земля, вода, город, шоссе. */
-const MAP_COLOURS = Object.freeze({ land: 0x24272d, water: 0x141d26, urban: 0x2c3038, road: 0x3d434c });
+/* Земля без игры: тёмная, под матовой плашкой кадра; километровая сетка по координатам мира. */
+const GROUND_COLOUR = 0x1b1e23;
+const GRID_COLOUR = 0x323843;
+const GRID_STEP = 1000;
+/* За краем карты игры вода идёт дальше, как в игре до края экрана: плоскость уходит за атлас на столько метров, а крайние точки картинки тянутся наружу. */
+const REACH = 20000;
 
-/*
- * Схема штата под обзором — обвод берега, Аламо, застройка и шоссе из
- * `@modovik/vector-map` (`MAP_SCHEMATIC`: своя схема Astral в координатах
- * игры, а не карта Rockstar). Лежит ниже шайб, на «земле» обзора.
+/**
+ * Карта под обзором. С игрой — плоскость размером с атлас (`map.rect`, метры мира) с картинкой плиток
+ * карты паузы; шайбы стоят на тех же координатах мира, поэтому каждая оказывается на своём месте карты.
+ * За краем атласа плоскость продолжается: край картинки растягивается наружу (`ClampToEdge`) — цвет воды
+ * идёт дальше без рамки и без чёрного клина. Без игры и пока карта читается — тёмная земля с километровой
+ * сеткой на той же рамке, без обвода берега.
  */
-function overviewMapObject(schematic) {
+function overviewMapObject(map) {
+  const game = map.status === "game" && map.canvas;
+  const rect = (game && map.rect) || OVERVIEW_RECT;
   const group = new THREE.Group();
   group.name = "capt-zones-map";
   const disposables = [];
-  const point = (item) => [item.x - OVERVIEW.centre[0], item.y - OVERVIEW.centre[1]];
-  const fill = (points, colour, z) => {
-    const shape = new THREE.Shape();
-    points.forEach((item, index) => (index ? shape.lineTo(...point(item)) : shape.moveTo(...point(item))));
-    const geometry = new THREE.ShapeGeometry(shape);
-    const material = new THREE.MeshBasicMaterial({ color: colour, toneMapped: false });
-    disposables.push(geometry, material);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.z = z;
-    group.add(mesh);
-  };
-  const line = (points, colour, z) => {
-    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((item) => new THREE.Vector3(...point(item), z)));
-    const material = new THREE.LineBasicMaterial({ color: colour, toneMapped: false });
-    disposables.push(geometry, material);
-    group.add(new THREE.Line(geometry, material));
-  };
-  fill(schematic.coastline, MAP_COLOURS.land, -3);
-  for (const area of schematic.urban || []) fill(area.points, MAP_COLOURS.urban, -2.5);
-  for (const water of schematic.water || []) fill(water, MAP_COLOURS.water, -2);
-  for (const road of schematic.highways || []) line(road.points, MAP_COLOURS.road, -1.5);
+  const width = rect.east - rect.west;
+  const height = rect.north - rect.south;
+  const at = [(rect.west + rect.east) / 2 - OVERVIEW.centre[0], (rect.south + rect.north) / 2 - OVERVIEW.centre[1]];
+  const geometry = new THREE.PlaneGeometry(width + 2 * REACH, height + 2 * REACH);
+  let material;
+  if (game) {
+    /* Картинка занимает середину плоскости; точки за её краем берутся с края (u и v выходят за 0…1). */
+    const uv = geometry.getAttribute("uv");
+    const corner = geometry.getAttribute("position");
+    for (let index = 0; index < uv.count; index += 1) uv.setXY(index, 0.5 + corner.getX(index) / width, 0.5 + corner.getY(index) / height);
+    const texture = new THREE.CanvasTexture(map.canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = 8;
+    disposables.push(texture);
+    material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  } else {
+    material = new THREE.MeshBasicMaterial({ color: GROUND_COLOUR, toneMapped: false });
+  }
+  disposables.push(geometry, material);
+  const plane = new THREE.Mesh(geometry, material);
+  plane.position.set(at[0], at[1], -3);
+  group.add(plane);
+  if (!game) {
+    const points = [];
+    const from = (value) => Math.ceil(value / GRID_STEP) * GRID_STEP;
+    const [west, east, south, north] = [rect.west - REACH, rect.east + REACH, rect.south - REACH, rect.north + REACH];
+    const x0 = OVERVIEW.centre[0];
+    const y0 = OVERVIEW.centre[1];
+    for (let x = from(west); x <= east; x += GRID_STEP) points.push(new THREE.Vector3(x - x0, south - y0, -2.9), new THREE.Vector3(x - x0, north - y0, -2.9));
+    for (let y = from(south); y <= north; y += GRID_STEP) points.push(new THREE.Vector3(west - x0, y - y0, -2.9), new THREE.Vector3(east - x0, y - y0, -2.9));
+    const lines = new THREE.BufferGeometry().setFromPoints(points);
+    const lineMaterial = new THREE.LineBasicMaterial({ color: GRID_COLOUR, toneMapped: false });
+    disposables.push(lines, lineMaterial);
+    group.add(new THREE.LineSegments(lines, lineMaterial));
+  }
   return {
     object: group,
     dispose() {
@@ -158,6 +192,9 @@ function labelSide(zone) {
   return nearest && nearest.other.position[0] > zone.position[0] ? -1 : 1;
 }
 
+/** Подпись зоны на языке окна — при отрисовке, а не при загрузке модуля: до смены языка в `label` всегда русский. */
+export const zoneLabelText = (zone) => (zone.kind === "arena" ? tr("Арена") : tr(zone.label));
+
 function labelObject(zone, project) {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
@@ -166,7 +203,7 @@ function labelObject(zone, project) {
   const family = getComputedStyle(document.body).fontFamily || "sans-serif";
   const font = `600 44px ${family}`;
   context.font = font;
-  const text = zone.kind === "arena" ? tr("Арена") : zone.label;
+  const text = zoneLabelText(zone);
   canvas.width = Math.ceil(context.measureText(text).width) + 24;
   canvas.height = 64;
   context.font = font;
@@ -197,29 +234,35 @@ function labelObject(zone, project) {
   };
 }
 
-/* Схема штата — кусок большой карты: грузится, только когда нужен обзор. */
-function useSchematic(active) {
-  const [schematic, setSchematic] = useState(null);
+const MAP_IDLE = Object.freeze({ status: "idle" });
+const MAP_LOADING = Object.freeze({ status: "loading" });
+
+/**
+ * Карта под обзором: читается, только когда нужен обзор, и отдаётся, когда он закрыт.
+ * `status`: `idle` (обзора нет) → `loading` → `game` (настоящая карта игры, `canvas` и `rect`) или `fallback`
+ * (`reason` — почему карты нет; кадр остаётся постановочной сценой).
+ */
+export function useCaptZonesMap(active) {
+  const [loaded, setLoaded] = useState(MAP_IDLE);
   useEffect(() => {
-    if (!active || schematic) return undefined;
+    if (!active) return undefined;
     let cancelled = false;
-    import("@modovik/vector-map")
-      .then((module) => {
-        if (!cancelled) setSchematic(module.MAP_SCHEMATIC || null);
-      })
-      .catch(() => {});
+    loadCaptZonesMap(WHOLE_MAP).then((result) => {
+      if (!cancelled) setLoaded({ ...result, status: result.source });
+    });
     return () => {
       cancelled = true;
+      setLoaded(MAP_IDLE);
     };
-  }, [active, schematic]);
-  return active ? schematic : null;
+  }, [active]);
+  return !active ? MAP_IDLE : loaded.status === "idle" ? MAP_LOADING : loaded;
 }
 
 /** Глубина, до которой стенка шайбы показана на местности: на 3 м ниже самой низкой земли куска (`null` — как у мода). */
 export const territoryFloor = (territory) => (territory?.ground ? territory.ground.min - 3 : null);
 
 /** Объекты кадра: зона в кадре или все зоны обзором; пересобираются по смыслу работы. */
-export function useCaptZonesObjects({ project, target, territory = null, general = false }) {
+export function useCaptZonesObjects({ project, target, territory = null, general = false, map = MAP_IDLE }) {
   const normal = normalizeCaptZonesProject(project);
   const overview = target === ALL_ZONES;
   const key = JSON.stringify([target, territory?.id ?? null, general, normal.enabled, normal.look, normal.opacity, normal.zones, normal.glow, normal.height, normal.roof]);
@@ -236,18 +279,18 @@ export function useCaptZonesObjects({ project, target, territory = null, general
     [key],
   );
   useEffect(() => () => items.forEach((item) => item.dispose()), [items]);
-  /* Подписи обзора — по высоте стенки (над крышей). */
+  /* Подписи обзора — по высоте стенки (над крышей) и по языку окна: слова зон приходят из словаря куском позже языка, поэтому ключом служат сами слова. */
+  const words = CAPT_ZONES.map(zoneLabelText).join("|");
   const labels = useMemo(
     () => (overview ? CAPT_ZONES.map((zone) => labelObject(zone, normal)).filter(Boolean) : []),
-    // Подписи меняются с обзором и высотой стенки, а не с каждой правкой цвета.
+    // Подписи меняются с обзором, высотой стенки и языком, а не с каждой правкой цвета.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [overview, normal.height],
+    [overview, normal.height, words],
   );
   useEffect(() => () => labels.forEach((item) => item.dispose()), [labels]);
-  const schematic = useSchematic(overview);
-  const map = useMemo(() => (schematic ? overviewMapObject(schematic) : null), [schematic]);
-  useEffect(() => () => map?.dispose(), [map]);
-  return useMemo(() => [...(map ? [map] : []), ...items, ...labels], [map, items, labels]);
+  const ground = useMemo(() => (overview && map.status !== "idle" ? overviewMapObject(map) : null), [overview, map]);
+  useEffect(() => () => ground?.dispose(), [ground]);
+  return useMemo(() => [...(ground ? [ground] : []), ...items, ...labels], [ground, items, labels]);
 }
 
 /**

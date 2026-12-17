@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { desktopHost } from "./api.js";
+import { createRestoreFrameProbe } from "./restore-frame-probe.js";
 
 // Внимание окна (24.09.2026): сцены и циклы кадров не должны рисовать в
 // свёрнутом окне и пока человек отошёл. Правило 4 docs/3D.md: свой бесконечный
@@ -70,6 +71,18 @@ function track(idleMs, settleMs) {
   let tIdle = 0;
   let tSettle = 0;
   let bridgeOff;
+  // «Развернули → первый кадр»: итог замера уходит главному процессу в журнал (restore-frame-probe.js); без моста — никуда.
+  const frameProbe = createRestoreFrameProbe({
+    report: (payload) => {
+      try {
+        Promise.resolve(desktopHost()?.attention?.frame?.(payload)).catch(
+          () => {},
+        );
+      } catch {
+        // старая сборка без канала
+      }
+    },
+  });
 
   // Поле снимка мешает только при строгом совпадении с «плохим» значением.
   const field = (k, bad) => snap[k] !== bad;
@@ -148,6 +161,7 @@ function track(idleMs, settleMs) {
   }
   const offs = [
     on(document, "visibilitychange", check),
+    on(document, "visibilitychange", frameProbe.onVisibility),
     on(window, "focus", focusTo(true)),
     on(window, "blur", focusTo(false)),
     // Фаза перехвата: ввод в любом вложенном элементе доходит до окна.
@@ -166,6 +180,7 @@ function track(idleMs, settleMs) {
       clearTimeout(tSettle);
       // Если отписка моста бросит, остановка обрывается здесь (отписка приложения не бросает).
       if (typeof bridgeOff === "function") bridgeOff();
+      frameProbe.stop();
       offs.forEach((off) => off());
       KEYS.forEach((k) => {
         delete root.dataset[k];

@@ -721,12 +721,30 @@ export function loadSceneImage(entry, size = 512) {
 
 /** Выключатель сжатых листов: `localStorage["astral.sheets.bcn.v1"] === "1"` (по умолчанию выключен). */
 export const SHEETS_BCN_KEY = "astral.sheets.bcn.v1";
+/* Сколько кадров держат сжатые листы (`holdSheetBlocks`). */
+let blocksHeld = 0;
 export function sheetsBcnEnabled() {
+  if (blocksHeld > 0) return true;
   try {
     return globalThis.localStorage?.getItem(SHEETS_BCN_KEY) === "1";
   } catch {
     return false;
   }
+}
+
+/*
+ * Кадр, которому сжатые листы нужны при выключенном выключателе (кадр участка «Засаженности», 14.12.2026: сотни листов земли — в блоках BCn
+ * в видеопамяти в 4–8 раз меньше, чем RGBA с мипами). Пока хоть один держатель жив, `sheetsBcnEnabled()` отвечает «да» — и кадры, и листы вперёд просят
+ * блоки; ключ кэша у блоков свой (`|bcn`), чужие кадры листов не путают. Отпускает тот, кто держал; держать можно сколько угодно раз.
+ */
+export function holdSheetBlocks() {
+  let held = true;
+  blocksHeld += 1;
+  return () => {
+    if (!held) return;
+    held = false;
+    blocksHeld -= 1;
+  };
 }
 
 /* Ключ кэша окна для блоков: рядом с ключом картинки той же записи, но другой — листы для холста и листы сцены не путаются. */

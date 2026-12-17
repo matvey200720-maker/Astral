@@ -3,9 +3,15 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const captureFrameElement = closedPart;
-export const captureVideoElement = closedPart;
-export const createTabCapture = closedPart;
-export const isBlankFrame = closedPart;
-export const loadImage = closedPart;
-export const normalizeImage = closedPart;
+export const analyzePixels = closedPart;
+export const checkerboardScore = closedPart;
+export const frameFindings = closedPart;
+export const geometryFindings = closedPart;
+export const installTextureAudit = closedPart;
+export const isSharedSurface = closedPart;
+export const liveRenderers = closedPart;
+export const meshPath = closedPart;
+export const readTexturePixels = closedPart;
+export const rendererSize = closedPart;
+export const sceneFindings = closedPart;
+export const textureFindings = closedPart;

@@ -170,6 +170,40 @@
   font-style: italic;
 }
 
+/* Серые плиты на месте цифр, пока приложение считает место: размеры совпадают с тем, что появится. */
+.storage-skel-headline {
+  inline-size: 220px;
+  block-size: 20px;
+  display: block;
+}
+
+.storage-legend .storage-skel-value {
+  inline-size: 52px;
+  block-size: 14px;
+}
+
+.storage-skel-path {
+  inline-size: min(100%, 260px);
+  block-size: 14px;
+  display: block;
+}
+
+.storage-skel-hint {
+  inline-size: min(100%, 240px);
+  block-size: 12px;
+  display: block;
+}
+
+.storage-skel-control {
+  inline-size: 220px;
+  block-size: 28px;
+  display: block;
+}
+
+.storage-refining {
+  font-style: italic;
+}
+
 .storage-size {
   font-size: var(--prefs-fs-m);
 }

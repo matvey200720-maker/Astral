@@ -3,7 +3,7 @@ import { optimizationCatalogLink } from "../catalog/optimization/optimization-pl
 
 /*
  * Что делает карандаш у строки библиотеки на «Загрузках» (владелец, 16.11.2026). Описание действия — `edit` у карточки (`libraryShelfModel` в `CatalogPages.jsx`):
- *   `{ type: "editor", slotId, section, variant?, catalog? }` — работа мастерской: редактор на ней, «назад» ведёт на «Загрузки»;
+ *   `{ type: "editor", slotId, section, variant?, view?, catalog? }` — работа мастерской: редактор на ней, «назад» ведёт на «Загрузки» (`view: "gun"` — студия ствола `slotId` сразу, без экрана «Ганпак»);
  *   `{ type: "clothing", mod }` — вещь одежды: окно выбора цели (то же, что «Установить» на карточке и в корзине), решает `LibraryRows.jsx`.
  * Редактор открывается на странице мастерской (`presetWorkshopEditor` ложит запрос в память её редакторов), а не внутри библиотеки: «Загрузки» — не страница редакторов.
  */

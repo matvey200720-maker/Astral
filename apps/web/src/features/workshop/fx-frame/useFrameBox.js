@@ -18,6 +18,21 @@ export function fitFrame(width, height, aspect, fit = "contain") {
   return { width: Math.round(fitted), height: Math.round(fitted / aspect) };
 }
 
+/**
+ * Место под рамку в CSS-пикселях раскладки, без `transform` предков (16.12.2026, «картинка в картинке» в витрине открытой карточки).
+ * `getBoundingClientRect` отдаёт размер на экране, то есть уже умноженный на `scale` предков: кадр карусели, ставший текущим, ещё растёт из
+ * `scale(0.93)` (`card-poster-motion.css`), галерея при открытии встаёт из `scale(0.985)`. Петля, поднятая в это время, запоминала рамку
+ * на 1–7 % меньше кадра, а `ResizeObserver` о конце перехода не сообщает (раскладка не менялась) — живой кадр так и стоял уменьшенным поверх
+ * постера во весь кадр. Размер раскладки от `transform` не зависит. Нет раскладки (jsdom) — размер на экране, как раньше.
+ */
+export function layoutBoxSize(box) {
+  const width = box.offsetWidth;
+  const height = box.offsetHeight;
+  if (width > 0 && height > 0) return { width, height };
+  const rect = box.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
 export function useFrameBox({ ready, aspect, fit = "contain" }) {
   const boxRef = useRef(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -25,7 +40,7 @@ export function useFrameBox({ ready, aspect, fit = "contain" }) {
     const box = boxRef.current;
     if (!ready || !box || typeof ResizeObserver === "undefined") return undefined;
     const measure = () => {
-      const { width, height } = box.getBoundingClientRect();
+      const { width, height } = layoutBoxSize(box);
       if (!width || !height) return;
       setSize(fitFrame(width, height, aspect, fit));
     };

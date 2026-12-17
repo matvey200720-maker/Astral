@@ -18,6 +18,7 @@ import {
   planEviction,
 } from "./storage-budget.js";
 import { STORAGE_KINDS } from "./storage-census.js";
+import { USAGE_FILE, createUsageLedger, movedRoot, withoutFiles, withoutUnits } from "./storage-usage.js";
 import {
   copyRestorePoints,
   mergeAbsentRestorePoints,
@@ -95,10 +96,14 @@ const LEGACY_NAMES = [
 const JOURNALS_REL = "backups/transactions";
 const JOURNAL_FILE = "journal.json";
 const COPY_CHUNK = 1048576;
-const SIZE_MEMORY_MS = 30000;
 const RELOCATE_WAIT_MS = 10000;
 const GAME_WRITE_RESERVE = 2147483648;
 const HISTORY_LIMIT = 8;
+/* Сколько ответ окну ждёт самый первый обход, когда показать нечего (первый запуск, кэш на новом месте): мало — не ждать зря, много — дождаться на небольшом кэше. */
+const FIRST_ANSWER_WAIT_MS = 1500;
+/* Сколько шаг «бюджет хранилища» ждёт обход, когда описи ещё нет: дольше установку не держим, вытеснение возьмёт опись следом. */
+const ROOM_WAIT_MS = 2500;
+const USAGE_ANNOUNCE_MS = 250;
 const REUSE_TOLERANCE_MS = 2;
 const STRIPPED_KINDS = ["downloads", "engineAssets", "chromiumCache", "updates"];
 const GAME_PARTS = ["original", "copyStore", "rebases", "composites", "restorePoints", "dlc"];
@@ -834,35 +839,6 @@ class RootPreparer {
   }
 }
 
-// ---------- память размеров ----------
-
-class SizeMemory {
-  #entry = null;
-
-  #alive(entry) {
-    return entry.settledAt === null || Date.now() - entry.settledAt < SIZE_MEMORY_MS;
-  }
-
-  recall(key, supplier) {
-    const kept = this.#entry;
-    if (kept && kept.key === key && this.#alive(kept)) return kept.promise;
-    const entry = { key, settledAt: null, promise: supplier() };
-    this.#entry = entry;
-    const markSettled = () => {
-      entry.settledAt = Date.now();
-    };
-    const dropFailed = () => {
-      if (this.#entry === entry) this.#entry = null;
-    };
-    entry.promise.then(markSettled, dropFailed);
-    return entry.promise;
-  }
-
-  forget() {
-    this.#entry = null;
-  }
-}
-
 // ---------- осмотр папки назначения ----------
 
 const isOwnTrace = (name) => OWN_NAMES.includes(name.toLowerCase()) || MARKER_TEMP.test(name) || WORK_FOLDER.test(name);
@@ -1249,7 +1225,8 @@ class CacheMove {
     env.announcePoints(settings);
     env.relocations.set(destination.toLowerCase(), Promise.resolve());
     await env.preparer.ensure(destination, true).catch(noop);
-    env.forget();
+    /* Показанная опись переезжает вместе с кэшем (с пометкой «уточняется»), новый обход стартует сразу. */
+    env.moved(settings, source, destination);
     this.tell({ phase: "complete" });
   }
 
@@ -1485,13 +1462,18 @@ export function createStorageManager({
   moveStray = undefined,
   /* Журналы транзакций движка перед переносом: `{ live(name), settle(stateDir), busy() }`, недостающее — от движка (`ENGINE_JOURNALS`). */
   journals = {},
-  census =(input) => runOffThread(new URL("./storage-census.js", import.meta.url), "censusAstral", [input]),
+  census = (input) => runOffThread(new URL("./storage-census.js", import.meta.url), "censusAstral", [input]),
+  /* Опись «Хранилища» (`storage-usage.js`): свежая опись — всем окнам; идёт ли установка или запись (фоновый обход ждёт);
+     привести кэш к бюджету, когда обход закончился; своё расписание (проверки). Без `announceUsage` рассылки нет. */
+  announceUsage = null,
+  isBusy = () => false,
+  keepWithinBudget = false,
+  usageSchedule = {},
 }) {
   const settingsDir = path.resolve(configRoot);
   const defaultRoot = path.resolve(defaultCacheRoot);
   const settingsFile = path.join(settingsDir, SETTINGS_FILE);
   const session = { moving: null, controller: null };
-  const sizes = new SizeMemory();
   const relocations = new Map();
   let probeChain = Promise.resolve();
   let roomLine = Promise.resolve();
@@ -1501,7 +1483,6 @@ export function createStorageManager({
   const pointsCacheOf = (settings) => settings.restorePointsCacheRoot || defaultRoot;
   const readSettings = () => loadSettings(settingsFile);
   const writeSettings = (settings) => writeAtomically(settingsFile, JSON.stringify(settings, null, 2), true);
-  const forgetSizes = () => sizes.forget();
 
   function announcePoints(settings) {
     setNativeRestorePointsRoot(restorePointsRootIn(pointsCacheOf(settings)));
@@ -1526,7 +1507,7 @@ export function createStorageManager({
     readSettings,
     writeSettings,
     announcePoints,
-    forget: forgetSizes,
+    moved: (settings, from, to) => cacheMoved(settings, from, to),
     status: () => status(),
     log,
     moveStray,
@@ -1547,15 +1528,51 @@ export function createStorageManager({
     };
   }
 
-  async function gatherCensus(settings, root, remember) {
-    let updates;
-    const count = async () => {
-      const input = await censusInput(settings, root);
-      updates = input.updates;
-      return census(input);
-    };
-    const snapshot = await (remember ? sizes.recall(root.toLowerCase(), count) : count());
-    return { snapshot, updates };
+  /* Какая опись чья: корень кэша. Сменился — прежняя опись про другое место, и она не показывается. Точки отката переехали — опись та же, но уточняется (`noteChanged`). */
+  const usageKeyOf = (root) => root.toLowerCase();
+
+  async function usageSource() {
+    const settings = await readSettings();
+    const root = activeRoot(settings);
+    return { key: usageKeyOf(root), input: await censusInput(settings, root) };
+  }
+
+  /* Опись сменилась — окнам уходит свежая сводка. Не на каждую правку: короткое окно собирает их в одну. */
+  let announcing = null;
+  function usageChanged() {
+    if (announceUsage === null || announcing !== null) return;
+    announcing = setTimeout(() => {
+      announcing = null;
+      status().then(announceUsage, noop);
+    }, USAGE_ANNOUNCE_MS);
+    announcing.unref?.();
+  }
+
+  /* Обход закончился: если кэш за пределом бюджета — привести его, пока никто не пишет (то же, что делает запуск). */
+  function usageFresh() {
+    if (!keepWithinBudget || session.moving || isBusy()) return;
+    void makeRoom().catch(noop);
+  }
+
+  const usage = createUsageLedger({
+    file: path.join(settingsDir, USAGE_FILE),
+    count: census,
+    source: usageSource,
+    busy: () => Boolean(session.moving) || Boolean(isBusy()),
+    changed: usageChanged,
+    fresh: usageFresh,
+    log,
+    schedule: usageSchedule,
+  });
+
+  /** Что-то записало в кэш, а сколько — не знаем: опись «уточняется», обход пойдёт в фоне, не из ответа и не из установки. */
+  const noteChanged = (reason = "change") => usage.markDirty(reason);
+  const forgetSizes = () => noteChanged("forget");
+
+  /** Кэш переехал: показанная опись остаётся (с пометкой), новый обход стартует сразу. */
+  function cacheMoved(settings, from, to) {
+    usage.rekey(usageKeyOf(to), (snapshot) => movedRoot(snapshot, from, to));
+    void usage.refresh("moved").catch(noop);
   }
 
   // ---------- переписывание путей состояния ----------
@@ -1613,47 +1630,59 @@ export function createStorageManager({
 
   // ---------- отчёт ----------
 
+  /*
+   * Сводка «Хранилища» отвечает сразу тем, что учёт знает (`storage-usage.js`): настройки, путь, свободное место — прямо
+   * сейчас, цифры места — из последней описи. `usage.refining` — опись уточняется (идёт обход или были записи); цифры
+   * тогда прошлые, и окно говорит об этом словами. Описи нет вовсе — цифр в ответе нет, а не нули: окно ставит скелет.
+   */
   async function status() {
     const settings = await readSettings();
     const root = activeRoot(settings);
     await env.preparer.ensure(root);
-    const { snapshot } = await gatherCensus(settings, root, true);
+    const view = await usage.ensure(usageKeyOf(root), { waitMs: FIRST_ANSWER_WAIT_MS, reason: "status" });
     const diskFreeBytes = await freeBytesOf(root);
-    const titles = await modTitles(root);
-    const kinds = snapshot.kinds;
-    const usedBytes = kinds.downloads.bytes;
-    const { backupBytes, backupFileCount } = tallyKinds(kinds);
-    const gameBackups = describeGameBackups(kinds, snapshot.sharedWithGame, backupBytes);
-    const limits = budgetLimits({ budget: settings.budget, census: snapshot, diskFreeBytes });
-    const titled = (mod) => ({ ...mod, title: titles.get(mod.store) || mod.store });
-    const freeable = freeableByKind(snapshot.units, Boolean(clearChromiumCache), Date.now());
-    const works = workStores(snapshot.units);
-    const mods = modStores(snapshot).map(titled);
-    const shortfall = budgetShortfall({ census: snapshot, limits });
-    const budget = describeBudget({
-      settings,
-      limits,
-      snapshot,
-      freeable,
-      works,
-      mods,
-      shortfall: shortfall ? { ...shortfall, mods: shortfall.mods.map(titled) } : null,
-    });
     const speeds = reportedLimits(settings, root);
-    return {
+    const common = {
       cacheEnabled: settings.cacheEnabled,
       cachePath: root,
       downloadsPath: path.join(root, "downloads"),
       backupsPath: path.join(root, "backups"),
       defaultCachePath: defaultRoot,
       isCustomPath: root !== defaultRoot,
+      usage: { known: view.known, refining: view.refining, takenAt: view.takenAt },
+    };
+    const limits = limitSection(settings, root, speeds, diskFreeBytes, session.moving);
+    if (!view.known) return { ...common, ...limits };
+    const snapshot = view.snapshot;
+    const titles = await modTitles(root);
+    const kinds = snapshot.kinds;
+    const usedBytes = kinds.downloads.bytes;
+    const { backupBytes, backupFileCount } = tallyKinds(kinds);
+    const gameBackups = describeGameBackups(kinds, snapshot.sharedWithGame, backupBytes);
+    const budgetLimit = budgetLimits({ budget: settings.budget, census: snapshot, diskFreeBytes });
+    const titled = (mod) => ({ ...mod, title: titles.get(mod.store) || mod.store });
+    const freeable = freeableByKind(snapshot.units, Boolean(clearChromiumCache), Date.now());
+    const works = workStores(snapshot.units);
+    const mods = modStores(snapshot).map(titled);
+    const shortfall = budgetShortfall({ census: snapshot, limits: budgetLimit });
+    const budget = describeBudget({
+      settings,
+      limits: budgetLimit,
+      snapshot,
+      freeable,
+      works,
+      mods,
+      shortfall: shortfall ? { ...shortfall, mods: shortfall.mods.map(titled) } : null,
+    });
+    return {
+      ...common,
       usedBytes,
       fileCount: kinds.downloads.files,
       backupBytes,
       backupFileCount,
       gameBackups,
       budget,
-      ...limitSection(settings, root, speeds, diskFreeBytes, session.moving),
+      ...limits,
     };
   }
 
@@ -1777,7 +1806,6 @@ export function createStorageManager({
     return commitSetting(
       (settings) => Object.assign(settings, { budget }),
       async () => {
-        forgetSizes();
         await makeRoom().catch(noop);
         return status();
       },
@@ -1838,7 +1866,12 @@ export function createStorageManager({
 
   // ---------- бюджет и вытеснение ----------
 
-  async function evictUnits(units, root, updates) {
+  /*
+   * Снять единицы вытеснения. Учёт поправляется сам, по цифрам описи, без обхода (`storage-usage.js: withoutUnits`):
+   * сколько ушло — столько и вычтено. Единицу, которой на диске уже нет (опись была прошлой), из описи убираем, но
+   * освобождённым не считаем и опись уточняем; кэш браузера Chromium наполняет себя заново — тоже уточняется.
+   */
+  async function evictUnits(units, root, updates, key) {
     let browserCleared = false;
     const clearBrowser = async () => {
       if (!clearChromiumCache) return false;
@@ -1849,18 +1882,32 @@ export function createStorageManager({
       return true;
     };
     let freed = 0;
+    let uncertain = false;
+    const removed = [];
     for (const unit of units) {
       const handler = unit.kind === "chromiumCache" ? clearBrowser : () => removeFolderUnit(unit, root, updates);
-      if (await handler()) freed += unit.freeable;
+      const outcome = await handler();
+      if (outcome === true) {
+        freed += unit.freeable;
+        removed.push(unit);
+      } else if (outcome === GONE) {
+        removed.push(unit);
+        uncertain = true;
+      }
+      if (unit.kind === "chromiumCache") uncertain = true;
     }
-    forgetSizes();
+    if (removed.length > 0 && !usage.apply(key, (snapshot) => withoutUnits(snapshot, removed), "evicted")) uncertain = true;
+    if (uncertain) noteChanged("evicted");
     return freed;
   }
 
-  async function evictSelected(snapshot, root, updates, accepts) {
+  async function evictSelected(snapshot, root, updates, accepts, key) {
     const chosen = snapshot.units.filter(accepts);
-    return chosen.length > 0 ? evictUnits(chosen, root, updates) : 0;
+    return chosen.length > 0 ? evictUnits(chosen, root, updates, key) : 0;
   }
+
+  /* Места под вытеснение: свободные папки старых обновлений Astral (`updates`), которых нет в описи кэша. */
+  const leftoverPlaces = () => (updatesPlaces ? updatesPlaces().catch(() => null) : Promise.resolve(null));
 
   const ROOM_STEPS = [
     async () => (session.moving ? { freed: 0, shortfall: 0, keepDownloads: true, skipped: "moving" } : null),
@@ -1869,10 +1916,19 @@ export function createStorageManager({
       scene.root = activeRoot(scene.settings);
       await env.preparer.ensure(scene.root);
     },
+    /*
+     * Бюджет считается по описи, которую учёт уже держит, а не по обходу кэша (16.12.2026: на шаге «бюджет хранилища»
+     * обход съедал 73,8 с установки). Описи нет вовсе — установка ждёт первый обход недолго и идёт дальше без вытеснения:
+     * вытеснение придёт следом, как только обход закончится.
+     */
     async (scene) => {
-      const { snapshot, updates } = await gatherCensus(scene.settings, scene.root, false);
-      Object.assign(scene, { snapshot, updates });
+      scene.key = usageKeyOf(scene.root);
+      const view = await usage.ensure(scene.key, { waitMs: scene.waitMs, reason: "room" });
+      if (!view.known) return { freed: 0, shortfall: 0, keepDownloads: true, skipped: "unknown" };
+      scene.snapshot = view.snapshot;
+      scene.updates = await leftoverPlaces();
       scene.diskFreeBytes = await freeBytesOf(scene.root);
+      return null;
     },
     async (scene) => {
       const { settings, snapshot, diskFreeBytes, incomingBytes, protect } = scene;
@@ -1880,8 +1936,8 @@ export function createStorageManager({
       scene.outcome = planEviction({ census: snapshot, limits: scene.limits, incomingBytes, diskFreeBytes, protect });
     },
     async (scene) => {
-      const { outcome, root, updates } = scene;
-      scene.freed = outcome.plan.length > 0 ? await evictUnits(outcome.plan, root, updates) : 0;
+      const { outcome, root, updates, key } = scene;
+      scene.freed = outcome.plan.length > 0 ? await evictUnits(outcome.plan, root, updates, key) : 0;
     },
     async (scene) => {
       scene.shortfall = scene.outcome.shortfall;
@@ -1890,7 +1946,7 @@ export function createStorageManager({
       const gained = nonNegativeNumber(packed, "bytes");
       scene.freed += gained;
       scene.shortfall = Math.max(0, scene.shortfall - gained);
-      if (gained) forgetSizes();
+      if (gained) noteChanged("compact");
     },
     async (scene) => {
       const { snapshot, limits, packageBytes } = scene;
@@ -1904,8 +1960,8 @@ export function createStorageManager({
     },
   ];
 
-  async function roomJob(incomingBytes, packageBytes, protect) {
-    const scene = { incomingBytes, packageBytes, protect };
+  async function roomJob(incomingBytes, packageBytes, protect, waitMs) {
+    const scene = { incomingBytes, packageBytes, protect, waitMs };
     for (const step of ROOM_STEPS) {
       const early = await step(scene);
       if (early) return early;
@@ -1913,8 +1969,8 @@ export function createStorageManager({
     return scene.answer;
   }
 
-  function makeRoom({ incomingBytes = 0, packageBytes = 0, protect = () => false } = {}) {
-    const run = roomLine.then(() => roomJob(incomingBytes, packageBytes, protect));
+  function makeRoom({ incomingBytes = 0, packageBytes = 0, protect = () => false, waitMs = ROOM_WAIT_MS } = {}) {
+    const run = roomLine.then(() => roomJob(incomingBytes, packageBytes, protect, waitMs));
     roomLine = run.catch(noop);
     return run;
   }
@@ -1932,8 +1988,13 @@ export function createStorageManager({
     if (session.moving) return untouched;
     const settings = await readSettings();
     const root = activeRoot(settings);
-    forgetSizes();
-    const { snapshot } = await gatherCensus(settings, root, false);
+    const key = usageKeyOf(root);
+    /* Сборка только что записала гигабайты, прежняя опись о них не знает: здесь единственное место, где нужен свежий обход сразу. */
+    noteChanged("build");
+    await usage.recount("build").catch(noop);
+    const view = usage.read(key);
+    if (!view.known) return untouched;
+    const { snapshot } = view;
     const diskFreeBytes = await freeBytesOf(root);
     const limits = budgetLimits({ budget: settings.budget, census: snapshot, diskFreeBytes });
     const overFloor = limits.floorBytes && Number.isFinite(diskFreeBytes) ? limits.floorBytes - diskFreeBytes : 0;
@@ -1949,6 +2010,7 @@ export function createStorageManager({
     candidates.sort((left, right) => left.at - right.at);
     let freedBytes = 0;
     let removed = 0;
+    const dropped = [];
     for (const item of candidates) {
       if (freedBytes >= over) break;
       const gone = await fs.rm(item.file).then(
@@ -1958,8 +2020,10 @@ export function createStorageManager({
       if (!gone) continue;
       freedBytes += item.size;
       removed += 1;
+      dropped.push({ rel: path.relative(root, item.file), size: item.size });
     }
-    if (removed) forgetSizes();
+    /* Файлы без второй ссылки: у каждого одно место, и вычесть его из описи можно точно. */
+    if (removed && !usage.apply(key, (snapshot) => withoutFiles(snapshot, root, dropped), "trimmed")) noteChanged("trimmed");
     return { freedBytes, removed };
   }
 
@@ -1967,12 +2031,16 @@ export function createStorageManager({
     if (session.moving) return 0;
     const settings = await readSettings();
     const root = activeRoot(settings);
-    const { snapshot, updates } = await gatherCensus(settings, root, false);
+    const key = usageKeyOf(root);
+    /* Фоновая уборка, не ответ окну и не установка: первого обхода ждёт сколько нужно. */
+    const { snapshot } = await usage.ensure(key, { waitMs: Infinity, reason: "idle" });
+    if (snapshot === null) return 0;
     return evictSelected(
       snapshot,
       root,
-      updates,
+      await leftoverPlaces(),
       (unit) => IDLE_KINDS.has(unit.kind) && unit.freeable > 0 && now - unit.lastUsed >= IDLE_EVICT_MS,
+      key,
     );
   }
 
@@ -1981,13 +2049,16 @@ export function createStorageManager({
     if (session.moving) throw new Error(MSG.clearWhileMoving);
     const settings = await readSettings();
     const root = activeRoot(settings);
-    const { snapshot, updates } = await gatherCensus(settings, root, false);
+    const key = usageKeyOf(root);
+    const { snapshot } = await usage.ensure(key, { waitMs: FIRST_ANSWER_WAIT_MS, reason: "free" });
+    if (snapshot === null) return { ...(await status()), freedBytes: 0 };
     const now = Date.now();
     const freedBytes = await evictSelected(
       snapshot,
       root,
-      updates,
+      await leftoverPlaces(),
       (unit) => unit.kind === kind && unit.freeable > 0 && now - unit.lastUsed >= RECENT_USE_MS,
+      key,
     );
     return { ...(await status()), freedBytes };
   }
@@ -2009,7 +2080,7 @@ export function createStorageManager({
     fresh.restorePointsCacheRoot = sameFolder(root, defaultRoot) ? null : root;
     await writeSettings(fresh);
     announcePoints(fresh);
-    forgetSizes();
+    noteChanged("points");
     const followUps = [
       placed?.aside ? () => mergeAbsentRestorePoints(placed.aside, to) : null,
       () => settleRestorePointsSiblings(to),
@@ -2040,7 +2111,7 @@ export function createStorageManager({
       linkFile,
       statfs,
     });
-    forgetSizes();
+    noteChanged("points");
     return swept;
   }
 
@@ -2079,11 +2150,9 @@ export function createStorageManager({
     const downloads = path.join(root, "downloads");
     await fs.rm(downloads, { recursive: true, force: true });
     await fs.mkdir(downloads, { recursive: true });
-    return statusAfterForgetting();
-  }
-
-  function statusAfterForgetting() {
-    forgetSizes();
+    /* Загрузки ушли целиком: их единицы вычитаются из описи без обхода; не вышло вычесть точно — опись уточняется. */
+    const everyDownload = (snapshot) => withoutUnits(snapshot, snapshot.units.filter((unit) => unit.kind === "downloads"));
+    if (!usage.apply(usageKeyOf(root), everyDownload, "cleared")) noteChanged("cleared");
     return status();
   }
 
@@ -2096,7 +2165,7 @@ export function createStorageManager({
   }
 
   async function prune({ report = true } = {}) {
-    return concludeOperation([() => makeRoom().catch(() => null), forgetSizes], () => (report ? status() : null));
+    return concludeOperation([() => makeRoom().catch(() => null)], () => (report ? status() : null));
   }
 
   async function installOptions() {
@@ -2113,14 +2182,33 @@ export function createStorageManager({
 
   async function startupUpkeep() {
     const adopted = await adoptRestorePoints();
+    /* Первого обхода ждём здесь, а не внутри очереди вытеснения: установка не встанет за ним в очередь. */
+    const settings = await readSettings();
+    await usage.ensure(usageKeyOf(activeRoot(settings)), { waitMs: Infinity, reason: "startup" }).catch(noop);
     await makeRoom().catch(() => null);
     await evictIdle().catch(() => 0);
     return adopted;
   }
 
+  /* Только путь папки кэша: открыть её не должно ждать опись. */
+  async function cacheFolder() {
+    const settings = await readSettings();
+    const root = activeRoot(settings);
+    await env.preparer.ensure(root);
+    return { cachePath: root };
+  }
+
   return {
     status,
+    cacheFolder,
     forgetSizes,
+    noteChanged,
+    /* Запись в кэш, о размере которой учёт не знает: опись уточнится в фоне (установка, снятие мода, уборка). */
+    startUsage: () => usage.start(),
+    usageIdle: () => usage.idle(),
+    usageFlush: () => usage.flush(),
+    stopUsage: () => usage.stop(),
+    recount: (reason = "manual") => usage.recount(reason),
     setEnabled,
     setFastInstall,
     fastInstallOfferDue,
@@ -2131,7 +2219,7 @@ export function createStorageManager({
     makeRoom,
     makeRoomForGameWrite: () => makeRoom({ incomingBytes: GAME_WRITE_RESERVE }),
     settle() {
-      forgetSizes();
+      noteChanged("settle");
       return makeRoom().catch(() => null);
     },
     evictIdle,
@@ -2158,10 +2246,14 @@ export function createStorageManager({
 }
 
 // Удаление одной единицы вытеснения, не привязанное к замыканию менеджера.
+const GONE = Symbol("gone");
+
 async function removeFolderUnit(unit, root, updates) {
   const target = path.resolve(unit.path);
   const places = new Set([...(updates?.stale || []), updates?.appOld].map((place) => String(place).toLowerCase()));
   if (!isInside(root, target) && !places.has(target.toLowerCase())) return false;
+  /* Опись была прошлой: единицу уже сняли другим путём. Освобождённым она не считается. */
+  if (!(await entryExists(target))) return GONE;
   await rmQuiet(target);
   if (unit.kind === "vegetationContent") await dropBuildIndexes(path.dirname(target));
   return true;

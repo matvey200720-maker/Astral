@@ -29,7 +29,7 @@ import { varietyActive } from "@modovik/climb-contract/recolor/vegetation";
 import { useRememberedState } from "../../../section-memory.js";
 import ModelStage from "../model-stage/ModelStage.jsx";
 import { vegetationPlanText } from "./sandy-text.js";
-import AreaMap from "./AreaMap.jsx";
+import { ForestBar, ForestFrame, forestPatchNotes, useForestPatch } from "./ForestStage.jsx";
 import FlowerMeadow from "./FlowerMeadow.jsx";
 import SandyFlight from "./SandyFlight.jsx";
 import VegetationGrove from "./VegetationGrove.jsx";
@@ -241,6 +241,8 @@ export default function VegetationStage({ project, looks, tab, species = null, z
   const grove = VEGETATION_GROVES.find((place) => place.id === placeSwitch.value) || asked;
   /* Роща собирается (модели и расстановка едут, сетки грунтуются частями, листы считает поток) — та же плашка. */
   const [groveBusy, setGroveBusy] = useState(false);
+  /* «Деревья»: участок карты, на котором ползунок «Сколько сажать» сажает и убирает деревья вживую (`ForestStage.jsx`). */
+  const forestPatch = useForestPatch(project);
   const onBushReal = useCallback((real) => setBushReal((was) => (was === real ? was : real)), []);
   /* «Листва»: дерево выбранной породы; у породы без модели и у дуба — дуб (у породы без модели — в её цвете). */
   const model = useMemo(() => (species ? speciesModel(species) : null), [species]);
@@ -260,7 +262,7 @@ export default function VegetationStage({ project, looks, tab, species = null, z
         : tab === "flowers"
           ? flowersNotes(project, meadowReal)
           : tab === "forest"
-            ? forestNotes(project)
+            ? forestPatchNotes(project, forestPatch) || forestNotes(project)
             : tab === "variety"
               ? varietyNotes(project, groveReal, grove)
               : species && species !== "oak"
@@ -314,15 +316,7 @@ export default function VegetationStage({ project, looks, tab, species = null, z
           label={tr("Кусок карты с деревьями в облике работы: каждое дерево своим цветом палитры. Стрелки — повернуть, плюс и минус — приблизить, правая кнопка — полёт.")}
         />
       )}
-      {tab === "forest" && (
-        <div className="model-stage-frame vegetation-map-frame">
-          <AreaMap
-            areas={[...new Set([...(project.forest.enabled ? project.forest.areas : []), ...(project.density.value ? project.density.areas : [])])]}
-            planting={project.density.value ? project.density : null}
-            label={tr("Карта растительности штата: районы, где деревья станут видами из смеси или встанут гуще")}
-          />
-        </div>
-      )}
+      {tab === "forest" && <ForestFrame project={project} forest={forestPatch} onCamera={onCamera} />}
       {tab === "trees" && model && (
         <ModelStage loadKit="nature"
           ref={stageRef}
@@ -350,8 +344,9 @@ export default function VegetationStage({ project, looks, tab, species = null, z
         {tab === "sandy" && <SegmentedControl label={tr("Что в кадре")} size="sm" options={SANDY_VIEWS} value={view} onChange={setView} />}
         {tab === "bushes" && <SegmentedControl label={tr("Что в кадре")} size="sm" options={BUSH_VIEWS} value={shownBush} onChange={setBushView} />}
         {tab === "variety" && <SegmentedControl label={tr("Место на карте")} size="sm" options={GROVE_VIEWS} value={asked.id} onChange={setGroveId} />}
+        {tab === "forest" && <ForestBar forest={forestPatch} />}
       </StageBar>
-      <StageBusy busy={tab === "variety" && (placeSwitch.busy || groveBusy)} />
+      <StageBusy busy={(tab === "variety" && (placeSwitch.busy || groveBusy)) || (tab === "forest" && forestPatch.busy)} />
       {/* Строки состояния кадра — в панели редактора, не на картинке; «листы игры не прочитаны» — служебная, не жёлтая (правило 14 `design-qa.md`, 30.10.2026). */}
       {/* Пустая строка (цвет не свой, состоянию нечего сказать) не рисуется, а ключ — номер и слова: два пустых давали детей с одним ключом ``. */}
       {notes.map((item, index) => (

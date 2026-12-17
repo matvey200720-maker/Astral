@@ -205,6 +205,18 @@ export function hallAnswer(made) {
   return { scene, sheets: sheets || [], frame, pose, poses: poses || [pose], counts: { gameSheets, ownSheets } };
 }
 
+/* Ряд мастерской с моделями автора (`props`, 16.12.2026): семейства печи обложек (`family-covers.js: FAMILY_ORDER`; копия списка — модуль печи сюда не тянем, тест сверяет). */
+export const PROP_FAMILIES = Object.freeze(["atm", "busstop"]);
+/* Модели семейства по имени файла — слово модели, как `family-covers.js: familyOfModelName` (`prop_atm_02.ydr`, `prop_fleeca_atm.ydr`, `prop_busstop_05.yft`); словари `.ytd` части — все:
+   лист модели бывает в словаре рядом. */
+export function propFamilyFile(family, name) {
+  const file = String(name || "").toLowerCase();
+  if (/\.ytd$/.test(file)) return true;
+  if (!/\.(ydr|yft)$/.test(file)) return false;
+  return stemOf(file).split(/[^a-z0-9]+/).includes(family);
+}
+export const PROPS_FILES = /\.(ydr|yft|ytd)$/i;
+
 /*
  * `parse(input)` — чистая часть заявки (нет — отказ `PLACE_KIND`); `request(parsed, game)` — что уходит нити (`game`: `{ root, keys }` игры игрока); `answer(made)` — тело
  * успешного ответа либо `null` (нить ничего не собрала: отказ кодом `empty(manifest)`).
@@ -265,6 +277,28 @@ const KINDS = Object.freeze({
     request: ({ variant, hint }, game) => ({ variant, hint, name: hint, root: game.root, keysDirectory: game.keys }),
     answer: hallAnswer,
     empty: () => PLACE_CODES.hall,
+  },
+  /* Ряд мастерской (банкоматы, остановки) с моделями автора вместо штатных одноимённых; нить `place-preview-props.js`. Моделей семейства у автора нет — `PLACE_NO_PLACES`. */
+  props: {
+    files: PROPS_FILES,
+    needsGame: true,
+    maxBytes: MAX_BYTES,
+    readsGame: true,
+    method: "propsPlace",
+    parse: (input) => {
+      const family = String(input?.family || "");
+      return PROP_FAMILIES.includes(family) ? { family } : null;
+    },
+    request: ({ family }, game) => ({ family, root: game.root, keysDirectory: game.keys }),
+    /* Качаются только модели семейства и словари части: чужие модели ряду не нужны. */
+    narrow: ({ family }) => (file) => propFamilyFile(family, entryName(file)),
+    narrowOnly: true,
+    /* Ответ — как у моделей автора (серые модели — отказ `PLACE_MODELS`, большая сцена — `PLACE_TOO_LARGE`): окно рисует его тем же видом `ModelsPlace`. */
+    answer: (made) => {
+      const body = modelsAnswer(made);
+      return body && !body.refuse ? { ...body, family: made.family, models: made.models || [] } : body;
+    },
+    empty: () => PLACE_CODES.noPlaces,
   },
 });
 
@@ -438,7 +472,9 @@ export async function readPlacePreview(input, env = {}, deps = {}) {
     /* Проходы: сначала узкий (файлы, что называются как словари и модели игры из просьбы, `sceneStems`), потом все. Узкий дал сцену — остальное не качается; не дал — докачивается остальное. */
     const narrow = wanted.narrow?.(parsed) || null;
     const first = narrow ? selected.filter(narrow) : [];
-    const passes = first.length && first.length < selected.length ? [first, selected] : [selected];
+    /* Узкий отбор вида может быть единственным (`narrowOnly`: ряду мастерской чужие модели части не нужны вовсе). */
+    if (narrow && wanted.narrowOnly && !first.length) return refused(wanted.empty(manifest));
+    const passes = narrow && wanted.narrowOnly ? [first] : first.length && first.length < selected.length ? [first, selected] : [selected];
     const speak = (payload) => {
       try {
         env.progress?.({ id, kind: String(input.kind), ...payload });

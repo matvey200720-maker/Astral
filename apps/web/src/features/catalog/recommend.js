@@ -1,4 +1,4 @@
-import { GLOW_REASON, variantOf } from "../../closed-part/part-18.js";
+import { GLOW_REASON, variantOf } from "../../closed-part/part-15.js";
 import { isPlaceholderAuthor } from "./catalog-authors.js";
 import { catalogCategoryForMod, catalogDownloadCount, listedCatalogMods, shelfCatalogMods } from "../../catalog-utils.js";
 

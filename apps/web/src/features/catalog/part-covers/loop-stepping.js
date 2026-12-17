@@ -1,6 +1,5 @@
 /*
- * Ход живой петли в окне печи (`fx-loop-cover.js`, `reticle-game-cover.js`): часы проигрывателя крутит не браузер, а печь — по 1/60 с за тик, поэтому момент кадра один и тот же у каждой карточки.
- * Вынесено из `fx-loop-cover.js` без изменений, чтобы кадр прицела шёл тем же ходом (14.12.2026).
+ * Ход живой петли в окне печи (`fx-loop-cover.js`): часы проигрывателя крутит не браузер, а печь — по 1/60 с за тик, поэтому момент кадра один и тот же у каждой карточки.
  */
 
 import { createLoopSource, createPlateDecoder } from "../../live-loop/loop-source.js";
@@ -12,7 +11,7 @@ let source = null;
 /* Источник петель окна печи: плиты разбираются на главном потоке — страница собрана одним файлом, поток из `import.meta.url` в ней не открыть. Один на окно: манифест читается один раз. */
 export const windowLoopSource = () => (source ??= createLoopSource({ decoder: createPlateDecoder({ threads: false }) }));
 
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* Ждём, пока условие не выполнится (часы тикает печь, а не окно): декод кадров идёт сам, мы лишь не уходим дальше. */
 export async function until(check, what, limit = WAIT_LIMIT_MS) {

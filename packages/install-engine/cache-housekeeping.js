@@ -152,7 +152,11 @@ export function referencedCopies(state, { root = null } = {}) {
     for (const archive of Object.values(target?.archives || {})) {
       add(archive?.lastBuilt?.cachePath);
       for (const entry of Object.values(archive?.entries || {}))
-        for (const layer of entry?.layers || []) add(layer?.cachePath);
+        for (const layer of entry?.layers || []) {
+          add(layer?.cachePath);
+          /* Ужатая копия слоя под облегчённую игру (`resource-composition.js`: `slimCache`): память сборщика, пока слой стоит. */
+          add(layer?.slimCache);
+        }
     }
     /* Файлы модов, снятых проверкой файлов игры, — для «Установить снова». */
     for (const file of parkedCachePaths(target)) add(file);

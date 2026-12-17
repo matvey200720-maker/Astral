@@ -15,6 +15,10 @@ import { applyBlipIcons, blipIconsSupported } from "../../../../api.js";
 import { forgetInstallRecord, readInstallRecord, rememberInstallRecord } from "../../useInstallRecord.js";
 import { locateLegacyTarget } from "../game-root.js";
 import { tr } from "../../../../locales/ui.js";
+import {
+  collectBlipPictures,
+  missingBlipPicturesError,
+} from "./blip-icon-pictures.js";
 
 export const BLIP_ICONS_INSTALL_KEY = "astral.blip-icons.install.v1";
 
@@ -34,11 +38,18 @@ export const blipIconsNeedWork = (work) => !blipIconsWorkIsStock(work) || Boolea
  * @param {{
  *   work: object,
  *   pictures?: () => Promise<Record<string, string>>|Record<string, string>,
+ *   project?: object,
  *   report?: Function,
- * }} input `pictures` — свои картинки значков: ключ → PNG base64 (читаются в момент установки)
+ * }} input `pictures` — свои картинки значков: ключ → PNG base64 (читаются в момент установки); `project` — проект работы:
+ * в его записях лежат картинки, которых окно не отдало
  * @returns {Promise<{ applied: boolean, unchanged: boolean, restored: boolean, notes: object[], summary: string, record: object|null }>}
  */
-export async function installBlipIcons({ work, pictures = null, report = null }) {
+export async function installBlipIcons({
+  work,
+  pictures = null,
+  project = null,
+  report = null,
+}) {
   const normalized = normalizeBlipIcons(work);
   const previous = installedBlipIconsWork();
   const stock = blipIconsWorkIsStock(normalized);
@@ -47,12 +58,15 @@ export async function installBlipIcons({ work, pictures = null, report = null })
   const game = await locateLegacyTarget();
   report?.({ step: "prepare", note: tr("Ставим значки карты") });
   const wanted = blipIconAssets(normalized);
-  const loaded = wanted.length ? (typeof pictures === "function" ? await pictures() : pictures) || {} : {};
+  const loaded = await collectBlipPictures({ wanted, pictures, project });
+  /* Своей картинки нет нигде — честная ошибка до записи в игру, а не штатный значок под видом «готово». */
+  const missing = wanted.filter((id) => !loaded[id]);
+  if (missing.length) throw missingBlipPicturesError(normalized, missing);
   const result = await applyBlipIcons({
     gameRoot: game.path,
     work: normalized,
     ...(previous ? { previous } : {}),
-    ...(wanted.length ? { pictures: Object.fromEntries(wanted.filter((id) => loaded[id]).map((id) => [id, loaded[id]])) } : {}),
+    ...(wanted.length ? { pictures: loaded } : {}),
   });
   const base = { notes: result?.notes || [], summary: result?.summary || "", counts: describeBlipIcons(normalized) };
   if (stock) {

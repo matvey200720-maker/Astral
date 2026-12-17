@@ -240,7 +240,7 @@ export const workshopLibraryCopy = {
         sky: "Моё небо",
         kill: "Мой килл-эффект",
         "screen-hits": "Мой след на экране",
-        gps: "Мои метка и GPS",
+        gps: "Моя метка и GPS",
         "target-hp": "Моя полоска HP",
         "group-markers": "Мои групповые метки",
         "wheel-smoke": "Моя настройка автомобиля",
@@ -1725,11 +1725,11 @@ export const workshopLibraryDriftCopy = {
     },
     reverted: {
       title: "Игра вернула оригинальный update.rpf",
-      text: "Похоже, Steam проверил файлы или лаунчер проекта восстановил архив: всё, что Astral ставил в update.rpf, сейчас не в игре. «Вернуть» соберёт моды каталога заново; работы мастерской поставь ещё раз из редактора.",
+      text: "Похоже, Steam проверил файлы или лаунчер проекта восстановил архив: всё, что Astral ставил в update.rpf, сейчас не в игре. «Вернуть» поставит заново моды каталога и работы мастерской в прежнем порядке, ход виден в «Загрузках». Что вернуть не получится, назовём в итоге, такую работу поставь из редактора.",
     },
     rockstar: {
       title: "Откатил лаунчер Rockstar",
-      text: "Rockstar Games Launcher при запуске игры вернул свой update.rpf — моды Astral из него сейчас не в игре. «Вернуть» соберёт моды каталога заново; работы мастерской поставь ещё раз из редактора. Чтобы моды не пропадали, выбери способ в «Настройки › Игра»: «Моды при запуске игры» или «Вторая папка игры».",
+      text: "Rockstar Games Launcher при запуске игры вернул свой update.rpf — моды Astral из него сейчас не в игре. «Вернуть» поставит заново моды каталога и работы мастерской в прежнем порядке, ход виден в «Загрузках». Что вернуть не получится, назовём в итоге, такую работу поставь из редактора. Чтобы моды не пропадали, выбери способ в «Настройки › Игра»: «Моды при запуске игры» или «Вторая папка игры».",
     },
     parked: {
       title: "Моды встанут при запуске игры",
@@ -1756,11 +1756,11 @@ export const workshopLibraryDriftCopy = {
     },
     reverted: {
       title: "The game restored the original update.rpf",
-      text: "Steam verified the files or the project launcher restored the archive: nothing Astral put into update.rpf is in the game right now. “Restore” rebuilds the catalog mods; install workshop works again from their editor.",
+      text: "Steam verified the files or the project launcher restored the archive: nothing Astral put into update.rpf is in the game right now. “Restore” puts the catalog mods and the workshop works back in their old order, progress is in Downloads. Anything that cannot come back is named in the summary: install such a work from its editor.",
     },
     rockstar: {
       title: "Rockstar Launcher rolled it back",
-      text: "Rockstar Games Launcher put its own update.rpf back on game start — Astral mods in it are not in the game right now. “Restore” rebuilds the catalog mods; install workshop works again from their editor. To keep mods, pick a method in Settings › Game: “Mods at game start” or “Second game folder”.",
+      text: "Rockstar Games Launcher put its own update.rpf back on game start — Astral mods in it are not in the game right now. “Restore” puts the catalog mods and the workshop works back in their old order, progress is in Downloads. Anything that cannot come back is named in the summary: install such a work from its editor. To keep mods, pick a method in Settings › Game: “Mods at game start” or “Second game folder”.",
     },
     parked: {
       title: "Mods go in when the game starts",
@@ -1786,11 +1786,11 @@ export const workshopLibraryDriftCopy = {
     },
     reverted: {
       title: "Das Spiel hat die originale update.rpf wiederhergestellt",
-      text: "Steam hat die Dateien geprüft oder der Launcher des Projekts hat das Archiv wiederhergestellt: Nichts, was Astral in update.rpf installiert hat, ist gerade im Spiel. „Zurückholen“ baut die Katalog-Mods neu; Werkstatt-Arbeiten installierst du erneut aus ihrem Editor.",
+      text: "Steam hat die Dateien geprüft oder der Launcher des Projekts hat das Archiv wiederhergestellt: Nichts, was Astral in update.rpf installiert hat, ist gerade im Spiel. „Zurückholen“ legt die Katalog-Mods und die Werkstatt-Arbeiten in der alten Reihenfolge wieder ein, der Fortschritt steht unter Downloads. Was nicht zurückkommt, nennen wir am Ende: Eine solche Arbeit installierst du aus ihrem Editor.",
     },
     rockstar: {
       title: "Vom Rockstar Launcher zurückgesetzt",
-      text: "Der Rockstar Games Launcher hat beim Spielstart seine update.rpf zurückgelegt — Astral-Mods darin sind gerade nicht im Spiel. „Zurückholen“ baut die Katalog-Mods neu; Werkstatt-Arbeiten installierst du erneut aus ihrem Editor. Damit Mods bleiben, wähle unter Einstellungen › Spiel eine Methode: „Mods beim Spielstart“ oder „Zweiter Spielordner“.",
+      text: "Der Rockstar Games Launcher hat beim Spielstart seine update.rpf zurückgelegt — Astral-Mods darin sind gerade nicht im Spiel. „Zurückholen“ legt die Katalog-Mods und die Werkstatt-Arbeiten in der alten Reihenfolge wieder ein, der Fortschritt steht unter Downloads. Was nicht zurückkommt, nennen wir am Ende: Eine solche Arbeit installierst du aus ihrem Editor. Damit Mods bleiben, wähle unter Einstellungen › Spiel eine Methode: „Mods beim Spielstart“ oder „Zweiter Spielordner“.",
     },
     parked: {
       title: "Mods kommen beim Spielstart",
@@ -1816,11 +1816,11 @@ export const workshopLibraryDriftCopy = {
     },
     reverted: {
       title: "Gra przywróciła oryginalny update.rpf",
-      text: "Steam sprawdził pliki albo launcher projektu przywrócił archiwum: nic, co Astral wgrał do update.rpf, nie jest teraz w grze. „Przywróć” zbuduje mody z katalogu od nowa; prace z warsztatu wgraj ponownie z ich edytora.",
+      text: "Steam sprawdził pliki albo launcher projektu przywrócił archiwum: nic, co Astral wgrał do update.rpf, nie jest teraz w grze. „Przywróć” wgra ponownie mody z katalogu i prace z warsztatu w dawnej kolejności, postęp widać w sekcji „Pobrania”. Czego nie da się przywrócić, nazwiemy w podsumowaniu: taką pracę wgraj z jej edytora.",
     },
     rockstar: {
       title: "Cofnął launcher Rockstar",
-      text: "Rockstar Games Launcher przy starcie gry przywrócił swój update.rpf — mody Astral z niego nie są teraz w grze. „Przywróć” zbuduje mody z katalogu od nowa; prace z warsztatu wgraj ponownie z ich edytora. Żeby mody zostały, wybierz metodę w Ustawienia › Gra: „Mody przy starcie gry” albo „Drugi folder gry”.",
+      text: "Rockstar Games Launcher przy starcie gry przywrócił swój update.rpf — mody Astral z niego nie są teraz w grze. „Przywróć” wgra ponownie mody z katalogu i prace z warsztatu w dawnej kolejności, postęp widać w sekcji „Pobrania”. Czego nie da się przywrócić, nazwiemy w podsumowaniu: taką pracę wgraj z jej edytora. Żeby mody zostały, wybierz metodę w Ustawienia › Gra: „Mody przy starcie gry” albo „Drugi folder gry”.",
     },
     parked: {
       title: "Mody wejdą przy starcie gry",
@@ -1845,11 +1845,11 @@ export const workshopLibraryDriftCopy = {
     },
     reverted: {
       title: "Le jeu a rétabli le update.rpf d'origine",
-      text: "Il semble que Steam ait vérifié les fichiers ou que le lanceur du projet ait restauré l'archive\u00a0: tout ce qu'Astral a installé dans update.rpf n'est plus dans le jeu. «\u00a0Restaurer\u00a0» reconstruira les mods du catalogue\u00a0; réinstallez les créations de l'atelier depuis l'éditeur.",
+      text: "Il semble que Steam ait vérifié les fichiers ou que le lanceur du projet ait restauré l'archive\u00a0: tout ce qu'Astral a installé dans update.rpf n'est plus dans le jeu. «\u00a0Restaurer\u00a0» réinstalle les mods du catalogue et les créations de l'atelier dans l'ancien ordre, la progression est dans «\u00a0Téléchargements\u00a0». Ce qui ne peut pas revenir est nommé dans le récapitulatif\u00a0: réinstallez cette création depuis son éditeur.",
     },
     rockstar: {
       title: "Annulé par le lanceur Rockstar",
-      text: "Au lancement du jeu, Rockstar Games Launcher a remis son propre update.rpf — les mods Astral qu'il contenait ne sont plus dans le jeu. «\u00a0Restaurer\u00a0» reconstruira les mods du catalogue\u00a0; réinstallez les créations de l'atelier depuis l'éditeur. Pour que les mods ne disparaissent pas, choisissez une méthode dans «\u00a0Paramètres › Jeu\u00a0»\u00a0: «\u00a0Mods au lancement du jeu\u00a0» ou «\u00a0Second dossier du jeu\u00a0».",
+      text: "Au lancement du jeu, Rockstar Games Launcher a remis son propre update.rpf — les mods Astral qu'il contenait ne sont plus dans le jeu. «\u00a0Restaurer\u00a0» réinstalle les mods du catalogue et les créations de l'atelier dans l'ancien ordre, la progression est dans «\u00a0Téléchargements\u00a0». Ce qui ne peut pas revenir est nommé dans le récapitulatif\u00a0: réinstallez cette création depuis son éditeur. Pour que les mods ne disparaissent pas, choisissez une méthode dans «\u00a0Paramètres › Jeu\u00a0»\u00a0: «\u00a0Mods au lancement du jeu\u00a0» ou «\u00a0Second dossier du jeu\u00a0».",
     },
     parked: {
       title: "Les mods seront installés au lancement du jeu",

@@ -17,9 +17,36 @@ import {
   planClimbCustomization,
 } from "../../../../api.js";
 import { locateLegacyTarget } from "../game-root.js";
-import { recordProjectInstallation } from "../project-installs.js";
+import { ENGINE_STATE_KEYS } from "../../../../components/desktop/workshop/workshop-project/installation-record.js";
+import { keepProjectInstallation } from "../project-installs.js";
 
 export const CLIMBS_INSTALL_KIND = "local-legacy-climbs";
+
+/*
+ * Что из ответа главного процесса остаётся в записи об установке.
+ *
+ * Ответ — это `{ ...состояние движка, ...сводка набора, … }` (`applyClimbCustomization`): состояние движка
+ * (`targets`, `restorePoints`, `installed`, …) с каждой работой игрока толще, и копия в каждой записи проекта
+ * переполняла хранилище окна (разбор 16.12.2026). Нужны скаляры (`modId`, `installId`, `status`, `gameRoot`,
+ * `targetId`, `installedAt`, `digest`, …) и четыре небольших поля сводки набора. Остальное — большие
+ * массивы и объекты движка — в проект не идёт.
+ */
+const SUMMARY_FIELDS = new Set([
+  "resources",
+  "markers",
+  "emission",
+  "overlaps",
+]);
+
+export function climbRecordOf(installed) {
+  const kept = {};
+  for (const [key, value] of Object.entries(installed || {})) {
+    if (ENGINE_STATE_KEYS.includes(key)) continue;
+    if (value === null || typeof value !== "object" || SUMMARY_FIELDS.has(key))
+      kept[key] = value;
+  }
+  return kept;
+}
 
 /**
  * `textures` — текстуры меток, нарисованные редактором в момент нажатия:
@@ -56,7 +83,7 @@ export async function installClimbs({
    * игре нет.
    */
   const record = {
-    ...installed,
+    ...climbRecordOf(installed),
     replacesInstallIds: (project.installations || [])
       .filter(
         (item) =>
@@ -66,6 +93,14 @@ export async function installClimbs({
       )
       .map((item) => item.installId),
   };
-  recordProjectInstallation(project.id, record);
-  return { record, installed };
+  /* Работа уже в игре. Не легла запись в проект (хранилище окна полно) — это не отказ, а предупреждение к итогу:
+     иначе «Повторить» ставил бы то же заново. */
+  const { warning } = keepProjectInstallation(project.id, record, {
+    title: project.name,
+  });
+  return {
+    record,
+    installed: climbRecordOf(installed),
+    ...(warning ? { warning } : {}),
+  };
 }

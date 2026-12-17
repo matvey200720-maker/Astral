@@ -17,7 +17,7 @@ use rage_res::{
     hash::joaat,
     meta_graph::deflate_body,
     resource::{self, Resource},
-    resource_graph::{self as rgraph, Address, Graph, Segment},
+    resource_graph::{self as rgraph, Address, Graph, Segment, Slot},
     texture::Format,
     ytd_write::{self, Edit, Entry, NewTexture, TEXTURE_BYTES},
 };
@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub(super) use rage_res::donor::{redirect, texture_objects};
+use rage_res::donor::shader_textures;
 
 const REQUEST_FORMAT: &str = "astral.shop-embed-textures";
 const SHEETS_ALLOWED: RangeInclusive<usize> = 1..=96;
@@ -281,12 +282,15 @@ fn same_letters(left: &OsStr, right: &OsStr) -> bool {
     left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
 }
 
+/// Имя листа-пустышки: в свежий словарь она входит только как основа и до отдачи убирается.
+const STAND_IN_NAME: &str = "astral_header";
+
 /// Лист-пустышка, по которому писатель делает свежий словарь ради заголовка.
 fn header_stand_in() -> NewTexture {
     let (format, levels) = (Format::Dxt1, 1);
     let side = usize::from(STAND_IN_SIDE);
     NewTexture {
-        name: "astral_header".to_owned(),
+        name: STAND_IN_NAME.to_owned(),
         width: STAND_IN_SIDE,
         height: STAND_IN_SIDE,
         format,
@@ -417,6 +421,64 @@ pub(super) fn embed_sheet(
 
     let (mut next, fresh_root) = with_dictionary(graph, &edited)?;
     rgraph::retarget(&mut next, group, DICTIONARY_AT, fresh_root)?;
+    redirect_twins(&mut next, replaced, fresh_root)?;
+    *graph = next;
+    Ok(())
+}
+
+/// Новый словарь для модели, у которой своего не было: листы с их служебными полями, без пустышки-основы.
+fn fresh_dictionary(sheets: Vec<(NewTexture, [u8; TEXTURE_BYTES])>) -> Result<Vec<u8>> {
+    let base = ytd_write::write(&[header_stand_in()])?;
+    let mut edits: Vec<Edit> = sheets
+        .into_iter()
+        .map(|(texture, template)| Edit::AddFrom { texture, template })
+        .collect();
+    edits.push(Edit::Remove {
+        name: STAND_IN_NAME.to_owned(),
+    });
+    Ok(ytd_write::edit(&base, &edits)?)
+}
+
+/// Вписывает листы в модель без встроенного словаря. Модель берёт такие листы по имени из общего словаря
+/// квартала, и в ней на их месте лежат объекты-ссылки без пикселей. Здесь словарь собирается заново, пришивается
+/// к группе шейдеров (указатель на словарь у группы был пуст), а параметры шейдеров, что смотрели на ссылку,
+/// переводятся на одноимённый лист словаря. Остальные листы модели по-прежнему берутся из словаря квартала.
+/// Листы с одним именем: остаётся последний. Граф меняется целиком только после того, как все шаги прошли.
+pub(super) fn embed_into_bare(
+    graph: &mut Graph,
+    group: usize,
+    sheets: Vec<(NewTexture, [u8; TEXTURE_BYTES])>,
+) -> Result<()> {
+    if rgraph::pointer_from(graph, group, DICTIONARY_AT).is_some() {
+        return Err(EngineError::invalid_data(
+            "shop-embed-textures: у группы уже есть словарь текстур.".to_owned(),
+        ));
+    }
+    let mut kept: Vec<(NewTexture, [u8; TEXTURE_BYTES])> = Vec::with_capacity(sheets.len());
+    for (texture, template) in sheets.into_iter().rev() {
+        if !kept.iter().any(|(known, _)| known.name == texture.name) {
+            kept.push((texture, template));
+        }
+    }
+    kept.reverse();
+    let wanted: Vec<String> = kept.iter().map(|(texture, _)| texture.name.clone()).collect();
+    let references = shader_textures(graph, group)?;
+    let edited = fresh_dictionary(kept)?;
+
+    let (mut next, fresh_root) = with_dictionary(graph, &edited)?;
+    let slots = &mut next.blocks[group].slots;
+    let place = slots.partition_point(|slot| slot.relative < DICTIONARY_AT);
+    slots.insert(
+        place,
+        Slot {
+            relative: DICTIONARY_AT,
+            target: fresh_root,
+        },
+    );
+    let replaced: Vec<(String, Address)> = references
+        .into_iter()
+        .filter(|(name, _)| wanted.iter().any(|sheet| sheet.eq_ignore_ascii_case(name)))
+        .collect();
     redirect_twins(&mut next, replaced, fresh_root)?;
     *graph = next;
     Ok(())
@@ -566,12 +628,31 @@ impl Shell {
         Ok(sheet.name.clone())
     }
 
-    /// Вписывает все листы по порядку; имена в ответе идут как в запросе.
+    /// Вписывает все листы по порядку; имена в ответе идут как в запросе. Модели без встроенного словаря
+    /// (листы она берёт по имени из словаря квартала) словарь заводится сразу на все листы запроса.
     fn embed_all(&mut self, sheets: &[Sheet], usage: &Usage) -> Result<Vec<String>> {
+        if rgraph::pointer_from(&self.graph, self.group, DICTIONARY_AT).is_none() {
+            return self.embed_into_bare(sheets, usage);
+        }
         sheets
             .iter()
             .map(|sheet| self.embed_one(sheet, usage))
             .collect()
+    }
+
+    /// Модель без словаря: проверки листов — как у остальных, сам словарь создаётся один раз.
+    fn embed_into_bare(&mut self, sheets: &[Sheet], usage: &Usage) -> Result<Vec<String>> {
+        let mut rows = Vec::with_capacity(sheets.len());
+        for sheet in sheets {
+            if !usage.covers(&sheet.name) {
+                return Err(Refusal::Unused(&sheet.name).into());
+            }
+            let texture = texture_of(&sheet.name, &sheet.dds)?;
+            let template = pick_template(&[], &texture, &sheet.flags())?;
+            rows.push((texture, template));
+        }
+        embed_into_bare(&mut self.graph, self.group, rows)?;
+        Ok(sheets.iter().map(|sheet| sheet.name.clone()).collect())
     }
 
     /// Файл модели: подграф от корня системной области без мусора старых словарей.

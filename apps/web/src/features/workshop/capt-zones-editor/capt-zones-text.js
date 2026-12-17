@@ -29,7 +29,8 @@ export const glowText = (value) => `×${number(value, 1)}`;
 
 /* Над кадром: все зоны разом или одна. */
 export const ALL_ZONES = "all";
-export const TARGET_OPTIONS = Object.freeze([[ALL_ZONES, "Все зоны"], ...CAPT_ZONES.map((zone) => [zone.id, zone.kind === "arena" ? tr("Арена (ангар)") : zone.label])]);
+/* Список «Какую зону править» — слова на языке окна, поэтому собирается при отрисовке, а не при загрузке модуля. */
+export const targetOptions = () => [[ALL_ZONES, tr("Все зоны")], ...CAPT_ZONES.map((zone) => [zone.id, zone.kind === "arena" ? tr("Арена (ангар)") : tr(zone.label)])];
 export const targetZone = (target) => (target === ALL_ZONES ? null : findCaptZone(target));
 
 /* Быстрые цвета: от оранжевого мода до жёлтого, различимого при дальтонизме. */
@@ -66,7 +67,7 @@ export function zonesCountText(count) {
 }
 
 /* Имя зоны в подписи — как на серверах, в кавычках; склоняется слово «зона». */
-export const zoneName = (zone) => `«${zone.label}»`;
+export const zoneName = (zone) => `«${tr(zone.label)}»`;
 
 /* Поперечник и стенка: «520 м в поперечнике, стенка на 105 м над серединой». */
 export function zoneSizeText(zone, project = {}) {

@@ -34,8 +34,12 @@ export const HIT_OFF_FRAME = 4;
 /* Сколько кадров прогона смотрим, выбирая лучший миг. */
 const TRACER_SERIES = 40;
 const HIT_SERIES = 26;
-/* Килл: плита через столько мс после падения. */
-export const KILL_COVER_MS = 450;
+/* Килл: плита через столько мс после падения — тело уже лежит (16.12.2026; на 450 мс оно ещё летело). В наборах v9 и v10 покой наступает к 1,3–1,5 с. */
+export const KILL_COVER_MS = 1500;
+/* Запас записи за мигом кадра: окно петли килла не должно кончиться раньше него, иначе перемотка уйдёт на начало круга. */
+const KILL_TAIL_MS = 300;
+/** Сколько мс эффекта просить у окна петли, чтобы миг кадра был внутри; длина неизвестна — окно по умолчанию, оно длиннее. */
+export const killSpanOf = (duration) => (Number(duration) > 0 ? Math.max(Number(duration), KILL_COVER_MS + KILL_TAIL_MS) : duration);
 /* Какая запись — одна на вид, группа оружия «рифл»: у каждого вида в наборе она есть, а нет — первая по порядку манифеста. */
 export const LOOP_WEAPON = "rifle";
 /* Запись вида, если нужна не первая (проба 12.12: у «дальней 07» след на тех же карточках виден ещё хуже, берём первую — 06). */
@@ -50,7 +54,7 @@ export const HIT_WINDOW = Object.freeze({ zoom: 1.8, x: 0.5, y: 0.5 });
 const MODE_OF_KIND = Object.freeze({ tracers: "tracer", "hit-effects": "hit", "kill-effects": "kill" });
 export const loopModeOfSlot = (slot) => MODE_OF_KIND[slot] || "";
 
-/* Источник петель окна печи и ход часов — `loop-stepping.js` (их же берёт кадр прицела). */
+/* Источник петель окна печи и ход часов — `loop-stepping.js`. */
 const loops = windowLoopSource;
 
 /** Запись набора для вида: рифл, от третьего лица, у попаданий — вблизи в грудь (кость задаёт зона). */
@@ -218,11 +222,11 @@ function probeOf(canvas, window, size) {
   return context.getImageData(0, 0, size.width, size.height).data;
 }
 
-function changedPixels(now, before) {
+function changedPixels(now, before, level = DIFF_LEVEL) {
   let count = 0;
   for (let at = 0; at < now.length; at += 4) {
     const diff = Math.max(Math.abs(now[at] - before[at]), Math.abs(now[at + 1] - before[at + 1]), Math.abs(now[at + 2] - before[at + 2]));
-    if (diff > DIFF_LEVEL) count += 1;
+    if (diff > level) count += 1;
   }
   return count;
 }
@@ -398,6 +402,69 @@ export async function fxLoopCoreCover({ card }) {
   return unseen("правка карточки", shot);
 }
 
+/* Номер прогона в именах отладочных кадров: у каждой карточки свои. */
+let authorTracerRuns = 0;
+
+/**
+ * Второй кадр карточки ядра автора: выстрел, где правило `bullet_tracer` играет из ядра автора целиком — все его излучатели со своими листами, как в игре при
+ * стоящем ядре (а не слот следа карточки «Трейсеры»: там один излучатель). Что на кадре, решает замер, а не файл печи:
+ *   `own`   — отличие от выстрела без правила следа ≥ `MIN_CHANGED.tracer`, и оно держится на одном следе (излучатели следа без дыма дают то же отличие);
+ *   `smoke` — правило что-то рисует, но след без дыма на кадре не виден: виден только дым («Дым от пули автора, следа нет»);
+ *   `off`   — правило ничего не рисует (лист — пустышка, у STRUGGLE v1/v2 — заглушка 4×4, у TEIKO — пустышка при отдельной части следа);
+ *   в ядре правила нет вовсе — кадр штатного правила игры (оно и играет), подпись как у `off`.
+ * Ответ `{ png, note, framed, seen }` или `{ reason }`; `note` начинается с вида кадра — по нему печь выбирает подпись (`part-covers.js: tracerFrameSeen`).
+ */
+export async function fxLoopAuthorTracerCover({ card }) {
+  const [{ authorTracerPlan }, { coreCardSheets }, base] = await Promise.all([import("./core-cover.js"), import("./fx-frame-cover.js"), loadBase()]);
+  if (!base?.tracerScene?.exports?.length) return BLANK("правил эффектов из игры нет (--game, --keys)");
+  const plan = authorTracerPlan(base, card, await coreCardSheets(base, card));
+  if (!plan.rule) {
+    const shot = await shoot({ mode: "tracer", base, stageProps: {}, after: afterOne(TRACER_FRAMES) });
+    return shot.frame ? { png: await pngOf(covered(shot.frame, TRACER_WINDOW)), note: `вспышка без следа · ${shot.entry.id} · в ядре нет правила следа пули, играет штатное`, framed: "tracer-off", seen: "off" } : shot;
+  }
+  const size = PROBE.tracer;
+  const run = (scene, keep) => shoot({ mode: "tracer", base: scene, stageProps: {}, after: collectSeries(TRACER_SERIES, keep, TRACER_WINDOW, size) });
+  const bestOf = (series, without) => {
+    const scores = series.small.map((item, index) => (without.small[index] ? changedPixels(item, without.small[index]) : 0));
+    let at = 1;
+    for (let index = 1; index < scores.length; index += 1) if (scores[index] > scores[at]) at = index;
+    return { scores, at, area: scores[at] };
+  };
+  const without = await run(plan.plain, false);
+  if (!without.small) return without;
+  const full = await run(plan.full, true);
+  if (!full.small) return full;
+  const seen = bestOf(full, without);
+  const debugging = await debugEnabled();
+  const tag = `loop-author-tracer-${(authorTracerRuns += 1)}`;
+  if (debugging) {
+    /* Контроль отладки: то же сравнение с ШТАТНЫМ правилом игры — видно ли след этой плитки вообще (выстрел без слота играет правило по кадрам игры). */
+    const control = await run(base, true);
+    if (control.small) {
+      const stock = bestOf(control, without);
+      await debugDump(`${tag}-stock-scores.json`, JSON.stringify({ at: stock.at, scores: stock.scores }));
+      for (const index of new Set([1, 2, 4, 8, stock.at])) if (control.full[index]) await debugDump(`${tag}-stock-f${String(index).padStart(2, "0")}.png`, covered(control.full[index], TRACER_WINDOW));
+    }
+    /* Слабое отличие (порог 4 из 255): тёмное пятнышко дыма, что порогом плитки не считается. */
+    const weak = full.small.map((item, index) => (without.small[index] ? changedPixels(item, without.small[index], 4) : 0));
+    await debugDump(`${tag}-scores.json`, JSON.stringify({ at: seen.at, scores: seen.scores, weak }));
+    for (const index of new Set([0, 1, 2, 3, 4, 6, 8, 10, 14, 18, 24, seen.at])) if (full.full[index]) await debugDump(`${tag}-f${String(index).padStart(2, "0")}.png`, covered(full.full[index], TRACER_WINDOW));
+  }
+  const picture = async (index, what) => ({ png: await pngOf(covered(full.full[index] || full.full[seen.at], TRACER_WINDOW)), note: what.replace(" · ", ` · ${full.entry.id} · `) });
+  if (seen.area < MIN_CHANGED.tracer) return { ...(await picture(TRACER_FRAMES, `вспышка без следа · правило автора ничего не рисует · кадр ${TRACER_FRAMES} · отличие ${seen.area}`)), framed: "tracer-off", seen: "off" };
+  const frame = `кадр ${seen.at} · отличие ${seen.area}`;
+  /* След без дыма: правило без дыма — след и есть; с дымом — снимаем ещё раз только излучатели следа и смотрим, держится ли отличие на них. */
+  let traced = !plan.smoke;
+  if (plan.smoke && plan.trace) {
+    const alone = await run(plan.trace, false);
+    if (!alone.small) return alone;
+    const only = bestOf(alone, without);
+    if (debugging) await debugDump(`${tag}-trace-scores.json`, JSON.stringify({ at: only.at, scores: only.scores }));
+    traced = only.area >= MIN_CHANGED.tracer;
+  }
+  return { ...(await picture(seen.at, `${traced ? "след пули автора" : "дым от пули автора, следа нет"} · ${frame}`)), framed: true, seen: traced ? "own" : "smoke" };
+}
+
 /* Время падения в записи, мс от начала окна: кадр `death.frame`, а нет кадра — `death.tMs`. */
 const deathTimeOf = (loop) => loop?.frames?.[loop?.death?.frame]?.tMs ?? loop?.death?.tMs ?? 0;
 
@@ -409,7 +476,7 @@ export async function fxLoopKillCover({ paint, duration }) {
     mode: "kill",
     base,
     stageProps: {},
-    killDuration: duration,
+    killDuration: killSpanOf(duration),
     after: async ({ stage, clock, player, opened }) => {
       const before = stage.draws();
       player.pause();

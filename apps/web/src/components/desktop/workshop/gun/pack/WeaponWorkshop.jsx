@@ -3,6 +3,8 @@
  *
  * «Ганпак» — первый инструмент колонки: человек набирает стволы, они становятся в кадре как на обложке пака, щелчок по стволу открывает его редактор, тот же значок ведёт обратно.
  * Редактор ствола — прежняя студия, у каждого ствола свой черновик. Открытие со страницы мода («Редактировать», `initialModel`) ведёт сразу в редактор, и выход возвращает на страницу.
+ * Вход «этот ствол» — плитка на полке, скин и карандаш в библиотеке (`initialView: "gun"`, `features/workshop/weapon-entry.js`) — тоже сразу в редактор своего ствола, и выход возвращает туда, откуда пришли;
+ * значок «Ганпак» в колонке ведёт на экран пака. Вход «Оружие» без `initialView` открывает именно пак.
  * Сцена пака создаётся один раз за заход и переживает переход в редактор: возврат к паку ничего не читает заново.
  */
 
@@ -39,11 +41,13 @@ const TAKE_TIMEOUT_MS = 240000;
 /* Подлёт крупного плана ~0,9 с; ствол ещё собирается — кадр ждёт его, но фоновые снимки дольше этого не держим. */
 const ZOOM_HOLD_MAX_MS = 2500;
 
-export default function WeaponWorkshop({ initialSlot = "", initialModel = "", onSwitchSlot = null, onExit, onNotice, catalogOf = null, ...studioProps }) {
+export default function WeaponWorkshop({ initialSlot = "", initialModel = "", initialView = "", onSwitchSlot = null, onExit, onNotice, catalogOf = null, ...studioProps }) {
   useTr();
   const language = uiLanguage();
   const profile = studioProfile("weapon");
-  const [view, setView] = useState(() => (initialModel ? "gun" : "pack"));
+  /* Мастерская открыта на конкретном стволе (со страницы мода или со своего входа «этот ствол»): экран пака человек не видел, и «назад» ведёт не на него. */
+  const direct = Boolean(initialModel) || initialView === "gun";
+  const [view, setView] = useState(() => (direct ? "gun" : "pack"));
   /* Вариант 1 мастерской (альфа): щелчок по стволу не уводит в редактор, а берёт его крупным планом в этой же сцене (`scene.isolate`), и он правится на месте. */
   const v1 = useMemo(() => workshopV1Enabled(), []);
   const [picked, setPicked] = useState("");
@@ -433,8 +437,8 @@ export default function WeaponWorkshop({ initialSlot = "", initialModel = "", on
         initialModel={initialModel}
         onSwitchSlot={onSwitchSlot}
         onNotice={onNotice}
-        /* Со страницы мода назад — на неё; с экрана пака — к паку. */
-        onExit={initialModel ? onExit : backToPack}
+        /* Со страницы мода и со входа «этот ствол» назад — туда, откуда пришли; с экрана пака — к паку. */
+        onExit={direct ? onExit : backToPack}
         onOpenPack={backToPack}
         onLeaveGun={onLeaveGun}
         packSlots={packSlots}

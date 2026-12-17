@@ -90,7 +90,10 @@ import {
 } from "../../../install-phase.js";
 import { currentUiLanguage, tr } from "../../../locales/ui.js";
 import { recordRun, workshopRunKind } from "../../downloads/eta.js";
+import { GAME_PROBE_TIMEOUT_MS, withTimeout } from "../../../utils/bounded.js";
 import { trailAfter } from "./prepare-progress.js";
+import { takeInstallWarnings } from "./install-warnings.js";
+import { writeQueueFailureLog } from "./install-log.js";
 import {
   closeWorkshopWrites,
   onWorkshopWrite,
@@ -133,6 +136,26 @@ function recheckGameLater() {
     void pump();
   }, GAME_RECHECK_MS);
 }
+
+/*
+ * РАБОТА, КОТОРАЯ ПЕРЕСТАЛА ОТВЕЧАТЬ (разбор «метки зависли», 16.12.2026)
+ *
+ * `run` работы — обещание без срока: если главный процесс или движок не ответили, оно висит вечно, а вместе с
+ * ним строка «ставится», затвор записи (после отмены он оставался закрытым) и вся очередь за ней — выйти можно было
+ * только перезапуском приложения. Работа со сроком (`stallMs`) считается зависшей, если за это время не было ни одного
+ * признака жизни: фазы и байты главного процесса, `report` самой работы. Тогда очередь снимает её с места: строка
+ * «не удалась» со словами (`operation-stalled`) и кнопкой «Повторить», затвор открыт, следующая работа берётся.
+ * Опоздавший итог сброшенной работы отбрасывается; если главный процесс при этом ещё пишет, повтор получит его
+ * «Мастерская уже применяет изменения» — тоже словами, и без перезапуска.
+ */
+export const WORKSHOP_STALL_DETAIL =
+  "ASTRAL_OPERATION_STALLED: работа не подавала признаков жизни дольше срока.";
+
+/* Последний признак жизни идущей работы: `id` → время. Не часть снимка очереди — его чтение не перерисовывает окно. */
+const aliveAt = new Map();
+/* «Отменить» работе, которая не откликается: `id` → запустить льготу. Отмена, на которую работа не ответила за `CANCEL_GRACE_MS`, снимается так же, как зависшая. */
+const cancelWatch = new Map();
+const CANCEL_GRACE_MS = 2 * 60 * 1000;
 
 /** Шаги по умолчанию — те же, что показывает движок для любой записи. */
 export const DEFAULT_INSTALL_STEPS = WORKSHOP_INSTALL_STEPS;
@@ -193,6 +216,9 @@ let pumping = false;
 
 const now = () => Date.now();
 
+/* Итог гонки `run` со сроком: работа не отвечала. */
+const STALLED = Symbol("workshop-install-stalled");
+
 const isLive = (job) => job.status === "queued" || job.status === "running";
 
 /**
@@ -242,7 +268,10 @@ function patch(id, changes) {
       if (!BYTE_FIELDS.has(field) && job[field] !== value) bytesOnly = false;
     return { ...job, ...changes };
   });
-  if (touched) rebuild({ bytesOnly });
+  if (touched) {
+    if (aliveAt.has(id)) aliveAt.set(id, now());
+    rebuild({ bytesOnly });
+  }
 }
 
 const findJob = (id) => jobs.find((job) => job.id === id) || null;
@@ -412,7 +441,13 @@ async function pump() {
     pumping = true;
     let open = false;
     try {
-      open = await workshopGameRunning();
+      /* Вопрос «запущена ли игра» со сроком: молчание главного процесса не держит очередь — «не узнать» то же, что «нет»,
+         а открытую игру всё равно отклонит сама запись (`waitOnRefusal`). */
+      open = await withTimeout(
+        () => workshopGameRunning(),
+        GAME_PROBE_TIMEOUT_MS,
+        "game-running",
+      );
     } catch {
       open = false;
     } finally {
@@ -446,18 +481,50 @@ async function pump() {
     errorKind: "",
   });
   let outcome = null;
+  /* Предупреждения прежней работы (запись установки не легла) к этой не относятся. */
+  takeInstallWarnings();
   /* Отмена, пока идёт подготовка: окно прерывает план в главном процессе (`signal`). Запись отменить
      нельзя — запись в игру по-прежнему идёт до конца. */
   const runAbort = new AbortController();
   runControllers.set(next.id, runAbort);
+  aliveAt.set(next.id, stamp);
+  /* Сторож: срок без признаков жизни (`stallMs`) и льгота после «Отменить» (`CANCEL_GRACE_MS`) — оба кончаются одним и тем же снятием. */
+  let giveUp;
+  const stalled = new Promise((resolve) => {
+    giveUp = () => resolve(STALLED);
+  });
+  const watchTimers = new Set();
+  const arm = (ms, then) => watchTimers.add(globalThis.setTimeout(then, ms));
+  if (next.stallMs > 0) {
+    const check = () => {
+      const quiet = now() - (aliveAt.get(next.id) ?? stamp);
+      if (quiet >= next.stallMs) giveUp();
+      else arm(next.stallMs - quiet, check);
+    };
+    arm(next.stallMs, check);
+  }
+  cancelWatch.set(next.id, () => arm(CANCEL_GRACE_MS, giveUp));
   try {
-    outcome =
-      (await next.run({
+    const running = Promise.resolve(
+      next.run({
         report: (update) => report(next.id, update),
         saved: next.saved,
         signal: runAbort.signal,
         operationId: next.id,
-      })) || {};
+      }),
+    );
+    const settled = await Promise.race([running, stalled]);
+    if (settled === STALLED) {
+      /* Опоздавший итог и отказ сброшенной работы никому не нужны: чтобы не стать «необработанным отказом», они гасятся. */
+      running.catch(() => {});
+      runAbort.abort();
+      openWorkshopWrites();
+      /* Дальше — как любой отказ: слова, семейство и «Повторить» берутся из `describeInstallFailure`. */
+      throw Object.assign(new Error(WORKSHOP_STALL_DETAIL), {
+        name: "WorkshopStall",
+      });
+    }
+    outcome = settled || {};
   } catch (error) {
     /* Отказ словами игрока (utils/installFailure.js): «Файл игры занят.
        Закройте GTA V, OpenIV…», а не «EBUSY: resource busy or locked». */
@@ -479,7 +546,20 @@ async function pump() {
   } finally {
     pumping = false;
     runControllers.delete(next.id);
+    aliveAt.delete(next.id);
+    cancelWatch.delete(next.id);
+    for (const timer of watchTimers) globalThis.clearTimeout(timer);
   }
+  /* Работа в игре, а запись о ней не легла (`keepProjectInstallation`): итог остаётся «в игре», к нему — предупреждение. */
+  const warnings = takeInstallWarnings();
+  if (
+    typeof outcome?.warning === "string" &&
+    outcome.warning &&
+    !warnings.includes(outcome.warning)
+  )
+    warnings.push(outcome.warning);
+  if (!outcome?.failed && warnings.length)
+    outcome = { ...outcome, warning: warnings.join(" ") };
   /* Отказ «игра запущена» — и брошенный, и возвращённый работой полем `failed`. */
   if (outcome?.failed && next.waitOnRefusal && next.operation !== "remove")
     outcome.gameRunning = isGameRunningRefusal(outcome.failedDetail || outcome.failed);
@@ -518,6 +598,8 @@ async function pump() {
       /* Всплывашка — тоже слова на языке окна в момент отказа (Khasti, 14.10: польский
          интерфейс, русский текст). */
       job.onFailed?.(outcome.failed);
+      /* След для поддержки: у карточки «Операция не удалась» причины нет, у журнала — есть (редактор, работа, «Подробности»). */
+      writeQueueFailureLog(job, outcome);
     } else {
       if (batchIds.has(next.id)) batchCompleted += 1;
       /* Сколько заняла работа — «осталось ≈» следующей такой же. Пишет очередь,
@@ -528,7 +610,7 @@ async function pump() {
         phase: "complete",
         dependent: null,
         finishedAt: now(),
-        note: outcome.note || "",
+        note: outcome.note || outcome.warning || "",
       });
       job.onDone?.(outcome);
       /* Слова про GTA 5 RP (`rpNote`) — ряд держится дольше обычного. */
@@ -658,6 +740,8 @@ export function enqueueWorkshopInstall(spec) {
     onHeld: spec.onHeld || null,
     waitForGame: Boolean(spec.waitForGame),
     waitOnRefusal: Boolean(spec.waitOnRefusal),
+    /* Срок без признаков жизни, мс; 0 — без срока (долгие работы со своей остановкой и прочие, чей срок не известен). */
+    stallMs: Number(spec.stallMs) > 0 ? Number(spec.stallMs) : 0,
     /* Работа, которую можно остановить и посреди записи. */
     stop: typeof spec.stop === "function" ? spec.stop : null,
     doneHoldMs: Number(spec.doneHoldMs) || WORKSHOP_INSTALL_DONE_MS,
@@ -735,6 +819,7 @@ export function cancelWorkshopInstall(id) {
     /* Своя остановка работы: затвор не нужен — работа сама не начнёт следующее; идущее она доводит до целого. */
     runControllers.get(id)?.abort();
     patch(id, { cancelling: true });
+    cancelWatch.get(id)?.();
     void Promise.resolve()
       .then(() => job.stop())
       .catch(() => {});
@@ -744,6 +829,7 @@ export function cancelWorkshopInstall(id) {
   /* Подготовка (план) прерывается сразу; запись в игру не прерывается — у неё нет сигнала. */
   runControllers.get(id)?.abort();
   patch(id, { cancelling: true });
+  cancelWatch.get(id)?.();
   return true;
 }
 
@@ -1065,6 +1151,8 @@ export function resetWorkshopInstalls() {
   batchPartner = false;
   holds.clear();
   beside.clear();
+  aliveAt.clear();
+  cancelWatch.clear();
   openWorkshopWrites();
   bridgeStop?.();
   bridgeStop = null;

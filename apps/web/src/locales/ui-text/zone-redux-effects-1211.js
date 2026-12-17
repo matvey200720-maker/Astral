@@ -18,6 +18,12 @@ export const zoneReduxEffects1211 = {
     "Die Geschossspur des Autors",
     "Ślad pocisku autora",
   ],
+  "Дым от пули автора, следа нет": [
+    "Дим від кулі автора, сліду немає",
+    "The author's bullet smoke, no trail",
+    "Rauch der Kugel des Autors, keine Spur",
+    "Dym od pocisku autora, śladu brak",
+  ],
   "В ядре нет своего следа пули": [
     "У ядрі немає власного сліду кулі",
     "The core has no bullet trail of its own",

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { ArrowsOut, MagnifyingGlassPlus, Monitor } from "../../../ui/icons.jsx";
 import {
   RETICLE_STAGE,
@@ -6,6 +6,7 @@ import {
   reticleStageFit,
 } from "@modovik/reticle-contract";
 import SegmentedControl from "../../../ui/SegmentedControl.jsx";
+import Select from "../../../ui/Select.jsx";
 import { StageBar, StageNote } from "../../../ui/StageOverlay.jsx";
 import GameScreenFrame from "../../../../features/workshop/game-screen/GameScreenFrame.jsx";
 import GameScreenLine from "../../../../features/workshop/game-screen/GameScreenLine.jsx";
@@ -23,6 +24,24 @@ import { ReloadLayer } from "./ReticleReload.jsx";
 import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
 import { stageZoomClause } from "../reticle-lang.js";
 import { useGameZoom } from "../hud-preview/window-scale.js";
+
+const ReticleGfxLive = lazy(() => import("../../../../features/catalog/preview/ReticleGfxLive.jsx"));
+
+/*
+ * Прицел автора (слайд прицела в карточке каталога, владелец 14.12.2026, разобрано 16.12): если у мода есть `hud_reticle.gfx` (`gfx`), в кадре
+ * не прицел из настроек, а сам файл автора — его исполняет проигрыватель (`ReticleGfxLive`, `SET_RETICLE_TYPE` выбранного оружия), векторно в
+ * масштабе кадра. Слева в строке — выбор оружия: только то, чьи кадры есть в файле. Ничего само не переключается. Файл не исполнился — прицел
+ * из настроек, без выбора оружия.
+ */
+export const WEAPON_LABELS = Object.freeze({
+  pistol: "Пистолет",
+  smg: "ПП",
+  rifle: "Штурмовая",
+  sniper: "Снайперка",
+  "heavy-sniper": "Хевик",
+});
+/* Первым — штурмовая (обычный прицел, как в ролике владельца), иначе первое оружие файла. */
+const FIRST_WEAPON = "rifle";
 
 /*
  * Сцена прицела — на весь кадр мастерской, как у мини-карты, без рамки и полей
@@ -87,12 +106,29 @@ export default function ReticleStage({
   onReloadMove = null,
   /* Предпросмотр анимации (`reticle-animation-preview.js`): прозрачность всего прицела и цвет перелива в этот момент. */
   animation = null,
+  /* Байты `hud_reticle.gfx` мода: прицел автора вместо прицела из настроек (только обычный прицел). */
+  gfx = null,
 }) {
   useTr();
   const language = useUiLanguage();
   /* «Крупно» разглядывает середину: счётчики стоят у края экрана, и в кадр влез бы их огромный обрезок. */
   const screen = view !== "zoom";
   const sceneRef = useRef(null);
+  const [gfxFailed, setGfxFailed] = useState(false);
+  const authorGfx = kind !== "sniper" && gfx && !gfxFailed ? gfx : null;
+  const [weapons, setWeapons] = useState([]);
+  const [chosenWeapon, setChosenWeapon] = useState("");
+  const weapon = weapons.includes(chosenWeapon)
+    ? chosenWeapon
+    : weapons.includes(FIRST_WEAPON)
+      ? FIRST_WEAPON
+      : (weapons[0] ?? null);
+  /* «На цели» у прицела автора — отметка попадания тоже (у снайперок цели нет, есть только попадание), как `hit` у прицела из настроек. */
+  const [hits, setHits] = useState(0);
+  const changeState = (next) => {
+    if (authorGfx && next === "target") setHits((count) => count + 1);
+    onState(next);
+  };
   /* Экран игрока: форма — ручная («изменить», только предпросмотр), иначе игры, иначе 16:9. */
   const { info: screenInfo } = useGameScreenInfo();
   const [chosenForm, setChosenForm] = useState(null);
@@ -147,6 +183,15 @@ export default function ReticleStage({
   const width = fit.visibleWidth / zoom;
   const height = fit.visibleHeight / zoom;
   const viewBox = `${-width / 2} ${-height / 2} ${width} ${height}`;
+  const region = useMemo(
+    () => ({
+      x: RETICLE_STAGE.width / 2 - width / 2,
+      y: RETICLE_STAGE.height / 2 - height / 2,
+      width,
+      height,
+    }),
+    [width, height],
+  );
   const label =
     kind === "sniper"
       ? tr("Точный предпросмотр снайперского прицела")
@@ -166,23 +211,40 @@ export default function ReticleStage({
               frames={RETICLE_SCENES}
               stretch={screenView.stretch}
             >
-              <svg viewBox={viewBox} role="img" aria-label={label}>
-                <g
-                  opacity={
-                    animation && animation.opacity < 100
-                      ? animation.opacity / 100
-                      : undefined
-                  }
-                >
-                  <ReticleArt
-                    kind={kind}
-                    config={config}
-                    state={state}
-                    hit={hit}
-                    scope={scope}
-                    tint={animation?.tint ?? null}
+              {authorGfx ? (
+                <Suspense fallback={null}>
+                  <ReticleGfxLive
+                    gfx={authorGfx}
+                    weapon={weapon}
+                    target={state === "target"}
+                    hits={hits}
+                    region={region}
+                    matte
+                    className="reticle-gfx-art"
+                    onWeapons={setWeapons}
+                    onFail={() => setGfxFailed(true)}
                   />
-                </g>
+                </Suspense>
+              ) : null}
+              <svg viewBox={viewBox} role="img" aria-label={label}>
+                {authorGfx ? null : (
+                  <g
+                    opacity={
+                      animation && animation.opacity < 100
+                        ? animation.opacity / 100
+                        : undefined
+                    }
+                  >
+                    <ReticleArt
+                      kind={kind}
+                      config={config}
+                      state={state}
+                      hit={hit}
+                      scope={scope}
+                      tint={animation?.tint ?? null}
+                    />
+                  </g>
+                )}
                 {showAmmo && (
                   <AmmoCounterArt
                     counter={ammo}
@@ -219,6 +281,18 @@ export default function ReticleStage({
           onChange={setChosenForm}
           zoomBasis={view === "game" ? zoomBasis : null}
         />
+        {authorGfx && weapon ? (
+          <Select
+            ariaLabel={tr("Оружие")}
+            className="reticle-weapon-select"
+            options={weapons.map((id) => ({
+              value: id,
+              label: tr(WEAPON_LABELS[id] ?? id),
+            }))}
+            value={weapon}
+            onChange={setChosenWeapon}
+          />
+        ) : null}
         {kind === "sniper" ? (
           <SegmentedControl
             className="reticle-scope-tabs"
@@ -237,7 +311,7 @@ export default function ReticleStage({
             label={tr("Состояние прицела")}
             size="sm"
             value={state}
-            onChange={onState}
+            onChange={changeState}
             options={[
               { value: "plain", label: tr("Обычный") },
               { value: "target", label: tr("На цели") },

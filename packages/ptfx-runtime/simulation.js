@@ -407,12 +407,18 @@ export class EffectInstance {
             tmp,
             ONE4,
           );
-          /* Оттенок правила, события и вызывающего красит только частицы
-             с RGBCanTint (у RAGE — bAllowColorOverride). */
+          /*
+           * Оттенок события (`ColourTintMin/Max` в самом правиле) красит частицы всегда: это данные автора. У штатной игры брызги `bul_grass`
+           * серые (0.49), а событие даёт им бурый `ff998140` при `RGBCanTint` 0 — а у STRUGGLE v1 лист крови белый, а кровью его делает
+           * только оттенок события `ff470000…ff690000` при том же нуле (14.12.2026: на обложке «попадания» стояло белёсое облачко, в ролике автора — красные
+           * брызги). Оттенок правила эффекта и вызывающего (код игры, `SetColourTint`) красит только частицы с `RGBCanTint`
+           * (у RAGE — bAllowColorOverride): так у `env_fog` и других погодных (там 1) цвет задаёт код.
+           */
+          const tint = particle.slot.tint;
+          for (let c = 0; c < 4; c += 1) colour[c] *= tint[c];
           if (Number(behaviour.RGBCanTint) === 1) {
-            const tint = particle.slot.tint;
             const effectTint = this.effectTint();
-            for (let c = 0; c < 4; c += 1) colour[c] *= tint[c] * effectTint[c] * this.tint[c];
+            for (let c = 0; c < 4; c += 1) colour[c] *= effectTint[c] * this.tint[c];
           }
           particle.colour = [colour[0], colour[1], colour[2], colour[3]];
           /* Свечение — диапазон мин…макс в одной дорожке (x, y). */

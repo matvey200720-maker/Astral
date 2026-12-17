@@ -46,6 +46,7 @@ import { getInteriorRoomModel } from "@modovik/interior-contract";
 
 import { hasDesktopBridge, loadMegaMallBuildingModels } from "../../../api.js";
 import { tr } from "../../../locales/ui.js";
+import { hideUnseenMeshes } from "./interior-hidden.js";
 
 /** Разобранные модели: идентификатор -> промис с THREE.Group или null. */
 const parsed = new Map();
@@ -258,6 +259,8 @@ async function parseOnePart(GLTFLoader, result) {
       object.castShadow = false;
       object.receiveShadow = true;
     });
+    /* Изолента Rockstar в игре невидима — в зале её быть не должно. */
+    hideUnseenMeshes(model);
     return { model, status: "ready", reason: "" };
   } catch (error) {
     return {
@@ -326,6 +329,8 @@ export function interiorModelParts(model) {
   const parts = [];
   model.traverse((object) => {
     if (!object.isMesh || !object.geometry || !object.material) return;
+    /* Скрытые детали (изолента Rockstar) в копии предмета не попадают. */
+    if (object.visible === false) return;
     /* Меш с массивом материалов рисуется группами геометрии, и экземпляром его
        не свести. У моделей нашего конвертера их не бывает — на примитив
        приходится один материал, — но встреченный останется заглушкой, а не

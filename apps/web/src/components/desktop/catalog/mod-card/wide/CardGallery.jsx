@@ -9,9 +9,6 @@ import {
 } from "../../../../ui/icons.jsx";
 import { PhotoSkeleton, skeletonDelay } from "../../../../ui/Skeleton.jsx";
 import { useRenderFill } from "../../../../ui/frame-crop.js";
-import { PartSign } from "../part-face.jsx";
-import OptimizationNotes from "./OptimizationNotes.jsx";
-import { optimizationPart } from "../../../../../features/catalog/optimization-part.js";
 import { tr } from "../../../../../locales/ui.js";
 import { coverThumbUrl } from "../../../../../utils/cover-thumb.js";
 import { youtubePosterUrl } from "../../../../../features/catalog/youtube-video.js";
@@ -122,9 +119,7 @@ function SlideView({
   const tube = item.type === "youtube";
   const [tubeSize, setTubeSize] = useState("maxresdefault");
   const tubeSrc = tube && tubeSize ? youtubePosterUrl(item.id, tubeSize) : "";
-  /* Часть без своей картинки (оптимизация): в кадре плитка программы, картинки по адресу у неё нет. */
-  const sign = item.type === "sign";
-  const src = tube ? tubeSrc : sign ? "" : posterOf(item, cover);
+  const src = tube ? tubeSrc : posterOf(item, cover);
   const sized = tube
     ? tubeSrc
     : src && width !== null
@@ -146,6 +141,11 @@ function SlideView({
    * Городок с небом вместо фото (14.12.2026): на кадре таймцикла фото из игры не стоит вовсе, соседний кадр нарисован один раз, облака плывут только на текущем.
    * Файлы части не прочитались — стоит прежняя картинка.
    */
+  /*
+   * Живая петля нарисовала кадр (16.12.2026, шов в 1 px): рамка петли — кадр 16 : 9 целых пикселей, обложка под ней — `contain` дробного размера, и по краю
+   * выглядывала полоска обложки (на ч/б килле — цветная). Пока петля на экране, обложка спрятана; петля снята или не открылась — обложка снова видна.
+   */
+  const [liveShown, setLiveShown] = useState(false);
   const [skyState, setSkyState] = useState("wait");
   const skyWanted = Boolean(sky) && skyState !== "failed";
   const skyMounted = useCalm(skyQuiet, skyWanted && near && !playing);
@@ -168,15 +168,13 @@ function SlideView({
               : `${tr("Кадр")} ${index + 1}`)
       }
       aria-current={current ? "true" : undefined}
-      title={entry.name || view.captionOf?.(item) || undefined}
+      /* Почему у кадра нет живого вида (`entry.note`, попадание из своих частиц автора) — в подсказке, если подпись печи о кадре не сказала своего. */
+      title={[entry.name || view.captionOf?.(item), view.captionOf?.(item) ? "" : entry.note].filter(Boolean).join(" — ") || undefined}
       onClick={() => onPick(index)}
       data-audit-ignore="box-overflow"
+      data-live-shown={live && current && liveShown ? "" : undefined}
     >
-      {sign ? (
-        <span className="xw-slide-sign" aria-hidden="true">
-          {optimizationPart(item.part) ? <OptimizationNotes part={item.part} language={view.language} /> : <PartSign part={item.part} />}
-        </span>
-      ) : src || clip || awaiting || skyWanted ? (
+      {src || clip || awaiting || skyWanted ? (
         <>
           {/* Серое место, пока кадр едет: плиты идут волной слева направо (скелет, `docs/3D.md`, правило 22). */}
           {!(skyMounted && skyState === "ready") && <PhotoSkeleton delay={skeletonDelay(index)} />}
@@ -244,7 +242,7 @@ function SlideView({
       ) : null}
       {live && current ? (
         <Suspense fallback={null}>
-          <LoopCardFrame part={live} />
+          <LoopCardFrame part={live} onShown={setLiveShown} />
         </Suspense>
       ) : null}
       {badge?.play && (
@@ -253,8 +251,9 @@ function SlideView({
         </span>
       )}
       {/* Текущий кадр с видом: значок ▶ под курсором и при фокусе — отдельной кнопки под кадром нет (слово владельца, 14.12.2026). */}
+      {/* У прицела (`badge.corner`) значок в правом нижнем углу: прицел стоит в середине кадра, и круг в центре закрывал его (16.12.2026). */}
       {badge && !badge.play && current && (
-        <span className="xw-slide-run" aria-hidden="true">
+        <span className="xw-slide-run" data-place={badge.corner ? "corner" : undefined} aria-hidden="true">
           <Play weight="fill" />
         </span>
       )}
@@ -264,7 +263,6 @@ function SlideView({
           {label}
         </span>
       )}
-      {entry.optimization && !sign ? <OptimizationNotes part={entry.optimization} language={view.language} band /> : null}
       {entry.part && entry.name && !entry.bare && (
         <span className="xw-slide-name">{entry.name}</span>
       )}
@@ -273,7 +271,7 @@ function SlideView({
 }
 
 /* Кадр перерисовывается, только когда меняется то, что на нём: при листании это два-три кадра из всей ленты, а не все (замер листания ×4, 14.12.2026). */
-const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live);
+const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live && a.corner === b.corner);
 const Slide = memo(SlideView, (before, after) => Object.keys(after).every((key) => (key === "badge" ? sameBadge(before.badge, after.badge) : Object.is(before[key], after[key]))));
 
 export default function CardGallery({
@@ -309,9 +307,15 @@ export default function CardGallery({
   /* Нажатие на кадр читает свежие обработчики, а сама функция для кадров не меняется: иначе каждый кадр перерисовывался бы при каждом листании. */
   const latestPick = useRef(null);
   const onPick = useCallback((index) => latestPick.current(index), []);
-  /* Вид запустили из панели «Состав», когда страница прокручена ниже галереи: кадр выезжает в поле зрения. */
+  /*
+   * Вид запустили из панели «Состав», когда страница прокручена ниже галереи: кадр выезжает в поле зрения. В поле зрения ведётся сам ряд с кадром (`.xw-reel`),
+   * а не вся галерея: лента миниатюр под кадром на 1600 × 900 в окно не входит, и `nearest` по всей галерее сдвигал страницу на ~40 px при каждом запуске,
+   * уводя строку «Каталог · Редуксы / Установить» под гирлянду (16.12.2026). Кадр и так виден — страница стоит.
+   */
   useEffect(() => {
-    if (playing) root.current?.scrollIntoView?.({ block: "nearest" });
+    if (!playing) return;
+    const frame = root.current?.querySelector(".xw-reel") || root.current;
+    frame?.scrollIntoView?.({ block: "nearest" });
   }, [playing]);
   /* Соседние кадры с роликом — заранее: переход на них не ждёт сети. */
   const nearbyLoops = JSON.stringify(

@@ -134,6 +134,7 @@ import { materializeAwcEntry } from "./audio-composer.js";
 import { materializeAudioRelEntry } from "./audio-rel-composer.js";
 import { materializeAudioChunkEntry } from "./audio-chunk-composer.js";
 import { prepareAudioDlcHost } from "./audio-dlc-host.js";
+import { assertPackVisibleOnMajestic, isMajesticRoute } from "./majestic-skipped-packs.js";
 import { asTrimmedGame, isGameTrimmed } from "./game-trimmed.js";
 
 /*
@@ -2272,6 +2273,8 @@ async function buildHitPackage({ gameRoot, session, parts }, stateDir, kit) {
 }
 
 async function planHitSoundsWith(input, stateDir, kit) {
+  /* Majestic пропускает пакет `astral_audio` (15.12.2026, `majestic-skipped-packs.js`): метаданные попадания лежат только в нём, контейнера для них нет — отказ до записи в игру. */
+  assertPackVisibleOnMajestic("astral_audio", { env: kit?.env, what: "Звук попадания" });
   const gameRoot = requireGameRoot(input);
   const session = requireSession(input);
   const parts = requireHitParts(input);
@@ -2960,6 +2963,8 @@ async function buildWeaponMutePackage({ gameRoot, weapon }, stateDir, kit) {
  * прежней студии на его дорожках. Чужие стволы не трогаются.
  */
 async function planWeaponSoundWith(input, stateDir, kit) {
+  /* Majestic пропускает пакет `astral_audio` (15.12.2026, `majestic-skipped-packs.js`): голос ствола (настройки, деревья, личный банк) и тишина лежат только в нём — отказ до записи в игру. */
+  assertPackVisibleOnMajestic("astral_audio", { env: kit?.env, what: input?.mute === true ? "Тишина ствола" : "Звук ствола" });
   const gameRoot = requireGameRoot(input);
   /* Тишина (`mute`) — без сессии с дорожками: звука у неё нет. */
   const mute = input?.mute === true;
@@ -3187,6 +3192,8 @@ export async function syncWeaponSilencerLink(
     await writeSilencerLinks(stateDir, records);
     return { status: "removed", modId };
   }
+  /* Связь глушителя тоже лежит в `astral_audio`; скин на Majestic ставится и без неё (звук глушителя — штатный выстрел), отказывать скину незачем. */
+  if (isMajesticRoute(kit.env ?? process.env)) return { status: "skipped", modId, reason: "Majestic пропускает пакет astral_audio" };
   if (others.length) return { status: "skipped", modId, reason: "слот занят звуком игрока или пака" };
   const layer = await (tools.layer || silencerLinkLayer)(weapon, { gameRoot, stateDir, kit });
   if (!layer) return { status: "none", modId };

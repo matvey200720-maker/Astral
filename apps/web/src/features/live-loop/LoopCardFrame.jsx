@@ -15,10 +15,21 @@ const MinimapLoopView = lazy(() => import("../catalog/preview/MinimapLoopView.js
  * Мини-карта и прицел (06.12.2026): поверх записи из игры — HUD автора, а не эффект. Мини-карта — на одном кадре игры без прогулки (`MinimapLoopView`), прицел — сеткой оружий на стрельбе
  * (`ReticleLoopView`: подписи оружий в ячейках есть, подписи состояния нет). Данные — те же, что у «Предпросмотра» (`loadPartPreview`).
  */
-export default function LoopCardFrame({ part, deps = null }) {
+export default function LoopCardFrame({ part, deps = null, onShown = null }) {
   const mode = loopModeOfPart(part);
-  if (HUD_LOOP_MODES.includes(mode)) return <HudLoopCard part={part} mode={mode} deps={deps} />;
-  return <EffectLoopCard part={part} mode={mode} deps={deps} />;
+  if (HUD_LOOP_MODES.includes(mode)) return <HudLoopCard part={part} mode={mode} deps={deps} onShown={onShown} />;
+  return <EffectLoopCard part={part} mode={mode} deps={deps} onShown={onShown} />;
+}
+
+/*
+ * `onShown(true)` — живой кадр на экране (нарисован первый кадр петли), `onShown(false)` — его нет: петля снята, не открылась или вид ушёл. Карточка прячет обложку
+ * под живым кадром только на это время (`CardGallery`, `data-live-shown`): раньше первого кадра — не прячет, иначе мигнул бы пустой кадр.
+ */
+function useReportShown(visible, onShown) {
+  useEffect(() => {
+    onShown?.(visible);
+  }, [visible, onShown]);
+  useEffect(() => () => onShown?.(false), [onShown]);
 }
 
 const KIND_OF_HUD_MODE = Object.freeze({ minimap: "minimap", aim: "crosshair" });
@@ -28,7 +39,7 @@ async function loadHudData(part, kind) {
   return loadPartPreview(part, kind);
 }
 
-function HudLoopCard({ part, mode, deps }) {
+function HudLoopCard({ part, mode, deps, onShown }) {
   const kind = KIND_OF_HUD_MODE[mode];
   const [data, setData] = useState(null);
   const [shown, setShown] = useState(false);
@@ -45,17 +56,18 @@ function HudLoopCard({ part, mode, deps }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- читается часть, что стояла при показе; новая запись той же части вид не трогает
   }, [part?.id, kind]);
-  const onShown = useCallback(() => setShown(true), []);
+  const onDrawn = useCallback(() => setShown(true), []);
+  useReportShown(Boolean(data) && shown, onShown);
   if (!data) return null;
   const common = { data, size: "card", source: deps?.source || null, ...(deps?.createPlayer ? { createPlayer: deps.createPlayer } : {}) };
   return (
     <div className="xw-slide-live" aria-hidden="true" data-fx-card="" data-hud-loop={mode} data-shown={shown ? "" : undefined}>
-      <Suspense fallback={null}>{mode === "minimap" ? <MinimapLoopView {...common} onReady={onShown} /> : <ReticleLoopView {...common} onShown={onShown} />}</Suspense>
+      <Suspense fallback={null}>{mode === "minimap" ? <MinimapLoopView {...common} onReady={onDrawn} /> : <ReticleLoopView {...common} onShown={onDrawn} />}</Suspense>
     </div>
   );
 }
 
-function EffectLoopCard({ part, mode, deps }) {
+function EffectLoopCard({ part, mode, deps, onShown }) {
   const [data, setData] = useState(null);
   const ptfx = usePtfxBase();
   useEffect(() => {
@@ -78,6 +90,7 @@ function EffectLoopCard({ part, mode, deps }) {
   /* Холст проявляется поверх обложки, когда петля нарисовала первый кадр; до того видна обложка. */
   const [shown, setShown] = useState(false);
   const onStatus = useCallback((status) => setShown(Boolean(status.shown)), []);
+  useReportShown(Boolean(data) && loop.status === "ready" && shown, onShown);
   if (!data || loop.status !== "ready") return null;
   return (
     <div className="xw-slide-live" aria-hidden="true" data-fx-card="" data-shown={shown ? "" : undefined}>

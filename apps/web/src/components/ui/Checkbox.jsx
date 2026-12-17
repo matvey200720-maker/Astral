@@ -41,6 +41,8 @@ export default function Checkbox({
   className = "",
   ariaLabel,
   children = null,
+  /* «Частично»: флажок группы, у которой отмечена часть (как `SelectionMark` с `is-mixed` в мастерской). Щелчок включает всех. */
+  mixed = false,
 }) {
   const name = ariaLabel || (typeof label === "string" ? label : undefined);
 
@@ -65,9 +67,10 @@ export default function Checkbox({
         checked={checked}
         disabled={disabled}
         aria-label={name}
+        aria-checked={mixed && !checked ? "mixed" : undefined}
         onChange={(event) => onChange?.(event.target.checked)}
       />
-      <SelectionMark on={checked} />
+      <SelectionMark on={checked} className={mixed && !checked ? "is-mixed" : ""} />
       {children}
     </label>
   );

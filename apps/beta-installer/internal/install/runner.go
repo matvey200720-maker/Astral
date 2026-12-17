@@ -510,13 +510,35 @@ func (r *Runner) hSubmitCode(ctx context.Context, raw json.RawMessage) (any, err
 	if berr != nil {
 		return nil, berr
 	}
+	// Код сайта из имени файла сервер подтверждает сам (вход через Discord уже был на сайте): тогда браузер не нужен.
+	preconfirmed := r.firstPoll(ctx, act, code)
 	r.startPolling(act)
-	if enabled(in.OpenBrowser) {
+	if enabled(in.OpenBrowser) && !preconfirmed {
 		if openErr := r.sys.OpenURL(act.confirmURL); openErr != nil {
 			r.log.Printf("could not open the browser: %v", openErr)
 		}
 	}
 	return act.reply(), nil
+}
+
+// firstPollWait — сколько ждём ответ первого опроса после start; не ответил — браузер открывается, как раньше.
+const firstPollWait = 2 * time.Second
+
+// firstPoll опрашивает только что начатую активацию, если её код взят из имени файла (код сайта): сервер подтверждает
+// такую установку сам. Ответ запоминается в активации, pollLoop разберёт его первым, лишнего запроса нет. Истина — код
+// из имени файла и подтверждённый ответ: тогда браузер не открывается.
+func (r *Runner) firstPoll(ctx context.Context, act *activation, code string) bool {
+	if r.cfg.AutoCode == "" || code != r.cfg.AutoCode {
+		return false
+	}
+	bounded, release := context.WithTimeout(ctx, firstPollWait)
+	defer release()
+	resp, err := r.api.Poll(bounded, act.id, act.machine, string(act.ask))
+	if err != nil {
+		return false
+	}
+	act.first = resp
+	return resp.Status != pollStatusPending
 }
 
 // hostOf — хост (с портом) из адреса; пусто, если адрес не разбирается.

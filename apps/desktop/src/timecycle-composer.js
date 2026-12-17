@@ -8,7 +8,9 @@
  * у игрока пропадали переходы между персонажами, интерьеры, кинотеатр
  * (`rpf-inspector/refine.js` о таких «огрызках» и предупреждает). Теперь
  * основа — файл из той базы update.rpf, на которую складываются все слои,
- * и слои меняют в нём только свои модификаторы.
+ * и слои меняют в нём только свои модификаторы. Файла в этой базе нет, а в
+ * common.rpf он есть — основа оттуда (`baseSource`, `common-base.js` движка):
+ * его и читает игра, а «огрызок» из одних слоёв её роняет.
  *
  * Сверху ложатся правки мастерской (`workshop-overlays.js`): килл-эффект,
  * поставленный своим патчем, переживает пересборку каталога и выигрывает у
@@ -122,6 +124,7 @@ export async function materializeTimecycleEntry(
     entry,
     archiveTarget,
     baseArchive,
+    baseSource = null,
     baseSha256 = null,
     targetKey,
     edition,
@@ -154,6 +157,7 @@ export async function materializeTimecycleEntry(
         format: 1,
         entry,
         base: needsBase ? base : null,
+        ...(baseSource ? { common: await sha256File(baseSource.archivePath) } : {}),
         layers: composition.map((layer, index) => ({
           sha256: layer.sha256,
           priority: layer.merge?.priority ?? 0,
@@ -191,8 +195,9 @@ export async function materializeTimecycleEntry(
         await extract({
           archivePath: baseArchive,
           entry,
-          output: file,
           archiveTarget,
+          ...baseSource,
+          output: file,
           edition,
           gameRoot,
         });

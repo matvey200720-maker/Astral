@@ -38,7 +38,7 @@ import {
 } from "../../../../../features/catalog/prize-pack.js";
 import { isCatalogWork } from "../../../../../features/workshop/works/catalog-work.js";
 import { useLoopAvailability } from "../../../../../features/live-loop/useLoopAvailability.js";
-import { LOOP_PREVIEW_MODES, loopCardModeOfPart, modsWantLoops, useKnownWeaponGroups } from "../../../../../features/live-loop/loop-preview-source.js";
+import { LOOP_PREVIEW_MODES, loopCardModeOfPart, modsWantLoops, ownEffectRefused, useKnownWeaponGroups, useOwnEffectRefusals } from "../../../../../features/live-loop/loop-preview-source.js";
 import { usePreviewPoster } from "../../../../../features/live-loop/loop-poster.js";
 import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
 import { packContentsCopy } from "../../../../../features/catalog/pack-contents-copy.js";
@@ -244,12 +244,25 @@ function ComponentsFallback() {
 /* ---------- кадры сцены ---------- */
 
 // Кадры, которые рисует галерея: свои, а у таймцикла без ролика — лист суток.
-function useSceneItems({ kind, page, loopPart }) {
+function useSceneItems({ kind, page, loopPart, mod, refusals }) {
   return useMemo(() => {
     const scene = sceneOfPage({ kind, page });
     /* Одиночный трассер, попадания и килл-эффект с записанной петлёй: первым кадром сразу ролик, фото-обложек в ленте нет. */
-    return loopPart ? loopFirstScene({ scene, part: loopPart, cover: page.headCover }) : scene;
-  }, [kind, page, loopPart]);
+    if (loopPart) return loopFirstScene({ scene, part: loopPart, cover: page.headCover });
+    return refusals ? withRefusalNotes(scene, { kind, page, mod }) : scene;
+    // `refusals` — счёт частей без петли (`useOwnEffectRefusals`): кадры пересобираются, когда о новой части это узнали.
+  }, [kind, page, loopPart, mod, refusals]);
+}
+
+/* Кадр части, чьё попадание — свои частицы автора без кита: на нём обложка печи, а почему ролика нет — в подсказке кадра (`note`), не надписью на картинке. */
+function withRefusalNotes(scene, { kind, page, mod }) {
+  const partOf = (entry) => {
+    if (kind === WIDE_PLAIN) return entry.item?.src && entry.item.src === page.headCover ? mod : null;
+    if (kind !== WIDE_REDUX || !entry.key?.startsWith("part:")) return null;
+    const id = entry.key.slice(5);
+    return (Array.isArray(page.contents) ? page.contents : []).find((tile) => tile?.mod?.id === id)?.mod || null;
+  };
+  return scene.map((entry) => (ownEffectRefused(partOf(entry)) ? { ...entry, note: tr("Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает") } : entry));
 }
 
 function sceneOfPage({ kind, page }) {
@@ -455,10 +468,12 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   /* Какие режимы живой петли записаны (кнопка «Предпросмотр» у трассера, попаданий и килла и живой кадр карточки); пока манифест не прочитан — как раньше. Манифест читается,
      только если у мода или его частей есть вид с петлёй. */
   useLoopAvailability(modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]));
+  /* Попадание оказалось своими частицами автора без кита (`ownEffectRefused`): кадр части — снова её обложка, ролика и значка запуска нет. */
+  const refusals = useOwnEffectRefusals();
   const copy = cardWideCopy(view.language);
   /* Режим петли у самого мода: у одиночной части-эффекта (не у сборки) с записанной петлёй — или пока манифест не ответил: тогда на кадре ждут постер ролика, а не фото. */
   const loopPart = kind === WIDE_PLAIN && loopCardModeOfPart(view.mod) ? view.mod : null;
-  const scene = useSceneItems({ kind, page, loopPart });
+  const scene = useSceneItems({ kind, page, loopPart, mod: view.mod, refusals });
   /* После «назад» из редактора выбранный ствол тот же, а не первый кадр (`editor-return.js`: выбор запоминается вместе с прокруткой). */
   const [active, setActive] = useState(() =>
     Math.max(
@@ -588,8 +603,11 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
       return { play: false, label: tr("3D-предпросмотр") };
     if (found.type === "person")
       return { play: false, label: tr("Примерка на персонаже") };
-    if (found.type === "mod" || found.type === "part")
-      return { play: false, live: true, label: tr("Живой предпросмотр") };
+    if (found.type === "mod" || found.type === "part") {
+      /* Прицел стоит ровно в середине кадра: значок ▶ уезжает в угол, чтобы не закрыть его (16.12.2026). */
+      const kind = found.type === "mod" ? previewKindOfMod(view.mod) : found.kind;
+      return { play: false, live: true, label: tr("Живой предпросмотр"), ...(kind === "crosshair" ? { corner: true } : {}) };
+    }
     return null;
   };
   /* Нажатие на текущий кадр: его вид встаёт прямо в кадр; у просто фото вида нет — ничего не открывается. */

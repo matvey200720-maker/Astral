@@ -811,7 +811,8 @@ async function rebaseDirectUpdate({
               Boolean(astralContainerOf(entry)) ||
               entry.startsWith(`${ASTRAL_CONTAINER_ROOT}/`) ||
               previouslyCarried.has(entry) ||
-              layers.some((layer) => layer?.action === "import")
+              /* `overCommon` — файла в архиве игры не было, она читала его из common.rpf (`common-base.js`). */
+              layers.some((layer) => layer?.action === "import" || layer?.overCommon === true)
             );
           })
           .map(([entry]) => entry)

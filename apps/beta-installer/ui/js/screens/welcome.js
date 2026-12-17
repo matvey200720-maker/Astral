@@ -25,8 +25,16 @@ const BUTTONS = {
   site: ["welcome.openSite", "secondary", "external", null, true, "openSite"],
   submit: ["welcome.submit", "primary", null, "arrow", true, "submitCode"],
   change: ["ready.change", "ghost", "folder", null, false, "chooseInstallDir"],
-  launch: ["existing.launch", "primary", "play", null, true, "launch"],
-  reinstall: ["existing.reinstall", "secondary", "refresh", null, true, "reinstall"],
+  // Установленный Astral предлагается переустановить, а не ставить заново (владелец 16.12.2026): «Переустановить» главная.
+  launch: ["existing.launch", "secondary", "play", null, true, "launch"],
+  reinstall: [
+    "existing.reinstall",
+    "primary",
+    "refresh",
+    null,
+    true,
+    "reinstall",
+  ],
 };
 
 function makeButton(t, actions, name, extra) {
@@ -241,6 +249,8 @@ export function mountExisting(ctx) {
   const installDir = state.init?.installDir;
   const where = installDir ? kv([{ label: t("ready.folder"), value: node(["span.path.selectable", { title: String(installDir) }, shortenPath(installDir)]) }]) : null;
   const body = [node(["div.body-center", callout({ tone: "info", text: t("existing.hint") }), where].filter(Boolean))];
-  const foot = ["launch", "reinstall"].map((name) => makeButton(t, actions, name));
+  const foot = ["reinstall", "launch"].map((name) =>
+    makeButton(t, actions, name),
+  );
   return { el: screen("existing", { title, text, body, foot }) };
 }

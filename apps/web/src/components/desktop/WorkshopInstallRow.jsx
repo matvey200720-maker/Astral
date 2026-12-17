@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import Button from "../ui/Button.jsx";
 import FailureDetails from "../../features/downloads/FailureDetails.jsx";
+import ArchiveFullSlot from "../../features/downloads/ArchiveFullSlot.jsx";
 import { humanFailure } from "../../utils/installFailure.js";
 import ForeignBuildChoice, {
   isForeignBuildFailure,
@@ -447,6 +448,7 @@ export default function WorkshopInstallRow({
   onCancel = refuse,
   onNotice = noop,
   onOpenLogs,
+  help = null,
   language = "ru",
   hero = false,
   index = 0,
@@ -519,6 +521,9 @@ export default function WorkshopInstallRow({
         <ForeignBuildChoice language={language} onDecided={retry} />
       )}
       {restorable && <ForeignScatterChoice onRestore={restoreSaved} />}
+      {failed && !foreignBuild && (
+        <ArchiveFullSlot detail={job.errorDetail || job.error} help={help} />
+      )}
     </>
   );
   const detailsProps = failureDetailsProps(job, language, onOpenLogs);

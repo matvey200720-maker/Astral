@@ -898,6 +898,12 @@ contextBridge.exposeInMainWorld("modovik", {
     ipcRenderer.on(IPC.STORAGE_PROGRESS, wrapped);
     return () => ipcRenderer.removeListener(IPC.STORAGE_PROGRESS, wrapped);
   },
+  /* Сводка «Хранилища» после обхода или поправки: то же, что отдаёт `getStorageStatus`, но присланное, а не спрошенное. */
+  onStorageUsage: (listener) => {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on(IPC.STORAGE_USAGE, wrapped);
+    return () => ipcRenderer.removeListener(IPC.STORAGE_USAGE, wrapped);
+  },
   /*
    * Внимание к окну: фокус, свёрнутость, блокировка экрана, сон и питание —
    * то, чего страница о себе не знает (`apps/desktop/src/window-attention.js`).
@@ -1003,6 +1009,8 @@ contextBridge.exposeInMainWorld("modovik", {
   },
   attention: {
     get: () => invoke(IPC.WINDOW_ATTENTION_GET),
+    /* Первый кадр после разворачивания нарисован (`restore-frame-probe.js` окна): главный пишет строку в журнал. */
+    frame: (payload) => invoke(IPC.WINDOW_FIRST_FRAME, payload),
     subscribe: (listener) => {
       let live = true;
       let heard = false;

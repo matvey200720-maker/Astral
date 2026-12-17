@@ -10,7 +10,8 @@
  *   sheet-<лист>.dds     — только листы, что у автора НЕ как в игре (совпавшие с игрой окно берёт из базы игрока; пустышки 4×4 — крошечные)
  *
  * Набор лежит на CDN папкой `sha256/<SET>/` (как петли, `docs/fx-loops.md`): `manifest.json` и файлы `<id>/<имя>`; SET — sha256 манифеста, константа в коде
- * (`apps/api/src/fx-hit-kits-set.js`). В записи части (`domain.hitKit`) — только дескриптор `{ id, sha256 }`: id кита и sha256 его описи (`hitKitDigest`).
+ * (`apps/api/src/fx-hit-kits-set.js`) или поле `set` дескриптора. В записи части (`domain.hitKit`) — только дескриптор: id кита, sha256 его описи
+ * (`hitKitDigest`) и, у частей новее набора сборки, SET их собственного набора.
  * Пакет чистый: ни DOM, ни Node.
  */
 
@@ -34,12 +35,19 @@ export class HitKitError extends Error {
   }
 }
 
-/** Дескриптор в записи части (`domain.hitKit`) или `null`: только `{ id, sha256 }`, лишних ключей нет. */
+const DESCRIPTOR_KEYS = new Set(["id", "sha256", "set"]);
+const isHex = (value) => typeof value === "string" && HEX.test(value);
+
+/**
+ * Дескриптор в записи части (`domain.hitKit`) или `null`: `{ id, sha256 }` — кит набора этой сборки (`fx-hit-kits-set.js`), `{ id, sha256, set }` — кит
+ * своего набора на CDN (`sha256/<set>/`). Второй вид (16.12.2026) нужен новым редуксам: их кит делает станция, а константа сборки о нём знать не может —
+ * у TEIKO V2 окно попаданий было чёрным, пока набор жил только в коде. Лишних ключей нет.
+ */
 export function hitKitDescriptor(value) {
-  if (!isObject(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== 2 || !keys.includes("id") || !keys.includes("sha256")) return null;
-  return typeof value.id === "string" && HIT_KIT_ID.test(value.id) && typeof value.sha256 === "string" && HEX.test(value.sha256) ? { id: value.id, sha256: value.sha256 } : null;
+  if (!isObject(value) || !Object.keys(value).every((key) => DESCRIPTOR_KEYS.has(key))) return null;
+  if (typeof value.id !== "string" || !HIT_KIT_ID.test(value.id) || !isHex(value.sha256)) return null;
+  if (value.set === undefined) return { id: value.id, sha256: value.sha256 };
+  return isHex(value.set) ? { id: value.id, sha256: value.sha256, set: value.set } : null;
 }
 
 /** Опись кита одной строкой: `имя:sha256:размер` по возрастанию имени. Её хэш — `sha256` дескриптора. */

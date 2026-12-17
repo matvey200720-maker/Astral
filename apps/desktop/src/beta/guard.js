@@ -19,7 +19,15 @@ import systemFsp from "node:fs/promises";
 
 import { createBetaApi, verdictOf } from "./api.js";
 import { resolveLayout } from "./layout.js";
-import { betaText, pickBetaLanguage, revokedDialogText, supportCode } from "./messages.js";
+import {
+  betaText,
+  moveDialogText,
+  moveWaitText,
+  pickBetaLanguage,
+  revokedDialogText,
+  supportCode,
+} from "./messages.js";
+import { openUrl as openLink } from "../elevation.js";
 import { DEFAULT_BRANCH, branchOfRoot } from "./branches.js";
 import { BETA_PRODUCT_NAME, readBetaBuildConfig } from "./build-config.js";
 import { generateDeviceKey, validDeviceKey } from "./dpop.js";
@@ -43,6 +51,9 @@ const CLOCK_BACK_TOLERANCE_MS = 5 * 60 * 1000;
 const UPDATE_MARKERS = ["app.new", "app.old", "beta.new", "beta.old"];
 // Метка «не знаем» для ответа «доступ есть» с ключом, которым интерфейс не открывается.
 const UNPROVEN_KEY = "pak_key_unproven";
+// Перенос доступа на эту копию через сайт (окно «установка заменена»): шаг опроса сервера и сколько ждём вход на сайте.
+const MOVE_POLL_MS = 3000;
+const MOVE_WAIT_MS = 10 * 60 * 1000;
 
 // Ключи текста окна-ошибки и окна «повторить» по причине.
 const ERROR_TEXT = Object.fromEntries([
@@ -121,11 +132,14 @@ export function createBetaGuard(overrides = {}) {
   const sleep = option("sleep", () => (ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const loadBundle = option("loadBundle", () => (opts) => loadBetaWebBundle({ ...opts, scan: scanPakOffThread }));
   const checkPakKey = option("checkPakKey", () => pakOpensWith);
+  const openUrl = option("openUrl", () => openLink);
+  const movePollMs = option("movePollMs", () => MOVE_POLL_MS);
 
   let buildConfig = null;
   let state = null;
   let stopping = false; // доступ закрыт: окно показано или показывается, новых запросов не принимаем
   let rechecking = false;
+  let moving = false; // идёт перенос доступа на эту копию (окна «заменена» и «ждём вас на сайте»)
   let timer = null;
   let resumeHandler = null;
   let session = null; // снимок окружения текущего start (electron, язык, продукт, журнал)
@@ -283,6 +297,106 @@ export function createBetaGuard(overrides = {}) {
     }
     const label = verdict.status ? `${verdict.reason} ${verdict.status}` : verdict.reason;
     log("info", `сервер недоступен (${label})`);
+  }
+
+  // --- перенос доступа сюда -----------------------------------------------
+  // Установку заменила другая (на этом или другом ПК): человек сам решает вернуть доступ сюда. Лаунчер открывает страницу
+  // сайта /beta/move, человек входит через Discord и жмёт «Перенести сюда», сервер возвращает эту установку (тот же id и
+  // ключ интерфейса), а лаунчер раз в 3 секунды спрашивает его (unlock) до 10 минут и сам продолжает запуск. Ничего не
+  // стирается; отказ, закрытое окно и истёкшие 10 минут — прежнее окно «установка заменена» и выход.
+  function moveAddress(ctx) {
+    try {
+      const base = new URL(ctx.apiOrigin);
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+      if (base.protocol !== "https:" && !(base.protocol === "http:" && local))
+        return null;
+      const address = new URL("/beta/move", base.origin);
+      address.searchParams.set("activation", ctx.activationId);
+      return address.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  // Исход: "moved" — доступ вернули, можно проверять заново; "busy" — перенос уже идёт; "no" — окно «закрыт» как раньше.
+  async function offerMove(ctx) {
+    if (moving) return "busy";
+    const address = stopping || !ctx.deviceKey ? null : moveAddress(ctx);
+    if (!address) return "no";
+    moving = true;
+    try {
+      const offer = moveDialogText(session.lang, ctx.serial ?? "");
+      const choice = await showDialog({
+        type: "warning",
+        title: offer.title,
+        message: offer.message,
+        detail: offer.detail,
+        buttons: [offer.move, offer.close],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (choice !== 0) return "no";
+      log("info", "перенос доступа: открываю сайт");
+      try {
+        await openUrl(session.electron.shell, address);
+      } catch (error) {
+        log("warn", "перенос доступа: сайт не открылся", textOf(error));
+      }
+      return (await waitForMove(ctx)) ? "moved" : "no";
+    } finally {
+      moving = false;
+    }
+  }
+
+  async function waitForMove(ctx) {
+    const wait = moveWaitText(session.lang);
+    const closer = new AbortController();
+    let cancelled = false;
+    const shown = showDialog({
+      type: "info",
+      title: wait.title,
+      message: wait.message,
+      buttons: [wait.cancel],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      signal: closer.signal,
+    }).then(() => {
+      cancelled = true;
+    });
+    const api = apiFor(ctx.apiOrigin, ctx.deviceKey, ctx.appVersion);
+    let moved = false;
+    for (
+      let polls = 0;
+      !cancelled && polls < MOVE_WAIT_MS / movePollMs;
+      polls += 1
+    ) {
+      await sleep(movePollMs);
+      if (cancelled) break;
+      let verdict;
+      try {
+        verdict = await api.launcher("unlock", launcherBody(ctx));
+      } catch {
+        continue; // сбой запроса — ждём дальше
+      }
+      if (verdict.kind === "ok") {
+        moved = true;
+        break;
+      }
+      // Другая причина отказа (не «заменена»): перенос тут не поможет, прежнее окно скажет, что случилось.
+      if (verdict.kind === "revoked" && verdict.reason !== "server_replaced")
+        break;
+    }
+    closer.abort();
+    await shown;
+    log(
+      "info",
+      moved
+        ? "перенос доступа: сервер вернул установку"
+        : "перенос доступа: не дождались",
+    );
+    return moved;
   }
 
   // --- доступ закрыт ------------------------------------------------------
@@ -634,7 +748,14 @@ export function createBetaGuard(overrides = {}) {
         activate(ctx, result);
         return { ok: true, active: true };
       }
-      if (outcome.revoked) return stopRevoked(outcome.revoked, ctx);
+      if (outcome.revoked) {
+        if (
+          outcome.revoked === "server_replaced" &&
+          (await offerMove(ctx)) === "moved"
+        )
+          continue;
+        return stopRevoked(outcome.revoked, ctx);
+      }
       if (outcome.stop) return blockAndExit(outcome.stop, ctx, outcome.detail ?? "");
 
       const choice = await showDialog(retryDialog(outcome.retry));
@@ -705,6 +826,13 @@ export function createBetaGuard(overrides = {}) {
       }
 
       if (verdict.kind === "revoked") {
+        const move =
+          verdict.reason === "server_replaced" ? await offerMove(ctx) : "no";
+        if (move === "busy") return;
+        if (move === "moved") {
+          rechecking = false;
+          return recheck();
+        }
         await stopRevoked(verdict.reason, ctx);
         return;
       }
@@ -756,8 +884,39 @@ export function createBetaGuard(overrides = {}) {
     const verdict = await verdictOf(response);
     // пока первый ответ уже закрывает доступ, второй застаёт пустое состояние — игнорируем
     if (verdict.kind !== "revoked" || !state || stopping) return response;
+    if (verdict.reason === "server_replaced") {
+      void moveOrStop();
+      return response;
+    }
     void stopRevoked(verdict.reason, { serial: state.serial });
     return response;
+  }
+
+  // Ответ обновителя сказал «заменена»: сначала предлагаем вернуть доступ сюда, иначе окно «доступ закрыт», как раньше.
+  async function moveOrStop() {
+    const held = state;
+    if (!held) return;
+    const ctx = Object.assign(
+      Object.fromEntries([
+        ...entriesOf(held, [
+          "layout",
+          "activationId",
+          "machine",
+          "serial",
+          "apiOrigin",
+          "deviceKey",
+        ]),
+        ["appVersion", held.version],
+      ]),
+      appPaths(),
+    );
+    const move = await offerMove(ctx);
+    if (move === "busy") return;
+    if (move === "moved") {
+      void recheck();
+      return;
+    }
+    await stopRevoked("server_replaced", { serial: held.serial });
   }
 
   function pakKey() {

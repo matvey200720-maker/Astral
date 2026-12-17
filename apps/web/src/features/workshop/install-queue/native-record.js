@@ -23,7 +23,8 @@ import {
 import { readWorkshopProjects } from "../../../components/desktop/workshop/workshop-project.js";
 import { STUDIO_TRACE_RECORDS } from "../../../workshop-library.js";
 import { retireSourceMod } from "../../library/supersede.js";
-import { recordProjectInstallation } from "./project-installs.js";
+import { ONE_PER_GAME_KINDS } from "../../library/one-per-game.js";
+import { keepProjectInstallation } from "./project-installs.js";
 import { tr } from "../../../locales/ui.js";
 
 const stamp = () => new Date().toISOString();
@@ -33,7 +34,7 @@ const stamp = () => new Date().toISOString();
  * на этой игре уходят вместе с прежними версиями этой. Иначе дополнительные записи старой (маска карты, дальность радара,
  * метка и маршрут GPS) остались бы в игре под новой.
  */
-export const ONE_PER_GAME_KINDS = new Set(["native-minimap"]);
+export { ONE_PER_GAME_KINDS };
 
 const place = (value) =>
   String(value || "")
@@ -103,6 +104,7 @@ async function recordNativeVersion({
   installed,
   gameRoot = "",
   report = null,
+  title = "",
 }) {
   const record = {
     ...installed,
@@ -126,8 +128,10 @@ async function recordNativeVersion({
     ...earlier.map((entry) => entry.item),
     ...tracedInstalls(kind, record.restorePointId),
   ];
-  recordProjectInstallation(projectId, record);
-  if (!previous.length) return record;
+  /* Новая версия уже в игре: не легла запись — предупреждение к итогу, а не отказ (`keepProjectInstallation`). Прежние
+     точки в этом случае остаются лежать: уйти им можно, только когда новая точка записана. */
+  const kept = keepProjectInstallation(projectId, record, { title });
+  if (kept.warning || !previous.length) return record;
   /* Уборка — второй проход по архиву, такой же долгий, как запись. Очередь
      показывает его отдельным шагом, иначе строка сорок секунд стояла бы на
      «Применение» без объяснения, чего ещё ждут. */
@@ -173,13 +177,19 @@ async function recordNativeVersion({
     const closed = replacedBy(
       earlier.filter((entry) => entry.ownerId === ownerId).map((entry) => entry.item),
     );
-    if (closed.length) recordProjectInstallation(ownerId, closed);
+    if (closed.length) keepProjectInstallation(ownerId, closed, { title });
   }
-  recordProjectInstallation(projectId, [
-    ...replacedBy(
-      earlier.filter((entry) => entry.ownerId === projectId).map((entry) => entry.item),
-    ),
-    current,
-  ]);
+  keepProjectInstallation(
+    projectId,
+    [
+      ...replacedBy(
+        earlier
+          .filter((entry) => entry.ownerId === projectId)
+          .map((entry) => entry.item),
+      ),
+      current,
+    ],
+    { title },
+  );
   return current;
 }

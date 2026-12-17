@@ -222,6 +222,23 @@
     opacity: 1;
   }
 
+  /* Вид не открылся, а фото части есть: причина маленькой строкой у нижнего края кадра, фото целиком видно (16.12.2026). */
+  .desktop-app .pv-note {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    margin: 0 auto;
+    max-width: min(560px, calc(100% - 24px));
+    padding: 6px 12px;
+    border-radius: var(--astral-radius);
+    background: rgba(0, 0, 0, 0.62);
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-micro);
+    line-height: 1.35;
+    text-align: center;
+  }
+
   .desktop-app .pv-failure {
     margin: auto;
     max-width: 52ch;
@@ -333,6 +350,17 @@
     border-radius: var(--astral-radius-lg);
   }
 
+  /* Живой прицел карточки (`ReticleView`): экран игры — чёрный, тем же цветом, что холст мини-карты (`.pv-minimap-gfx-canvas`). Кадра игры под прицелом нет
+     (владелец 16.12.2026: «прицел должен быть как миникарта, просто на чёрном фоне»). */
+  .desktop-app .pv-reticle .reticle-live-preview .hud-preview-frame {
+    background: #000;
+  }
+
+  /* Поля слайда вокруг экрана игры (у 4:3 они шире) — того же чёрного: весь слайд одно чёрное поле, границы кадра не видно. */
+  .desktop-app .pv-reticle {
+    background: #000;
+  }
+
   .desktop-app .pv-reticle-gfx figcaption {
     color: var(--astral-ink-muted);
     font-size: var(--astral-text-small);
@@ -431,61 +459,5 @@
 
   .desktop-app .pv-inline[data-shown] .pv-inline-controls {
     opacity: 1;
-  }
-
-  /*
-   * Прицел на кадре игры (`ReticleGameView`): запись стрельбы во весь кадр, прицел автора в размере игры, лупа в правом нижнем углу кадра.
-   */
-  .desktop-app .pv-reticle-game {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    container-type: size;
-  }
-
-  .desktop-app .pv-reticle-game-frame {
-    position: relative;
-    flex: none;
-    width: min(100cqw, calc(100cqh * 16 / 9));
-    aspect-ratio: 16 / 9;
-    overflow: hidden;
-    border-radius: var(--astral-radius-lg);
-    background: var(--astral-void);
-  }
-
-  .desktop-app .pv-reticle-game canvas,
-  .desktop-app .pv-reticle-game-art {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .desktop-app .pv-reticle-game-loupe {
-    position: absolute;
-    right: 2.5%;
-    bottom: 4%;
-    width: 30%;
-    aspect-ratio: 4 / 3;
-    overflow: hidden;
-    border: 2px solid var(--astral-line-strong);
-    border-radius: var(--astral-radius-lg);
-    background: var(--astral-void);
-    box-shadow: var(--astral-shadow-float);
-  }
-
-  .desktop-app .pv-reticle-game-zoom {
-    position: absolute;
-    top: 8px;
-    left: 10px;
-    padding: 2px 8px;
-    border-radius: var(--astral-radius-sm);
-    background: color-mix(in srgb, var(--astral-void) 72%, transparent);
-    color: var(--astral-ink);
-    font-size: var(--astral-text-small);
   }
 }

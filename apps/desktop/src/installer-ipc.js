@@ -1,3 +1,4 @@
+import { hiddenMailbox } from "./hidden-mailbox.js";
 import {
   announceLaneLimitChanged,
   downloadSignedPackage,
@@ -664,6 +665,8 @@ export function registerInstallerIpc({
         });
       } finally {
         if (operationId) activeOperations.delete(operationId);
+        /* Установка писала в кэш: опись «Хранилища» уточнится в фоне, когда всё стихнет (`storage-usage.js`). */
+        desktopStorage().noteChanged?.("install");
       }
     }),
   );
@@ -726,17 +729,9 @@ export function registerInstallerIpc({
         /* Контейнеры слоя Astral (арена автора, залазы, интерьеры) перечитываются до подмены update.rpf (`dlc-archive-check.js`). */
         layerVerifier: layerContainersVerifier(),
       });
-      return updateRoom.withUpdateRoom(
-        async () => installPackage(await request()),
-        {
-          stateDir: storageOptions.stateDir,
-          targetId: game.id,
-          gameRoot: game.path,
-          assertRuntimeSafety,
-          wantedBytes: updateRoom.updateWantedBytes(value.manifest),
-          releasedModIds: value.replaceModIds || [],
-        },
-      );
+      const singleRoom = updateRoom.catalogRoomOptions({ items: [{ manifest: value.manifest, replaceModIds: value.replaceModIds }], game, stateDir: storageOptions.stateDir, assertRuntimeSafety });
+      await updateRoom.assertRoomBeforeBuild(singleRoom);
+      return updateRoom.withUpdateRoom(async () => installPackage(await request()), singleRoom);
     }),
   );
 
@@ -767,7 +762,10 @@ export function registerInstallerIpc({
           return { prefetched: true };
         })()
           .catch((error) => ({ prefetched: false, reason: String(error?.message || error).slice(0, 300) }))
-          .finally(() => prefetches.delete(key));
+          .finally(() => {
+            prefetches.delete(key);
+            desktopStorage().noteChanged?.("prefetch");
+          });
         prefetches.set(key, job);
       }
       return prefetches.get(key);
@@ -834,7 +832,7 @@ export function registerInstallerIpc({
          и каждое сообщение — перерисовка оболочки (см. progress-throttle.js). */
       const sendProgress = createProgressThrottle((progress) => {
         if (!event.sender.isDestroyed()) {
-          event.sender.send(IPC.INSTALL_PROGRESS, progress);
+          hiddenMailbox.send(event.sender, IPC.INSTALL_PROGRESS, progress);
         }
       });
       try {
@@ -1034,6 +1032,8 @@ export function registerInstallerIpc({
         if (overlaysUpdateRoute) engineOptions.overlaysUpdateRoute = overlaysUpdateRoute;
         /* Размер модели в руках (библиотека v2): не штатный размер у пакета оружия — модели перешиваются, пакет ставится локальным пакетом ганпака (`catalog-model-scale.js`); 100 % — как раньше. */
         const modelScale = !many && !removing.length ? Number(common.modelScale) : 1;
+        const updateRoom = await import("./update-room.js");
+        const roomOf = () => updateRoom.catalogRoomOptions({ items, removing, game, stateDir: storageOptions.stateDir, signal: controller.signal, assertRuntimeSafety, onStage: (stage) => { if (stage.state === "start") sendProgress({ operationId, phase: "finalizing", percent: 99, cancellable: false }); } });
         /* Замена вокруг смены размера (`catalog-replacements.js`): своя копия того же мода с другим размером уходит этой же установкой — и в 100 %, и в пачке. */
         {
           const { catalogReplacements } = await import("./catalog-replacements.js");
@@ -1042,6 +1042,8 @@ export function registerInstallerIpc({
             const replaceModIds = catalogReplacements(item, standing, { installingId: item.manifest?.id });
             if (replaceModIds.length || item.replaceModIds?.length) items[index] = { ...item, replaceModIds };
           }
+          /* Место в update.rpf считается до загрузки (`update-room.js: assertRoomBeforeBuild`); раньше правки листов арены: отказ ничего не трогает. */
+          await tracedStep("место в update.rpf", () => updateRoom.assertRoomBeforeBuild(roomOf()));
           /* Правка листов мода арены уходит раньше, чем встанет новый слой мода (установка, обновление, переустановка той же версии): иначе слой мода ложился бы поверх правки, и она числилась бы стоящей, но не была видна. */
           const { uninstallArenaModOverlaysOf } = await import("./catalog-uninstall.js");
           const gone = await uninstallArenaModOverlaysOf({ modIds: [...items.map((item) => item.manifest?.id), ...removing], targetId: game.id, stateDir: storageOptions.stateDir, assertRuntimeSafety });
@@ -1049,20 +1051,7 @@ export function registerInstallerIpc({
         }
         /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): движок отказал «архив за пределом» до записи в игру — дороги и
            растительность уезжают в полосы, установка идёт ещё раз. Строка «Загрузок» на это время — «почти готово», без отмены (слой не рвётся). */
-        const updateRoom = await import("./update-room.js");
-        const catalogRoom = {
-          stateDir: storageOptions.stateDir,
-          targetId: game.id,
-          gameRoot: game.path,
-          signal: controller.signal,
-          assertRuntimeSafety,
-          /* Размер записей в update.rpf и заменяемые работы — словам отказа «Архив игры заполнен»: что не влезло и сколько свободно (`update-room.js: explainArchiveFull`). */
-          wantedBytes: items.reduce((sum, item) => sum + updateRoom.updateWantedBytes(item.manifest), 0),
-          releasedModIds: [...new Set(items.flatMap((item) => item.replaceModIds || []))],
-          onStage: (stage) => {
-            if (stage.state === "start") sendProgress({ operationId, phase: "finalizing", percent: 99, cancellable: false });
-          },
-        };
+        const catalogRoom = roomOf();
         result = await tracedStep("установка пакета", async () => updateRoom.withUpdateRoom(async () => {
           /* Размер у этого пакета не поменять — ниже ставится подписанный пакет в 100 %, а окно получает причину (`scaleSkipped`). */
           let scaleSkipped = null;
@@ -1197,7 +1186,9 @@ export function registerInstallerIpc({
         sendProgress.cancel();
         stopRuntimeWatch();
         activeOperations.delete(operationId);
-        /* Отчёт о хранилище здесь никому не нужен — без него нет второго обхода десятков тысяч файлов. */
+        /* Опись «Хранилища» уточнится в фоне, когда всё стихнет: установка её не ждёт и обхода не запускает (`storage-usage.js`). */
+        desktopStorage().noteChanged?.("install");
+        /* Отчёт о хранилище здесь никому не нужен — приводим кэш к бюджету по описи, которую учёт уже держит. */
         await desktopStorage()
           .prune({ report: false })
           .catch(() => {});
@@ -1252,7 +1243,7 @@ export function registerInstallerIpc({
       if (operationId) activeOperations.set(operationId, controller);
       const sendProgress = (progress) => {
         if (operationId && !event.sender.isDestroyed()) {
-          event.sender.send(IPC.INSTALL_PROGRESS, {
+          hiddenMailbox.send(event.sender, IPC.INSTALL_PROGRESS, {
             operationId,
             ...progress,
           });
@@ -1295,6 +1286,7 @@ export function registerInstallerIpc({
         return removed;
       } finally {
         if (operationId) activeOperations.delete(operationId);
+        desktopStorage().noteChanged?.("uninstall");
       }
     }),
   );

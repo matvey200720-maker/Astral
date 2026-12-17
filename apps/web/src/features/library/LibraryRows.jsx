@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import Button from "../../components/ui/Button.jsx";
-import { PencilSimple, Plus, Trash } from "../../components/ui/icons.jsx";
+import { ArrowsClockwise, PencilSimple, Plus, Trash } from "../../components/ui/icons.jsx";
 import { modSizeBytes, formatSize } from "../../catalog-utils.js";
 import { Card } from "../downloads/ribbon/Lists.jsx";
 import { ribbonCopyFor } from "../downloads/ribbon/ribbon-copy.js";
@@ -8,15 +8,17 @@ import { tr } from "../../locales/ui.js";
 import { bundleCopy } from "../catalog/bundles/bundle-copy.js";
 import { libraryLayout } from "./library-groups.js";
 import { openRowEditor } from "./row-actions.js";
+import { reinstallGone, rowReinstall } from "./reinstall-plan.js";
 
 /* Окна выбора цели для одежды те же, что у корзины и карточки; грузятся, только когда нажали карандаш у вещи. */
 const ClothingChoice = lazy(() => import("../cart/CartClothingChoice.jsx"));
 
 /*
  * Библиотека справа на «Загрузках» (владелец, 16.11.2026, макет v2): то, что стоит в игре, строками. Строка — превью, название жирным, под ним «тип · размер»,
- * справа карандаш и корзина, и больше ничего («никаких выборов»). Карандаш — только там, куда есть идти: у работы мастерской он открывает редактор на ней, у
+ * справа карандаш, «Переустановить» и корзина, и больше ничего («никаких выборов»). Карандаш — только там, куда есть идти: у работы мастерской он открывает редактор на ней, у
  * одежды — окно выбора цели (сменить заменёнку); у остальных на месте карандаша пусто, и корзина остаётся на своём месте. Корзина — то же удаление с тем же подтверждением, что
- * было у плитки Библиотеки (`useLibraryShelfRemoval.jsx`). Количества установленного на экране нет.
+ * было у плитки Библиотеки (`useLibraryShelfRemoval.jsx`). «Переустановить» (16.12.2026, владелец: «на случай очищенной GTA не лазить по мастерской, а просто нажать на кнопку») ставит
+ * вещь строки заново из сохранённого, не открывая редактор (`reinstall-plan.js`); не может — не прячется, а говорит почему и куда идти. Количества установленного на экране нет.
  *
  * Карточки и их данные те же, что у прежней полки (`libraryShelfModel` в `CatalogPages.jsx`): превью — готовая плитка (кадр, пара «вещь → заменёнка», живая обложка
  * работы), ужатая до миниатюры и закрытая от щелчков (`inert`); название и «тип» читаются из неё же. Страница не заводит своих данных.
@@ -82,10 +84,12 @@ function LibraryGroupHead({ group, language, removing, onRemove }) {
   );
 }
 
-function LibraryRow({ card, mods, language, rc, removing, grouped = false, onEdit, onRemove }) {
+function LibraryRow({ card, mods, language, rc, removing, grouped = false, reinstall = null, onEdit, onRemove }) {
   const edit = card.meta?.edit || null;
   const title = titleOf(card);
   const editWords = edit?.type === "clothing" ? rc.editClothing : rc.editWork;
+  /* Переставить нельзя — кнопка на месте, но серая: подсказка называет причину и карандаш, а нажатие говорит то же уведомлением (в `title` на сенсорном и при клавиатуре его не прочесть). */
+  const reinstallWords = reinstall && (reinstall.state.available ? rc.reinstall : rc.reinstallBlocked(reinstall.state.reason, Boolean(edit)));
   return (
     <article
       className="dl-row dl-lib-row"
@@ -117,6 +121,21 @@ function LibraryRow({ card, mods, language, rc, removing, grouped = false, onEdi
         ) : (
           <span className="dl-action-slot" aria-hidden="true" />
         )}
+        {reinstall ? (
+          <button
+            type="button"
+            className="dl-reinstall"
+            title={reinstall.busy ? rc.reinstalling : reinstallWords}
+            aria-label={rc.editLabel(reinstall.busy ? rc.reinstalling : rc.reinstall, title)}
+            aria-busy={reinstall.busy || undefined}
+            aria-disabled={!reinstall.state.available || undefined}
+            data-reinstall={reinstall.state.available ? "ready" : reinstall.state.reason}
+            disabled={removing || reinstall.busy || reinstall.locked}
+            onClick={() => reinstall.onClick(card, reinstallWords)}
+          >
+            <ArrowsClockwise />
+          </button>
+        ) : null}
         <button
           type="button"
           className="dl-trash"
@@ -149,6 +168,8 @@ function LibraryRow({ card, mods, language, rc, removing, grouped = false, onEdi
  * @param {import("react").ReactNode=} props.notices строки сверху (ждёт новой версии, архив не тот)
  * @param {import("react").ReactNode=} props.dialogs окно подтверждения удаления и выбор цели
  * @param {() => void=} props.onOpenCatalog дорога туда, где это берут
+ * @param {(card: object) => object[]=} props.unitsOf установки, что стоят за строкой (корзина и «Переустановить» читают одни и те же)
+ * @param {(units: object[]) => Promise<unknown>=} props.onReinstall «Переустановить»: вернуть вещи строки в игру из сохранённого; нет — кнопки нет
  */
 export default function LibraryRows({
   cards,
@@ -165,6 +186,8 @@ export default function LibraryRows({
   notices = null,
   dialogs = null,
   onOpenCatalog,
+  unitsOf = null,
+  onReinstall = null,
 }) {
   const rc = useMemo(() => ribbonCopyFor(language), [language]);
   const layout = useMemo(() => libraryLayout(cards, groups), [cards, groups]);
@@ -180,6 +203,28 @@ export default function LibraryRows({
     });
   }, [layout]);
   const [choosing, setChoosing] = useState(null);
+  /* Строки, что переставляются прямо сейчас: одна операция за раз — они пишут в один update.rpf, а остальные кнопки ждут. */
+  const [reinstalling, setReinstalling] = useState(() => new Set());
+  const reinstallOf = (card) => rowReinstall(unitsOf?.(card) || [], { gone: reinstallGone() });
+  const reinstall = async (card, hint) => {
+    const state = reinstallOf(card);
+    if (!state.available) {
+      onNotice?.(hint, "info");
+      return;
+    }
+    setReinstalling((previous) => new Set(previous).add(card.id));
+    try {
+      await onReinstall(state.units);
+    } catch {
+      /* Отказ оболочка уже назвала сообщением. */
+    } finally {
+      setReinstalling((previous) => {
+        const next = new Set(previous);
+        next.delete(card.id);
+        return next;
+      });
+    }
+  };
   /* Карандаш: у вещи одежды — окно выбора цели, у работы — редактор на странице мастерской. */
   const onEdit = (card) => {
     const edit = card.meta?.edit;
@@ -230,6 +275,11 @@ export default function LibraryRows({
                 rc={rc}
                 grouped={item.grouped}
                 removing={removingIds.has(item.card.id)}
+                reinstall={
+                  onReinstall && unitsOf
+                    ? { state: reinstallOf(item.card), busy: reinstalling.has(item.card.id), locked: reinstalling.size > 0, onClick: reinstall }
+                    : null
+                }
                 onEdit={onEdit}
                 onRemove={onRemove}
               />

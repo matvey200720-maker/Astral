@@ -31,7 +31,7 @@ import { applyLibraryRemovalResult } from "../../../../workshop-library.js";
 import { WORKSHOP_REMOVAL_STEPS } from "../../../../install-phase.js";
 import { DEFAULT_INSTALL_STEPS } from "../queue.js";
 import { locateLegacyGame } from "../game-root.js";
-import { recordProjectInstallation } from "../project-installs.js";
+import { keepProjectInstallation } from "../project-installs.js";
 import { tr } from "../../../../locales/ui.js";
 import { installBlipIcons } from "./blip-icons.js";
 
@@ -122,9 +122,11 @@ export async function removeWorldMapInstalls({ project, report = null }) {
     throw new Error(failed.message || tr("Не удалось снять карту из игры."));
   applyLibraryRemovalResult(globalThis.localStorage, result);
   const rolledBackAt = new Date().toISOString();
-  const saved = recordProjectInstallation(
+  /* Карта уже снята из игры: не легла запись о снятии — это предупреждение, а не отказ (`keepProjectInstallation`). */
+  const { saved } = keepProjectInstallation(
     project.id,
     active.map((item) => ({ ...item, status: "rolled-back", rolledBackAt })),
+    { title: project.name },
   );
   return {
     removed: active.map((item) => String(item.installId || "")),
@@ -185,7 +187,7 @@ async function restoreStockMap({ project, report }) {
     installedAt: installed.installedAt || new Date().toISOString(),
     replacesInstallIds: replaced.map((item) => item.installId),
   };
-  recordProjectInstallation(project.id, record);
+  keepProjectInstallation(project.id, record, { title: project.name });
   return {
     record,
     installed,
@@ -268,10 +270,10 @@ function islandOutcome(asked, pairs, reported, installed) {
  * карты это не повод не вставать (она ставится пакетом движка и ничего не знает о листах значков): причина уходит в итог. Но
  * если ставить, кроме значков, было нечего (карта равна игровой), отказ — это ошибка установки, а не «готово».
  */
-async function installIconsPart(blipIcons, report) {
+async function installIconsPart(blipIcons, report, project = null) {
   if (!blipIcons) return null;
   try {
-    return await installBlipIcons({ ...blipIcons, report });
+    return await installBlipIcons({ ...blipIcons, project, report });
   } catch (error) {
     return { applied: false, unchanged: false, restored: false, failed: String(error?.message || error).slice(0, 400), notes: [], summary: "", counts: null, record: null };
   }
@@ -340,7 +342,7 @@ async function installWorldMapNow({
    */
   if (stock) {
     const restored = await restoreStockMap({ project, report });
-    const icons = await installIconsPart(blipIcons, report);
+    const icons = await installIconsPart(blipIcons, report, project);
     if (icons?.failed) throw new Error(icons.failed);
     return icons ? { ...restored, icons } : restored;
   }
@@ -451,8 +453,9 @@ async function installWorldMapNow({
         )
         .map((item) => item.installId),
     };
-    recordProjectInstallation(project.id, record);
-    const icons = await installIconsPart(blipIcons, report);
+    /* Карта уже в игре: запись в проект не легла — предупреждение к итогу, а не «Не удалось». */
+    keepProjectInstallation(project.id, record, { title: project.name });
+    const icons = await installIconsPart(blipIcons, report, project);
     return {
       record,
       installed,

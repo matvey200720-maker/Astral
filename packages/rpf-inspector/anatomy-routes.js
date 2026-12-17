@@ -10,12 +10,15 @@
  * Чистый модуль, как `anatomy-drafts.js`: байтов не читает. Единственная внедряемая зависимость — `modifiersOf(путь файла) → имена
  * модификаторов`: слой таймцикла ставится по именам, а имена лежат внутри файла.
  *
+ * И `sheetsOf(путь файла) → имена изменённых листов`: по ним решается, чья часть `graphics.ytd` (`graphics-owner.js`).
+ *
  * Не здесь: эффекты (`core.ypt`, `bloodfx.dat`, привязки трассеров — Р3в), звуки автора (`.awc`), ганпаки и одежда.
  */
 
 import { createHash } from "node:crypto";
 import { getLegacyModTarget } from "@modovik/mod-targets";
 import { exactRouteIndex } from "./rules.js";
+import { GRAPHICS_FILE, graphicsOwner } from "./graphics-owner.js";
 import { postKey } from "./post-key.js";
 import { ARCHIVE_CAPABILITIES, ID_LIMIT, LAYER_STRATEGY, NO_MEDIA, UPDATE_RPF, idPrefixOf, layerContainer, partLabel, payloadName, placementOf, plural } from "./anatomy-drafts.js";
 
@@ -139,7 +142,7 @@ const unique = (list) => [...new Set(list)];
  *   `claimed` — пути записей `update.rpf` (строчными), которые взял этот разбор.
  */
 export async function routeComponentDrafts(anatomy, context = {}) {
-  const { label = "", author = "", archive = "", postUrl = "", sourceOf = (path) => path, modifiersOf = null, inBase = null } = context;
+  const { label = "", author = "", archive = "", postUrl = "", sourceOf = (path) => path, modifiersOf = null, sheetsOf = null, inBase = null } = context;
   const containerSourceOf = context.containerSourceOf ?? sourceOf;
   const unitsById = new Map(anatomy.units.map((unit) => [unit.id, unit]));
   const drafts = [];
@@ -151,8 +154,10 @@ export async function routeComponentDrafts(anatomy, context = {}) {
   /* Исполняемые файлы автора разбор не берёт ни в какую часть (ворота пакета их не пропустят): отчёт называет каждый, часть из-за этого не задерживается. */
   for (const file of anatomy.skipped?.executable || []) problems.push({ code: "executable-dropped", message: `${file.path}: отброшено: исполняемый файл автора ${file.path.split("/").pop()}.`, severity: "warn" });
 
+  const mask = await maskFile(anatomy, unitsById, { sheetsOf, problems });
+
   for (const component of anatomy.components) {
-    const members = component.units.map((id) => unitsById.get(id));
+    const members = withMask(component, component.units.map((id) => unitsById.get(id)), mask);
     if (!ROUTE_SLOTS.includes(component.slot)) {
       if (!members.every((unit) => unit.type === "container")) deferred.push({ slot: component.slot, kind: component.kind, why: "эффекты и звуки — Р3в" });
       continue;
@@ -169,6 +174,41 @@ export async function routeComponentDrafts(anatomy, context = {}) {
     }
   }
   return { drafts, problems, deferred, claimed };
+}
+
+/* ---------------------------------------------------------------- graphics.ytd: мини-карта или переключатель */
+
+/** `graphics.ytd` автора, который едет с «Мини-картой»: `{ unit, file }`; остаётся в оптимизации — `null`. */
+async function maskFile(anatomy, unitsById, { sheetsOf, problems }) {
+  if (!sheetsOf) return null;
+  const unitsOf = (slot) => anatomy.components.filter((item) => item.slot === slot).flatMap((item) => item.units.map((id) => unitsById.get(id)));
+  const unit = unitsOf("optimization-toggles").find((item) => item.type === "route" && item.files.some((file) => lower(file.path) === GRAPHICS_FILE));
+  if (!unit) return null;
+  const file = unit.files.find((item) => lower(item.path) === GRAPHICS_FILE);
+  const changed = await sheetsOf(file.path);
+  if (!changed) {
+    problems.push({ code: "graphics-unread", message: `${file.path}: листы не сравнены со штатными — файл остаётся в оптимизации, маска радара автора не проверена.`, severity: "warn" });
+    return null;
+  }
+  const owner = graphicsOwner(changed);
+  if (!owner) return null;
+  const hasMinimap = unitsOf("minimap").some((item) => item.type !== "container" && item.files.some((one) => installOf(item, one)));
+  if (owner === "mixed" || !hasMinimap) {
+    const why = hasMinimap
+      ? `кроме маски радара автор изменил другие листы (всего ${changed.length}) — файл остаётся в оптимизации, «Мини-карта» без неё встаёт со штатной маской`
+      : "изменена маска радара, а своей мини-карты у автора нет — файл остаётся в оптимизации";
+    problems.push({ code: "radar-mask-apart", message: `${file.path}: ${why}.`, severity: "warn" });
+    return null;
+  }
+  return { unit, file };
+}
+
+/** Состав компонента с учётом переезда: у оптимизации файла нет, у мини-карты он своей единицей. */
+function withMask(component, members, mask) {
+  if (!mask) return members;
+  if (component.slot === "optimization-toggles") return members.map((unit) => (unit === mask.unit ? { ...unit, files: unit.files.filter((file) => file !== mask.file) } : unit)).filter((unit) => unit.files.length);
+  if (component.slot !== "minimap") return members;
+  return [...members, { ...mask.unit, id: "route:radar-mask", files: [mask.file], kindBy: "content", kindNote: "маска радара автора в graphics.ytd" }];
 }
 
 /* ---------------------------------------------------------------- состав пакетов компонента */

@@ -69,6 +69,22 @@ export const BLEND_MODES = freeze(
 export const MODEL_SCALE = freeze({ min: 0.5, max: 2, standard: 1 });
 export const MODEL_OPACITY = freeze({ min: 0.1, max: 1, standard: 1 });
 export const MODEL_MATERIAL_OPACITY = freeze({ glass: 0.35, xray: 0.8 });
+/**
+ * Непрозрачность после смены материала. Со штатного на стекло или рентген, если
+ * человек её не трогал (100 %), материал ставит свою; обратно на штатный она
+ * возвращается к 100 %, если осталась ровно такой, какую поставил материал.
+ * Стекло ↔ рентген и своя прозрачность человека остаются как есть.
+ */
+export const opacityAfterMaterial = (was, next, opacity) => {
+  const own = normalizeModelOpacity(opacity);
+  const before = normalizeModelMaterial(was);
+  const after = normalizeModelMaterial(next);
+  if (before === "standard" && after !== "standard" && own === MODEL_OPACITY.standard)
+    return MODEL_MATERIAL_OPACITY[after];
+  if (before !== "standard" && after === "standard" && own === MODEL_MATERIAL_OPACITY[before])
+    return MODEL_OPACITY.standard;
+  return own;
+};
 
 const BLEND_IDS = new Set(BLEND_MODES.map((mode) => mode.id));
 const GLOW_MODE_IDS = new Set(GLOW_GAME_MODES.map((mode) => mode.id));

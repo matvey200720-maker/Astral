@@ -5,7 +5,8 @@
  * какие правила частиц показывают записи и какая запись отвечает за пару
  * «кость × класс оружия». Файл собирается здесь, на компьютере игрока, из
  * его собственного bloodfx.dat — из той базы update.rpf, на которую
- * складываются все слои.
+ * складываются все слои. Нет его в update.rpf — из common.rpf (`baseSource`,
+ * `@modovik/install-engine/common-base.js`): тогда и игра читает его оттуда.
  *
  *  • Правки всех установленных слоёв складываются в одну. Два мода, которые
  *    спорят за одну клетку или одно поле, — отказ до записи в игру, а не
@@ -35,8 +36,15 @@ import { fingerprintSha256 as sha256File } from "@modovik/install-engine/file-fi
 import {
   BLOOD_ROUTING_STRATEGY,
   applyBloodRouting,
+  bloodPatchPlaces,
+  bloodPatchWithout,
+  bloodPlacesDiffering,
+  bloodPlacesHeld,
+  hasBloodPlaces,
+  joinBloodPlaces,
   mergeBloodRouting,
   parseBloodFx,
+  restoreBloodPlaces,
   serializeBloodFx,
   skippedRoutingNotes,
 } from "@modovik/bloodfx";
@@ -139,6 +147,7 @@ export async function materializeBloodRoutingEntry(
     entry,
     archiveTarget,
     baseArchive,
+    baseSource = null,
     composedCore = null,
     targetKey,
     edition,
@@ -152,17 +161,20 @@ export async function materializeBloodRoutingEntry(
   if (!layers?.length) throw new Error(`Нет активных слоёв крови: ${entry}`);
   if (layers.some((layer) => layer.merge?.strategy !== BLOOD_ROUTING_STRATEGY))
     throw new Error(`Несовместимые слои крови в ${entry}.`);
-  const ordered = [...layers].sort((left, right) =>
-    left.modId.localeCompare(right.modId),
-  );
+  /* Порядок установки (слои записи), не имена: при пересечении маршрута или поля берёт часть, поставленная позже (`mergeBloodRouting`,
+     слово владельца 27.11.2026). Тот же порядок — в отпечатке: другой порядок даёт другой файл. */
+  const ordered = [...layers];
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify({
         base: await sha256File(baseArchive),
+        ...(baseSource ? { common: await sha256File(baseSource.archivePath) } : {}),
         entry,
         layers: ordered.map((layer) => ({
           modId: layer.modId,
           sha256: layer.sha256,
+          /* Места, отнятые у слоя игроком (`yielded`, 16.12.2026): другая отметка — другой файл. Слой без отметки — прежний отпечаток. */
+          ...(hasBloodPlaces(layer.yielded) ? { yielded: layer.yielded } : {}),
         })),
       }),
     )
@@ -209,20 +221,7 @@ export async function materializeBloodRoutingEntry(
   const work = path.join(path.dirname(output), `.stage-${randomUUID()}`);
   await fs.mkdir(work, { recursive: true });
   try {
-    const patches = [];
-    for (const layer of ordered) {
-      const bytes = await fs.readFile(layer.cachePath);
-      if (
-        layer.sha256 &&
-        createHash("sha256").update(bytes).digest("hex") !== layer.sha256
-      )
-        throw new Error(`Маршруты крови ${layer.modId} повреждены.`);
-      try {
-        patches.push(JSON.parse(bytes.toString("utf8")));
-      } catch {
-        throw new Error(`Маршруты крови ${layer.modId} не читаются.`);
-      }
-    }
+    const patches = await layerPatches(ordered);
     /* Маршрут пакета своих правил ведёт только на его клоны (`astral_own_<id пакета>_…`) или на штатные правила. */
     for (const [index, layer] of ordered.entries()) {
       const prefix = `astral_own_${createHash("sha256").update(String(layer.modId)).digest("hex").slice(0, 6)}_`;
@@ -230,28 +229,32 @@ export async function materializeBloodRoutingEntry(
       if (foreign.length)
         throw new Error(`Маршруты крови «${layer.modId}» ведут на чужие правила ${foreign.join(", ")} — слой крови не ставится.`);
     }
-    const merged = mergeBloodRouting(patches);
+    /* Места, отнятые игроком (`yielded`), слой не кладёт: там остаётся то, что в основе, — штатная кровь. */
+    const kept = ordered.map((layer, index) => bloodPatchWithout(patches[index], layer.yielded));
+    const live = kept.filter(Boolean);
+    const merged = live.length ? mergeBloodRouting(live) : null;
 
     const base = path.join(work, "bloodfx.dat");
     await extract({
       archivePath: baseArchive,
       entry,
-      output: base,
       archiveTarget,
+      ...baseSource,
+      output: base,
       edition,
       gameRoot,
     });
     const baseText = await fs.readFile(base, "utf8");
     const document = parseBloodFx(baseText);
-    const report = applyBloodRouting(document, merged, { lenient: true });
-    const skipped = reportSkipped(report, merged, log);
+    const report = merged ? applyBloodRouting(document, merged, { lenient: true }) : null;
+    const skipped = report ? reportSkipped(report, merged, log) : [];
     throwIfAborted(signal);
 
     /* Какие правила нужны каждому слою — по отдельности: по этому каскад знает, кого снимать, когда ядро лишилось правил. */
     const perLayer = {};
     for (const [index, layer] of ordered.entries())
-      perLayer[layer.modId] = applyBloodRouting(parseBloodFx(baseText), patches[index], { lenient: true }).requiredEffectRules;
-    if (report.requiredEffectRules.length) await assertRoutedRules(perLayer, context(work));
+      perLayer[layer.modId] = kept[index] ? applyBloodRouting(parseBloodFx(baseText), kept[index], { lenient: true }).requiredEffectRules : [];
+    if (report?.requiredEffectRules.length) await assertRoutedRules(perLayer, context(work));
 
     const staged = path.join(work, "result.dat");
     await fs.writeFile(staged, serializeBloodFx(document), "utf8");
@@ -264,3 +267,129 @@ export async function materializeBloodRoutingEntry(
     await fs.rm(work, { recursive: true, force: true });
   }
 }
+
+/* Правки слоёв в их порядке, со сверкой отпечатка. */
+async function layerPatches(layers) {
+  const patches = [];
+  for (const layer of layers) {
+    const bytes = await fs.readFile(layer.cachePath);
+    if (layer.sha256 && createHash("sha256").update(bytes).digest("hex") !== layer.sha256)
+      throw new Error(`Маршруты крови ${layer.modId} повреждены.`);
+    try {
+      patches.push(JSON.parse(bytes.toString("utf8")));
+    } catch {
+      throw new Error(`Маршруты крови ${layer.modId} не читаются.`);
+    }
+  }
+  return patches;
+}
+
+/* Что слои кладут сейчас (без отнятых мест) и куда: каждой правке — её места; `merged` — итог по порядку установки. */
+async function layerContribution(layers) {
+  const patches = await layerPatches(layers);
+  const kept = layers.map((layer, index) => bloodPatchWithout(patches[index], layer.yielded));
+  const live = kept.filter(Boolean);
+  return { kept, merged: live.length ? mergeBloodRouting(live) : null };
+}
+
+/** Все места правки каждого слоя, отнятые тоже: место, уже отнятое раньше, мастерская могла вернуть редуксу своим журналом. */
+export async function bloodPlacesOfLayers(layers) {
+  return (await layerPatches(layers)).map(bloodPatchPlaces);
+}
+
+const intersectPlaces = (own, picked) => ({
+  routes: own.routes.filter((key) => picked.routes.includes(key)),
+  effects: Object.fromEntries(
+    Object.entries(own.effects)
+      .map(([key, fields]) => [key, fields.filter((field) => (picked.effects[key] ?? []).includes(field))])
+      .filter(([, fields]) => fields.length),
+  ),
+});
+
+/**
+ * Места слоёв крови, которые работа мастерской перекрыла (решение владельца 16.12.2026): `workText` — bloodfx.dat, который записала работа,
+ * `baseText` — основа движка под слоями. Место перекрыто, если в файле работы там не то, что кладут слои. Отдаёт `Map modId → места` (только непустые).
+ */
+export async function bloodPlacesTakenByWork({ layers, workText, baseText }) {
+  const { kept, merged } = await layerContribution(layers);
+  if (!merged) return new Map();
+  const expected = parseBloodFx(baseText);
+  applyBloodRouting(expected, merged, { lenient: true });
+  const differing = bloodPlacesDiffering(parseBloodFx(workText), expected, bloodPatchPlaces(merged));
+  const taken = new Map();
+  layers.forEach((layer, index) => {
+    if (!kept[index]) return;
+    const places = intersectPlaces(bloodPatchPlaces(kept[index]), differing);
+    if (hasBloodPlaces(places)) taken.set(layer.modId, places);
+  });
+  return taken;
+}
+
+/*
+ * Очистка основы под работой мастерской (`direct-base-cleanup.js`, `withoutLayers`): живой bloodfx.dat несёт и слои каталога, и правку мастерской,
+ * сборка на образцах с ним не сходится. Раньше запись оставалась в основе целиком, и клетки снятого редукса переживали его снятие. Теперь места, где в
+ * живом файле лежит ровно то, что кладут слои, получают слова надёжного образца; места, где поверх правка мастерской, остаются за ней.
+ */
+export async function bloodRoutingWithoutLayers({
+  layers,
+  entry,
+  archiveTarget,
+  liveArchive,
+  references = [],
+  targetKey,
+  edition,
+  gameRoot,
+  stateDir,
+  signal,
+  tools: { extract = extractRpfEntry } = {},
+}) {
+  const trusted = references.find((item) => item?.trusted && item.path);
+  if (!trusted || !layers?.length || layers.some((layer) => layer.merge?.strategy !== BLOOD_ROUTING_STRATEGY)) return null;
+  /* Сверка по полному вкладу слоёв, отнятые места тоже: значение редукса на отнятом месте (мастерская вернула его своим журналом) в основе не остаётся. */
+  const raw = (await layerPatches(layers)).filter(Boolean);
+  const merged = raw.length ? mergeBloodRouting(raw) : null;
+  if (!merged) return null;
+  const folder = path.join(stateDir, "payloads", "_bloodfx-without", String(targetKey));
+  const work = path.join(folder, `.stage-${randomUUID()}`);
+  await fs.mkdir(work, { recursive: true });
+  try {
+    const read = async (archivePath, name) => {
+      const output = path.join(work, name);
+      await extract({ archivePath, entry, output, archiveTarget, edition, gameRoot });
+      return fs.readFile(output, "utf8");
+    };
+    const [liveText, sampleText] = [await read(liveArchive, "live.dat"), await read(trusted.path, "sample.dat")];
+    throwIfAborted(signal);
+    const expected = parseBloodFx(sampleText);
+    applyBloodRouting(expected, merged, { lenient: true });
+    const document = parseBloodFx(liveText);
+    const held = bloodPlacesHeld(document, expected, bloodPatchPlaces(merged));
+    if (!restoreBloodPlaces(document, parseBloodFx(sampleText), held)) return null;
+    const output = path.join(folder, `${randomUUID()}.dat`);
+    await fs.writeFile(output, serializeBloodFx(document), "utf8");
+    return { file: output, sha256: await sha256File(output) };
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+}
+
+/*
+ * Поставленный позже отнимает пересечение у нижних слоёв крови навсегда (решение владельца 16.12.2026: снят победитель — место штатное, не того, кто был
+ * под ним). Зовётся установкой (`stage-package.js`) сразу после того, как слой лёг; отметку снимает только переустановка или обновление проигравшего.
+ */
+export async function overrideBlood({ layers, layer }) {
+  if (layer?.merge?.strategy !== BLOOD_ROUTING_STRATEGY) return;
+  const below = layers.slice(0, layers.indexOf(layer)).filter((item) => item.merge?.strategy === BLOOD_ROUTING_STRATEGY);
+  if (!below.length) return;
+  const [patch] = await layerPatches([layer]);
+  const taken = bloodPatchPlaces(patch);
+  const { kept } = await layerContribution(below);
+  below.forEach((lower, index) => {
+    if (!kept[index]) return;
+    const lost = intersectPlaces(bloodPatchPlaces(kept[index]), taken);
+    if (hasBloodPlaces(lost)) lower.yielded = joinBloodPlaces(lower.yielded, lost);
+  });
+}
+
+materializeBloodRoutingEntry.withoutLayers = bloodRoutingWithoutLayers;
+materializeBloodRoutingEntry.overrides = overrideBlood;

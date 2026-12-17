@@ -72,4 +72,6 @@ export const frZoneBlipIcons0511 = {
   "Значки карты у игры уже такие": "Le jeu a déjà ces icônes de carte",
   "Не поменялись значки: {count} — причины в разделе \u00abИконки\u00bb":
     "Icônes inchangées\u00a0: {count} — les raisons sont dans la section \u00ab\u00a0Icônes\u00a0\u00bb",
+  "Своей картинки значка нет на этом компьютере — выберите её заново в \u00abИконках\u00bb":
+    "L'image perso de l'icône n'est pas sur cet ordinateur — choisissez-la de nouveau dans \u00ab\u00a0Icônes\u00a0\u00bb",
 };

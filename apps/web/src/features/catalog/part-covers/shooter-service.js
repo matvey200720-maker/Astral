@@ -2,9 +2,10 @@
 import { createRoot } from "react-dom/client";
 import { createElement, Suspense } from "react";
 import { importPart } from "./part-import.js";
-import { withoutCloudChoice } from "./cloud-sky-project.js";
+import { skyProjectOf, withoutCloudChoice } from "./cloud-sky-project.js";
 import { coverWeather } from "./cover-weather.js";
 import { partSkyInput } from "./part-sky-input.js";
+import { SKY_STILLS } from "./sky-clip-plan.js";
 import { BIG_MAP_COVER } from "@modovik/vector-map";
 import { paintWorkshopMatte, WORKSHOP_MATTE_LIGHT_BASE } from "@modovik/gfx/workshop-matte";
 import { fillCoverWith, pngBytes, rasterizeLayout } from "./rasterize-cover.js";
@@ -44,6 +45,7 @@ const SAY = Object.freeze({
   tracerEmpty: "в файлах нет ни профиля, ни картинки следа",
   tracerNoProfile: "в коде работы нет профиля трассера",
   coreNoCard: "в файлах карточки нет правки ядра",
+  tracerRuleLoopOnly: "след правилом автора снимается только живой петлёй набора (--fx-loops)",
   skyNoProject: "в коде нет проекта неба: ",
   skyLoopNoGame: "ролик суток неба не снять: печь запущена без игры (нужны --game и --keys)",
   blank: "пусто",
@@ -139,7 +141,6 @@ const NEIGHBOURS = {
   mapRender: () => import("../../../components/desktop/workshop/world-map-vector-render.js"),
   zonesIsland: () => import("./zones-island-cover.js"),
   lampNight: () => import("./lamp-night-shot.js"),
-  cloudSky: () => import("./cloud-sky-cover.js"),
 };
 
 // Все названные модули стартуют вместе; ответ - объект «имя -> модуль».
@@ -506,19 +507,24 @@ const skyExtras = async (state, env) => {
   return { stills, clip, ...when(clipError, { clipError }) };
 };
 
-/* Небо с облаками для части «Облака» (`cloud-sky-cover.js`): кадр шейдера неба под таймциклом соседней части, шапки облаков игры; день — обложка, утро и вечер — галерея. */
+/*
+ * Часть «Облака»: тот же кадр квартала, что у таймцикла (небо над крышами), под небом соседней части таймцикла (`files`), а шапки и их листы — из архива автора
+ * (`request.sea.clouds`, `apps/desktop/src/author-clouds.js`). День — обложка, утро и вечер — галерея.
+ */
 const cloudSkyShot = async ({ files, request }) => {
-  const gameRoot = request?.sea?.gameRoot;
-  if (!gameRoot) return failedShot("небо с облаками из игры не снять: печь запущена без игры (нужны --game и --keys)");
-  const { seaBridge, cloudSky } = await gather("seaBridge", "cloudSky");
-  seaBridge.installSeaKit();
-  const shots = await attempt(
-    () => cloudSky.cloudSkyFrames({ gameRoot, files, name: request?.name || "", size: PART_SHOT }),
-    (error) => ({ reason: `сбой: ${errorText(error).slice(0, 160)}` }),
-  );
-  if (!shots?.frames?.length) return failedShot(`небо с облаками не снято: ${shots?.reason || "причина не названа"}`);
-  const [day, ...rest] = [shots.frames.find((frame) => frame.id === "day"), ...shots.frames.filter((frame) => frame.id !== "day")];
-  return { png: day.bytes, gallery: rest.map((frame) => frame.bytes), note: `cloud share ${Math.round(shots.share * 100)}%` };
+  const sea = request?.sea;
+  if (!sea?.gameRoot || !sea.clouds) return failedShot("небо с облаками автора не снять: печь запущена без игры (нужны --game и --keys)");
+  const { project } = skyProjectOf(files, request?.name || "");
+  const sky = partSkyInput({ project, files });
+  const shared = { sky, size: PART_SHOT, authorClouds: sea.clouds };
+  const day = await skyQuarter(sea, (quarter, gameRoot) => quarter.skyQuarterFrame({ gameRoot, ...shared }));
+  if (!day?.url) return failedShot(`небо с облаками автора не снято: ${day?.reason || "сбой съёмки"}`);
+  const others = SKY_STILLS.filter((still) => still.id !== "day");
+  const gallery = await skyQuarter(sea, (quarter, gameRoot) => quarter.skyQuarterStills({ gameRoot, ...shared, stills: others }));
+  if (!Array.isArray(gallery)) return failedShot(`кадры неба с облаками автора не сняты: ${gallery?.reason || "сбой съёмки"}`);
+  const hat = typeof day.cloudHat === "string" ? `, шапка «${day.cloudHat}», неба под ней ${Math.round(day.cloudHatSky * 100)}%` : "";
+  const surveyed = (day.cloudHats || []).map((item) => `${item.weather}/${item.name} ${Number.isFinite(item.cover) ? Math.round(item.cover * 100) : "—"}`).join(", ");
+  return { png: await pngFromDataUrl(day.url), gallery: gallery.map((frame) => frame.bytes), eyeNote: `погода ${day.weather}${hat}${surveyed ? ` · замер: ${surveyed}` : ""}` };
 };
 
 const skyDayShot = async ({ request }) => {
@@ -587,7 +593,9 @@ const radarUrlOf = async (kit, env, state, { filmDraws = false } = {}) => {
   const veils = strict ? (filmDraws ? [] : veilsOfState(state)) : undefined;
   /* Число приближения автора (`radarZoom`, его `minimap.ymt`) — только на строгом пути; охват по нему считает `minimap-radar-game-look.js: radarGameSpan`. */
   const zoom = strict && typeof env.radarZoom === "number" ? env.radarZoom : null;
-  const radarOptions = strict ? { game: true, ...(veils ? { veils } : {}), ...(zoom !== null ? { zoom } : {}) } : { game: false };
+  /* Яркость маски автора (`radarMask`, его `graphics.ytd`): сплошная белая маска просвечивает слабее штатной. */
+  const mask = strict && typeof env.radarMask === "number" ? { mask: env.radarMask } : {};
+  const radarOptions = strict ? { game: true, ...(veils ? { veils } : {}), ...(zoom !== null ? { zoom } : {}), ...mask } : { game: false };
   /* Под рамкой карта автора (`radarAuthor`) и место не названо заявкой: место выбирается по файлам автора — больше зон, подписи целы, стрелка не на подписи
      (`minimap-radar-spot.js`). Один раз на кадр и петлю: постер и петля не расходятся. Штатный радар игры — прежнее место. */
   if (strict && env.radarAuthor === true && !env.spot && env.radar) env.spot = kit.radarField.authorRadarSpot(env.radar.bytes, zoom);
@@ -640,9 +648,10 @@ const loadPicture = (src) =>
 /*
  * Строгий путь печи (`radarStrict`): кадр мини-карты — кадр слайда, фильм `minimap.gfx` автора исполняет проигрыватель, здоровье 70 и броня 60 (`minimap-gfx-cover.js`). Откат как у слайда
  * (`MinimapView`): файла нет или фильм не исполнился — `null`, и ниже рисуется прежний вид по описанию файла. «Цвета HUD» части (`hudColours`) красят фильм вместо цветов игры.
- * Кадр «в момент попадания» идёт прежним путём (вспышка поверх радара из словаря игры).
+ * Кадр «в момент попадания» идёт прежним путём (вспышка поверх радара из словаря игры). Живая карточка, которую перепекают ради дефекта (`keptLook`), — тоже: вид её владельцу
+ * нравится, и фильм вместо описания поменял бы полосы, стрелку и цифры.
  */
-const gameScene = (cover, env) => env.strictRadar === true && env.hitFlash !== true && Boolean(cover.gfx);
+const gameScene = (cover, env) => env.strictRadar === true && env.hitFlash !== true && !env.keptLook && Boolean(cover.gfx);
 
 const minimapGameFrame = async (cover, env, kit) => {
   const radarSrc = await radarUrlOf(kit, env, cover.state, { filmDraws: true });
@@ -669,12 +678,8 @@ const minimapGameMotion = async (cover, env, kit) => {
 
 const minimapFrame = async (cover, env) => {
   const kit = await gather("minimapCover", "radarField");
-  if (gameScene(cover, env)) {
-    const scene = await minimapGameFrame(cover, env, kit);
-    /* Без поля, как прежний вид: окно страницы мода меряет кадр по непрозрачным точкам; чёрный фон сцены слайда непрозрачен — кадр целиком. */
-    if (scene) return fillCoverWith(scene, PART_SHOT, { margin: MARGIN.minimap, bare: true });
-  }
-  const { layer } = await minimapLayer(kit, env, cover.state);
+  const scene = gameScene(cover, env) ? await minimapGameFrame(cover, env, kit) : null;
+  const layer = scene || (await minimapLayer(kit, env, cover.state)).layer;
   /* Без поля: вокруг панели прозрачно, окно страницы мода показывает её целиком (`@modovik/gfx/map-card`). */
   return fillCoverWith(layer, PART_SHOT, { margin: MARGIN.minimap, bare: true });
 };
@@ -707,13 +712,8 @@ const minimapLoop = async (cover, env) => {
 
 /* Петля прицела (`reticle-loop-clip.js`): сетка оружий, состояния «обычный» → «нацелен» → «попадание», рисует тот же `ReticleArt`, что редактор, по модели автора. Ответ
    без постера: обложка части остаётся своей. Отказ — причина в `clipError`. */
-const reticleLoop = async (imported, files, live = false) => {
+const reticleLoop = async (imported, files) => {
   const config = imported?.work?.project?.modules?.crosshair ?? null;
-  if (live) {
-    const { reticleGame } = await gather("reticleGame");
-    const made = await reticleGame.reticleGameClip({ gfx: files[0]?.bytes ?? null, config });
-    return made.clip ? { clip: made.clip } : { reason: made.reason || SAY.noEncoder };
-  }
   const { reticleLoop: kit } = await gather("reticleLoop");
   const made = await kit.reticleLoopClip({ bytes: files[0]?.bytes ?? null, config });
   return made?.bytes ? { clip: made } : { reason: made?.reason || SAY.noEncoder };
@@ -727,9 +727,9 @@ const reticleGameShot = async (imported, files) => {
   return made.canvas ? { png: await pngBytes(made.canvas), note: made.note } : { reason: made.reason };
 };
 
-const guardedReticleLoop = (imported, files, live = false) =>
+const guardedReticleLoop = (imported, files) =>
   attempt(
-    () => reticleLoop(imported, files, live),
+    () => reticleLoop(imported, files),
     (error) => ({ reason: SAY.loopCrash + errorText(error).slice(0, 160) }),
   );
 
@@ -837,8 +837,10 @@ const ordinaryShot = async ({ request, files, radar, stage }) => {
     hitKit: Array.isArray(request?.hitKit) ? request.hitKit : null,
     sea: request?.sea || null,
     spot: request?.spot || null,
+    keptLook: request?.keptLook || null,
     strictRadar: request?.radarStrict === true,
     radarZoom: request?.radarZoom,
+    radarMask: request?.radarMask,
     radarAuthor: request?.radarAuthor === true,
     /* Цвета HUD той же сборки (`hudcolor.dat`): фильм мини-карты, который исполняет проигрыватель, просит цвет у игры по имени — ему отвечает эта таблица. */
     hudColours: request?.hudFilm === true ? request?.hudColours || null : null,
@@ -847,7 +849,7 @@ const ordinaryShot = async ({ request, files, radar, stage }) => {
     gameFont: files.find((file) => file.name === DIGIT_FONT_FILE)?.bytes ?? null,
     skyFiles,
   };
-  /* Прицел печи на живых петлях (`--fx-loops`): кадр слайда — запись `aim` и `hud_reticle.gfx` автора поверх, лупа. Нет записи или фильм не исполнился — отказ с причиной, матовый вид не подставляется. */
+  /* Прицел печи на живых петлях (`--fx-loops`): один прицел автора крупно на чёрном. Рисовать нечего — отказ с причиной, матовый вид не подставляется. */
   const drawn =
     request?.fxLoop === true && partKind === "crosshair"
       ? await gameFrame(true, () => reticleGameShot(imported, files))
@@ -859,13 +861,9 @@ const ordinaryShot = async ({ request, files, radar, stage }) => {
   const loop =
     loops && slot === "minimap"
       ? await guardedLoop(cover, env)
-      : loops && partKind === "crosshair"
-        ? /* На живых петлях и ролик — запись `aim` с фильмом автора (тот же код, что кадр); кадра нет — ролика нет, прежняя сетка `ReticleArt` не подставляется. */
-          request?.fxLoop === true
-          ? drawn?.png
-            ? await guardedReticleLoop(imported, files, true)
-            : null
-          : await guardedReticleLoop(imported, files)
+      : /* На живых петлях у прицела стоящий кадр без ролика (владелец, 16.12.2026: «один прицел крупно»). */
+        loops && partKind === "crosshair" && request?.fxLoop !== true
+        ? await guardedReticleLoop(imported, files)
         : null;
   const sky = loops && slot === "timecycle" ? await skyExtras(cover.state, env) : null;
   const { work: workPart } = await gather("work");
@@ -909,6 +907,18 @@ const bigMapShot = async ({ request, files }) => {
   const field = matteCanvas(canvas.width, canvas.height);
   field.context.drawImage(canvas, 0, 0);
   return encodePng(field.canvas);
+};
+
+/* Векторный слой карты паузы для наложения на растр автора (путь А, 15.12.2026): `geometry.apg1` и `layer.json` (`{ view, width, height }`) → прозрачный PNG.
+   Кадр обложки собирает печь (`part-covers.js: layeredRoute`): растр снизу, этот слой сверху. */
+const bigMapLayerShot = async ({ files }) => {
+  const { vectorMapCover } = await gather("vectorMapCover");
+  const geometry = files.find((file) => file.name === "geometry.apg1");
+  const layer = files.find((file) => file.name === "layer.json");
+  if (!geometry || !layer) return null;
+  const { view, width, height } = JSON.parse(new TextDecoder().decode(layer.bytes));
+  const canvas = vectorMapCover.vectorMapLayerCanvas(geometry.bytes, view, Number(width), Number(height));
+  return canvas ? encodePng(canvas) : null;
 };
 
 // Кадр по общему охвату зон: центр, половина высоты и ширины в метрах мира.
@@ -1264,8 +1274,9 @@ const tracerMaker = async (request) => {
 const tracerOutcome = (request, files) =>
   attempt(
     async () => {
-      const make = await tracerMaker(request);
       const [first] = files;
+      if (first?.name === CORE_MERGE) return authorRuleTracer(request, files);
+      const make = await tracerMaker(request);
       if (!first) return { reason: SAY.tracerEmpty };
       if (first.name !== TRACER_CODE) return make({ dds: first.bytes });
       const { workTransfer } = await gather("workTransfer");
@@ -1277,6 +1288,19 @@ const tracerOutcome = (request, files) =>
     },
     (error) => ({ reason: SAY.crash + errorText(error) }),
   );
+
+/*
+ * «Трейсеры» правилом автора (§1с): карточка ставит правило `bullet_tracer` автора целиком, и обложка играет его тем же путём, что второй кадр
+ * «Эффектов (ядро)» (`fxLoopAuthorTracerCover`) — все частицы, листы и смешение, а не профиль редактора. Только живой петлёй набора.
+ */
+const CORE_MERGE = "core-merge.json";
+async function authorRuleTracer(request, files) {
+  if (request.fxLoop !== true || request.fxClip) return { reason: SAY.tracerRuleLoopOnly };
+  const { coreCover, fxLoops } = await gather("coreCover", "fxLoops");
+  const card = coreCover.coreCardOf(files);
+  if (!card?.ownExport) return { reason: SAY.coreNoCard };
+  return fxLoops.fxLoopAuthorTracerCover({ card });
+}
 
 const missFx = (out) => ({ png: null, fxReason: out.reason, work: null });
 
@@ -1307,22 +1331,22 @@ const coreShot = async ({ request, files }) => {
       )
     : { reason: SAY.coreNoCard };
   if (!out.png) return missFx(out);
-  const second = request.fxLoop === true && card?.tracerFrame ? await tracerFrameShot(card.tracerFrame) : null;
+  const second = request.fxLoop === true && card?.tracerFrame ? await tracerFrameShot(card) : null;
   return { ...out, ...second, framed: out.framed || true, work: null };
 };
 
 /*
- * Второй кадр карточки ядра автора: выстрел со следом пули автора, тем же предпросмотром, что у карточки «Трейсеры» (`fxLoopTracerCover`). След у автора есть —
- * его картинка, нет (лист — пустышка или его нет в ядре) — тот же выстрел, вспышка без следа. Кадр не лёг — в ответе причина (`galleryNote`), обложка при этом цела.
+ * Второй кадр карточки ядра автора: выстрел, где правило `bullet_tracer` играет из ядра автора целиком (`fxLoopAuthorTracerCover`) — след, дым или ничего, как
+ * в игре при стоящем ядре; нет правила — штатное. Кадр не лёг — в ответе причина (`galleryNote`), обложка при этом цела.
  */
-const tracerFrameShot = (frame) =>
+const tracerFrameShot = (card) =>
   attempt(
     async () => {
       const { fxLoops } = await gather("fxLoops");
-      const shot = await fxLoops.fxLoopTracerCover(frame.state === "own" ? { dds: frame.dds } : { off: true });
+      /* Правило `bullet_tracer` играет из ядра автора целиком (не слот следа): подпись — по заметке кадра, он сам говорит, что на нём (след, дым или ничего). */
+      const shot = await fxLoops.fxLoopAuthorTracerCover({ card });
       return shot.png
-        ? /* Лист автора есть, но рисует пустоту (`fx-loop-cover.js: pictureVisible`) — кадр снят вспышкой без следа (`framed: "tracer-off"`), так и подписываем. */
-          { gallery: [shot.png], galleryNote: `${frame.state === "own" && shot.framed !== "tracer-off" ? "след пули автора" : "вспышка без следа"} · ${shot.note || ""}` }
+        ? { gallery: [shot.png], galleryNote: shot.note || "" }
         : { galleryNote: `кадр следа пули не снят: ${shot.reason || shot.fxReason || "окно не вернуло кадр"}` };
     },
     (error) => ({ galleryNote: `кадр следа пули не снят: ${SAY.crash}${errorText(error)}` }),
@@ -1637,6 +1661,7 @@ const ROUTES = new Map(
     "sky-day": skyDayShot,
     "clouds-sky": framed(cloudSkyShot),
     "large-map-vector": framed(bigMapShot),
+    "large-map-layer": framed(bigMapLayerShot),
   }),
 );
 

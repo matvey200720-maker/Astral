@@ -132,7 +132,42 @@ export const samplerRole = (hash) => {
   return ROLE_HASHES.find(([, hashes]) => hashes.has(wanted))?.[0] ?? null;
 };
 
-export const alphaModeOf = (shaderHash, fileHash) => {
+/*
+ * Корзины отрисовки игры — байт `renderBucket` у каждого ShaderFX (смещение
+ * 0x11). Игра рисует деталь той корзиной, что в файле: непрозрачные, потом
+ * прозрачные с смешением (1, 7), наклейки (2) и вырезы по альфе (3). Это
+ * решает вид детали, а не имя шейдера: один и тот же `default_tnt` бывает и
+ * сплошным, и вырезом (сверено 15.12.2026 по 886 моделям игры: из 37 деталей
+ * `default_tnt` 28 — вырез), а `ped_default` — в 13 из 603 вырезом (кружево,
+ * сетка), `normal_decal_pxm` и `normal_spec_decal_tnt` — всегда наклейка. По
+ * списку имён такая деталь выходила сплошной карточкой: чёрной там, где в
+ * игре дыры.
+ */
+export const RENDER_BUCKET = Object.freeze({
+  opaque: 0,
+  alpha: 1,
+  decal: 2,
+  cutout: 3,
+  noSplash: 4,
+  noWater: 5,
+  water: 6,
+  displacementAlpha: 7,
+});
+
+const isBucket = (bucket) => Number.isInteger(bucket) && bucket >= 0 && bucket <= RENDER_BUCKET.displacementAlpha;
+
+/**
+ * Прозрачность материала: opaque / mask / blend.
+ *
+ * Корзина из файла (`renderBucket`) — главная: её читает сама игра. Без неё
+ * (вызов по одним хешам, свои тестовые материалы) — по спискам имён шейдеров.
+ */
+export const alphaModeOf = (shaderHash, fileHash, renderBucket = null) => {
+  if (isBucket(renderBucket)) {
+    if (renderBucket === RENDER_BUCKET.cutout) return "mask";
+    const blended = [RENDER_BUCKET.alpha, RENDER_BUCKET.decal, RENDER_BUCKET.displacementAlpha];
+    return blended.includes(renderBucket) ? "blend" : "opaque";
+  }
   const pair = hashPair(shaderHash, fileHash);
   if (anyOf(CUTOUT_HASHES, pair)) return "mask";
   return anyOf(BLEND_HASHES, pair) ? "blend" : "opaque";

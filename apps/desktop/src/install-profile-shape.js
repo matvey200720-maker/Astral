@@ -49,6 +49,8 @@ function parkedByTarget(targets) {
         modId: item.modId,
         parkedAt: item.parkedAt || null,
         reason: item.reason || "restored",
+        /* Когда мод был поставлен: по этому времени «Вернуть» кладёт его после работ, что старше, и до тех, что новее (`library-reinstall.js`). */
+        ...(item.record?.installedAt ? { installedAt: item.record.installedAt } : {}),
         ...(item.refusedRelease ? { refusedRelease: item.refusedRelease } : {}),
         ...(item.record?.version ? { version: item.record.version } : {}),
         ...(Array.isArray(item.record?.slots) ? { slots: item.record.slots } : {}),

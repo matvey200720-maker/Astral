@@ -13,6 +13,8 @@
  * манифестом в том же контейнере — конфликт, а не тихая стопка.
  */
 
+import { isPlayerCoreLayer } from "@modovik/tracer-contract";
+
 const LAYERED = new Set([
   "rpf-resource-layer-v1",
   "timecycle-modifier-v1",
@@ -29,6 +31,16 @@ const LAYERED = new Set([
   "astral-audio-chunk-v1",
 ]);
 const CORE_LAYERS = ["ptfx-core-base-v1", "ypt-texture-layer-v1", "ypt-rule-patch-v1", "ypt-own-rules-v1", "astral-tracer-v1"];
+const CLIP_ROWS = "ptx-clip-rows-v1";
+/*
+ * Слой ядра на пути «ядро игрока» (клоны, листы, правки правил, слоты каталога): его сборщик (`ptfx-player-core.js`) умеет взять основой файл
+ * ядра целиком. Системное ядро (`ptfx-core-base-v1`) — прежний путь, файл целиком его по-прежнему сменяет.
+ */
+const PLAYER_CORE_STRATEGIES = new Set(["ypt-texture-layer-v1", "ypt-rule-patch-v1", "ypt-own-rules-v1", "astral-tracer-v1"]);
+const playerCoreMerge = (merge) =>
+  PLAYER_CORE_STRATEGIES.has(merge?.strategy) &&
+  (merge.strategy !== "astral-tracer-v1" || merge.role === "core") &&
+  isPlayerCoreLayer(merge);
 const MANIFEST = /(^|\/)_manifest\.ymf$/i;
 
 /** Манифест контейнера, на котором уже стоит чужой слой. */
@@ -54,13 +66,18 @@ export function isMergeCompatible(parsed, file, entryState) {
        «сменял» таймцикл — и тот уходил из игры. */
     if (file.merge.strategy === "timecycle-modifier-v1")
       return layer.merge?.strategy === "timecycle-modifier-v1" || (!layer.merge && layer.action !== "delete");
+    /* Слои ядра эффектов и строки кадров ложатся и на файл целиком (ядро автора из «Эффектов (ядро)», его ptxclipregions.dat): сборщик
+       берёт верхний такой файл основой (`ptfx-player-core.js`, `ptfx-clip-rows.js`), как у таймцикла. Решение лида 1 15.12.2026 (§1с). */
+    const whole = !layer.merge && layer.action !== "delete" && (file.merge.strategy === CLIP_ROWS || playerCoreMerge(file.merge));
     if (["ypt-texture-layer-v1", "ypt-rule-patch-v1", "ypt-own-rules-v1"].includes(file.merge.strategy))
-      return CORE_LAYERS.includes(layer.merge?.strategy);
+      return CORE_LAYERS.includes(layer.merge?.strategy) || whole;
     if (file.merge.strategy === "astral-tracer-v1" && file.merge.role === "core")
       return (
-        CORE_LAYERS.includes(layer.merge?.strategy) &&
-        (layer.merge?.strategy !== "astral-tracer-v1" || layer.merge?.role === "core")
+        (CORE_LAYERS.includes(layer.merge?.strategy) &&
+          (layer.merge?.strategy !== "astral-tracer-v1" || layer.merge?.role === "core")) ||
+        whole
       );
+    if (file.merge.strategy === CLIP_ROWS) return layer.merge?.strategy === CLIP_ROWS || whole;
     return layer.merge?.strategy === file.merge.strategy;
   });
 }
@@ -79,10 +96,16 @@ export function sharesIdenticalEntry(parsed, file, entryState) {
 }
 
 const TIMECYCLE = "timecycle-modifier-v1";
-/* Сколько слоёв модификаторов таймцикла лежит на записи сверху. */
+/*
+ * Правки по смыслу, под которые ложится файл целиком: модификаторы таймцикла (задача 3 ТЗ 10.10.2026), слои ядра эффектов игрока и строки
+ * кадров (15.12.2026, §1с: «Эффекты (ядро)» после «Трейсеров» правилом автора ложится под клон, а не снимает его).
+ */
+const slidesUnder = (layer) =>
+  layer?.merge?.strategy === TIMECYCLE || layer?.merge?.strategy === CLIP_ROWS || playerCoreMerge(layer?.merge);
+/* Сколько таких слоёв лежит на записи сверху. */
 function mergeTop(layers) {
   let count = 0;
-  for (let index = layers.length - 1; index >= 0 && layers[index]?.merge?.strategy === TIMECYCLE; index -= 1) count += 1;
+  for (let index = layers.length - 1; index >= 0 && slidesUnder(layers[index]); index -= 1) count += 1;
   return count;
 }
 
@@ -91,7 +114,9 @@ function mergeTop(layers) {
  * (килл-эффект, вода, оптимизация), — ложится ПОД них: модификаторы — правки
  * поверх любого файла, и сборщик кладёт их на него (задача 3 ТЗ 10.10.2026).
  * Так ставятся оба в любом порядке. Сменяет он только прежний файл целиком
- * под ними (`owner`). `null` — правило не про этот файл.
+ * под ними (`owner`). `null` — правило не про этот файл. То же у ядра эффектов
+ * игрока и строк кадров (15.12.2026, §1с): «Эффекты (ядро)» автора после
+ * «Трейсеров» правилом автора ложится под клон, клон строится на нём.
  */
 export function slidesUnderMerges(parsed, file, entryState) {
   if (parsed.adapter !== "rpf-entry" || file.merge || !["replace", "upsert"].includes(file.action)) return null;

@@ -414,6 +414,8 @@ export function createModeSession({ gameRoot, listRels, engine = renameEngine, l
           try {
             original = originals.find((item) => item.rel.toLowerCase() === rel.toLowerCase()) || null;
             armed = original ? await engine.arm({ gameRoot, original, rel }) : await engine.park(gameRoot, { rel });
+            /* Основа движка не совпала с файлом, что в игре лежит оригиналом, а модов в этом архиве нет: файл в игре остался, строка — в журнал. */
+            if (armed.keptOriginal) await log("write", "kept-original", { rel, size: armed.live?.size ?? null });
             if (armed.baseMismatch) {
               /* Моды собраны на основе, которой нет у лаунчера: оригинал взят у файла в игре, моды ждут пересборки. */
               await markRepair(folder, rel, { reason: "game-updated", who: "other-base", at: now() });

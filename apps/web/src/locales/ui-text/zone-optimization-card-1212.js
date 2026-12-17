@@ -1,10 +1,9 @@
 /*
- * Слайд оптимизации в карточке редукса (12.12.2026, `mod-card/wide/OptimizationNotes.jsx`, `features/catalog/optimization-points.js`): что часть меняет в игре.
+ * Что часть оптимизации меняет в игре (12.12.2026, `features/catalog/optimization-points.js`): строки плитки каталога. Слайда в ленте редукса у неё с 16.12.2026 нет.
  * Русская строка → [uk, en, de, pl]; французский — `fr/zone-optimization-card-1212.js`.
  */
 
 export const zoneOptimizationCard1212 = {
-  "Что меняет оптимизация": ["Що змінює оптимізація", "What this optimization changes", "Was diese Optimierung ändert", "Co zmienia ta optymalizacja"],
   "Облегчённые следы от пуль и взрывов": [
     "Полегшені сліди від куль і вибухів",
     "Lighter bullet and explosion marks",

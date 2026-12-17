@@ -7,6 +7,7 @@ import { catalogLabel } from "../../../../features/catalog/catalog-words.js";
 import { CONTENT_SECTIONS, contentSectionOf, partKindOf, partNamePrefixes } from "../../../../features/catalog/pack-contents.js";
 import { packContentsCopy } from "../../../../features/catalog/pack-contents-copy.js";
 import { localKindWord } from "../../../../features/catalog/part-name.js";
+import { plainItemName, reduxBrand } from "../../../../closed-part/part-15.js";
 import { faceSource, partFace, partIcon } from "./part-face.jsx";
 import ModName from "../ModName.jsx";
 import { modModelUrl } from "../ModModelPreview.jsx";
@@ -15,7 +16,8 @@ import { tr } from "../../../../locales/ui.js";
 import ComponentsSplit from "./ComponentsSplit.jsx";
 import PartActions from "./PartActions.jsx";
 import "./redux-sections.css";
-import MappingSet, { mappingSetEntry } from "./MappingSet.jsx";
+import MappingSet, { InstallAll, mappingSetEntry } from "./MappingSet.jsx";
+import { mappingSetWords } from "../../../../features/catalog/mapping-sets.js";
 import { useBundleChoices } from "../../../../features/catalog/bundles/bundle-choices.js";
 import { usePartMapWorks } from "../../../../features/catalog/bundles/map-works.js";
 import { partVersions } from "../../../../features/catalog/bundles/part-versions.js";
@@ -100,15 +102,34 @@ const interiorWord = (part) => {
   return found ? `${tr("Интерьер")} ${found[1]}` : "";
 };
 
+/*
+ * Имя куска набора маппинга внутри редукса (16.12.2026, SMOG KILLA): «SMOG KILLA Mapping (killaprops)» в строке обрезалось до «SMOG KILLA Mapping (ki…», и два
+ * магазина было не отличить. Без имени редукса и его бренда, без служебных слов (`plainItemName`) и без слова вида — его говорит заголовок группы «Маппинг · N частей»:
+ * остаётся различающая часть («killaprops»). Полное имя — в подсказке строки (`fullName`).
+ */
+const MAPPING_WORD = /^(?:mapping|маппинг)\s*[·:—-]?\s*/i;
+function pieceTitle(part, owner) {
+  const name = String(part.name ?? "");
+  const short = plainItemName(withoutOwner(withoutOwner(name, owner), reduxBrand(owner)), { slot: part.catalogSlot || "" })
+    .replace(MAPPING_WORD, "")
+    .replace(/^\(\s*(.+?)\s*\)$/u, "$1")
+    .trim();
+  return short.length >= 2 ? short : name;
+}
+
 function tileWords(item, part, view, copy) {
   const ordinaryTitle = () => copy.partName(withoutRepeats(withoutOwner(part.name, view.mod.name)), partNamePrefixes(part));
   if (item.weapon) return gunWords(item.weapon, copy, ordinaryTitle);
 
   const { language } = view;
   /* Общий архив нескольких слотов зон называется «Зоны», а не словом первого из слотов. */
-  const sharedZones = slotsOf(part).length > 1 ? copy.kinds.zones : "";
+  /* Общий архив зон занимает несколько слотов зон — «Зоны». Несколько слотов бывает и у других: звуки (слот на каждый звук ствола), оптимизация (трава и частицы) —
+     они «Зонами» не зовутся (16.12.2026: у SMOG KILLA строка «Звуки» шла с видом «Зоны», у TEIKO звуки назывались «Зоны»). */
+  const slots = slotsOf(part);
+  const sharedZones = slots.length > 1 && slots.every((slot) => /^zones(?:-|$)/.test(slot)) ? copy.kinds.zones : "";
   const kind = sharedZones || copy.kinds[componentSlotOf(part)] || copy.kinds[partKindOf(part)] || interiorWord(part) || catalogLabel(part.catalogSubcategory || part.categoryLabel || "", language);
   if (isSharedPart(item, part, view.mod)) return { kicker: null, title: localKindWord(part.categoryLabel, language) || kind, kind };
+  if (item.mappingSet) return { kicker: kind, title: pieceTitle(part, view.mod.name), kind };
   const title = ordinaryTitle();
   const genderWord = GENDER_WORDS.get(part.domain?.clothing?.gender);
   if (genderWord) return { kicker: catalogLabel(genderWord, language), title, kind };
@@ -155,6 +176,8 @@ function sizeOfPackages(packages, view) {
 // Поля записи части (порядок ключей важен); p — общий разбор плитки.
 const PART_FIELDS = [
   ["key", (p) => p.item.mod.id],
+  /* Полное имя части — подсказкой, когда в строке оно короче (кусок маппинга). */
+  ["fullName", (p) => (p.title !== p.item.mod.name ? p.item.mod.name : "")],
   ["title", (p) => (p.asKind ? <span>{p.kind}</span> : <span data-no-translate=""><ModName name={p.title} /></span>)],
   ["sub", (p) => (p.asKind ? p.size : joined([p.kicker || p.kind, p.size], GLUE)) || null],
   ["ariaLabel", (p) => (p.asKind ? joined([p.kind, p.shownLabel], ": ") : joined([p.kicker || p.kind, p.title, p.shownLabel], ": "))],
@@ -179,10 +202,13 @@ const PART_FIELDS = [
           <PartActions part={p.part} parts={p.parts} copy={p.copy} editorCopy={p.view.cardCopy.editor} versions={p.versions} work={p.work} view3D={p.view3D} name={p.asKind ? p.kind : ""} />
         )}
         {p.choice.actions}
+        {p.item.mappingSet ? <InstallAll pieces={p.item.mappingSet} parts={p.view.parts} words={mappingSetWords(p.view.language)} wide /> : null}
       </>
     ),
   ],
   ["menu", (p) => p.choice.menu],
+  /* Куски набора маппинга, в который входит запись: заголовок группы на панели карточки ставит их все разом. */
+  ["mappingSet", (p) => p.item.mappingSet || null],
   ["onOpen", (p) => p.onOpen],
 ];
 
@@ -217,7 +243,7 @@ function choiceOf(item, part, title, view, works) {
     check: { checked: !off, label: `${tr("Входит в сборку")}: ${title}`, onChange: toggle },
     note,
     rowClass: off ? "is-off" : undefined,
-    group: isInteriorSlot(key) ? "interiors" : undefined,
+    group: isInteriorSlot(key) ? "interiors" : item.mappingSet ? "mapping" : undefined,
     menu: (
       <ComponentChoiceActions
         menu
@@ -275,6 +301,16 @@ function groupTiles(tiles, view) {
     }
   }
   return grouped;
+}
+
+/*
+ * Набор маппинга редукса (`bundleTiles`: куски одной плиткой) в составе сборки разворачивается в куски (владелец 16.12.2026: зайти отдельно и что-то поменять): у каждого
+ * своя галочка, меню и «Открыть», вместе они — группа «Маппинг · N частей» с галочкой «все сразу» (`choiceOf`, `GROUPS`). Без выбора по компонентам (не сборка каталога)
+ * набор остаётся одной строкой с «Поставить весь маппинг».
+ */
+function unfoldMapping(tiles, view) {
+  if (!view.choice || !isCatalogBundle(view.mod)) return tiles;
+  return tiles.flatMap((tile) => (tile.pieces && !tile.separate ? tile.pieces.map((piece) => ({ mod: piece, separate: false, mappingSet: tile.pieces })) : [tile]));
 }
 
 // Слот другой сборки, который человек поставил на место компонента, показывается вместо родного: его кадр, имя и вес; ключ выбора остаётся родным.
@@ -357,7 +393,7 @@ function useWindowData(view) {
 
 // Записи окна «Компоненты» по частям сборки и ганпака: общий путь окна и панели карточки (`useComponentEntries`).
 function buildEntries({ view, data, effects, copy, onView3D, setPeek, openEffects }) {
-  const grouped = groupTiles(data.tiles, view);
+  const grouped = groupTiles(unfoldMapping(data.tiles, view), view);
   const shown = data.lookup ? mergeCovered(grouped.map((tile) => swapTile(tile, view, data.lookup))) : grouped;
   const ctx = { choices: data.choices, mapWorks: data.mapWorks, ownWorks: data.ownWorks, onView3D, setPeek, kindCounts: kindCountsOf(shown, view, copy) };
   const entries = clusterGroups(orderTiles(shown, effects, isCatalogBundle(view.mod)).map((tile) => {
@@ -419,7 +455,7 @@ export default function ModContents({ view, onView3D }) {
     "section",
     { className: "mod-card-section mod-contents", "aria-label": copy.title },
     createElement("p", { className: "mod-components-summary" }, summaryOf(grouped, copy)),
-    <ComponentsSplit entries={entries} groups={GROUPS} initial={focusedKey(shown, view.focusSlot)} />,
+    <ComponentsSplit entries={entries} groups={groupsFor(view.language)} initial={focusedKey(shown, view.focusSlot)} />,
     peek ? <OptimizationPeek {...peek} view={view} copy={copy} onClose={closePeek} /> : null,
     effectsOpen && effects ? <ReduxEffectsDialog effects={effects} language={view.language} onClose={closeEffects} /> : null,
   );
@@ -471,5 +507,15 @@ function clusterGroups(entries) {
   });
 }
 
-// Группы строк списка: id → слово заголовка («Интерьеры (N)»).
-const GROUPS = { interiors: () => tr("Интерьеры") };
+/** Заголовок группы строк состава: «Интерьеры (11)», «Маппинг · 6 частей» — в окне «Компоненты» и на панели карточки. */
+export function componentGroupTitle(id, count, language = "ru") {
+  if (id === "interiors") return `${tr("Интерьеры")} (${count})`;
+  if (id === "mapping") return `${mappingSetWords(language).kind}${GLUE}${packContentsCopy(language).parts(count)}`;
+  return `${id} (${count})`;
+}
+
+// Группы строк списка для `ComponentsSplit`: id → заголовок по числу записей.
+const groupsFor = (language) => ({
+  interiors: (count) => componentGroupTitle("interiors", count, language),
+  mapping: (count) => componentGroupTitle("mapping", count, language),
+});

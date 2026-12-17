@@ -11,6 +11,7 @@ import { youtubeVideoId } from "../../../../features/catalog/youtube-video.js";
 import { localPartName } from "../../../../features/catalog/part-name.js";
 import { partNamePrefixes } from "../../../../features/catalog/pack-contents.js";
 import { isReduxPack, reduxPartFrames } from "../../../../features/catalog/redux-gallery.js";
+import { variantPairName } from "../../../../catalog-utils.js";
 import WideCard from "./wide/WideCard.jsx";
 import { pultKindOf } from "./wide/wide-model.js";
 
@@ -20,7 +21,7 @@ import { pultKindOf } from "./wide/wide-model.js";
  */
 
 // Кадры, которые нельзя открыть во весь экран.
-const NOT_VIEWABLE = new Set(["placeholder", "youtube", "clip", "sign"]);
+const NOT_VIEWABLE = new Set(["placeholder", "youtube", "clip"]);
 
 /* ---------- кадры и сцена ---------- */
 
@@ -109,7 +110,7 @@ const sceneOf = (view, facts) => {
 const PAGE_STEPS = [
   (view) => ({ part: view.reduxes?.length > 0 }),
   (view, got) => ({
-    shownName: got.part ? localPartName(view.mod.name, view.language, partNamePrefixes(view.mod)) : view.mod.name,
+    shownName: got.part ? localPartName(variantPairName(view.mod, view.rails?.allMods ?? []), view.language, partNamePrefixes(view.mod)) : variantPairName(view.mod, view.rails?.allMods ?? []),
   }),
   (view) => ({ clothing: isClothingCard(view.mod) }),
   (view) => ({ dayClip: isTimecycleMod(view.mod) && Boolean(view.mod.clip?.src) }),

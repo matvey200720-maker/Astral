@@ -361,11 +361,15 @@ export function useLibraryShelfRemoval({
       )
     ) : null;
 
+  /** Установки, что стоят за строкой: их же снимает корзина, их же возвращает «Переустановить» (`reinstall-plan.js`). */
+  const reinstallUnitsOf = (id) => entries.find((entry) => entry.id === id)?.units || [];
+
   return {
     removalCopy,
     librarySelectionFor,
     libraryActions,
     askRemoval,
+    reinstallUnitsOf,
     editorRemovalFor,
     trash,
     removingIds,

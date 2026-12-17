@@ -894,6 +894,8 @@ export async function removeLibraryItems(input, tools) {
     chainPlan.forget.length > 0 ||
     modsToRemove.length > 0;
   if (plan.status === "empty" || !writes) return result;
+  const yieldPlan = await removedWorkYields(prepared, tools).catch(() => null);
+  let yieldDone = false;
 
   const steps = [
     "prepare",
@@ -1020,7 +1022,9 @@ export async function removeLibraryItems(input, tools) {
       try {
         await tools.assertRuntimeSafety(plan.gameRoot);
         /* Слой встаёт после работ, возвращённых до него: поверх них, а не вровень с правкой мастерской. */
-        await tools.recomposeEngine({ layersOverEntries: [...replayedEntries], keepWorkOver: engineWorkOver });
+        const yielding = yieldPlan && !yieldDone ? { yieldTo: yieldPlan.patches, yieldKinds: yieldPlan.kinds } : {};
+        await tools.recomposeEngine({ layersOverEntries: [...replayedEntries], keepWorkOver: engineWorkOver, ...yielding });
+        if (yieldPlan) yieldDone = true;
         engineChanged = true;
       } catch (error) {
         if (!changedBefore) {
@@ -1162,6 +1166,9 @@ export async function removeLibraryItems(input, tools) {
      тогда его снятие этот архив не пересобирало. На собранном архиве она
      ничего не делает. */
     await replaySequence(sequence);
+    /* Снятая работа мастерской лежала поверх слоёв каталога, а пересборки в очереди не было: места, где она лежала, становятся штатными одной
+       пересборкой (решение владельца 16.12.2026, `workshop-yield.js`). */
+    if (yieldPlan && !yieldDone) await recomposeEngine();
 
     report({ phase: "complete" });
     journal.phase = "commit";
@@ -1197,6 +1204,32 @@ export async function removeLibraryItems(input, tools) {
   } finally {
     clearRewound();
   }
+}
+
+/*
+ * Снятые работы мастерской, которые лежали поверх слоёв каталога на крови или ядре игрока (решение владельца 16.12.2026: убрал своё — спорное место
+ * штатное, редукс остаётся). Отдаёт папки их патчей и записи, которые отнимаются, или `null`. Запись, которую в игре держит другая оставшаяся работа,
+ * не отнимается; запись без слоёв каталога — тоже (пересборка там не нужна).
+ */
+async function removedWorkYields({ points, chainPlan, byId }, tools) {
+  if (typeof tools.engineTarget !== "function" || typeof tools.recomposeEngine !== "function") return null;
+  const released = new Set([...chainPlan.remove, ...chainPlan.forget]);
+  const directories = async (ids) =>
+    (await Promise.all(ids.map((id) => resolvePatchDirectory(byId.get(id)?.patch, tools.stateDir)))).filter(Boolean);
+  const removed = await directories(chainPlan.remove.filter((id) => id !== ENGINE_STEP));
+  if (!removed.length) return null;
+  const { yieldingTargets } = await import("./workshop-yield.js");
+  const gone = await yieldingTargets(removed);
+  if (!gone.size) return null;
+  const held = await yieldingTargets(await directories(points.filter((point) => point.patch && !released.has(point.id)).map((point) => point.id)));
+  const engine = await tools.engineTarget().catch(() => null);
+  const entries = Object.values(engine?.modEntries || {}).flat();
+  const layered = {
+    blood: entries.includes("common/data/effects/bloodfx.dat"),
+    core: entries.some((entry) => /(^|\/)core\.ypt$/.test(entry)),
+  };
+  const kinds = [...gone].filter((kind) => !held.has(kind) && layered[kind]);
+  return kinds.length ? { patches: removed, kinds } : null;
 }
 
 async function patchTargets(point, tools) {

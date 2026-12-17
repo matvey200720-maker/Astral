@@ -18,7 +18,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { updateLastInQueue } from "@modovik/install-engine/carrier-budget.js";
 import { enabledCarrierIds } from "@modovik/install-engine/carrier-targets.js";
-import { rpf7Room } from "@modovik/install-engine/rpf-limits.js";
+import { storedFileSize } from "@modovik/install-engine/chunk-store.js";
+import {
+  RPF7_ARCHIVE_LIMIT_BYTES,
+  RPF7_ARCHIVE_RESERVE_BYTES,
+  rpf7Room,
+  rpf7TooLargeError,
+} from "@modovik/install-engine/rpf-limits.js";
 import { announceStage, readLayerWork, rebuildLayer } from "./layer-works.js";
 
 const UPDATE_TARGET = "update/update.rpf";
@@ -171,33 +177,209 @@ export function updateOccupants(state, targetId, { limit = 3 } = {}) {
     .slice(0, limit);
 }
 
-/** Метка в конце сообщения отказа: окно разбирает её (`utils/installFailure.js: refineArchiveFull`) и называет числа словами на языке человека. */
+/*
+ * Что на самом деле войдёт в собранный update.rpf (журнал игрока 16.12.2026: «Архив игры заполнен до предела», NICK V4 Roads).
+ *
+ * Сборка идёт не от живого файла, а от ОСНОВЫ — сохранённой копии архива (`compositionBase`) — плюс все слои. Пишет её Rust-движок
+ * (плотно: данные вне оглавления выбрасывает) или .NET-помощник: тот копирует основу целиком и правит копию на месте
+ * (`tools/rpf-helper/Program.cs: ComposeAsync`, `File.Copy`), так что мёртвое место основы переезжает в собранный архив.
+ * Запрос, который создаёт новый контейнер слоя `x64/astral/*.rpf`, достаётся помощнику (`rpf-composer.js: chooseComposeWriter`).
+ * У игрока Steam подменил update.rpf (2 379 723 264 Б, из них 734,8 МиБ вне оглавления): подготовка пересобрала ЖИВОЙ архив плотно
+ * (1535 МиБ), а основа осталась прежним файлом. Оценка брала живой файл: 1535 + 1882 = 3417 МиБ «влезает»; собрал помощник:
+ * 2269,5 (основа) + 1881 (слой) + ~1,2 (оглавление, выравнивание) = 4152,6 МиБ. Отказ пришёл после 23 минут загрузки и сборки.
+ */
+const ASTRAL_CONTAINER_ENTRY = /^x64\/astral\/[^/]+\.rpf\//;
+const normalEntry = (value) =>
+  String(value ?? "")
+    .replaceAll("\\", "/")
+    .replace(/^\/+/, "")
+    .toLowerCase();
+
+/* Оглавление, выравнивание записей по 512 Б, реестры и хвост-запас сборки: у игрока 1,1–2,1 МиБ на 1881 МиБ слоя. Берём нижнюю половину — отказ по расчёту не должен ошибаться в сторону отказа. */
+const buildOverheadBytes = (wantedBytes) =>
+  Math.ceil(wantedBytes * 0.0005) + 512 * 1024;
+
+/** Пакеты кладут в update.rpf новый контейнер слоя Astral (`x64/astral/<имя>.rpf/…`): такую сборку пишет .NET-помощник. */
+export function createsAstralContainer(manifests = []) {
+  for (const manifest of manifests)
+    for (const file of manifest?.files || [])
+      if (
+        String(file?.target || "").toLowerCase() === UPDATE_TARGET &&
+        String(file?.action || "replace").toLowerCase() !== "delete" &&
+        ASTRAL_CONTAINER_ENTRY.test(normalEntry(file?.entry))
+      )
+        return true;
+  return false;
+}
+
+const updateEntriesOf = (item) =>
+  (item?.archiveEntries || []).filter(
+    (entry) => String(entry?.target || "").toLowerCase() === UPDATE_TARGET,
+  );
+
+/** Сколько байт слоёв стоит в update.rpf (по размерам записей из состояния), без работ `skipModIds`, и есть ли среди них контейнер слоя Astral. */
+export function standingUpdateLayers(state, targetId, skipModIds = []) {
+  const skip = new Set(skipModIds.map(String));
+  let bytes = 0;
+  let container = false;
+  for (const item of state?.targets?.[targetId]?.installed || []) {
+    if (skip.has(String(item?.modId || ""))) continue;
+    for (const entry of updateEntriesOf(item)) {
+      if (Number.isFinite(entry?.size)) bytes += entry.size;
+      if (ASTRAL_CONTAINER_ENTRY.test(normalEntry(entry?.entry)))
+        container = true;
+    }
+  }
+  return { bytes, container };
+}
+
+/** Размер основы сборки update.rpf (копия в хранилище Astral, может лежать кусками): `null` — основы нет или не прочесть. */
+export async function updateBaseBytes(
+  state,
+  targetId,
+  { sizeOf = storedFileSize } = {},
+) {
+  const base =
+    state?.targets?.[targetId]?.resources?.[UPDATE_TARGET]?.compositionBase;
+  if (!base?.exists || !base.path) return null;
+  const bytes = await sizeOf(base.path).catch(() => null);
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : null;
+}
+
+/**
+ * Каким выйдет update.rpf после установки.
+ *   `liveBytes` — живой файл сейчас; `baseBytes` — основа сборки (или `null`); `wantedBytes` — записи пакетов в update.rpf;
+ *   `releasedModIds` — работы, что уйдут этой же установкой (замена, снятие); `container` — пакеты кладут новый контейнер слоя.
+ * Плотный писатель (Rust): живой файл без ушедших работ плюс пакет. .NET-помощник (есть новый контейнер — у пакета или у уже стоящих слоёв:
+ * сборка идёт заново от основы): основа плюс все стоящие слои плюс пакет; берётся большее из двух, оценка не бывает щедрее прежней.
+ * `deadBytes` — сколько основа с её слоями весит больше живого файла: мёртвое место чужой сборки, которое помощник унесёт в новый архив.
+ */
+export function projectUpdateBuild({
+  state,
+  targetId,
+  liveBytes,
+  baseBytes = null,
+  wantedBytes = 0,
+  releasedModIds = [],
+  container = false,
+  limitBytes = RPF7_ARCHIVE_LIMIT_BYTES,
+}) {
+  const released = releasedUpdateBytes(state, targetId, releasedModIds);
+  const standing = standingUpdateLayers(state, targetId, releasedModIds);
+  const overhead = buildOverheadBytes(wantedBytes);
+  const dense = Math.max(0, liveBytes - released) + wantedBytes;
+  const helperWrites = container || standing.container;
+  const fromBase =
+    baseBytes === null
+      ? null
+      : baseBytes + standing.bytes + wantedBytes + overhead;
+  const projectedBytes =
+    helperWrites && fromBase !== null ? Math.max(dense, fromBase) : dense;
+  const deadBytes =
+    baseBytes === null
+      ? 0
+      : Math.max(0, baseBytes + standing.bytes + released - liveBytes);
+  return {
+    projectedBytes,
+    denseBytes: dense,
+    baseBytes,
+    liveBytes,
+    wantedBytes,
+    releasedBytes: released,
+    standingBytes: standing.bytes,
+    deadBytes,
+    helperWrites,
+    limitBytes,
+    over: projectedBytes >= limitBytes,
+    shortBytes: Math.max(0, projectedBytes - limitBytes),
+  };
+}
+
+/**
+ * Самые тяжёлые работы в update.rpf — каждая своим id (их можно снять по одной): `[{ modId, bytes }]`, по убыванию, до `limit` штук, без `skipModIds`
+ * (пакеты, что установка и так заменяет). Нужно окну «Архив игры заполнен»: что снять одним щелчком.
+ */
+export function heavyUpdateMods(
+  state,
+  targetId,
+  { limit = 5, skipModIds = [] } = {},
+) {
+  const skip = new Set(skipModIds.map(String));
+  const out = [];
+  for (const item of state?.targets?.[targetId]?.installed || []) {
+    const modId = String(item?.modId || "");
+    if (!modId || skip.has(modId)) continue;
+    let bytes = 0;
+    for (const entry of updateEntriesOf(item))
+      if (Number.isFinite(entry?.size)) bytes += entry.size;
+    if (bytes > 0) out.push({ modId, bytes });
+  }
+  return out
+    .sort((a, b) => b.bytes - a.bytes || (a.modId < b.modId ? -1 : 1))
+    .slice(0, limit);
+}
+
+/** Метка в конце сообщения отказа: окно разбирает её (`utils/installFailure.js: parseRoomMark`) и называет числа словами на языке человека. */
 export const ROOM_MARK = "[astral-room";
 
 /**
- * Метка с числами (МБ): `need` — сколько не влезло (0 — неизвестно), `free` — сколько свободно сейчас, `archive` и `limit` — сколько занято и предел формата,
- * `top` — что занимает больше всего (`вид|МБ;вид|МБ`). Вид — слово набора или id мода без `;|]` и переводов строки.
+ * Метка с числами (МБ): `need` — сколько занимает пакет в update.rpf (0 — неизвестно), `free` — сколько ещё помещается за вычетом запаса (с основой сборки, а не по живому файлу),
+ * `archive` и `limit` — сколько занято сейчас и предел формата, `short` — ТОЧНАЯ нехватка до предела (`build` − `limit`; есть, только когда известен размер, который был бы или стал),
+ * `build` — каким стал бы update.rpf, `base` — размер основы сборки, `dead` — мёртвое место чужой сборки в основе (сверх живого файла), `mods` — самые тяжёлые работы в update.rpf
+ * по id (`id|МБ;id|МБ`, их можно снять по одной), `top` — то же по видам наборов (`вид|МБ;вид|МБ`, последним: у вида бывают пробелы). Вид и id — без `;|]` и переводов строки.
  */
 export function roomMark({
   wantedBytes = 0,
   archiveBytes,
   releasedBytes = 0,
   occupants = [],
+  heavy = [],
+  buildBytes = null,
+  baseBytes = null,
+  deadBytes = 0,
+  freeBytes = null,
 }) {
   const room = rpf7Room({ archiveBytes, releasedBytes, wantedBytes });
   const clean = (text) =>
     String(text)
-      .replace(/[;|\]\r\n]+/g, " ")
-      .trim();
+      .replace(/[;|\]\s]+/g, " ")
+      .trim()
+      .replaceAll(" ", "-");
   const top = occupants
-    .map(({ kind, bytes }) => `${clean(kind)}|${Math.ceil(bytes / MiB)}`)
+    .map(
+      ({ kind, bytes }) =>
+        `${String(kind)
+          .replace(/[;|\]\r\n]+/g, " ")
+          .trim()}|${Math.ceil(bytes / MiB)}`,
+    )
     .join(";");
-  return `${ROOM_MARK} need=${Math.ceil(wantedBytes / MiB)} free=${Math.floor(room.freeBytes / MiB)} archive=${Math.ceil(archiveBytes / MiB)} limit=${Math.floor(room.limitBytes / MiB)}${top ? ` top=${top}` : ""}]`;
+  const mods = heavy
+    .map(({ modId, bytes }) => `${clean(modId)}|${Math.ceil(bytes / MiB)}`)
+    .join(";");
+  const free = Math.floor((freeBytes ?? room.freeBytes) / MiB);
+  const limit = Math.floor(room.limitBytes / MiB);
+  const over = Number.isFinite(buildBytes) && buildBytes >= room.limitBytes;
+  const extra = [
+    over
+      ? `short=${Math.max(1, Math.ceil((buildBytes - room.limitBytes) / MiB))}`
+      : "",
+    Number.isFinite(buildBytes) && buildBytes > 0
+      ? `build=${Math.ceil(buildBytes / MiB)}`
+      : "",
+    Number.isFinite(baseBytes) && baseBytes > 0
+      ? `base=${Math.ceil(baseBytes / MiB)}`
+      : "",
+    deadBytes > 0 ? `dead=${Math.ceil(deadBytes / MiB)}` : "",
+    mods ? `mods=${mods}` : "",
+    top ? `top=${top}` : "",
+  ].filter(Boolean);
+  return `${ROOM_MARK} need=${Math.ceil(wantedBytes / MiB)} free=${free} archive=${Math.ceil(archiveBytes / MiB)} limit=${limit}${extra.length ? ` ${extra.join(" ")}` : ""}]`;
 }
 
 /**
  * Метка с числами к любому отказу про место (`error.message` дополняется): что не влезло, сколько свободно, что занимает больше всего. Уже с меткой или длину
  * update.rpf не прочитать — отказ как был. Сообщение остаётся первым: по нему окно узнаёт семейство `archive-full`, метка — только добавка.
+ * Нехватка точная, если отказ принёс размер собранного архива (`error.bytes`, писатель движка и проверка перед подменой его называют); иначе — расчёт по основе (`projectUpdateBuild`).
  */
 export async function markRoomRefusal(
   error,
@@ -209,8 +391,10 @@ export async function markRoomRefusal(
     releasedBytes = 0,
     releasedModIds = [],
     archiveBytes = null,
+    manifests = [],
     readState = readStateOf,
     stat = statUpdate,
+    baseBytesOf = updateBaseBytes,
   } = {},
 ) {
   if (!error || String(error.message).includes(ROOM_MARK)) return error;
@@ -221,11 +405,41 @@ export async function markRoomRefusal(
     /* Заменяемые работы уйдут с установкой: их место свободно, и число «свободно» считается с ним. */
     const released =
       releasedBytes || releasedUpdateBytes(state, targetId, releasedModIds);
+    const baseBytes = await baseBytesOf(state, targetId).catch(() => null);
+    const projection = projectUpdateBuild({
+      state,
+      targetId,
+      liveBytes: archive,
+      baseBytes,
+      wantedBytes,
+      releasedModIds,
+      container: createsAstralContainer(manifests),
+    });
+    const reached = Number(error.bytes);
+    const buildBytes =
+      Number.isFinite(reached) && reached > 0
+        ? reached
+        : projection.over
+          ? projection.projectedBytes
+          : null;
     error.message = `${error.message} ${roomMark({
       wantedBytes,
       archiveBytes: archive,
       releasedBytes: released,
       occupants: updateOccupants(state, targetId),
+      heavy: heavyUpdateMods(state, targetId, { skipModIds: releasedModIds }),
+      buildBytes,
+      baseBytes,
+      deadBytes: projection.deadBytes,
+      freeBytes:
+        baseBytes === null
+          ? null
+          : Math.max(
+              0,
+              RPF7_ARCHIVE_LIMIT_BYTES -
+                RPF7_ARCHIVE_RESERVE_BYTES -
+                (projection.projectedBytes - wantedBytes),
+            ),
     })}`;
   } catch {
     /* числа — добавка к отказу, не его причина */
@@ -390,6 +604,120 @@ export async function ensureUpdateRoom({
       wantedBytes,
     }),
     moved,
+  };
+}
+
+/**
+ * Расчёт ДО загрузки и сборки (журнал игрока 16.12.2026: отказ пришёл через 23 минуты). Берутся записи пакетов установки (`manifests`), живой update.rpf, основа сборки и стоящие
+ * слои (`projectUpdateBuild`). Влезает — ответ с расчётом, установка идёт как шла (поздний отказ движка остаётся страховкой). Не влезает — сначала то, что умеет прежний шаг:
+ * дороги и растительность уходят в полосы, если они включены (`freeUpdateRoom`, без `wantedBytes`: как после отказа движка, освобождается всё), и расчёт заново. Не влезло и после —
+ * отказ «архив за пределом» сразу: точная нехватка, самые тяжёлые работы и мёртвое место основы лежат в метке (`markRoomRefusal`). Нет записей в update.rpf, нет живого файла или
+ * основа неизвестна и плотный расчёт влезает — ответ `null` или расчёт, поведение прежнее. Отказывает только расчёт, который не мягче сборки (`buildOverheadBytes` взят с запасом вниз).
+ */
+export async function assertRoomBeforeBuild({
+  gameRoot,
+  stateDir,
+  targetId,
+  manifests = [],
+  releasedModIds = [],
+  readState = readStateOf,
+  stat = statUpdate,
+  baseBytesOf = updateBaseBytes,
+  free = freeUpdateRoom,
+  /* Размер набора и «освободится» нужны словам отказа; освобождающему шагу они не отдаются: после расчёта он уводит в полосы всё, что можно (как после отказа движка). */
+  wantedBytes: _given,
+  releasedBytes: _released,
+  ...rest
+} = {}) {
+  const wantedBytes = manifests.reduce(
+    (sum, manifest) => sum + updateWantedBytes(manifest),
+    0,
+  );
+  if (!(wantedBytes > 0)) return null;
+  const container = createsAstralContainer(manifests);
+  const measure = async () => {
+    const liveBytes = await stat(gameRoot);
+    if (liveBytes === null) return null;
+    const state = await readState({ stateDir }).catch(() => null);
+    const baseBytes = await baseBytesOf(state, targetId).catch(() => null);
+    return projectUpdateBuild({
+      state,
+      targetId,
+      liveBytes,
+      baseBytes,
+      wantedBytes,
+      releasedModIds,
+      container,
+    });
+  };
+  let projection = await measure();
+  if (!projection || !projection.over) return projection;
+  const { moved } = await free({
+    gameRoot,
+    stateDir,
+    targetId,
+    readState,
+    stat,
+    ...rest,
+  }).catch(() => ({ moved: [] }));
+  if (moved?.length) {
+    projection = (await measure()) || projection;
+    if (!projection.over) return projection;
+  }
+  const refusal = rpf7TooLargeError(
+    UPDATE_TARGET,
+    projection.projectedBytes,
+    projection.limitBytes,
+    { planned: true },
+  );
+  throw await markRoomRefusal(refusal, {
+    gameRoot,
+    stateDir,
+    targetId,
+    wantedBytes,
+    releasedModIds,
+    archiveBytes: projection.liveBytes,
+    manifests,
+    readState,
+    stat,
+    baseBytesOf,
+  });
+}
+
+/**
+ * Параметры расчёта до сборки и страховки после отказа для установки пакетов каталога (`installer-ipc.js`, одиночная и пачка): `items` — `{ manifest, replaceModIds }`,
+ * `removing` — работы, что уходят той же установкой. Размер записей в update.rpf и уходящие работы нужны словам отказа «Архив игры заполнен» (`explainArchiveFull`).
+ */
+export function catalogRoomOptions({
+  items = [],
+  removing = [],
+  game,
+  stateDir,
+  signal,
+  assertRuntimeSafety,
+  onStage,
+}) {
+  const manifests = items.map((item) => item.manifest);
+  return {
+    stateDir,
+    targetId: game.id,
+    gameRoot: game.path,
+    signal,
+    assertRuntimeSafety,
+    onStage,
+    manifests,
+    wantedBytes: manifests.reduce(
+      (sum, manifest) => sum + updateWantedBytes(manifest),
+      0,
+    ),
+    /* Тот же id уже стоит — установка его заменит, и его место свободно (обновление мода, переустановка), как у `catalog-replacements.js`. */
+    releasedModIds: [
+      ...new Set([
+        ...items.flatMap((item) => item.replaceModIds || []),
+        ...manifests.map((manifest) => manifest?.id).filter(Boolean),
+        ...removing,
+      ]),
+    ],
   };
 }
 

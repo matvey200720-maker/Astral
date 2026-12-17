@@ -60,6 +60,8 @@
     "./recolor/vegetation-planting": "./recolor/vegetation-planting.js",
     "./recolor/vegetation-variety": "./recolor/vegetation-variety.js",
     "./recolor/vegetation-groves": "./recolor/vegetation-groves.js",
+    "./recolor/vegetation-patches": "./recolor/vegetation-patches.js",
+    "./recolor/inventory/vegetation-patches": "./recolor/inventory/vegetation-patches.js",
     "./recolor/inventory/vegetation-groves": "./recolor/inventory/vegetation-groves.js",
     "./recolor/inventory/vegetation-variety": "./recolor/inventory/vegetation-variety.js",
     "./recolor/inventory/vegetation-planting": "./recolor/inventory/vegetation-planting.js",

@@ -4,7 +4,7 @@ import { detectLegacyGame } from "../../workshop/install-queue/game-root.js";
 import { loadSceneAsset } from "../../workshop/model-stage/scene-asset.js";
 import { releaseSceneSheetSource, setSceneSheetSource, sheetSourceKey } from "../../workshop/model-stage/scene-textures.js";
 import { SCENE_SHOTS } from "../part-covers/scene-cover-shots.js";
-import { isHangarPart, placeScenesOf } from "./place-kind.js";
+import { isHangarPart, placeScenesOf, propsFamilyOf } from "./place-kind.js";
 import { createOnce, packageOf } from "./preview-package.js";
 import { partRevisionOf } from "./preview-revision.js";
 
@@ -254,15 +254,19 @@ export function usePlaceHangar(part, deps = {}) {
  * (`StatPlaces`): у части со своими моделями и картой это «собрать из её файлов». Сцену собирает Desktop теми же шагами, что печь обложек (`buildModelPlace`), и присылает ответом: сцена ARS1,
  * листы (автора и те, что нить прочла у игры) и заголовок кадра (`frame`: `models` | `sky`, `head.view` — взгляд плана). Ответ без сцены или с отказом — причина по коду, как у остальных видов.
  */
-async function loadModels(part, deps, isLive) {
+const MODELS_REQUEST = Object.freeze({ kind: "models" });
+
+/* `request` — вид заявки к Desktop: место из моделей (`models`) или ряд мастерской (`props`, с семейством); `null` — у части такого вида нет. */
+async function loadModels(part, deps, isLive, request = MODELS_REQUEST) {
   if (!(deps.supported || placePreviewSupported)()) return refused("unsupported");
+  if (!request) return refused("kind");
   const game = await (deps.game || detectLegacyGame)().catch(() => "");
   if (!isLive()) return null;
   if (!game) return refused("game");
   const pack = await packageOf(part, deps.grant || getCloudDownloadGrant);
   if (!isLive()) return null;
   if (!pack) return refused("package");
-  const answer = await readOnce({ kind: "models", manifest: pack.manifest, baseUrl: pack.baseUrl }, deps.read || readPlacePreview);
+  const answer = await readOnce({ ...request, manifest: pack.manifest, baseUrl: pack.baseUrl }, deps.read || readPlacePreview);
   if (!isLive()) return null;
   if (!answer) return refused("unsupported");
   if (answer.refused) {
@@ -277,7 +281,7 @@ async function loadModels(part, deps, isLive) {
  * Место из моделей автора части `part`: `{ status, models: { url, frame, view, ghost } | null, reason, detail }` (`loading`, `ready`, `refused`; причины — как у `usePlacePreview`). Сцена — адрес Blob
  * окна, листы — источник листов кадра: свои листы ответа, остальные — «не мой» (их читает окно само); оба уходят вместе с видом, источник — только свой. `deps`: `supported`, `game`, `grant`, `read`.
  */
-export function usePlaceModels(part, deps = {}) {
+export function usePlaceModels(part, deps = {}, request = MODELS_REQUEST) {
   const [state, setState] = useState({ status: "loading", models: null, reason: "", detail: "" });
   const id = part?.id || "";
   const revision = partRevisionOf(part);
@@ -290,7 +294,7 @@ export function usePlaceModels(part, deps = {}) {
     let source = null;
     let url = "";
     setState({ status: "loading", models: null, reason: "", detail: "" });
-    loadModels(part, deps, () => live)
+    loadModels(part, deps, () => live, request)
       .then((next) => {
         if (!live || !next) return;
         if (next.status === "refused") {
@@ -384,6 +388,16 @@ export function usePlaceHall(part, variant = "interior", deps = {}) {
   }, [id, revision, variant]);
   return state;
 }
+
+/**
+ * Ряд мастерской с моделями автора (16.12.2026): банкоматы и остановки части. Сцену Desktop собирает тем же ходом, что печь обложек (`place-preview-props.js` → `workshopRows`), и отвечает
+ * как вид моделей (`frame: "models"`, `head.view` — взгляд ряда), поэтому состояние то же, что у `usePlaceModels`: `{ status, models: { url, frame, view, ghost } | null, reason, detail }`;
+ * `noplaces` — моделей семейства у автора нет. Часть не банкоматов и не остановок — отказ `kind`.
+ */
+export const usePlaceProps = (part, deps = {}) => {
+  const family = propsFamilyOf(part);
+  return usePlaceModels(part, deps, family ? { kind: "props", family, variant: family } : null);
+};
 
 const SHOT_LOADING =Object.freeze({ status: "loading", shot: null });
 

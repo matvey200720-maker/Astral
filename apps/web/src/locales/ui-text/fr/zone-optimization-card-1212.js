@@ -1,9 +1,8 @@
 /*
- * Français à `zone-optimization-card-1212.js` (diapositive d’optimisation dans la carte du redux, 12.12.2026). Vouvoiement ; les espaces insécables sont écrites en escape.
+ * Français à `zone-optimization-card-1212.js` (lignes de la tuile d’optimisation du catalogue, 12.12.2026). Vouvoiement ; les espaces insécables sont écrites en escape.
  */
 
 export const frZoneOptimizationCard1212 = {
-  "Что меняет оптимизация": "Ce que change cette optimisation",
   "Облегчённые следы от пуль и взрывов": "Traces de balles et d’explosions allégées",
   "Лёгкие эффекты на экране при попадании": "Effets d’impact à l’écran allégés",
   "Облегчённые взрывы и огонь": "Explosions et feu allégés",

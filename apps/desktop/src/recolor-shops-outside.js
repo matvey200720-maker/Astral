@@ -25,7 +25,9 @@
  *     каждую (`compile-emblem-plates`), свои типы, карта и манифест в
  *     контейнере слоя update.rpf.
  *
- * Дальние модели квартала (LOD) едут как в игре: издалека место — штатное.
+ * Дальние уровни места (LOD, SLOD) — общей системой мастерской
+ * (`recolor-shops-lod.js`): издалека место не возвращается в штатный облик;
+ * у колонок станций и эмблем на фасадах дальние копии свои.
  */
 
 import fs from "node:fs/promises";
@@ -51,6 +53,7 @@ import {
 } from "@modovik/climb-contract/recolor/shops-outside";
 import { joaatName, patchMapEntityArchetypes } from "./place-isolation.js";
 import { buildAssetPlates } from "./recolor-emblem.js";
+import { buildShopOutsideLod } from "./recolor-shops-lod.js";
 import { bakeFile, resourceRefs, sheetPixels } from "./recolor-sheets.js";
 
 /* Подъём тёмного у тона — как у зданий (и у кадра: `surfaceLook`), чёрные швы листа не остаются чёрными. */
@@ -109,6 +112,16 @@ export function outsidePlacePlan(placeId, look) {
   }
   return { spec, inPlace, embeds };
 }
+
+/**
+ * Отказ нативного хоста на модели без своего словаря листов. Такая модель
+ * (провода, столбы, плакаты, балки: все листы берёт по имени из общего словаря
+ * квартала) в прежнем движке не принималась: «у группы нет словаря текстур;
+ * такая модель не поддержана». Нынешний движок заводит словарь сам (14.12.2026),
+ * но готовый движок у игрока может быть старым: тогда модель остаётся с листом
+ * квартала, а место красится дальше, и пропущенное идёт в отчёт.
+ */
+const NO_DICTIONARY = /нет словаря текстур/i;
 
 /*
  * Копии общих листов — в модель места: каждый лист читается из своего
@@ -173,12 +186,13 @@ async function stationPumpModel(pump, look, game, context) {
  * Файлы «снаружи» под облик: `{ files, patches, report }`. `outside` —
  * часть работы (`normalizeShopsOutside`), `game` — читатель игры игрока,
  * `sourceOf` — источник отделки (узор, картинка, градиент), `compile` —
- * нативный хост, `emblems` — картинки эмблем (`Map` ключ → `{ rgba, width, height }`).
+ * нативный хост, `emblems` — картинки эмблем (`Map` ключ → `{ rgba, width, height }`),
+ * `lod` — опись дальней прорисовки мест (`resources/recolor-lod/shops.json`).
  */
-export async function buildShopOutsideFiles(outside, { game, compile = null, stateDir = os.tmpdir(), sourceOf = null, emblems = new Map(), clones: interiorClones = [] } = {}) {
+export async function buildShopOutsideFiles(outside, { game, compile = null, stateDir = os.tmpdir(), sourceOf = null, emblems = new Map(), clones: interiorClones = [], lod = null } = {}) {
   const files = [];
   const patches = [];
-  const report = { places: [], pumps: false, stations: [], sheets: 0, embedded: 0, clones: 0, maps: 0, mismatched: 0, missing: [] };
+  const report = { places: [], pumps: false, stations: [], sheets: 0, embedded: 0, unembedded: [], clones: 0, maps: 0, mismatched: 0, missing: [] };
   const context = { images: {}, sources: sourceOf };
   const taken = new Set();
   const push = (name, bytes, patch) => {
@@ -213,7 +227,14 @@ export async function buildShopOutsideFiles(outside, { game, compile = null, sta
         report.missing.push(model.file);
         continue;
       }
-      const embedded = await embedSheets({ model, base, jobs, game, compile, stateDir, context: { ...context } });
+      let embedded;
+      try {
+        embedded = await embedSheets({ model, base, jobs, game, compile, stateDir, context: { ...context } });
+      } catch (error) {
+        if (!NO_DICTIONARY.test(String(error?.message || error))) throw error;
+        report.unembedded.push({ place: placeId, model: model.file, sheets: jobs.map(({ sheet }) => sheet.name) });
+        continue;
+      }
       if (!embedded.embedded) continue;
       built.set(model.file, embedded.bytes);
       report.embedded += embedded.embedded;
@@ -299,6 +320,15 @@ export async function buildShopOutsideFiles(outside, { game, compile = null, sta
     const built = await buildAssetPlates({ plates, images: emblems, compile, stateDir, set: "shops", names: { types: SHOPS_PLATE.types, map: SHOPS_PLATE.map }, files });
     for (const file of built) push(file.name, file.bytes, { plate: true });
     report.plates = plates.length;
+  }
+  /* 5. Дальние уровни тронутых мест — общая система LOD (файлы квартала, что уже едут местом, не повторяются). */
+  const far = lod ? await buildShopOutsideLod(outside, { game, lod, sourceOf }) : null;
+  if (far) {
+    for (const file of far.files) {
+      if (taken.has(file.name.toLowerCase())) continue;
+      push(file.name, file.bytes, { lod: true });
+    }
+    report.lod = far.report;
   }
   return { files, patches, report };
 }

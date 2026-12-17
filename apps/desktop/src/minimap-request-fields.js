@@ -24,6 +24,31 @@ export function minimapRadarZoomOf(value) {
   return isNumber(value) && value > 0 ? value : null;
 }
 
+/** Яркость тела маски радара автора (`radarmasksm` его `graphics.ytd`), 1…255: от неё зависит, насколько радар просвечивает. Иначе null — маска штатная. */
+export function minimapRadarMaskOf(value) {
+  return Number.isInteger(value) && value > 0 && value <= 255 ? value : null;
+}
+
+/**
+ * Вид живой карточки, который перепечь не меняет (владелец 16.12.2026: «мне нравится, просто исправить баги»):
+ *   • `layout` — вид с 26.11.2026: полосы по описанию файла (`MinimapCover`), строгий радар; фильм автора не исполняется;
+ *   • `plain` — вид до 26.11.2026: то же, но радар без вида игры, стрелка своя.
+ * Другое значение — null: кадр новой карточки.
+ */
+export const MINIMAP_KEPT_LOOKS = Object.freeze(["layout", "plain"]);
+export const minimapKeptLookOf = (value) => (MINIMAP_KEPT_LOOKS.includes(value) ? value : null);
+
+/**
+ * Что хранит запись живой карточки (`ASTRAL_MINIMAP_KEPT`, JSON `{ "<id>": { look, spot } }`) или сама заявка (`domain.minimap`): вид и место радара.
+ * Запись файла главнее: заявку перепечь собирает заново. Нечего хранить — пустой объект.
+ */
+export function keptMinimapOf(id, minimap, table) {
+  const row = table && typeof table === "object" && Object.hasOwn(table, id) ? table[id] : null;
+  const look = minimapKeptLookOf(row?.look) ?? minimapKeptLookOf(minimap?.look);
+  const spot = minimapSpotOf(row?.spot) ?? minimapSpotOf(minimap?.spot);
+  return { ...(look ? { look } : {}), ...(spot ? { spot } : {}) };
+}
+
 /** Место радара `{ x, y, width }` (метры карты мира): три конечных числа и ширина больше нуля, лишних полей нет; иначе null. */
 export function minimapSpotOf(named) {
   if (!named || typeof named !== "object" || Array.isArray(named)) return null;

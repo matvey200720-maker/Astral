@@ -31,7 +31,7 @@ import { isLocalOptimizationSetManifest } from "./optimization-manifest-trust.js
 import { clothingItemSlots } from "./clothing-slots.js";
 import { withOwnMapsContainer } from "./manifest-containers.js";
 import { manifestNeedsLoader } from "./loader-need.js";
-import { WEAPONS_META_ENTRY, WEAPONS_META_MAX_FILES, WEAPONS_META_STRATEGY } from "./weapons-meta-bindings.js";
+import { WEAPONS_META_MAX_FILES, WEAPONS_META_STRATEGY, weaponsMetaActionAllowed } from "./weapons-meta-bindings.js";
 import { PROJECT_INTERIORS_DATA_CAPABILITY, assertProjectInteriorsData } from "./project-interiors-data.js";
 import {
   ASTRAL_PTFX_CORE_CHANNEL,
@@ -43,6 +43,7 @@ import {
   knownPtfxCore,
   normalizeTracerWeapons,
   tracerSlots,
+  TRACER_CORE_RULES,
   TRACER_RPF_ENTRIES,
 } from "@modovik/tracer-contract";
 import { TREE_DLCPATCH_COPIES } from "./tree-dlcpatch-names.js";
@@ -83,6 +84,13 @@ const BLOODFX_ENTRY_PATTERN = /^common\/data\/effects\/bloodfx\.dat$/i;
 /* Свои правила автора в ядре игрока: приставка пакета и имена правил автора (`ypt-own-rules-v1`). */
 const OWN_RULE_PREFIX = /^astral_own_[a-f0-9]{6}_$/;
 const OWN_RULE_NAME = /^[a-z0-9_]{1,40}$/i;
+/* Пакет своих правил «Трейсеры» правилами автора (§1с): только правила следа ядра (`TRACER_CORE_RULES`); ему разрешены меты оружия рядом,
+   в том числе бортового. */
+const ownTraceRulePackage = (ownRuleEntries) =>
+  ownRuleEntries.length > 0 &&
+  ownRuleEntries.every(
+    (item) => Array.isArray(item.merge.rules) && item.merge.rules.length > 0 && item.merge.rules.every((rule) => TRACER_CORE_RULES.includes(String(rule).toLowerCase())),
+  );
 /* Словари Rockstar вне ядра, из которых установщик берёт листы игры игрока для своих правил автора. */
 const OWN_GAME_DICTIONARIES = new Set(["scr_rcbarry2"]);
 const CLIP_REGIONS_ENTRY_PATTERN = /^common\/data\/effects\/ptxclipregions\.dat$/i;
@@ -380,13 +388,24 @@ function normalizeEntryMerge(value) {
    * листами автора; установщик клонирует их в ядро игрока под приставкой пакета `astral_own_<6 hex>_`.
    */
   if (strategy === "ypt-own-rules-v1") {
-    const allowed = new Set(["strategy", "coreChannel", "coreVersion", "slot", "prefix", "rules", "gameSheets"]);
+    const allowed = new Set(["strategy", "coreChannel", "coreVersion", "slot", "prefix", "rules", "gameSheets", "swapSheets", "gameTextures"]);
     const slot = cleanId(value?.slot);
     const prefix = String(value?.prefix || "");
     const rules = Array.isArray(value?.rules) ? value.rules.map(String) : [];
     /* Листы Rockstar, которые автор взял без правки: в доноре они пустые, установщик берёт их из игры игрока. */
     const gameSheets = value?.gameSheets === undefined ? [] : value.gameSheets;
+    /* «Трейсеры» правилом автора (§1с): перерисованные штатные листы (клон рисует лист автора) и пустые в доноре листы игры. */
+    const sheetNames = (list, max) => {
+      if (list === undefined) return [];
+      if (!Array.isArray(list) || list.length > max || list.some((name) => typeof name !== "string" || !OWN_RULE_NAME.test(name))) return null;
+      return new Set(list.map((name) => name.toLowerCase())).size === list.length ? list : null;
+    };
+    const swapSheets = sheetNames(value?.swapSheets, 8);
+    const gameTextures = sheetNames(value?.gameTextures, 64);
     if (
+      !swapSheets ||
+      !gameTextures ||
+      swapSheets.some((name) => `${prefix}t_${name.toLowerCase().replace(/^ptfx_/, "")}`.length > 55) ||
       typeof value !== "object" ||
       Array.isArray(value) ||
       Object.keys(value).some((key) => !allowed.has(key)) ||
@@ -419,6 +438,8 @@ function normalizeEntryMerge(value) {
       prefix,
       rules,
       ...(gameSheets.length ? { gameSheets: gameSheets.map((sheet) => ({ texture: String(sheet.texture), dictionary: sheet.dictionary })) } : {}),
+      ...(swapSheets.length ? { swapSheets: [...swapSheets] } : {}),
+      ...(gameTextures.length ? { gameTextures: [...gameTextures] } : {}),
     };
   }
   if (strategy === "ptfx-core-base-v1") {
@@ -1925,7 +1946,14 @@ export function validateManifest(
     const expected = new Set(coreEntries.map((item) => item.entry.toLowerCase()));
     const first = ownRuleEntries[0];
     const [clip] = clipRowEntries;
-    const others = files.length - ownRuleEntries.length - clipRowEntries.length - (ptfxOwnRules ? mergedEntries.filter((item) => item.merge.strategy === "blood-routing-v1").length : 0);
+    /* «Трейсеры» правилом автора (§1с): рядом — меты оружия, что ведут стволы со штатным следом на клон (схема 2, переименования). */
+    const metaCompanions = ownTraceRulePackage(ownRuleEntries) ? mergedEntries.filter((item) => item.merge.strategy === WEAPONS_META_STRATEGY).length : 0;
+    const others =
+      files.length -
+      ownRuleEntries.length -
+      clipRowEntries.length -
+      metaCompanions -
+      (ptfxOwnRules ? mergedEntries.filter((item) => item.merge.strategy === "blood-routing-v1").length : 0);
     const valid =
       ptfxOwnRules &&
       directUpdateEntries &&
@@ -1946,6 +1974,8 @@ export function validateManifest(
           item.merge.prefix === first.merge.prefix &&
           JSON.stringify(item.merge.rules) === JSON.stringify(first.merge.rules) &&
           JSON.stringify(item.merge.gameSheets || []) === JSON.stringify(first.merge.gameSheets || []) &&
+          JSON.stringify(item.merge.swapSheets || []) === JSON.stringify(first.merge.swapSheets || []) &&
+          JSON.stringify(item.merge.gameTextures || []) === JSON.stringify(first.merge.gameTextures || []) &&
           path.posix.extname(item.source || "").toLowerCase() === ".ypt",
       ) &&
       /* Приставка клонов — от id пакета: два пакета именами не столкнутся. */
@@ -2032,7 +2062,9 @@ export function validateManifest(
   );
   if (weaponsMetaPatch || weaponsMetaEntries.length > 0) {
     /* Привязки следа к стволам — по JSON на каждый файл меты игрока в update.rpf (`weapons-meta-bindings.js`); сам файл установщик
-       собирает из файла игрока, поэтому ничего другого в таком пакете быть не может. */
+       собирает из файла игрока, поэтому ничего другого в таком пакете быть не может. Исключение — «Трейсеры» правилом автора (§1с):
+       клоны правил следа в трёх ядрах и строки кадров их листов (их проверяет блок своих правил выше). */
+    const traceRule = ownTraceRulePackage(ownRuleEntries) ? ownRuleEntries.length + clipRowEntries.length : 0;
     const valid =
       weaponsMetaPatch &&
       directUpdateEntries &&
@@ -2041,13 +2073,12 @@ export function validateManifest(
       manifest.requiresLoader === false &&
       weaponsMetaEntries.length >= 1 &&
       weaponsMetaEntries.length <= WEAPONS_META_MAX_FILES &&
-      weaponsMetaEntries.length === files.length &&
+      weaponsMetaEntries.length === files.length - traceRule &&
       new Set(weaponsMetaEntries.map((item) => item.entry.toLowerCase())).size === weaponsMetaEntries.length &&
       weaponsMetaEntries.every(
         (item) =>
-          item.action === "replace" &&
+          weaponsMetaActionAllowed(item.action, item.entry, { vehicles: traceRule > 0 }) &&
           item.target.toLowerCase() === "update/update.rpf" &&
-          WEAPONS_META_ENTRY.test(item.entry || "") &&
           path.posix.extname(item.source || "").toLowerCase() === ".json",
       );
     if (!valid) {

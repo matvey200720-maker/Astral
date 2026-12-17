@@ -409,6 +409,7 @@ function collectInstallUnits(storage) {
       ...removal,
       name: recordName(record),
       slots: [...STUDIO_MODULE_SLOTS[moduleId]],
+      installKind: trace.kind,
       installedAt: text(record.installedAt),
       origin: { type: "key", key: trace.key },
     });
@@ -488,6 +489,8 @@ function collectInstallUnits(storage) {
         name: text(project.name),
         slots,
         sourceModId: text(project.sourceModId),
+        /* Вид установки: по нему строка «Загрузок» склеивает прежние записи той же работы (`library-rows.js`). */
+        installKind: text(installation.kind),
         installedAt: text(installation.installedAt),
         origin: {
           type: "project",

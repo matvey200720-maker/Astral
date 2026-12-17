@@ -220,7 +220,10 @@ export async function readBlipIconsState(input, context, stateDir, tools = {}) {
     try {
       world = await loadWorld(bases);
     } catch (error) {
-      return { available: false, reason: String(error?.message || error).slice(0, 300), sprites: [], atlas: null, edited: [] };
+      /* Архив не прочитался (ключи, помощник, замок файла) — причина настоящая, а не «нет листов значков», как у групповых меток:
+         разбор «метки зависли», 16.12.2026 — при повторе на копии движок отказал по ключам, а окно сказало про листы. */
+      const reason = bases.liveFailure ? `update.rpf не прочитался: ${bases.liveFailure}` : String(error?.message || error);
+      return { available: false, reason: reason.slice(0, 300), sprites: [], atlas: null, edited: [] };
     }
     const sprites = [];
     const edited = [];

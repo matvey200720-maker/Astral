@@ -104,7 +104,10 @@ export const ROUTES = Object.freeze([
      слот `minimap-position`); до 12.11.2026 здесь стояло «Положение мини-карты», и оба пакета делили один слот. */
   { slot: "large-map", kind: "large-map", label: "Большая карта", test: "^x64/data/tune/minimap\\.ymt$" },
   { slot: "hudcolor", kind: "hudcolor", label: "Цвета интерфейса", test: "(^|/)hudcolor\\.dat$" },
-  { slot: "water", kind: "water", label: "Вода", test: "^x64/textures/water\\.ytd$|^common/data/water\\.xml$" },
+  /* Тот же список, что `WATER_ENTRY_FILES` и плитки тумана в `mod-targets/water-files.js` (сторож — тест `redux-anatomy-water`). До 16.12.2026 здесь стоял путь
+     `common/data/water.xml`, которого в игре нет: прозрачность и волны автора (TEIKO V2, BUBLIK, panika v3) уходили в «Остальные файлы», а карточка «Вода» несла
+     один `water.ytd`, который игра не читает. */
+  { slot: "water", kind: "water", label: "Вода", test: "^x64/textures/water\\.ytd$|^common/data/(levels/gta5/water(_heistisland)?|watertune)\\.xml$|^x64/textures/waterfog_txds(_dx)?\\.rpf/waterfog[^/]*\\.ytd$" },
   { slot: "timecycle", kind: "timecycle", label: "Таймцикл", test: "^common/data/timecycle/[^/]+\\.xml$|^common/data/(cloudkeyframes|clouds|visualsettings)\\.(xml|dat)$|^x64/textures/skydome\\.ytd$" },
   /* Архивы качества частиц `ptfx_hi.rpf` и `ptfx_lo.rpf` — те же эффекты: автор кладёт своё ядро во все три (GODMODE, 13.11.2026: два ядра шли «не разобрано»
      и не ставились — на других настройках частиц игрок видел бы штатные эффекты). Место у игрока знает `effectPlaceOf`. */

@@ -156,6 +156,7 @@ type Server struct {
 	ChannelsAsStrings bool          // channels строками вместо объектов
 	Interval          int           // секунд в ответах start и pending-poll
 	AutoConfirmAfter  int           // подтвердить само на этом по счёту опросе (<=0: только Confirm)
+	ConfirmOnStart    bool          // подтвердить установку сразу при start (код сайта, вход через Discord уже был)
 	TicketBudget      int           // запросов файлов на билет
 	TicketTTL         time.Duration // срок билета, настоящие часы
 	ActivationTTL     time.Duration // срок подтверждения, часы сервера
@@ -687,6 +688,9 @@ func (s *Server) begin(jkt string, q startRequest) *activation {
 	}
 	fresh := &activation{jkt: jkt, deadline: s.now().Add(s.ActivationTTL)}
 	fresh.ID, fresh.Status = newActivationID(), statusPending
+	if s.ConfirmOnStart {
+		fresh.Status = statusConfirmed
+	}
 	fresh.Machine, fresh.DeviceName, fresh.StartChannel = q.Machine, q.DeviceName, q.Channel
 	s.last = fresh
 	s.acts[fresh.ID] = fresh

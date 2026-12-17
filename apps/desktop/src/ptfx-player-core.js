@@ -20,7 +20,7 @@
  *    автор поменял (цвет, размер, свечение, свет, число и жизнь частиц), ложатся
  *    на те же свойства тех же объектов ядра игрока (`stockKeyframes` помощника,
  *    `tools/rpf-helper/YptStockKeyframes.cs`); остальное — игрока. Одно свойство
- *    у двух карточек — отказ с именами;
+ *    (или один лист) у двух карточек — берёт поставленная позже (27.11.2026);
  *  • свои правила автора (`ypt-own-rules-v1`, этап 2) — клоны из словаря-донора
  *    пакета (только правила и листы автора) под приставкой пакета
  *    `astral_own_<6 hex>_`; свои листы переезжают как `<приставка>t_<лист>`,
@@ -81,6 +81,24 @@ const isCoreTracer = (layer) =>
   layer.merge?.strategy === TRACER && layer.merge.role === "core";
 const byModId = (left, right) => left.modId.localeCompare(right.modId);
 
+/*
+ * Пересечения карточек (слово владельца 27.11.2026: «при пересечении файлов двух редуксов главнее поставленное позже, игрока не спрашивать»).
+ * Слои записи лежат в порядке установки: установка снимает прежний слой мода и кладёт новый наверх (`stage-package.js`, `placeLayer`),
+ * переустановка и обновление тоже поднимают его наверх. Поэтому «позже» — дальше в списке слоёв, а не по имени мода. Проигравшая
+ * карточка теряет только спорный лист или свойство, остальное её остаётся.
+ */
+
+/** Слои листов ядра: на каждый лист — поставленный последним. Ответ — в порядке установки. */
+export function laterTextureLayers(layers) {
+  const winner = new Map();
+  /* Лист, отнятый игроком (`yielded.texture`: покраска мастерской лежала поверх и снята, решение владельца 16.12.2026), карточка не кладёт — там штатный. */
+  for (const layer of layers)
+    if (layer.merge?.strategy === TEXTURE && layer.yielded?.texture !== true)
+      winner.set(String(layer.merge.texture || "").toLowerCase(), layer);
+  const kept = new Set(winner.values());
+  return layers.filter((layer) => kept.has(layer));
+}
+
 /**
  * Слоты каталога по трассерам: по порядку идентификаторов модов. Тем же
  * порядком привязывает оружие `tracer-composer.js` — запись `weapons.meta`
@@ -101,12 +119,10 @@ export function catalogTracerAssignments(layers) {
 }
 
 /*
- * Слои одной записи: все — пути «ядро игрока», текстура — у одного мода,
- * ствол — у одного трассера. Две карточки на одну картинку в игре не
- * уживутся: называем обе.
+ * Слои одной записи: все — пути «ядро игрока», ствол — у одного трассера. Один лист ядра у двух карточек — не отказ:
+ * лист берёт поставленная позже (`laterTextureLayers`, слово владельца 27.11.2026).
  */
 export function validatePlayerCoreLayers(layers, entry) {
-  const textures = new Map();
   const weapons = new Map();
   for (const layer of layers) {
     const merge = layer.merge;
@@ -115,17 +131,7 @@ export function validatePlayerCoreLayers(layers, entry) {
         `Слои ядра эффектов в ${entry} собраны для разных версий Astral: ` +
           `обновите карточки эффектов из каталога (нужно ядро игрока ${ASTRAL_PTFX_PLAYER_CORE_VERSION}).`,
       );
-    if (merge.strategy === TEXTURE) {
-      const key = String(merge.texture || "").toLowerCase();
-      const other = textures.get(key);
-      if (other)
-        throw new Error(
-          `Текстуру ядра ${merge.texture} меняют сразу два мода: «${other}» и «${layer.modId}». Оставьте один из них.`,
-        );
-      textures.set(key, layer.modId);
-      continue;
-    }
-    if (merge.strategy === RULES || merge.strategy === OWN) continue;
+    if (merge.strategy === TEXTURE || merge.strategy === RULES || merge.strategy === OWN) continue;
     if (isCoreTracer(layer)) {
       for (const weapon of merge.weapons || []) {
         const other = weapons.get(weapon);
@@ -218,25 +224,51 @@ export async function readRulePatch(layer) {
 }
 
 /*
- * Правки всех карточек записи — одним списком для помощника. Одно и то же свойство одного объекта у двух карточек
- * в игре не уживётся: называем обе.
+ * Правки всех карточек записи — одним списком для помощника. Одно и то же свойство одного объекта у двух карточек берёт карточка,
+ * поставленная позже (слои — в порядке установки); остальные её свойства остаются. Список — по именам модов, как прежде.
  */
-async function rulePatchesOf(layers, entry) {
-  const owner = new Map();
-  const merged = [];
-  for (const layer of layers.filter((item) => item.merge?.strategy === RULES).sort(byModId)) {
-    const { patches } = await readRulePatch(layer);
-    for (const patch of patches) {
-      const key = `${patch.kind}:${patch.name.toLowerCase()}:${patch.prop.toLowerCase()}`;
-      const other = owner.get(key);
-      if (other && other !== layer.modId)
-        throw new Error(
-          `Свойство ${patch.prop} у ${patch.name} ядра эффектов меняют сразу два мода: «${other}» и «${layer.modId}». Оставьте один из них.`,
-        );
-      owner.set(key, layer.modId);
-      merged.push({ kind: patch.kind, name: patch.name, prop: patch.prop, values: patch.values, optional: !MAIN_CORE.test(entry), modId: layer.modId });
+const ruleKey = (patch) => `${patch.kind}:${patch.name.toLowerCase()}:${patch.prop.toLowerCase()}`;
+
+/*
+ * Поставленный позже отнимает пересечение у нижних слоёв навсегда (решение владельца 16.12.2026: «удалил второй» — место штатное, не первого). Зовётся
+ * установкой (`stage-package.js`) сразу после того, как слой лёг: лист — `yielded.texture`, свойства правил — `yielded.props`. Отметку снимает только
+ * переустановка или обновление самого проигравшего (новый объект слоя). Меняет слои на месте.
+ */
+export async function overridePlayerCore({ layers, layer }) {
+  const below = layers.slice(0, layers.indexOf(layer));
+  const strategy = layer?.merge?.strategy;
+  if (strategy === TEXTURE && isPlayerCoreLayer(layer.merge)) {
+    const name = String(layer.merge.texture || "").toLowerCase();
+    for (const lower of below)
+      if (lower.merge?.strategy === TEXTURE && String(lower.merge.texture || "").toLowerCase() === name) lower.yielded = { ...lower.yielded, texture: true };
+  }
+  if (strategy === RULES) {
+    const taken = new Set((await readRulePatch(layer)).patches.map(ruleKey));
+    for (const lower of below) {
+      if (lower.merge?.strategy !== RULES) continue;
+      const lost = (await readRulePatch(lower)).patches.map(ruleKey).filter((key) => taken.has(key));
+      if (lost.length) lower.yielded = { ...lower.yielded, props: [...new Set([...(lower.yielded?.props ?? []), ...lost])].sort() };
     }
   }
+}
+
+export async function rulePatchesOf(layers, entry) {
+  const winner = new Map();
+  const ruleLayers = layers.filter((item) => item.merge?.strategy === RULES);
+  const documents = [];
+  for (const layer of ruleLayers) {
+    /* Свойство, отнятое у слоя поставленным позже (`yielded.props`), слой не кладёт и после снятия победителя: там штатное. */
+    const off = new Set(layer.yielded?.props ?? []);
+    const patches = (await readRulePatch(layer)).patches.filter((patch) => !off.has(ruleKey(patch)));
+    documents.push({ layer, patches });
+    for (const patch of patches) winner.set(ruleKey(patch), layer);
+  }
+  const merged = [];
+  for (const { layer, patches } of documents.sort((left, right) => byModId(left.layer, right.layer)))
+    for (const patch of patches) {
+      if (winner.get(ruleKey(patch)) !== layer) continue;
+      merged.push({ kind: patch.kind, name: patch.name, prop: patch.prop, values: patch.values, optional: !MAIN_CORE.test(entry), modId: layer.modId });
+    }
   return merged;
 }
 
@@ -252,8 +284,30 @@ async function stagedPayload(layer, work, label) {
   return staged;
 }
 
+/*
+ * Ядро автора целиком под слоями ядра игрока (15.12.2026, решение лида 1, §1с): «Эффекты (ядро)» ставит core.ypt файлом, слои (клон
+ * «Трейсеров» правилом автора, листы, правки правил) ложатся на него, как модификаторы таймцикла на файл таймцикла
+ * (`merge-compatibility.js: slidesUnderMerges`). Основа сборки — верхний такой файл; слои под ним им закрыты. Ответ `{ whole, layers }`:
+ * `whole` — слой файла или `null` (основа — запись игры), `layers` — слои над ним.
+ */
+export function wholeCoreBase(layers, entry) {
+  const at = layers.findLastIndex((layer) => !layer.merge || layer.action === "delete");
+  if (at < 0) return { whole: null, layers };
+  const whole = layers[at];
+  if (whole.action === "delete" || !whole.cachePath)
+    throw new Error(`Под слоями ядра эффектов в ${entry} запись удалена — собрать ядро не на чем. Переустановите «Эффекты (ядро)».`);
+  return { whole, layers: layers.slice(at + 1).filter((layer) => layer.action !== "delete") };
+}
+
+async function copyWholeCore(whole, output, entry) {
+  const bytes = await fs.readFile(whole.cachePath);
+  if (whole.sha256 && createHash("sha256").update(bytes).digest("hex") !== String(whole.sha256).toLowerCase())
+    throw new Error(`Файл ядра «${whole.modId}» в ${entry} повреждён. Переустановите его из каталога.`);
+  await fs.writeFile(output, bytes);
+}
+
 export async function materializePlayerCoreEntry({
-  layers,
+  layers: allLayers,
   entry,
   archiveTarget,
   baseArchive,
@@ -266,16 +320,17 @@ export async function materializePlayerCoreEntry({
 }) {
   if (signal?.aborted) throw signal.reason || new Error("Операция отменена.");
   const tools = { ...defaultTools, ...explicitTools };
+  const { whole, layers } = wholeCoreBase(allLayers, entry);
   validatePlayerCoreLayers(layers, entry);
   const tracers = catalogTracerAssignments(layers.filter(isCoreTracer));
-  const textureLayers = layers
-    .filter((layer) => layer.merge?.strategy === TEXTURE)
+  const textureLayers = laterTextureLayers(layers)
     .sort(
       (left, right) =>
         left.merge.texture.localeCompare(right.merge.texture) ||
         byModId(left, right),
     );
-  const ruleLayers = layers.filter((layer) => layer.merge?.strategy === RULES).sort(byModId);
+  /* Порядок установки, не по имени: от него зависит, чья правка свойства в ядре, — и отпечаток сборки тоже. */
+  const ruleLayers = layers.filter((layer) => layer.merge?.strategy === RULES);
   const ownLayers = layers.filter((layer) => layer.merge?.strategy === OWN).sort(byModId);
   /* Покраска мастерской поверх листов карточек (`ptfx-originals.js`) меняет байты сборки. */
   const originals = textureLayers.length ? await tools.originals(stateDir, gameRoot) : null;
@@ -289,9 +344,10 @@ export async function materializePlayerCoreEntry({
           ? { own: ownLayers.map((layer) => ({ modId: layer.modId, sha256: layer.sha256, merge: layer.merge })) }
           : {}),
         ...(ruleLayers.length
-          ? { rules: ruleLayers.map((layer) => ({ modId: layer.modId, sha256: layer.sha256, merge: layer.merge })) }
+          ? { rules: ruleLayers.map((layer) => ({ modId: layer.modId, sha256: layer.sha256, merge: layer.merge, ...(layer.yielded?.props?.length ? { yielded: layer.yielded.props } : {}) })) }
           : {}),
         base: await sha256File(baseArchive),
+        ...(whole ? { whole: { modId: whole.modId, sha256: whole.sha256 } } : {}),
         entry,
         tracers: tracers.map(({ layer, slot }) => ({
           modId: layer.modId,
@@ -330,14 +386,16 @@ export async function materializePlayerCoreEntry({
   const base = path.join(work, "base.ypt");
   const staged = path.join(work, "result.ypt");
   try {
-    await tools.extract({
-      archivePath: baseArchive,
-      entry,
-      output: base,
-      archiveTarget,
-      edition,
-      gameRoot,
-    });
+    if (whole) await copyWholeCore(whole, base, entry);
+    else
+      await tools.extract({
+        archivePath: baseArchive,
+        entry,
+        output: base,
+        archiveTarget,
+        edition,
+        gameRoot,
+      });
     const patches = [];
     const repaints = [];
     let reservations = [];
@@ -448,12 +506,18 @@ export async function materializePlayerCoreEntry({
       /* Листы Rockstar, которые автор взял без правки, в доноре пустые: их пиксели — из игры самого игрока. */
       if (layer.merge.gameSheets?.length)
         donorFile = await donorWithGameSheets({ layer, donorFile, work, tools, baseArchive, archiveTarget, edition, gameRoot });
-      for (const rule of layer.merge.rules)
+      /* Перерисованные автором штатные листы: клон рисует лист автора из донора под своим именем, штатный лист игрока цел. */
+      const swaps = await donorSwapSheets({ layer, donorFile, work, tools });
+      patches.push(...swaps.patches);
+      const swapsOf = await ruleSwaps({ layer, donorFile, swaps: swaps.textures, tools, gameRoot });
+      for (const rule of layer.merge.rules) {
+        const textures = swapsOf(rule);
         effectClones.push({
           effect: `${layer.merge.prefix}${String(rule).toLowerCase()}`,
-          layers: [{ donorEffect: rule, donorFile }],
+          layers: [{ donorEffect: rule, donorFile, ...(textures.length ? { textures } : {}) }],
           texturePrefix: `${layer.merge.prefix}t_`,
         });
+      }
     }
     if (effectClones.length > MAX_OWN_CLONES)
       throw new Error(
@@ -559,6 +623,62 @@ async function exportRules(tools, input, gameRoot, effects) {
     for (const store of Object.keys(merged)) Object.assign(merged[store], exported[store] || {});
   }
   return merged;
+}
+
+/*
+ * Штатные листы, которые автор перерисовал (`merge.swapSheets`, «Трейсеры» правилом автора, §1с): клон с листом штатного имени
+ * делил бы лист ядра игрока — то есть рисовал штатный лист, а не авторский. Лист автора берётся из донора (там он с пикселями) и
+ * ложится у клона под своим именем `<приставка>t_<лист>` (замена текстуры клона `YptCloneTexture`: кадры частиц те же). Штатный лист
+ * игрока не меняется. Ответ: `{ textures, patches }` — замены для слоя клона и полезные нагрузки помощнику.
+ */
+export async function donorSwapSheets({ layer, donorFile, work, tools }) {
+  const names = Array.isArray(layer.merge.swapSheets) ? layer.merge.swapSheets : [];
+  if (!names.length) return { textures: [], patches: [] };
+  const sheets = new Map(tools.textures(await fs.readFile(donorFile)).map((item) => [item.name.toLowerCase(), item]));
+  const textures = [];
+  const patches = [];
+  for (const name of names) {
+    const sheet = sheets.get(String(name).toLowerCase());
+    const dds = sheet ? yptTextureDds(sheet) : null;
+    if (!dds) throw new Error(`В пакете «${layer.modId}» нет листа автора ${name} — след собрать не из чего. Обновите карточку из каталога.`);
+    const texture = ownSheetName(layer.merge.prefix, name);
+    const source = path.join(work, `${createHash("sha256").update(`${layer.modId}:swap:${name}`).digest("hex")}.dds`);
+    await fs.writeFile(source, dds);
+    textures.push({ texture, donorTexture: sheet.name });
+    patches.push({ texture, source, sha256: createHash("sha256").update(dds).digest("hex") });
+  }
+  return { textures, patches };
+}
+
+/*
+ * Какие из перерисованных листов карточки рисует каждое правило. `swapSheets` — один список на все правила, а помощник отказывает клону,
+ * которому заказан лист, не нарисованный ни одной его частицей (mepheee, 16.12.2026: `ptfx_bullet_tracer_rg` есть у рельсотрона, у
+ * пулемётного следа его нет). Лист правила — лицевой (`DiffuseTex2`), как у помощника. Правило одно — всё его, донор читать незачем.
+ */
+export async function ruleSwaps({ layer, donorFile, swaps, tools, gameRoot }) {
+  const rules = layer.merge.rules.map(String);
+  if (!swaps.length || rules.length === 1) return () => swaps;
+  const exported = await exportRules(tools, donorFile, gameRoot, rules);
+  const effects = new Map(Object.entries(exported.effects).map(([name, effect]) => [name.toLowerCase(), effect]));
+  const drawn = new Map();
+  for (const rule of rules) {
+    const sheets = new Set();
+    for (const event of effects.get(rule.toLowerCase())?.EventEmitters || [])
+      for (const item of exported.particles[String(event?.ParticleRule || "")]?.ShaderVars || [])
+        if (item?.Type === "Texture" && /^diffusetex2$/i.test(String(item.Name))) sheets.add(String(item.TextureName || "").toLowerCase());
+    drawn.set(rule, sheets);
+  }
+  const idle = swaps.find((swap) => ![...drawn.values()].some((sheets) => sheets.has(swap.donorTexture.toLowerCase())));
+  if (idle)
+    throw new Error(`В пакете «${layer.modId}» лист ${idle.donorTexture} не рисует ни одно правило автора. Обновите карточку из каталога.`);
+  return (rule) => swaps.filter((swap) => drawn.get(String(rule)).has(swap.donorTexture.toLowerCase()));
+}
+
+/** Имя листа автора в ядре игрока:`<приставка>t_<лист без ptfx_>` (как `YptEffectClones.ImportedTextureName`). */
+export function ownSheetName(prefix, original) {
+  let name = String(original).trim().toLowerCase();
+  if (name.startsWith("ptfx_")) name = name.slice(5);
+  return `${prefix}t_${name.replace(/[^a-z0-9_]/g, "_")}`;
 }
 
 /*

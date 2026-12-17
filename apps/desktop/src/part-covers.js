@@ -24,7 +24,8 @@ import * as arenaBlank from "./arena-blank.js";
 import * as hallModule from "./arena-hall-cover.js";
 import { readWebAssetOrNull, reportWebAssetFailure } from "./web-assets.js";
 import * as modelSceneApi from "./mod-model-scene.js";
-import { familyFrameName, hasFamilyModelFile, planFamilyCovers, wantsFamilyPass } from "./family-covers.js";
+import { familyFrameName, familyOfModelName, hasFamilyModelFile, wantsFamilyPass } from "./family-covers.js";
+import { workshopRows } from "./workshop-row-cover.js";
 import * as hangarProps from "./hangar-stock-props.js";
 import * as isolation from "./place-isolation.js";
 import * as mapEntities from "./map-entities-append.js";
@@ -34,9 +35,8 @@ import * as mappingWorld from "./mapping-world-cover.js";
 import * as textureSheet from "./texture-sheet-cover.js";
 import * as skyObjects from "./sky-objects-cover.js";
 import { positionCaption } from "./minimap-position-cover.js";
-import { minimapRadarZoomOf } from "./minimap-request-fields.js";
+import { minimapKeptLookOf, minimapRadarMaskOf, minimapRadarZoomOf } from "./minimap-request-fields.js";
 import { emptyModelCover } from "./empty-model-cover.js";
-import * as waterTextures from "./water-textures-cover.js";
 import * as mapCard from "./map-card-cover.js";
 import { blankRasterTiles, vectorTileFiles } from "./big-map-blank-tiles.js";
 import * as hudColours from "./hudcolor-cover.js";
@@ -99,8 +99,8 @@ export const PART_COVER_FILES = Object.freeze(
     ["lanterns", GAME_RESOURCES],
     /* Шрифт редукса: библиотека шрифтов Scaleform автора; обложка — образцы, набранные её глифами (`font-cover.js`). */
     ["font", /^font_lib[a-z0-9_]*\.gfx$/i],
-    /* Облака редукса: словари облачных шапок (`cloudhat_*.ytd`); обложка — листы плотности из них (`cloud-cover.js`). Вид выбирает этап обложек по слоту описи (`drawingKindOf`). */
-    ["clouds", /\.(?:ytd|ydr)$/i],
+    /* Облака редукса: архив шапок `v_clouds.rpf` целиком или россыпь моделей и словарей; обложка — небо с ними (`cloud-cover.js`). Вид выбирает этап обложек по слоту описи (`drawingKindOf`). */
+    ["clouds", /(?:\.(?:ytd|ydr)|(?:^|[\\/])v_clouds\.rpf)$/i],
   ]),
 );
 
@@ -118,6 +118,8 @@ export const SCENE_COVERS = Object.freeze(
 export const MINIMAP_RADAR_FILE = "radar.apg1";
 export const SCENE_COVER_FILES = GAME_RESOURCES;
 export const WORK_CODE_FILE = "tracer-work.code";
+/* Первый файл «Трейсеров» правилом автора (`cover-stage.js: ownTracerFiles`, окно — `shooter-service.js: authorRuleTracer`). */
+const TRACER_RULE_FILE = "core-merge.json";
 export const PART_COVER_CAPTION = "";
 
 // Размеры, пределы и доли.
@@ -1863,6 +1865,18 @@ async function mappingWorldShot(job) {
   return out;
 }
 
+/* Комнаты автора в части без карт (`.ytyp` с MLO и его модели): `null` — комнат нет или снимать нечем, иначе ответ `authorRoomsCover`. */
+async function authorRoomsShot(job) {
+  const files = named(job.files, INTERIOR_ROOM_FILES);
+  const source = job.sheets || sheetSourceFromEnv();
+  if (typeof job.render !== "function" || !source?.root || !source?.keys || !named(files, /\.ytyp$/i).length || !named(files, /\.(ydr|yft|ydd)$/i).length) return null;
+  const { authorRoomsCover } = await import("./redux-interior-cover.js");
+  const { name, render, onGallery, onStaged } = job;
+  const shot = await authorRoomsCover({ files, name, render, source, onGallery, onStaged, deps: { debug, borrow: job.borrow } });
+  if (shot && !shot.png) debug(name, shot.why);
+  return shot;
+}
+
 /*
  * Маппинг: обложка — кадр моделей автора, как он снят. Места на карте мира не показываются ни врезкой, ни кадром галереи, ни самой обложкой (слово хозяина каталога 26.11.2026):
  * нет кадра моделей — нет и обложки, `{ png: null, why }` (причина идёт в журнал печи). `deps` — шов для теста: чем читать места карт, как снимать кадр моделей и как считать
@@ -1870,7 +1884,7 @@ async function mappingWorldShot(job) {
  */
 export async function drawMapping(job, deps = {}) {
   const { own, name } = job;
-  const { places: placesOf = mapPlaces.mappingPlaces, scene = modelScene, grass: grassOf = mapPlaces.grassAreas, world: worldOf = mappingWorldShot } = deps;
+  const { places: placesOf = mapPlaces.mappingPlaces, scene = modelScene, grass: grassOf = mapPlaces.grassAreas, world: worldOf = mappingWorldShot, rooms: roomsOf = authorRoomsShot } = deps;
   const places = placesOf(own);
   const bare = !places.objects.length && !places.lights.length;
   const textures = await textureSheetShot(job, bare);
@@ -1882,6 +1896,9 @@ export async function drawMapping(job, deps = {}) {
     debug(name, "траву убрали:", grass.areas.join(", "), "— схему не рисуем");
     return { png: null, why: GRASS_REMOVED_WHY };
   }
+  /* Магазины и другие комнаты автора без карт: кадры изнутри, как у арены (слово владельца 16.12.2026). Комнаты есть, а не снялись — отказ, а не стены на чёрном. */
+  const rooms = bare ? await roomsOf(job) : null;
+  if (rooms) return rooms;
   /* Только карты расстановки, модели штатные (TEIKO forest_n/forest_s): мир игры вокруг самого плотного участка автора. Не вышло — прежний ход. */
   const world = !bare && mappingWorld.mapsOnly(job.files || []) ? await worldOf(job) : null;
   if (world?.png?.length) return world;
@@ -1980,26 +1997,13 @@ const SEA_KINDS = new Set(["timecycle", "water"]);
 const WATER_XML = /^water\.xml$/i;
 const WATER_YTD = /^water\.ytd$/i;
 
-/* Штатный словарь воды из игры: обновление главнее базового архива; игры нет или файла в ней нет — `null` (обложка без пары «игра → автор»). */
-async function stockWaterBytes(source) {
-  if (!source?.root || !source?.keys) return null;
-  const bytes = await readFirstPlace(source.root, waterTextures.STOCK_WATER_PLACES, gameBytesReader(source), "текстур воды");
-  return bytes ? new Uint8Array(bytes) : null;
-}
-
 /*
- * Вода без `water.xml` — автор менял только текстуры поверхности (`water.ytd`, ENEMY V2): кадру моря из игры нечего красить, а лист `waterclear` он не читает, и положить на
- * море текстуры автора честно нельзя. Обложка — сами текстуры, «из игры → у автора» (`water-textures-cover.js`); с `water.xml` вид прежний, море из игры.
+ * Вода без `water.xml` — автор положил только словарь `water.ytd` (TEIKO V2, BUBLIK, VANILLA V2). В нём один лист, `waterclear`, и игра его не берёт: рябь, пену и туман воды она
+ * читает из `graphics.ytd` (`waterbump`, `waterbump2`, `waternoise`, `waterfoam`, `waterfog` — их имена стоят в `GTA5.exe`, а `waterclear` там нет ни строкой, ни номером, нет его и в
+ * шейдерах `water*.fxc`). Вода у игрока остаётся прежней: ни моря автора, ни листов текстур (приёмка 16.12.2026) обложка не показывает — отказ с причиной.
  */
-async function waterRoute(job) {
-  if (named(job.files, WATER_XML).length) return NEXT;
-  const [textures] = await pickOwn(WATER_YTD, job.files);
-  if (!textures) return NEXT;
-  const stock = await stockWaterBytes(job.sheets || sheetSourceFromEnv()).catch(keepMissing);
-  const cover = await waterTextures.waterTexturesCover(textures.bytes, { stock });
-  debug(job.name, "вода из текстур автора:", cover ? cover.rows.map((row) => row.name + " " + row.state).join(", ") : "изменённых текстур нет", stock ? "(штатный словарь прочитан)" : "(штатного словаря нет)");
-  return cover ? { png: cover.png, caption: cover.caption } : null;
-}
+export const WATER_SHEET_ONLY = "вода: у автора только water.ytd с листом waterclear, игра его не читает — вода в игре прежняя, показывать нечего";
+const waterRoute = (job) => (!named(job.files, WATER_XML).length && named(job.files, WATER_YTD).length ? { png: null, why: WATER_SHEET_ONLY } : NEXT);
 
 /* Штатная таблица цветов интерфейса из игры: обновление главнее базового архива; игры нет — `null`, и обложки не будет (сравнивать не с чем). */
 async function stockHudColours(source) {
@@ -2108,7 +2112,7 @@ async function interiorRoute(job) {
   if (typeof job.render !== "function") return mapped ? NEXT : null;
   const { interiorCover } = await import("./redux-interior-cover.js");
   const { name, render, onGallery, onStaged } = job;
-  const shot = await interiorCover({ files: rooms, name, render, source: job.sheets || sheetSourceFromEnv(), onGallery, onStaged, deps: { debug } });
+  const shot = await interiorCover({ files: rooms, name, render, source: job.sheets || sheetSourceFromEnv(), onGallery, onStaged, deps: { debug, borrow: job.borrow } });
   if (shot.png) return shot;
   debug(name, "интерьер не снят:", shot.why);
   return mapped ? NEXT : shot;
@@ -2137,52 +2141,33 @@ async function fontRoute(job) {
   return cover ? { png: cover.png, caption: cover.caption } : null;
 }
 
-/* Штатные файлы облачных шапок из игры: один читатель на всю сверку (десятки файлов — открывать архив на каждый было бы минутой); нет игры — `null`. */
-async function stockCloudReader(source) {
-  if (!source?.root || !source?.keys) return null;
-  /* Архива облаков в папке игры нет — не «облака автора без сравнения», а отказ с именем архива (печь не выпускает такую обложку). */
-  const gone = await missingArchiveLabel(source.root, cloudCovers.STOCK_CLOUD_PLACE);
-  if (gone) throw gameSourceMissing([gone], "облаков");
-  const { gamePartsReader } = await import("./part-sheets.js");
-  const keys = await rpfNode.keysFromDirectory(source.keys);
-  const reader = gamePartsReader(source.root, keys);
-  return { read: (name) => reader.read(`${cloudCovers.STOCK_CLOUD_PLACE}/${name}`).catch(() => null), close: () => reader.close?.() };
-}
-
 const CLOUD_SKY_PREFIX = "timecycle/";
 
 /*
- * «Облака» редукса. Обложка — небо с облаками под таймциклом того же редукса (владелец 13.11.2026: «желательно, чтобы ты фотографию туда ставил»): окно рисует кадр шейдера неба
- * мастерской, камера — в небо, облачные шапки — игры (`cloud-sky-cover.js`). Это честно, пока шапки автора с игровыми совпадают байт в байт (так у sad redux: часть везёт игровой набор);
- * отличаются — кадр с шапками автора ещё не собирается, и обложка — листы плотности его словарей (`cloud-cover.js`). Нет окна, игры или неба — тоже листы, причина — в журнале печи.
+ * «Облака» редукса. Обложка — кадр неба с облаками автора под таймциклом того же редукса (владелец 13.11.2026: «желательно, чтобы ты фотографию туда ставил»): небо над крышами квартала,
+ * как у таймцикла, шапки и листы — из файлов части (`author-clouds.js`). Листами текстур на чёрном обложка не бывает (приёмка 16.12.2026): нет окна или игры — обложки нет, причина в журнале.
  */
 async function cloudsRoute(job) {
-  const own = (await pickOwn(PART_COVER_FILES.clouds, job.files)).filter((file) => !file.name.startsWith(CLOUD_SKY_PREFIX));
-  const sky = job.files.filter((file) => file.name.startsWith(CLOUD_SKY_PREFIX) && file.bytes?.length).map((file) => ({ name: file.name.slice(CLOUD_SKY_PREFIX.length), bytes: file.bytes }));
-  if (!own.length) return null;
+  const cloudFiles = await pickOwn(cloudCovers.HAT_FILE, job.files);
+  if (!cloudFiles.length) return null;
   const source = job.sheets || sheetSourceFromEnv();
-  const reader = await stockCloudReader(source).catch(keepMissing);
-  try {
-    const stockOf = reader ? (name) => reader.read(name) : null;
-    const hats = await cloudCovers.compareHatFiles(own, stockOf);
-    if (hats.identical && typeof job.render === "function") {
-      const shot = await consult(job.render, "clouds-sky", sky, job.name, [["sea", true, { gameRoot: source.root }]]).catch((failure) => ({ png: null, fxReason: String(failure?.message || failure) }));
-      if (shot?.png?.length) {
-        const frames = (shot.gallery || []).filter((frame) => frame?.length).map((bytes) => ({ bytes, caption: cloudCovers.CLOUD_CAPTIONS.sky }));
-        if (frames.length && typeof job.onGallery === "function") await job.onGallery(frames);
-        debug(job.name, "облака: небо под таймциклом автора,", sky.length, "файлов неба;", shot.note || "");
-        return { png: shot.png, gallery: shot.gallery, caption: cloudCovers.CLOUD_CAPTIONS.sky };
-      }
-      debug(job.name, "облака: кадр неба не снят —", shot?.fxReason || "окно не вернуло кадр", "— обложка листами плотности");
-    } else {
-      debug(job.name, "облака: кадр неба не берётся — шапки:", hats.identical ? "те же, что в игре, но окна нет" : `файлов ${hats.total}, отличаются ${hats.changed.length}, не сверены ${hats.unknown.length}`, "— обложка листами плотности");
-    }
-    const cover = await cloudCovers.cloudCover(own, { stockOf });
-    debug(job.name, "облака:", cover ? `${cover.mode}: ${cover.sheets.join(", ")}` : "листов плотности в словарях нет");
-    return cover ? { png: cover.png, caption: cover.caption } : null;
-  } finally {
-    await reader?.close();
-  }
+  if (!source?.root || !source?.keys) return { png: null, why: cloudCovers.CLOUD_SAY.noGame };
+  /* Архива облаков в папке игры нет — отказ с его именем: шапки автора сверять и дополнять нечем. */
+  const gone = await missingArchiveLabel(source.root, cloudCovers.STOCK_CLOUD_PLACE);
+  if (gone) throw gameSourceMissing([gone], "облаков");
+  if (typeof job.render !== "function") return { png: null, why: cloudCovers.CLOUD_SAY.noWindow };
+  const sky = job.files.filter((file) => file.name.startsWith(CLOUD_SKY_PREFIX) && file.bytes?.length).map((file) => ({ name: file.name.slice(CLOUD_SKY_PREFIX.length), bytes: file.bytes }));
+  const flags = [
+    ["sea", true, { gameRoot: source.root }],
+    ["cloudFiles", true, cloudFiles.map(({ name, bytes }) => ({ name, bytes }))],
+  ];
+  const shot = await consult(job.render, "clouds-sky", sky, job.name, flags).catch((failure) => ({ png: null, fxReason: String(failure?.message || failure) }));
+  if (!shot?.png?.length) return { png: null, why: `${cloudCovers.CLOUD_SAY.noFrame}: ${shot?.fxReason || "окно не вернуло кадр"}` };
+  const caption = cloudCovers.cloudCaption({ changed: shot.cloudsChanged > 0, ownSky: sky.some((file) => /^w_.*\.xml$/i.test(file.name)) });
+  const frames = (shot.gallery || []).filter((frame) => frame?.length).map((bytes) => ({ bytes, caption }));
+  if (frames.length && typeof job.onGallery === "function") await job.onGallery(frames);
+  debug(job.name, "облака: у автора изменено моделей и листов", shot.cloudsChanged, "· файлов неба", sky.length, "·", shot.eyeNote || "");
+  return { png: shot.png, gallery: shot.gallery, caption };
 }
 
 /* Таблица `hudcolor.dat` той же сборки (`job.hudColours`, её кладёт печь) для полос мини-карты; нет её — `null`, и окно красит штатными цветами игры. */
@@ -2197,10 +2182,19 @@ export function windowKindOf(kind, own) {
 }
 
 /* Подписи второго кадра карточки ядра автора (переводы — `locales/ui-text/zone-redux-effects-1211.js`). */
-export const TRACER_FRAME_CAPTIONS = Object.freeze({ own: "След пули автора", off: "В ядре нет своего следа пули" });
+export const TRACER_FRAME_CAPTIONS = Object.freeze({ own: "След пули автора", smoke: "Дым от пули автора, следа нет", off: "В ядре нет своего следа пули" });
 
-/* Что на втором кадре ядра на самом деле: след автора (`own`) — только когда окно не сняло вместо него вспышку без следа. */
-export const tracerFrameSeen = (state, note) => (state === "own" && !String(note || "").startsWith("вспышка без следа") ? "own" : "off");
+/*
+ * Что на втором кадре ядра на самом деле — по заметке окна, которое играет правило `bullet_tracer` ядра автора и мерит кадр (`fx-loop-cover.js: fxLoopAuthorTracerCover`):
+ * «след пули автора» — `own`, «дым от пули автора» — `smoke`, «вспышка без следа» — `off`. Заметка без вида (прежняя) — как решила печь по листу (`state`).
+ */
+export function tracerFrameSeen(state, note) {
+  const text = String(note || "");
+  if (text.startsWith("след пули автора")) return "own";
+  if (text.startsWith("дым от пули автора")) return "smoke";
+  if (text.startsWith("вспышка без следа")) return "off";
+  return state === "own" ? "own" : "off";
+}
 
 /*
  * Второй кадр карточки «Эффекты (ядро)» редукса: выстрел со следом пули автора (`ptfx_bullet_tracer` в его ядре), чтобы переключатель версий показывал разницу и по оси
@@ -2222,12 +2216,12 @@ async function keepTracerFrame(job, shot) {
   /* Лист следа в ядре есть, но картинка пустая — окно сняло вспышку без следа и сказало это первым словом заметки: подпись честная, как у «нет следа». */
   const seen = tracerFrameSeen(state, shot?.galleryNote);
   const caption = TRACER_FRAME_CAPTIONS[seen];
-  debug(job.name, "кадр следа пули:", seen === "own" ? "след пули автора" : "след пули — у автора нет", "·", shot?.galleryNote || "");
+  debug(job.name, "кадр следа пули:", seen === "own" ? "след пули автора" : seen === "smoke" ? "дым без следа" : "след пули — у автора нет", "·", shot?.galleryNote || "");
   if (typeof job.onGallery === "function") await job.onGallery([{ bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), caption, name: "core-tracer" }]);
 }
 
 async function windowRoute(job) {
-  const { kind, own, name, render, radar, radarStrict, radarZoom, radarAuthor, palette, state, spot, fxFrames, fxClip, fxLoop, onFramed, onFxNote } = job;
+  const { kind, own, name, render, radar, radarStrict, radarZoom, radarMask, radarAuthor, palette, state, spot, keptLook, fxFrames, fxClip, fxLoop, onFramed, onFxNote } = job;
   const radarPiece = kind === "minimap" && radar.length ? radarFile(radar) : null;
   const hudTable = minimapHudTable(job);
   if (typeof render !== "function") return null;
@@ -2244,10 +2238,14 @@ async function windowRoute(job) {
     ["state", kind === "minimap" && state !== null && typeof state === "object", state],
     /* Место радара на карте мира из заявки: окно рисует радар автора на нём, а не на прежнем куске карты. */
     ["spot", kind === "minimap" && spot !== null && typeof spot === "object", spot],
+    /* Вид живой карточки, которую перепекают ради дефекта (`minimap-request-fields.js`): окно рисует её прежним рисовальщиком. */
+    ["keptLook", kind === "minimap" && minimapKeptLookOf(keptLook) !== null, keptLook],
     /* Строгий радар печи: под рамкой радар автора или игры, а серого образца окно не ставит — кадр без них отклоняется (`shooter-service.js: minimapLayer`). */
     ["radarStrict", kind === "minimap" && radarStrict === true, true],
     /* Число приближения радара автора: охват радара на строгом пути идёт по нему, без него — штатный. */
     ["radarZoom", kind === "minimap" && radarStrict === true && minimapRadarZoomOf(radarZoom) !== null, radarZoom],
+    /* Яркость маски радара автора: насколько радар просвечивает; без неё — маска игры. */
+    ["radarMask", kind === "minimap" && radarStrict === true && minimapRadarMaskOf(radarMask) !== null, radarMask],
     /* Под рамкой карта автора: окно выбирает место радара по её файлам (больше зон, подписи целы); у радара игры место прежнее. */
     ["radarAuthor", kind === "minimap" && radarStrict === true && radarAuthor === true, true],
     ["fx", fxFrames, true],
@@ -2271,6 +2269,8 @@ async function windowRoute(job) {
 async function tracerFiles(own) {
   const work = own.find((entry) => entry.name === WORK_CODE_FILE);
   if (work) return [work];
+  /* «Трейсеры» правилом автора (§1с, `cover-stage.js: ownTracerFiles`): окно играет правило целиком по описи ядра, листам и строкам кадров — файлы как есть. */
+  if (own[0]?.name === TRACER_RULE_FILE) return own;
   const [texture] = await painters.tracerDds(own);
   return texture ? [{ name: "tracer.dds", bytes: texture }] : [];
 }
@@ -2279,7 +2279,8 @@ async function tracerRoute(job) {
   const { own, name, render, fxFrames, fxClip, fxLoop, fxView, onFramed, onFxNote } = job;
   const sent = await tracerFiles(own);
   const flags = [["fx", fxFrames, true], ["fxLoop", fxFrames && fxLoop, true], ["fxClip", fxClip, true], ["fxView", fxView, fxView]];
-  const shot = sent.length ? await consult(render, "tracers", sent, name, flags).catch(() => null) : null;
+  /* Сбой окна — причиной в отказе печи («живая петля не легла: …»), а не молчаливым `null`. */
+  const shot = sent.length ? await consult(render, "tracers", sent, name, flags).catch((error) => ({ fxReason: `окно кадра: ${String(error?.message || error).slice(0, 200)}` })) : null;
   if (frameOf(shot)) {
     if (shot.framed) onFramed?.(shot.framed);
     return shot;
@@ -2297,16 +2298,16 @@ async function fastEntryRoute({ own }) {
   return groups.length ? optimizationCover.optimizationCoverPng(groups) : null;
 }
 
-/* Причина, если окно ответило без кадра и без причины: кадр прицела на живой петле обязателен, молчаливого отката на матовый вид нет. */
-const RETICLE_LOOP_SILENT = "окно не отдало кадр прицела на записи игры";
+/* Причина, если окно ответило без кадра и без причины: у печи на живых петлях молчаливого отката на матовый вид нет. */
+const RETICLE_SILENT = "окно не отдало кадр прицела";
 
 async function reticleRoute({ own, name, render, fxLoop, onFramed, onFxNote }) {
-  /* Печь на живых петлях (`--fx-loops`, 14.12.2026): кадр прицела — кадр слайда (запись `aim` и `hud_reticle.gfx` автора поверх, лупа; `reticle-game-cover.js`). Он не лёг — отказ
+  /* Печь на живых петлях (`--fx-loops`, 14.12.2026): прицел автора крупно на чёрном, без кадра игры (`reticle-game-cover.js`, 16.12.2026). Он не лёг — отказ
      с причиной (`cover-stage.js`: «живая петля не легла: …», в станции `loop-failed`), а не матовый вид `reticleWorkshopCoverPng`. */
   if (fxLoop && typeof render === "function") {
     const shot = verdictOf(await render({ kind: "redux-part", partKind: "crosshair", files: own, name, fxLoop: true }));
     announce(shot, onFramed, onFxNote);
-    return shot?.png?.length ? shot : { png: null, fxReason: shot?.fxReason || RETICLE_LOOP_SILENT };
+    return shot?.png?.length ? shot : { png: null, fxReason: shot?.fxReason || RETICLE_SILENT };
   }
   const request = { kind: "redux-part", partKind: "crosshair", files: own, name };
   const drawn = typeof render === "function" ? await render(request).catch(() => null) : null;
@@ -2342,34 +2343,66 @@ export async function onWorkshopMatte(rgba, width, height) {
 }
 
 /* `exact` (часть редукса) — цвета плиток автора как есть: подъём тёмной карты (`mapCoverGamma`) показывал чёрную карту серой. */
-async function tilesRoute({ own, exact }) {
+async function tilesRoute({ own, exact, overlay = null }) {
   /* Часть редукса — всегда остров целиком, как карты в каталоге (слово владельца 06.12.2026: «Весь остров, как сейчас в каталоге… вкладка в одном стиле»).
      Кусок 1,5 км по подписям автора (01.12) или по плотности рисунка (03.12, `map-detail-cover.js: mapPackDetailCover`) обложкой больше не берётся:
      вкладка выходила вперемешку — у одних карт остров, у других кусок. */
   /* Часть редукса: остров вписан с запасом под рамку-карточку и обведён ею — окно страницы мода показывает тёмную карту автора целиком (`map-card-cover.js`). */
   const gap = exact === true ? mapCard.cardGapRatio(vectorMap.BIG_MAP_COVER) : undefined;
-  const cover = vectorMap.mapPackCover(own, { inflateRaw: rpfNode.inflateRawNode, exact: exact === true, ...(gap === undefined ? {} : { gap }) });
+  const cover = vectorMap.mapPackCover(own, { inflateRaw: rpfNode.inflateRawNode, exact: exact === true, overlay, ...(gap === undefined ? {} : { gap }) });
   if (cover == null) return null;
   if (exact === true) return withMapWindow(await mapCard.cardMapPng(cover), { rule: "whole" });
   return gfx.encodePng(await onWorkshopMatte(cover.rgba, cover.width, cover.height), cover.width, cover.height, 4);
 }
+
+/*
+ * Большая карта части с обоими слоями — как карта паузы в игре (путь А, 15.12.2026, слово лида 1): растр автора снизу, его вектор сверху со своей
+ * непрозрачностью суши (`map-cover.js: mapOverlayVector`). Выбора «вектор или растр» больше нет: у VODITELPOGUBAM зоны залиты в растре, а тёмная
+ * суша вектора их закрывает — игрок видит одни тонкие границы, и обложка теперь тоже. Вектор окно рисует на всю сетку плиток растра (`large-map-layer`,
+ * `vector-map-cover.js: vectorMapLayerCanvas`); окно его не нарисовало — обложки нет: растр без вектора игре не равен.
+ */
+const LAYER_TILE_SIDE = 512;
+const tileSpan = (tiles, key) => tiles.reduce((most, tile) => Math.max(most, tile[key] + 1), 0);
+
+async function layeredRoute({ own, files, name, render, exact }) {
+  const geometry = geometryFile(vectorLayerFiles(files));
+  if (!geometry) return NEXT;
+  const tiles = vectorMap.mapPackTiles(own);
+  const land = tiles.filter((tile) => !tile.sea);
+  const grid = land.length ? land : tiles;
+  const [columns, rows] = [tileSpan(grid, "column"), tileSpan(grid, "row")];
+  const atlas = vectorMap.DEFAULT_ATLAS;
+  const layer = {
+    view: { u: 0, v: 0, width: columns / atlas.columns, height: rows / atlas.rows },
+    width: columns * LAYER_TILE_SIDE,
+    height: rows * LAYER_TILE_SIDE,
+  };
+  const shot = await consult(render, "large-map-layer", [{ name: "geometry.apg1", bytes: geometry.bytes }, jsonFile("layer.json", layer)], name, []);
+  if (!shot?.png?.length) return null;
+  const { default: sharp } = await import("sharp");
+  const { data, info } = await sharp(shot.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const overlay = { rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), width: info.width, height: info.height };
+  return tilesRoute({ own, exact, overlay });
+}
+
+/* Плитки вектора части (`minimap_X_Y.ydd` или готовая `geometry.apg1`) среди её файлов вида large-map — их кладёт этап обложек (`cover-stage.js: gatherFiles`). */
+const vectorLayerFiles = (files) => files.filter((file) => /^(minimap_\d+_\d+\.ydd|geometry\.apg1)$/i.test(String(file?.name || "")));
 
 /* Каким правилом выбран кадр большой карты части редукса: теперь всегда «whole» — остров целиком. Идёт в журнал печи (`cover-stage.js`). */
 const withMapWindow = (png, mapWindow) => (png ? { png, mapWindow } : null);
 
 async function ownRoute(job) {
   const { kind, files } = job;
-  const pattern = PART_COVER_FILES[kind];
+  /* «Трейсеры» правилом автора (§1с): файлы те же, что у второго кадра ядра (опись, правила, листы, строки кадров) — образец «Трейсеров» (core.ypt,
+     tracer.dds) их не берёт, и обложка падала «живая петля не легла: причина не названа» (15.12.2026, mepheee). */
+  const rule = kind === "tracers" && files?.[0]?.name === TRACER_RULE_FILE;
+  const pattern = PART_COVER_FILES[rule ? "core-effects" : kind];
   job.own = await pickOwn(pattern, files);
   if (job.own.length) return NEXT;
   if (kind !== "mapping") return null;
-  /* Часть из одних текстур (ENEMY V2 · graz): обложка — листы автора сеткой, расстановки нет и модели строить не из чего (`textureSheetShot`). */
-  const sheets = await textureSheetShot(job, true);
-  if (sheets) return { ...sheets, layout: "zones" };
-  const empty = await emptyModelShot(job);
-  if (empty) return { ...empty, layout: "zones" };
-  /* Модели маппинга по своим местам мира — тот же вид, что кадр зон: россыпь с врезкой карты (`zoneRoute`). */
-  const shot = await modelScene(job);
+  /* Маппинг без карт расстановки (одни текстуры, одни модели, комнаты автора) — тем же выбором, что и с картами (`drawMapping`): второй копии здесь нет,
+     из-за неё магазины SMOG KILLA снимались моделями на чёрном. */
+  const shot = await drawMapping(job);
   return shot?.png?.length ? { ...shot, layout: "zones" } : shot;
 }
 
@@ -2450,6 +2483,53 @@ async function worldMarksRoute(job) {
   return out;
 }
 
+/*
+ * Банкоматы и остановки автора рядом, как у плитки мастерской (`workshop-row-cover.js`): одна съёмка для обложки части «Банкоматы и остановки» и для
+ * слайдов семейств (`familyGallery`). Нет листов у модели (больше половины треугольников без текстуры) — кадра нет, причина в журнал: серая заглушка вместо
+ * листа не показывается и не подменяется. Ответ — `[{ family, caption, count, png }]`; `only` — снять столько первых рядов.
+ */
+async function workshopRowShots(job, { say, only = Infinity, deps = {} }) {
+  const { facts = modelSceneApi.modelFacts, scene = modelSceneApi.modelsScene } = deps;
+  const models = named(job.files, /\.(ytd|ydr|yft)$/i);
+  const source = job.sheets || sheetSourceFromEnv();
+  const rows = await workshopRows({ files: models, facts: await facts(models), scene, fill: source?.root ? gameFill(source) : null });
+  const shots = [];
+  for (const { family, caption, count, models: used, view, built } of rows.slice(0, only)) {
+    const triangles = built ? built.bare + built.textured + built.filled : 0;
+    if (!(triangles > 0)) {
+      say(family, "сцена не собралась —", used.join(", "));
+      continue;
+    }
+    if (built.bare >= MAIN_BARE_MAX * triangles) {
+      say(family, `без кадра: у моделей нет листов (${Math.round((built.bare / triangles) * 100)} % без текстур) —`, used.join(", "));
+      continue;
+    }
+    const out = await consult(job.render, "scene", scenePack({ head: { scene: "mod", frame: "models", view }, built }), job.name);
+    if (!out?.png?.length) {
+      say(family, "окно не сняло кадр");
+      continue;
+    }
+    say(family, "кадр снят, моделей", used.length, "—", used.join(", "));
+    shots.push({ family, caption, count, png: out.png });
+  }
+  return shots;
+}
+
+/* Часть маппинга из одних банкоматов и остановок: своей карты у неё нет, обложка — ряд мастерской первого семейства. */
+async function workshopRowRoute(job) {
+  const models = named(job.files, /\.(ydr|yft|ydd)$/i);
+  if (typeof job.render !== "function" || !models.length || models.some((file) => !familyOfModelName(file.name)) || named(job.files, YMAP_FILE).length) return NEXT;
+  const reasons = [];
+  const say = (...parts) => {
+    reasons.push(parts.join(" "));
+    debug(job.name, "ряд мастерской:", ...parts);
+  };
+  const [shot] = await workshopRowShots(job, { say, only: 1 });
+  if (!shot) return { png: null, why: `банкоматы и остановки не сняты: ${reasons.join("; ") || "моделей автора в части нет"}` };
+  job.onStaged?.("models");
+  return { layout: "zones", png: shot.png };
+}
+
 async function placesRoute(job) {
   if (typeof job.render !== "function") return null;
   const shot = await PLACE_HANDLERS.get(job.kind)(job);
@@ -2466,6 +2546,7 @@ const ROUTES = [
     handle: async (job) => scheduleCover.scheduleCoverPng(await pickOwn(PART_COVER_FILES.schedule, job.files)),
   },
   { applies: (job) => job.kind === "zones" || job.kind === "climbs", handle: worldMarksRoute },
+  { applies: (job) => job.kind === "mapping", handle: workshopRowRoute },
   { applies: (job) => job.kind === "mapping" || job.kind === "zones", handle: zoneRoute },
   { applies: (job) => job.kind === "hangar", handle: staged(hangarCover) },
   { applies: (job) => SCENE_COVERS[job.kind] && typeof job.render === "function", handle: staged(sceneCover) },
@@ -2495,47 +2576,22 @@ const ROUTES = [
     handle: (job) => vectorRoute({ ...job, own: vectorTileFiles(job.files) }),
   },
   { applies: (job) => job.kind === "reticle", handle: reticleRoute },
+  /* Растр и вектор у части оба — кадр как карта паузы в игре: вектор поверх растра (`layeredRoute`). */
+  { applies: (job) => job.kind === "large-map" && vectorLayerFiles(job.files || []).length > 0, handle: layeredRoute },
   { applies: () => true, handle: tilesRoute },
 ];
 
 /*
- * Доп. кадры семейств (05.12.2026): у части (любой вид из `FAMILY_PART_KINDS`: маппинг, оптимизация, места, арена, ангар…; зовёт её проход семейств печи, `cover-stage.js: familyPass`) с авторскими банкоматами или остановками — по кадру на семейство, модели автора строем на нейтральной сцене
- * (`family-covers.js`). Кадр ложится в галерею части с подписью «Банкоматы» / «Остановки» (`saveRenderedGallery`, подпись у кадра своя), обложка части не меняется.
- * Нет листов у модели (больше половины треугольников без текстуры) — кадра нет, причина в журнал: серая заглушка вместо листа не показывается и не подменяется.
+ * Доп. кадры семейств (05.12.2026): у части (любой вид из `FAMILY_PART_KINDS`: маппинг, оптимизация, места, арена, ангар…; зовёт её проход семейств печи, `cover-stage.js: familyPass`) с авторскими банкоматами или остановками — по кадру на семейство, модели автора рядом, как у плитки мастерской
+ * (`workshop-row-cover.js`). Кадр ложится в галерею части с подписью «Банкоматы» / «Остановки» (`saveRenderedGallery`, подпись у кадра своя), обложка части не меняется.
  * Ответ — `[{ bytes, caption, name }]`.
  */
 export async function familyGallery(job, deps = {}) {
   const { render, files = [], name = "" } = job;
   if (!wantsFamilyPass(job.kind) || typeof render !== "function" || !hasFamilyModelFile(files)) return [];
   const say = (...parts) => debug(name, "доп. кадры семейств:", ...parts);
-  const { facts = modelSceneApi.modelFacts, scene = modelSceneApi.modelsScene } = deps;
-  const models = named(files, /\.(ytd|ydr|yft)$/i);
-  const plans = planFamilyCovers(await facts(models), models);
-  if (!plans.length) return [];
-  const source = job.sheets || sheetSourceFromEnv();
-  const fill = source?.root ? gameFill(source) : null;
-  const frames = [];
-  for (const { family, caption, count, models: used, plan } of plans) {
-    const built = await scene({ files: models, plan, fill });
-    const triangles = built ? built.bare + built.textured + built.filled : 0;
-    if (!built || !(triangles > 0)) {
-      say(family, "сцена не собралась —", used.join(", "));
-      continue;
-    }
-    if (built.bare >= MAIN_BARE_MAX * triangles) {
-      say(family, `без кадра: у моделей нет листов (${Math.round((built.bare / triangles) * 100)} % без текстур) —`, used.join(", "));
-      continue;
-    }
-    const head = { scene: "mod", frame: "models", view: plan.view };
-    const out = await consult(render, "scene", scenePack({ head, built }), name);
-    if (!out?.png?.length) {
-      say(family, "окно не сняло кадр");
-      continue;
-    }
-    say(family, "кадр снят, моделей", used.length, "—", used.join(", "));
-    frames.push({ bytes: out.png, caption, name: familyFrameName(family, count) });
-  }
-  return frames;
+  const shots = await workshopRowShots({ ...job, files }, { say, deps });
+  return shots.map(({ family, caption, count, png }) => ({ bytes: png, caption, name: familyFrameName(family, count) }));
 }
 
 async function draw({
@@ -2558,16 +2614,19 @@ async function draw({
   radar = [],
   radarStrict = false,
   radarZoom = null,
+  radarMask = null,
   radarAuthor = false,
   palette = "game",
   hudColours: sheetColours = null,
   state = null,
   spot = null,
+  keptLook = null,
   exact = false,
   shelf = "",
+  borrow = null,
 }) {
-  const job = { kind, render, files, name, sheets, hallCover, hint, onGallery, onStaged };
-  Object.assign(job, { fxFrames, fxClip, fxLoop, hitKit, fxView, onFramed, onFxNote, radar, radarStrict, radarZoom, radarAuthor, palette, hudColours: sheetColours, state, spot, exact });
+  const job = { kind, render, files, name, sheets, hallCover, hint, onGallery, onStaged, ...(borrow ? { borrow } : {}) };
+  Object.assign(job, { fxFrames, fxClip, fxLoop, hitKit, fxView, onFramed, onFxNote, radar, radarStrict, radarZoom, radarMask, radarAuthor, palette, hudColours: sheetColours, state, spot, keptLook, exact });
   if (shelf) job.shelf = String(shelf);
   for (const route of ROUTES) {
     const outcome = route.applies(job) ? await route.handle(job) : NEXT;

@@ -369,6 +369,7 @@ export async function installMinimap({
     installed,
     gameRoot,
     report,
+    title: project.name,
   });
   const mark = await currentMinimapScreenMark().catch(() => "");
   if (mark) writeMinimapScreenMark(mark);

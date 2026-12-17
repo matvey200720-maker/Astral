@@ -5,19 +5,20 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { astralQaGunpacks } from "./closed-part/part-10.js";
 import { astralQaArenaModHall } from "./closed-part/part-03.js";
-import { astralQaStandingBody } from "./closed-part/part-14.js";
+import { astralQaPlacePreview } from "./closed-part/part-12.js";
+import { astralQaStandingBody } from "./closed-part/part-15.js";
 import { astralQaGameTattoos } from "./closed-part/part-08.js";
 import { astralQaAnimations } from "./closed-part/part-02.js";
 import { astralQaAnimals } from "./closed-part/part-01.js";
 import { astralQaNpc } from "./closed-part/part-11.js";
-import { astralQaWearCharacter } from "./closed-part/part-15.js";
+import { astralQaWearCharacter } from "./closed-part/part-16.js";
 import { astralQaGameWeapons } from "./closed-part/part-09.js";
-import { SHEET_BODY_TYPE, packSheets } from "./closed-part/part-16.js";
+import { SHEET_BODY_TYPE, packSheets } from "./closed-part/part-17.js";
 import { astralQaFxLoops } from "./closed-part/part-06.js";
 import { astralQaFxScenes } from "./closed-part/part-07.js";
-import { astralQaSkyClip } from "./closed-part/part-13.js";
+import { astralQaSkyClip } from "./closed-part/part-14.js";
 import { astralQaBigMapCovers } from "./closed-part/part-04.js";
-import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./closed-part/part-12.js";
+import { qaFilesHandler, qaPackGrant, qaPackPublicKey, qaPacks } from "./closed-part/part-13.js";
 import { qaCacheDir } from "./closed-part/part-05.js";
 import { astralOcrAssets } from "./ocr-assets.js";
 import { astralUiText, uiTextChunk } from "./ui-text-plugin.js";
@@ -449,16 +450,18 @@ function astralQaSkyBase() {
     const name = basename(
       decodeURIComponent((request.url || "/").split("?")[0]),
     );
-    if (!/^(hats\.json|[\w-]+\.png)$/i.test(name))
+    /* Купол неба (`skydome.ytd`, `skydome.ydd`) печь кладёт в `skydome/` рядом с шапками (`apps/desktop/src/cloud-hats.js`, `readSkyDome`). */
+    const dome = /^skydome\.(ytd|ydd)$/i.test(name);
+    if (!dome && !/^(hats\.json|[\w-]+\.png)$/i.test(name))
       return send(response, 404, "text/plain", "not found");
     if (!directory) return send(response, 204, "application/json", "");
-    const file = join(directory, name);
+    const file = dome ? join(directory, "skydome", name) : join(directory, name);
     if (!existsSync(file))
       return send(response, 404, "text/plain", "not found");
     return send(
       response,
       200,
-      name.endsWith(".json") ? "application/json; charset=utf-8" : "image/png",
+      name.endsWith(".json") ? "application/json; charset=utf-8" : dome ? "application/octet-stream" : "image/png",
       readFileSync(file),
     );
   };
@@ -1199,6 +1202,7 @@ export default defineConfig(({ mode, command }) => {
       astralQaVehicleSirens(),
       alsoInPerfPreview(astralQaWorkshopTextures()),
       alsoInPerfPreview(astralQaArenaModHall()),
+      astralQaPlacePreview(),
       astralQaSkySources(),
       alsoInPerfPreview(astralQaMegaMallSections()),
       alsoInPerfPreview(astralQaShopScene()),

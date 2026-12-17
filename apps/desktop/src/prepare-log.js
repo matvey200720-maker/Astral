@@ -9,6 +9,7 @@
  * Отказ проверки поверхности (`surface.verify`) здесь не повторяется: его пишет свой обработчик.
  */
 import { appLog } from "./app-log.js";
+import { createLogThrottle, repeatsNote } from "./log-throttle.js";
 
 const SOURCE = "install";
 
@@ -197,10 +198,19 @@ export function prepareQueueEntries({ kind, targetId, running = [] }) {
   return [];
 }
 
+/* Окно зовёт подготовку на каждом экране (игрок 15.12: 74 строки, 59 из них за 70 с): одна и та же строка — раз в минуту, остальные числом. */
+const queueThrottles = new WeakMap();
+
 /** Пишет строку очереди подготовок. */
 export function logPrepareQueue(input, log = appLog) {
   try {
-    for (const entry of prepareQueueEntries(input)) log.record(entry);
+    let throttle = queueThrottles.get(log);
+    if (!throttle) queueThrottles.set(log, (throttle = createLogThrottle()));
+    const running = Array.isArray(input?.running) ? input.running.join(",") : "";
+    for (const entry of prepareQueueEntries(input)) {
+      const verdict = throttle(`${input?.kind}|${input?.targetId || ""}|${running}`);
+      if (verdict.write) log.record({ ...entry, message: `${entry.message}${repeatsNote(verdict.skipped)}` });
+    }
   } catch {
     /* Строка журнала — не часть подготовки. */
   }

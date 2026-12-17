@@ -163,7 +163,7 @@ export default Object.freeze({
       id: "carpark",
       url: "/assets/workshop/mapping/carpark-stock.bin",
       bytes: 2183571,
-      sha256: "410dbb509ce45b43386cbece4873564662b30fa52b1f631323c7177861316886",
+      sha256: "b3eb32cb756af9473c273502b15207714c609e184a9b397dc9f20fde57de5271",
       origin: [419.524, -1329.074, 37.117],
       models: 1,
       placements: 1,
@@ -172,8 +172,8 @@ export default Object.freeze({
       objects: { models: [{ name: "sc1_06_carpark" }], rooms: [""], items: [[1, 0, 0]] },
       selection: {
         url: "/assets/workshop/mapping/carpark-stock.selmap",
-        bytes: 243,
-        sha256: "a8de715fb88e08488c8b5bb10cde615c10c82f5c49bef44d629eab5f5cc71b61",
+        bytes: 244,
+        sha256: "1cc55ec16ca9f6e6c5567c7d69d54ef0ab573ef2ccdd12a28ceed23d67bb3b98",
         version: 1,
       },
       edit: {

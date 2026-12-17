@@ -1,6 +1,7 @@
 // Привязка проверок доменных блоков карточки к именам доменов (побочное действие при подключении).
 import { normalizeClothingCard } from "@modovik/clothing";
 import { catalogV2Limits } from "@modovik/contracts/catalog-v2";
+import { hitKitDescriptor } from "@modovik/fx-loops/hit-kit.js";
 import { normalizeWeaponDomain } from "@modovik/gunpack";
 import { normalizeOptimizationDomain } from "@modovik/optimizer/bundle-domain.js";
 import {
@@ -53,6 +54,8 @@ const OWN_CHECKS = {
   // Общая карточка одинаковых файлов нескольких редуксов: вид и ключ содержимого. По ней окно показывает общий звук в каждом паке.
   shared: (block) => (isRefusalName(block?.kind) && isContentKey(block?.key) ? { kind: block.kind, key: block.key } : null),
   separate: checkSeparate,
+  // Кит ядра автора для живой петли попаданий. Без этой строки публикация роняла поле, и окно показывало чёрный слайд.
+  hitKit: hitKitDescriptor,
   timecycle: nested("cycle", () => [
     ["sha256", isSha256],
     ["frames", whole(2, 96)],

@@ -192,6 +192,7 @@ export default function DownloadsPanel({
   onCancelWork = refuse,
   onNotice = noop,
   onOpenLogs,
+  onOpenGameSettings = undefined,
   onOpenCatalog,
   onReorder = noop,
   library = null,
@@ -326,7 +327,15 @@ export default function DownloadsPanel({
   const restDeferred = gameHero ? deferred.slice(1) : deferred;
   const tabCount = liveCount + failedRows.length + failedJobs.length + (waitHero ? waits.length : 0) + deferred.length;
 
-  const failedExtras = { copy, rc, language, onCancel, onRetry, onOpenLogs };
+  /* Выход из отказа «архив игры заполнен» (`ArchiveFullHelp.jsx`): что стоит в игре, имена из библиотеки, снятие тем же путём, что корзина, и «Настройки → Игра». */
+  const help = {
+    installed: library?.installed ?? [],
+    queue,
+    nameOf: (id) => library?.data?.mods?.find((mod) => mod.id === id)?.name || "",
+    onRemove: library?.onRemoveById,
+    onOpenGameSettings,
+  };
+  const failedExtras = { copy, rc, language, onCancel, onRetry, onOpenLogs, help };
   const rowProps = (row) => ({ row, copy, language, onCancel });
   const jobProps = (job) => ({
     job,
@@ -339,6 +348,7 @@ export default function DownloadsPanel({
     onCancel: onCancelWork,
     onNotice,
     onOpenLogs,
+    help,
   });
 
   /* Герой. */
@@ -426,12 +436,7 @@ export default function DownloadsPanel({
     );
   } else {
     heroNode = (
-      <EmptyHero
-        last={last}
-        copy={copy}
-        rc={rc}
-        onOpenCatalog={onOpenCatalog}
-      />
+      <EmptyHero last={last} copy={copy} rc={rc} />
     );
   }
 
@@ -459,6 +464,7 @@ export default function DownloadsPanel({
         hold={foreignHoldOf(row, failedRows)}
         onRetry={onRetry}
         onOpenLogs={onOpenLogs}
+        help={help}
       />,
     ),
   );

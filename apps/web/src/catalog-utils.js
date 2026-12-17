@@ -1,4 +1,4 @@
-import { variantOf } from "./closed-part/part-18.js";
+import { variantOf } from "./closed-part/part-15.js";
 import { GENDER_LABELS } from "@modovik/clothing/taxonomy";
 import { withoutAttachmentCards } from "./features/catalog/attachment-cards.js";
 import { catalogLabel } from "./features/catalog/catalog-words.js";
@@ -149,6 +149,21 @@ export const variantSiblings = (mod, allMods = []) => {
   if (group === undefined) return [mod];
   const members = Array.isArray(allMods) ? (variantGroupsOf(allMods).get(group) ?? []) : allMods.filter((o) => grp(o) === group);
   return [mod, ...members.filter((o) => o.id !== mod.id)].sort((a, b) => cmp(variantOf(a), variantOf(b)));
+};
+
+// Имя пары вариантов на плитке и над переключателем (16.12.2026, GRAY WORLD: плитка была «… (Files)», а внутри переключатель Files/Gray).
+// Имя одного варианта, с которого начинаются имена всех остальных, — оно; иначе имя записи без хвоста « (подпись варианта)»; вне группы — имя записи.
+// Само имя записи не меняется: поиск находит пару и по хвосту, и по общему имени.
+export const variantPairName = (mod, allMods = []) => {
+  const name = String(mod?.name ?? "");
+  const siblings = variantSiblings(mod, allMods);
+  if (siblings.length < 2) return name;
+  const names = siblings.map((one) => String(one?.name ?? "").trim());
+  const base = names.find((one) => one && names.every((other) => other.toLowerCase().startsWith(one.toLowerCase())));
+  if (base) return base;
+  const label = String(variantOf(mod)?.label ?? "").trim();
+  const tail = label && ` (${label})`;
+  return tail && name.toLowerCase().endsWith(tail.toLowerCase()) && name.length > tail.length ? name.slice(0, -tail.length).trim() : name;
 };
 
 // Группа вариантов в каталоге — одна карточка (Т-77), её лидер остаётся на своём

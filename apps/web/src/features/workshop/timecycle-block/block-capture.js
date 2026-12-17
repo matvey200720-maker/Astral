@@ -38,6 +38,7 @@ import {
 } from "../../../components/desktop/workshop/sky/sky-preview.js";
 import { loadCloudHatSheet, loadCloudHatSheetOrThrow, loadCloudHats, loadCloudHatsOrThrow, sheetsForLayers } from "../../../components/desktop/workshop/sky/cloud-hat-data.js";
 import { createSkyRendererAsync } from "../../../components/desktop/workshop/sky-renderer.js";
+import { authorCloudSkies, clearestClouds, cloudTurnTimes } from "./author-cloud-hat.js";
 import { createBlockScene } from "./block-scene.js";
 import { framePost } from "./frame-post.js";
 import { QUARTER_PLACE, SKY_FIRST_POSE } from "./block-quarter.js";
@@ -203,6 +204,8 @@ const HAT_SURVEY_VIEWS = Object.freeze([
   Object.freeze({ yaw: 0, pitch: 89 * DEGREE, fov: 50 * DEGREE, time: 0 }),
 ]);
 const HAT_SURVEY_SIZE = Object.freeze([96, 72]);
+/* Ширина замера облаков автора в кадре обложки; высота — по пропорции кадра. */
+const AUTHOR_SURVEY_WIDTH = 160;
 
 /**
  * Шапка обложки по замеру: каждая шапка набора из `part.cloudPick.choices` рисуется проходом шапки (`renderer.cloudHatCover`) в час обложки,
@@ -210,10 +213,55 @@ const HAT_SURVEY_SIZE = Object.freeze([96, 72]);
  * `loadSheet(name)` — лист облаков или `null`. Шапка, у которой не дочитался хоть один лист, из выбора выпадает: без листа она выглядела бы
  * реже, чем есть. Ответ — `{ pick, name, cover, measured: [{ name, cover }] }` или `null`, когда выбирать не из чего или не измерилась ни одна.
  */
-export async function chooseCoverCloudHat(part, { renderer, hats, loadSheet }) {
+export async function chooseCoverCloudHat(part, tools) {
+  const measured = await measureCloudHats(part, part?.cloudPick?.choices, tools);
+  const frag = sparsestCloudHat(measured, (candidate) => measured.find((item) => item.frag === candidate)?.cover);
+  const chosen = measured.find((item) => item.frag === frag);
+  if (!chosen) return null;
+  return {
+    pick: { ...part.cloudPick, frag, layerFiles: chosen.layerFiles },
+    name: frag.name,
+    cover: chosen.cover,
+    measured: measured.map((item) => ({ name: item.frag.name, cover: item.cover })),
+  };
+}
+
+/**
+ * Погода и шапка обложки части «Облака»: из небес `skies` (`authorCloudSkies`: погоды и шапки с работой автора) — та, где под облаками около половины кадра.
+ * Меряется сам кадр обложки (`pose` камеры, `size` кадра), а не всё небо: у TEIKO по всему небу облаков хватало, а в кадр попадали два.
+ * Каждая шапка меряется по полному обороту вокруг купола (`cloudTurnTimes`): `time` — момент, в который её и снимать; в `measured` — лучший момент каждой.
+ * Ответ — `{ part, pick, name, cover, time, measured: [{ weather, name, cover }] }` или `null`, когда не измерилась ни одна.
+ */
+export async function chooseAuthorClouds(skies, { pose, size, ...tools }) {
+  const survey = [AUTHOR_SURVEY_WIDTH, Math.round((AUTHOR_SURVEY_WIDTH * size.height) / size.width)];
+  const measured = [];
+  for (const { part, choices } of skies) {
+    for (const frag of choices) {
+      const turns = [];
+      for (const time of cloudTurnTimes(frag)) {
+        const views = [{ yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov * DEGREE, time }];
+        for (const item of await measureCloudHats(part, [frag], { ...tools, views, size: survey })) turns.push({ ...item, part, time });
+      }
+      const top = clearestClouds(turns) || turns[0];
+      if (top) measured.push(top);
+    }
+  }
+  const best = clearestClouds(measured);
+  if (!best) return null;
+  return {
+    part: best.part,
+    pick: { ...best.part.cloudPick, frag: best.frag, layerFiles: best.layerFiles },
+    name: best.frag.name,
+    cover: best.cover,
+    time: best.time,
+    measured: measured.map((item) => ({ weather: item.part.weather, name: item.frag.name, cover: item.cover })),
+  };
+}
+
+/* Доля неба под каждой шапкой `choices` погоды `part`: `[{ frag, layerFiles, cover }]`, `cover: null` — не дочитался лист или рисовать нечего. */
+async function measureCloudHats(part, choices, { renderer, hats, loadSheet, views = HAT_SURVEY_VIEWS, size = HAT_SURVEY_SIZE }) {
   const pick = part?.cloudPick;
-  const choices = pick?.choices;
-  if (!pick || !Array.isArray(choices) || !choices.length || typeof renderer?.cloudHatCover !== "function") return null;
+  if (!pick || !Array.isArray(choices) || !choices.length || typeof renderer?.cloudHatCover !== "function") return [];
   const { state } = blockSkyHour(part, BLOCK_COVER_HOUR);
   const measured = [];
   for (const frag of choices) {
@@ -226,17 +274,9 @@ export async function chooseCoverCloudHat(part, { renderer, hats, loadSheet }) {
       else complete = false;
     }
     const clouds = previewCloudsAt({ ...pick, frag, layerFiles }, BLOCK_COVER_HOUR, part.coverCloudLight);
-    measured.push({ frag, layerFiles, cover: complete ? renderer.cloudHatCover(state, clouds, HAT_SURVEY_VIEWS, HAT_SURVEY_SIZE) : null });
+    measured.push({ frag, layerFiles, cover: complete ? renderer.cloudHatCover(state, clouds, views, size) : null });
   }
-  const frag = sparsestCloudHat(measured, (candidate) => measured.find((item) => item.frag === candidate)?.cover);
-  const chosen = measured.find((item) => item.frag === frag);
-  if (!chosen) return null;
-  return {
-    pick: { ...pick, frag, layerFiles: chosen.layerFiles },
-    name: frag.name,
-    cover: chosen.cover,
-    measured: measured.map((item) => ({ name: item.frag.name, cover: item.cover })),
-  };
+  return measured;
 }
 
 /**
@@ -284,14 +324,19 @@ export async function captureBlockFrame({
   cloudSources = null,
   /* Обложка части редукса: байты словаря неба части (`skydome.ytd`) — его текстуры шума встают в облака купола вместо игровых. */
   skyDome = null,
+  /* Обложка части «Облака»: номер облаков автора, открытых печью (`apps/desktop/src/author-clouds.js`), — шапки и листы кадра из его архива. */
+  authorClouds = "",
 }) {
   if (!gameRoot) return { reason: "no-game" };
   /* Небо части без часа: шапку обложки выбирает замер ниже, час считается после выбора (`blockSkyHour`). */
   let part;
+  let partFor;
   try {
-    part = strictSources
-      ? blockSkyPart(await readBlockSkyBase(gameRoot, { strict: true }), { project, weather, strict: true, cloudSources })
-      : blockSkyPart(await readBlockSkyBase(gameRoot), { project, weather, cloudSources });
+    const base = await (strictSources ? readBlockSkyBase(gameRoot, { strict: true }) : readBlockSkyBase(gameRoot));
+    /* Шапки автора ходят по наборам погод: редукс своих `clouds.xml` и `cloudkeyframes.xml` не несёт — наборы игры, но тем же ходом, что у файлов части. */
+    const sources = cloudSources || (authorClouds && base.bases?.clouds?.xml ? { clouds: base.bases.clouds.xml } : null);
+    partFor = (name) => blockSkyPart(base, { project, weather: name, cloudSources: sources, ...(strictSources ? { strict: true } : {}) });
+    part = partFor(weather);
   } catch (error) {
     return { reason: sourceReason("небо", error) };
   }
@@ -307,25 +352,33 @@ export async function captureBlockFrame({
     /* Облачные шапки игры и их листы — до первого кадра: без них купол рисует свои облака. */
     let hats = null;
     try {
-      hats = strictSources ? await loadCloudHatsOrThrow(gameRoot) : await loadCloudHats(gameRoot).catch(() => null);
+      hats = strictSources ? await loadCloudHatsOrThrow(gameRoot, authorClouds) : await loadCloudHats(gameRoot).catch(() => null);
     } catch (error) {
       return { reason: sourceReason("облачные шапки", error) };
     }
     if (hats) {
       renderer.setCloudHats(hats);
       renderer.setSkyDomeDictionary?.(skyDome);
-      /* Самая редкая шапка набора — по замеру прохода шапки (`chooseCoverCloudHat`); не измерилась — остаётся типичная. */
-      cloudHat = await chooseCoverCloudHat(part, {
+      /* Облака автора: погода и шапки, на которых видна его работа (`author-cloud-hat.js`); не видна нигде — отказ: кадр с облаками игры за авторский не выдаётся. */
+      const changed = Boolean(hats.changed?.drawables.length || hats.changed?.sheets.length);
+      const skies = changed ? authorCloudSkies(part, hats, partFor) : [];
+      if (changed && !skies.length) return { reason: "изменённые автором облака не показывает ни одна погода" };
+      const tools = {
         renderer,
         hats,
-        loadSheet: (name) => loadCloudHatSheet(gameRoot, name).catch(() => null),
-      });
+        loadSheet: (name) => (authorClouds ? loadCloudHatSheetOrThrow(gameRoot, name, authorClouds) : loadCloudHatSheet(gameRoot, name)).catch(() => null),
+      };
+      /* Облака автора — погода и шапка, где их видно лучше всего (`chooseAuthorClouds`). Прочим — самая редкая шапка набора по замеру прохода шапки
+         (`chooseCoverCloudHat`); не измерилась — остаётся типичная. */
+      cloudHat = skies.length ? await chooseAuthorClouds(skies, { ...tools, pose, size }) : await chooseCoverCloudHat(part, tools);
+      if (skies.length && !cloudHat) return { reason: "облака автора не измерились: листы его архива не прочитались" };
+      if (cloudHat?.part && cloudHat.part !== part) part = cloudHat.part;
       if (cloudHat) sky = blockSkyHour({ ...part, cloudPick: cloudHat.pick }, hour);
       for (const name of sheetsForLayers(hats, sky.clouds?.layerFiles)) {
         if (renderer.hasCloudHatSheet?.(name)) continue;
         let image = null;
         try {
-          image = strictSources ? await loadCloudHatSheetOrThrow(gameRoot, name) : await loadCloudHatSheet(gameRoot, name).catch(() => null);
+          image = strictSources ? await loadCloudHatSheetOrThrow(gameRoot, name, authorClouds) : await loadCloudHatSheet(gameRoot, name).catch(() => null);
         } catch (error) {
           return { reason: sourceReason(`лист облаков «${name}»`, error) };
         }
@@ -344,7 +397,7 @@ export async function captureBlockFrame({
       scene.resize(size.width, size.height, 1);
       /* Вид обложки — шире и ниже вида редактора: плитка вытянута, и ей нужны здания, а не пустая земля. */
       scene.camera.setFrame({ target: frame.target, radius: frame.radius, inside: pose, fly: false, floor: frame.floor });
-      scene.set({ state: sky.state, weather: null, clouds: sky.clouds });
+      scene.set({ state: sky.state, weather: null, clouds: sky.clouds, ...(cloudHat?.time ? { time: cloudHat.time } : {}) });
       settle(scene.status);
     });
     if (outcome.status !== "ready") return { reason: outcome.reason || "unavailable" };
@@ -356,10 +409,10 @@ export async function captureBlockFrame({
     /* Снимок — в той же задаче, что и последний кадр: буфер холста ещё не сброшен. */
     scene.renderOnce();
     /* Шапка кадра и её доля неба идут наружу: печь пишет их в журнал (`cloudHat`, `cloudHatSky`). */
-    const hatNote = cloudHat ? { cloudHat: cloudHat.name, cloudHatSky: cloudHat.cover } : {};
+    const hatNote = cloudHat ? { cloudHat: cloudHat.name, cloudHatSky: cloudHat.cover, cloudHats: cloudHat.measured } : {};
     const url = canvas.toDataURL("image/webp", 0.9);
     /* Что решил глаз игры на этом кадре (после снимка: чтение точки останавливает конвейер): печь пишет в журнал, обложки сравнивают экспозицию. */
-    return { url, fromGame: sky.fromGame, eye: eyeReading(scene.compositor, sky.state), ...hatNote };
+    return { url, fromGame: sky.fromGame, weather: part.weather, eye: eyeReading(scene.compositor, sky.state), ...hatNote };
   } finally {
     scene?.dispose();
     renderer?.dispose();

@@ -65,6 +65,7 @@ export async function installReticle({ project, report }) {
     installed,
     gameRoot,
     report,
+    title: project.name,
   });
   return { record, installed };
 }

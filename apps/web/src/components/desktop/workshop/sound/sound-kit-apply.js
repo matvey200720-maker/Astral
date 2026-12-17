@@ -44,6 +44,8 @@ import {
 } from "@modovik/sound-studio/sound-mix";
 import { applyWorkshopWork } from "../../../../features/workshop/install-queue/index.js";
 import { locateLegacyTarget } from "../../../../features/workshop/install-queue/game-root.js";
+import { rageMajesticRoute, refreshRageMp } from "../../../../features/workshop/install-queue/rage-pack.js";
+import { majesticAudioRefusal, viaUpdateRefusalText } from "../../../../features/workshop/install-queue/tasks/rp-update-notes.js";
 import { SOUND_INSTALL_STEPS } from "./sound-apply.js";
 import { renderHitWaves, renderWeaponWaves } from "./sound-kit-audio.js";
 import {
@@ -334,6 +336,26 @@ function requireHost(host, method) {
     throw new Error(tr("Звук ставится в игру из приложения Astral — в браузере его некуда писать."));
 }
 
+/*
+ * Majestic (15.12.2026, `apps/desktop/src/majestic-skipped-packs.js`): клиент Majestic пропускает пакет `astral_audio`, а голос ствола, тишина и звук попадания ложатся только в него — на сервере их не слышно.
+ * Режим RP для Majestic включён (`rpServer`) — отказ словами ДО подготовки звука, ничего не записано. Если окно не знало (ответ приложения запоздал), тот же отказ приходит от главного процесса на этапе плана:
+ * `planned` переводит его строку в слова на языке окна.
+ */
+async function refuseOnMajestic() {
+  await refreshRageMp({ force: true }).catch(() => {});
+  if (rageMajesticRoute()) throw new Error(majesticAudioRefusal());
+}
+
+/** Отказ главного процесса про Majestic — словами на языке окна, остальные ошибки как есть. */
+async function planned(call) {
+  try {
+    return await call;
+  } catch (error) {
+    const words = /отказ majestic-pack-skipped/.test(String(error?.message ?? "")) ? viaUpdateRefusalText(error.message) : null;
+    throw words ? new Error(words) : error;
+  }
+}
+
 /* Где стоит звук — для карточки библиотеки: звуковой пакет Astral и
    update.rpf, где пакет записан в список дополнений игры. Звук попадания
    держит ещё и свои дорожки в банке collision резидентного архива. */
@@ -346,6 +368,7 @@ const HIT_SOUND_ARCHIVES = Object.freeze(["RESIDENT.rpf", "astral_audio/dlc.rpf"
  */
 export async function installWeaponSound({ host, weaponId, design, report }) {
   requireHost(host, "applyWeaponSound");
+  await refuseOnMajestic();
   if (designIsSilent(design)) return installWeaponMute({ host, weaponId, design, report });
   const weapon = WEAPON_SOUND_MAP[weaponId];
   if (!weaponHasVoice(weapon)) throw new Error(tr("Ствол не найден."));
@@ -356,7 +379,7 @@ export async function installWeaponSound({ host, weaponId, design, report }) {
   const session = await stageWaves(host, waves, { byBank: true });
   try {
     report?.({ step: "build", note: tr("Проверяем собранное") });
-    const plan = await host.planWeaponSound({ session, weapon: weapon.id, ...place });
+    const plan = await planned(host.planWeaponSound({ session, weapon: weapon.id, ...place }));
     const result = await host.applyWeaponSound({
       session,
       weapon: weapon.id,
@@ -397,6 +420,7 @@ export async function installWeaponSound({ host, weaponId, design, report }) {
  * что у своего звука: установка заменяет прежний мод ствола. Прежний главный процесс (окно обновилось на лету) тишину не знает — отказ словами, ничего не ставится.
  */
 async function installWeaponMute({ host, weaponId, design, report }) {
+  await refuseOnMajestic();
   const weapon = WEAPON_SOUND_MAP[weaponId];
   if (!weapon) throw new Error(tr("Ствол не найден."));
   report?.({ step: "build", note: tr("Проверяем собранное") });
@@ -405,7 +429,7 @@ async function installWeaponMute({ host, weaponId, design, report }) {
   const known = await host.listSoundWorks?.(place).catch(() => null);
   if (!known?.formats?.weaponMute)
     throw new Error(tr("Звуки стволов обновились: перезапустите Astral и нажмите «Применить» ещё раз."));
-  const plan = await host.planWeaponSound({ weapon: weapon.id, mute: true, ...place });
+  const plan = await planned(host.planWeaponSound({ weapon: weapon.id, mute: true, ...place }));
   const result = await host.applyWeaponSound({
     weapon: weapon.id,
     mute: true,
@@ -462,6 +486,7 @@ export async function removeWeaponSound({ host, weaponId, report }) {
  */
 export async function installHitSounds({ host, hits, report, game = null }) {
   requireHost(host, "applyHitSounds");
+  await refuseOnMajestic();
   const parts = HIT_SOUND_PART_IDS.filter((part) => hits[part]);
   if (!parts.length) throw new Error(tr("Выберите звук головы или тела."));
   report?.({ step: "stage", note: tr("Готовим звук") });
@@ -473,7 +498,7 @@ export async function installHitSounds({ host, hits, report, game = null }) {
   const session = await stageWaves(host, waves, { byBank: false });
   try {
     report?.({ step: "build", note: tr("Проверяем собранное") });
-    const plan = await host.planHitSounds({ session, parts, ...place });
+    const plan = await planned(host.planHitSounds({ session, parts, ...place }));
     const result = await host.applyHitSounds({
       session,
       parts,
@@ -773,6 +798,8 @@ export const soundKitServiceCurrent = (formats) =>
  */
 export function refreshOutdatedSoundKit({ host, notify, formats }) {
   if (!host?.applyWeaponSound || !host?.applyHitSounds) return 0;
+  /* На Majestic звук студии не ставится вовсе (`refuseOnMajestic`): «обновить до новой версии» молча упёрлось бы в тот же отказ при каждом запуске. */
+  if (rageMajesticRoute()) return 0;
   if (!soundKitServiceCurrent(formats)) return 0;
   const { weapons, hits } = soundKitOutdated(readSoundKitInstalls());
   const savedText = tr("Обновляем звуки в игре до новой версии Astral");

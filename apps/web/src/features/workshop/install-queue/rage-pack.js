@@ -100,11 +100,14 @@ const state = {
   at: 0,
   pending: null,
   rpMode: null,
+  rpServer: "",
 };
 const KEEP_MS = 60_000;
 
-function put(found, rpMode = null, majestic = false) {
+/** `rpServer` — поле режима Majestic из ответа приложения (15.12.2026, `apps/desktop/src/rage-mp-status.js`): `"majestic"` — режим RP включён для Majestic. */
+function put(found, rpMode = null, majestic = false, rpServer = "") {
   state.rpMode = rpMode && typeof rpMode === "object" ? rpMode : null;
+  state.rpServer = rpServer === "majestic" ? "majestic" : "";
   state.found = found;
   state.majestic = majestic === true;
   state.loaded = true;
@@ -124,7 +127,13 @@ export function refreshRageMp({ force = false } = {}) {
   state.pending = Promise.resolve()
     .then(() => host.getRageMpStatus())
     .then(
-      (reply) => put(reply?.found === true, reply?.rpMode, reply?.majestic),
+      (reply) =>
+        put(
+          reply?.found === true,
+          reply?.rpMode,
+          reply?.majestic,
+          reply?.rpServer,
+        ),
       () => put(false),
     )
     .then(() => {
@@ -140,8 +149,12 @@ export function refreshRageMp({ force = false } = {}) {
  */
 export const rageRpModeOn = (kind) => state.rpMode?.[kind] === true;
 
+/** Режим RP включён для Majestic (выбор «Где играю» или найден один Majestic): работы в пакеты `astral_audio` и `astral_places` на нём не ставятся — клиент их пропускает. До ответа приложения и без моста — `false`. */
+export const rageMajesticRoute = () => state.rpServer === "majestic";
+
 export function resetRageMpForTests() {
   state.rpMode = null;
+  state.rpServer = "";
   state.found = false;
   state.majestic = false;
   state.loaded = false;

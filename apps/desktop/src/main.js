@@ -66,6 +66,7 @@ import { registerVanillaGuardIpc } from "./vanilla-guard-ipc.js";
 import { createStartupRecovery } from "./startup-recovery.js";
 const startupRecovery = createStartupRecovery();
 import { createWindowAttention } from "./window-attention.js";
+import { wireHiddenWindow } from "./window-restore-wiring.js";
 import { discoverGames } from "@modovik/game-discovery";
 import {
   findGame,
@@ -182,7 +183,6 @@ const betaGate = betaGuard.configure({ app });
 const ownBranch = betaGate ? readOwnBranch() : null;
 /* `Astral.exe --install-channel <ветка>` (зовёт установщик с сайта): поставить ветку рядом без окна и выйти. */
 const installChannel = betaGate ? installChannelArgument(process.argv) : null;
-
 app.setName(
   betaGate
     ? productNameFor(ownBranch)
@@ -304,7 +304,6 @@ async function withInstallState(input = {}) {
 }
 
 const safeInput = (value) => JSON.parse(JSON.stringify(value || {}));
-
 const firstRun =
   process.argv.includes("--first-run") ||
   process.env.ASTRAL_FIRST_RUN === "1";
@@ -418,6 +417,7 @@ function registerIpc() {
   registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth: cloudAuth, dialog, catalogFeed: cloudCatalogFeed });
   startupRecovery.register({ IPC, handleIpc, trusted });
   windowAttention.register({ handleIpc, trusted });
+  wireHiddenWindow({ handleIpc, trusted, windowAttention, activeOperations });
   /*
    * Все каналы Мастерской регистрируются через замок: он сам знает, какие из
    * них пишут в файлы игры (список — в `workshop-operations.js`), и такие
@@ -474,7 +474,7 @@ function registerIpc() {
     trusted,
     safeInput,
     withInstallState,
-    installOptions: () => desktopStorage().installOptions(),
+    installOptions: () => desktopStorage().installOptions(), onTidied: () => desktopStorage().noteChanged("housekeeping"),
     nativeContext,
     gtaSettingsPath,
     gtaSettingsStateDir,

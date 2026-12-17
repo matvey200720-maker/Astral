@@ -67,21 +67,44 @@ function glyphDigit(digit, value, glyphs) {
   );
 }
 
+/* Рисунок автора на месте ленты (`layer.drawing`, логотип): слои контуров в точках сцены, чёт-нечет, как их заливает Scaleform. */
+function AuthoredDrawing({ layer, index }) {
+  const [x0, y0, x1, y1] = layer.drawing.box;
+  return (
+    <svg
+      className="mmc-authored-layer"
+      aria-hidden="true"
+      data-layer={index}
+      viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`}
+      preserveAspectRatio="none"
+      style={{ left: percentX(x0), top: percentY(y0), width: percentX(x1 - x0), height: percentY(y1 - y0) }}
+    >
+      {layer.drawing.layers.map((part, at) => (
+        <path key={at} d={part.d} fill={part.color} fillOpacity={part.alpha} fillRule="evenodd" />
+      ))}
+    </svg>
+  );
+}
+
 export default function AuthoredVitals({ look, demo, digitGlyphs = null }) {
   const values = { health: share(demo?.health), armor: share(demo?.armor) };
   const drawn = look.digits.map((digit) => glyphDigit(digit, values[digit.side], digitGlyphs));
   const typed = look.digits.filter((_, at) => !drawn[at]);
   return (
     <>
-      {look.layers.map((layer, index) => (
-        <i
-          key={`layer-${index}`}
-          className="mmc-authored-layer"
-          aria-hidden="true"
-          data-layer={index}
-          style={{ ...boxStyle(layer), background: colour(layer.rgba) }}
-        />
-      ))}
+      {look.layers.map((layer, index) =>
+        layer.drawing ? (
+          <AuthoredDrawing key={`layer-${index}`} layer={layer} index={index} />
+        ) : (
+          <i
+            key={`layer-${index}`}
+            className="mmc-authored-layer"
+            aria-hidden="true"
+            data-layer={index}
+            style={{ ...boxStyle(layer), background: colour(layer.rgba) }}
+          />
+        ),
+      )}
       {look.bars.map((bar) => (
         <i
           key={bar.side}

@@ -7,7 +7,7 @@
  */
 
 import sharp from "sharp";
-import { decodedSet } from "./water-textures-cover.js";
+import { decodedSet } from "./texture-set.js";
 
 export const TEXTURE_SHEET = Object.freeze({ width: 1200, height: 675 });
 

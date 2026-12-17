@@ -216,6 +216,14 @@ export function publishQueueProgress(queueId, patch) {
   notify(queueId);
 }
 
+/* Стенды замера (`scripts/perf/baseline/minimized-restore.mjs`) спрашивают, чьи строки идут сейчас; только в разработке и сборке замера. */
+if (
+  typeof globalThis !== "undefined" &&
+  (import.meta.env.DEV || import.meta.env.MODE === "perf")
+) {
+  globalThis.__astralQueueIds = () => [...values.keys()];
+}
+
 /** Ход строки или `null`, если о ней ещё ничего не приходило. */
 export function readQueueProgress(queueId) {
   return (queueId && values.get(queueId)) || null;
@@ -228,6 +236,7 @@ export function readQueueStart(queueId) {
 
 /** Строка ушла из очереди — её ход больше не нужен. */
 export function forgetQueueProgress(queueId) {
+  dropHeldProgress(queueId);
   lastShape.delete(queueId);
   trails.delete(queueId);
   starts.delete(queueId);
@@ -272,6 +281,86 @@ export function useLiveQueueItem(item) {
   return withLiveProgress(item, useQueueProgress(item?.queueId || ""));
 }
 
+/*
+ * Скрытая страница (16.12.2026, жалоба: после часов свёрнутого окна при идущей загрузке окно рисовалось 30 с, всё чёрное).
+ * Главный процесс не шлёт ход скрытому окну кадр за кадром (`hidden-mailbox.js`), но окно может быть скрыто и так, что главный
+ * об этом не знает (закрыто другим окном, вытеснено системой): тогда кадры идут, а смотреть на них некому. Скрытая страница
+ * не разбирает каждый кадр по складу, темпу и очереди оболочки — она держит последний кадр каждой операции и этапа и разбирает
+ * их разом: когда страница снова видна и не реже раза в `HIDDEN_FLUSH_MS` (таймер скрытой страницы система всё равно
+ * притормаживает). Смена этапа не теряется: у каждого этапа свой последний кадр, а порядок — по времени последнего кадра.
+ */
+export const HIDDEN_FLUSH_MS = 1000;
+/* В разработке и сборке замера `?qa-hidden-progress=off` возвращает разбор каждого кадра и скрытой странице — сравнение «до / после» из одной сборки (как `?qa-pace=off`). */
+function hiddenGuardOn() {
+  try {
+    const dev = import.meta.env.DEV || import.meta.env.MODE === "perf";
+    return !(
+      dev &&
+      new URLSearchParams(window.location.search).get("qa-hidden-progress") ===
+        "off"
+    );
+  } catch {
+    return true;
+  }
+}
+const HELD_KEYS = 256;
+const held = new Map();
+const NUL = "\u0000";
+const heldKey = (update) =>
+  `${update?.operationId ?? ""}${NUL}${update?.phase ?? ""}`;
+
+function dropHeldProgress(queueId) {
+  const prefix = `${queueId}${NUL}`;
+  for (const key of [...held.keys()])
+    if (key.startsWith(prefix)) held.delete(key);
+}
+
+/** Сколько кадров хода ждёт у скрытой страницы (для проб и тестов). */
+export const heldProgressCount = () => held.size;
+
+/**
+ * Подписка на ход главного процесса: видимая страница разбирает кадры сразу, скрытая — последние по операции и этапу.
+ * `subscribe(listener)` вернёт отписку; `handle(update)` разбирает один кадр. Возвращает отписку.
+ */
+export function followInstallProgress(
+  subscribe,
+  handle,
+  doc = typeof document === "undefined" ? null : document,
+) {
+  const hidden = () => hiddenGuardOn() && doc?.visibilityState === "hidden";
+  let timer = null;
+  const release = () => {
+    clearTimeout(timer);
+    timer = null;
+    const batch = [...held.values()];
+    held.clear();
+    for (const update of batch) handle(update);
+  };
+  const onVisibility = () => {
+    if (!hidden() && held.size) release();
+  };
+  doc?.addEventListener?.("visibilitychange", onVisibility);
+  const stop = subscribe((update) => {
+    if (!hidden()) {
+      if (held.size) release();
+      handle(update);
+      return;
+    }
+    const key = heldKey(update);
+    held.delete(key);
+    held.set(key, update);
+    while (held.size > HELD_KEYS) held.delete(held.keys().next().value);
+    if (timer === null) timer = setTimeout(release, HIDDEN_FLUSH_MS);
+  });
+  return () => {
+    stop();
+    clearTimeout(timer);
+    timer = null;
+    doc?.removeEventListener?.("visibilitychange", onVisibility);
+    held.clear();
+  };
+}
+
 /**
  * Мост событий главного процесса: проценты — в склад, смена строки — в
  * очередь оболочки. `setQueue` — сеттер очереди `DesktopShell`.
@@ -279,7 +368,7 @@ export function useLiveQueueItem(item) {
 export function useInstallProgressBridge(setQueue, sizeOf = null) {
   useEffect(
     () =>
-      onLocalInstallProgress((update) => {
+      followInstallProgress(onLocalInstallProgress, (update) => {
         const queueId = update.operationId;
         /* Слово человеку до первого байта (пара «редукс + мод каталога»): кладётся в строку и живёт в ней до конца установки. */
         const notice = update.notice?.text
@@ -347,6 +436,7 @@ export function resetQueueProgress() {
   trails.clear();
   starts.clear();
   lastShape.clear();
+  held.clear();
   paces.clear();
   stopPaceTimer();
   ids.forEach(notify);

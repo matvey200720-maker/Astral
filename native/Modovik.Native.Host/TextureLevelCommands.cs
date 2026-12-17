@@ -49,8 +49,13 @@ internal static class TextureLevelCommands
         RequestItem[] Items,
         string[]? Stages = null);
 
-    /// <summary>Словарь: место в игре, имя и размер записи (по нему идёт ход).</summary>
-    private sealed record RequestItem(string At, string Name, long Size = 0);
+    /// <summary>
+    /// Словарь: место в игре, имя и размер записи (по нему идёт ход).
+    /// <c>Path</c> — отдельный файл на диске вместо записи архива игры (редукс при установке под облегчённую игру,
+    /// 16.12.2026): байты берутся из файла, <c>At</c> — любая метка для отчёта, <c>Out</c> — имя файла в папке ступени
+    /// (у разных папок бывают одинаковые имена). Такой запрос не открывает архивы и не требует ключей игры.
+    /// </summary>
+    private sealed record RequestItem(string At, string Name, long Size = 0, string? Path = null, string? Out = null);
 
     /// <summary>
     /// Ступень: предел, сколько текстур изменилось, вес и отпечаток файла,
@@ -82,15 +87,17 @@ internal static class TextureLevelCommands
         var request = JsonSerializer.Deserialize<Request>(
             await File.ReadAllTextAsync(inputPath), JsonOptions)
             ?? throw new InvalidDataException("Texture level request is empty.");
-        var gameRoot = Path.GetFullPath(request.GameRoot ?? string.Empty);
-        if (!Directory.Exists(gameRoot)) throw new DirectoryNotFoundException("GTA V folder was not found.");
+        var items = request.Items ?? [];
+        var archiveItems = items.Where(item => string.IsNullOrEmpty(item.Path)).ToArray();
+        var looseItems = items.Where(item => !string.IsNullOrEmpty(item.Path)).ToArray();
+        var gameRoot = archiveItems.Length > 0 ? Path.GetFullPath(request.GameRoot ?? string.Empty) : string.Empty;
+        if (archiveItems.Length > 0 && !Directory.Exists(gameRoot)) throw new DirectoryNotFoundException("GTA V folder was not found.");
         var caps = (request.Caps ?? [])
             .Distinct()
             .OrderByDescending(cap => cap)
             .ToArray();
         if (caps.Length == 0 || caps.Any(cap => cap < 4 || cap > 4096 || (cap & (cap - 1)) != 0))
             throw new ArgumentException("Texture caps must be powers of two between 4 and 4096.");
-        var items = request.Items ?? [];
         /* Вся карта — около двадцати тысяч словарей и девяноста тысяч моделей
            (задача 1 ТЗ 05.10.2026). */
         if (items.Length == 0 || items.Length > 120000)
@@ -98,14 +105,21 @@ internal static class TextureLevelCommands
         var stages = TextureStages.Normalize(request.Stages);
         var outputDirectory = Path.GetFullPath(request.OutputDirectory ?? string.Empty);
         foreach (var cap in caps) Directory.CreateDirectory(Path.Combine(outputDirectory, TextureStages.VariantKey(cap, stages)));
-        KeyLoader.EnsureLoaded(gameRoot, request.Keys);
+        if (archiveItems.Length > 0) KeyLoader.EnsureLoaded(gameRoot, request.Keys);
 
         var progress = new HostProgress();
         var results = new List<ItemResult>(items.Length);
         /* Ход — байтами записей: словари разные, от килобайта до двадцати мегабайт. */
         var total = items.Sum(item => Math.Max(1L, item.Size));
         long done = 0;
-        foreach (var group in items.GroupBy(item => ArchiveLabel(item.At), StringComparer.OrdinalIgnoreCase))
+        /* Отдельные файлы: байты с диска, тот же срез, что у записей архивов. */
+        foreach (var item in looseItems)
+        {
+            results.Add(BuildLoose(item, caps, stages, outputDirectory));
+            done += Math.Max(1L, item.Size);
+            progress.Report("prepare", done, total);
+        }
+        foreach (var group in archiveItems.GroupBy(item => ArchiveLabel(item.At), StringComparer.OrdinalIgnoreCase))
         {
             var archivePath = ArchivePath(gameRoot, group.Key);
             using var archive = RageArchiveWrapper7.OpenRead(archivePath);
@@ -153,6 +167,46 @@ internal static class TextureLevelCommands
             var file = FindFile(archive, nested, EntryPath(item.At));
             if (file is null) return new ItemResult(item.At, name, Missing: true);
             var bytes = ArchiveIndexCommands.DecodedBytes(file);
+            return BuildBytes(item, name, kind, bytes, name, caps, stages, outputDirectory);
+        }
+        catch (Exception error)
+        {
+            return new ItemResult(item.At, name, Error: error.Message);
+        }
+    }
+
+    /// <summary>Отдельный файл ресурса с диска (<see cref="RequestItem.Path"/>): те же ступени, что у записи архива.</summary>
+    private static ItemResult BuildLoose(RequestItem item, int[] caps, string[] stages, string outputDirectory)
+    {
+        var name = Path.GetFileName(item.Name ?? string.Empty).ToLowerInvariant();
+        var kind = Path.GetExtension(name);
+        if (name.Length < 5 || kind is not (".ytd" or ".ydr" or ".ydd" or ".yft"))
+            return new ItemResult(item.At, name, Error: "not a texture dictionary or model name");
+        try
+        {
+            var outName = Path.GetFileName(string.IsNullOrEmpty(item.Out) ? name : item.Out);
+            if (outName.Length == 0) return new ItemResult(item.At, name, Error: "output name is empty");
+            if (!File.Exists(item.Path)) return new ItemResult(item.At, name, Missing: true);
+            return BuildBytes(item, name, kind, File.ReadAllBytes(item.Path!), outName, caps, stages, outputDirectory);
+        }
+        catch (Exception error)
+        {
+            return new ItemResult(item.At, name, Error: error.Message);
+        }
+    }
+
+    private static ItemResult BuildBytes(
+        RequestItem item,
+        string name,
+        string kind,
+        byte[] bytes,
+        string outputName,
+        int[] caps,
+        string[] stages,
+        string outputDirectory)
+    {
+        try
+        {
             /* Словарь — его текстуры; модель — текстуры, зашитые в неё самой
                (задача 1 ТЗ 05.10.2026: здания, земля и предметы карты часто
                несут свои текстуры в .ydr/.ydd/.yft, мимо словарей .ytd). */
@@ -233,7 +287,7 @@ internal static class TextureLevelCommands
                     resampledCount));
             }
             foreach (var (cap, output) in outputs)
-                File.WriteAllBytes(Path.Combine(outputDirectory, TextureStages.VariantKey(cap, stages), name), output);
+                File.WriteAllBytes(Path.Combine(outputDirectory, TextureStages.VariantKey(cap, stages), outputName), output);
             /* Что так и осталось больше предела: формат, который хост не
                читает (отчёт называет их число). */
             var smallest = caps.Min();

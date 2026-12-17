@@ -22,6 +22,12 @@ const css = ([r, g, b, a]) => `rgba(${Math.round(r)},${Math.round(g)},${Math.rou
 const plainRgb = (cx) => cx.mult[0] === 1 && cx.mult[1] === 1 && cx.mult[2] === 1 && !cx.add[0] && !cx.add[1] && !cx.add[2] && !cx.add[3];
 const cxKey = (cx) => `${cx.mult.join(",")}|${cx.add.join(",")}`;
 
+/**
+ * Правило заливки Scaleform — чёт-нечет, как у растра без холста (`raster.js`): вложенный контур вырезает дырку, в какую бы сторону ни шёл. С правилом холста по
+ * умолчанию логотип автора «812» (tresk, мини-карта) выходил чёрной кляксой: обводка с вырезами под буквы заливалась сплошь (16.12.2026).
+ */
+const FILL_RULE = "evenodd";
+
 /** Контуры одной заливки: рёбра с этим стилем слева или справа, сцепленные в замкнутые пути. */
 function fillContours(edges, index) {
   const pieces = [];
@@ -181,7 +187,7 @@ export function createCanvasPainter({ createLayer, Path2D: PathCtor = globalThis
   function fillWith(ctx, movie, path, style, m, cx, view) {
     if (view.maskMode) {
       ctx.fillStyle = "#fff";
-      ctx.fill(path);
+      ctx.fill(path, FILL_RULE);
       return;
     }
     switch (style.type) {
@@ -189,13 +195,13 @@ export function createCanvasPainter({ createLayer, Path2D: PathCtor = globalThis
         const color = tint(style.color, cx);
         if (color[3] <= 0) return;
         ctx.fillStyle = css(color);
-        ctx.fill(path);
+        ctx.fill(path, FILL_RULE);
         return;
       }
       case "linear":
       case "radial": {
         ctx.save();
-        ctx.clip(path);
+        ctx.clip(path, FILL_RULE);
         const sm = style.matrix;
         ctx.transform(sm.a, sm.b, sm.c, sm.d, sm.tx, sm.ty);
         ctx.fillStyle = gradient(ctx, style, cx);
@@ -214,7 +220,7 @@ export function createCanvasPainter({ createLayer, Path2D: PathCtor = globalThis
         const height = external?.height || source.height;
         const picture = tintedImage(source, style.bitmapId, cx);
         ctx.save();
-        ctx.clip(path);
+        ctx.clip(path, FILL_RULE);
         const sm = style.matrix;
         ctx.transform(sm.a, sm.b, sm.c, sm.d, sm.tx, sm.ty);
         ctx.imageSmoothingEnabled = style.smooth !== false;
@@ -307,11 +313,11 @@ export function createCanvasPainter({ createLayer, Path2D: PathCtor = globalThis
       if (path && fill) {
         if (view.maskMode) {
           ctx.fillStyle = "#fff";
-          ctx.fill(path);
+          ctx.fill(path, FILL_RULE);
         } else if (fill.op === "fill") {
           const color = tint([(fill.rgb >> 16) & 255, (fill.rgb >> 8) & 255, fill.rgb & 255, fill.alpha * 255], cx);
           ctx.fillStyle = css(color);
-          ctx.fill(path);
+          ctx.fill(path, FILL_RULE);
         } else if (fill.op === "bitmap" && fill.bitmap !== null) {
           fillWith(ctx, movie, path, { type: "bitmap", bitmapId: fill.bitmap, matrix: fill.matrix, repeat: fill.repeat, smooth: fill.smooth }, m, cx, view);
         }

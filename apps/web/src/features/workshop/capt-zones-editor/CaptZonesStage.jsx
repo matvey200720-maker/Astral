@@ -33,14 +33,14 @@ const captZoneAimLabelled = (hit) => {
   const zone = findCaptZone(captZoneAimTarget(hit)?.zone);
   return labelled(captZoneAimSpec(hit), zone ? (zone.kind === "arena" ? tr("Арена (ангар)") : tr(zone.label)) : "");
 };
-import { captZonesFrame, useCaptZonesObjects } from "./capt-zones-art.js";
+import { captZonesFrame, useCaptZonesMap, useCaptZonesObjects } from "./capt-zones-art.js";
 import {
   ALL_ZONES,
-  TARGET_OPTIONS,
   distanceText,
   glowText,
   metresText,
   percentText,
+  targetOptions,
   targetZone,
   transparencyOf,
   zoneSizeText,
@@ -68,6 +68,13 @@ function inGameText(project, zone) {
   return trFill("В игре: {0}.", parts.join(", "));
 }
 
+/* Откуда карта под обзором: пока читается — так и сказано; без игры — постановочная сцена, причина названа. С игрой строки нет (происхождение кадра — только в подсказке). */
+function mapNote(map) {
+  if (map.status === "loading") return tr("Читаю карту из игры…");
+  if (map.status === "fallback") return trFill("Постановочная сцена — это не кадр из игры: {0}.", tr(map.reason));
+  return "";
+}
+
 export default function CaptZonesStage({ project, target, onTarget, onCamera = null, onAim = null }) {
   useTr();
   const stageRef = useRef(null);
@@ -80,7 +87,9 @@ export default function CaptZonesStage({ project, target, onTarget, onCamera = n
   /* Зона на настоящей местности из игры: земля, дороги и здания вокруг точки зоны. */
   const territory = shownZone ? captTerritory(shownZone.id) : null;
   const shownTarget = shownZone ? shownZone.id : ALL_ZONES;
-  const objects = useCaptZonesObjects({ project: normal, target: shownTarget, territory, general });
+  /* Обзор всех зон лежит на настоящей большой карте из игры человека; без игры — постановочная сцена с подписью. */
+  const map = useCaptZonesMap(shownTarget === ALL_ZONES);
+  const objects = useCaptZonesObjects({ project: normal, target: shownTarget, territory, general, map });
   /* Свои шайбы рисует объект кадра — сетки сцены описи спрятаны; сетки местности видны как есть, листы — вполовину
      меньше (местность — фон, а не предмет правки: так и видеокарте легче). */
   /* Листы местности — по площади и по близости к зоне (середина сцены), а не все по 256 px: на «погрызанные» текстуры вблизи жаловался владелец (10.11.2026). */
@@ -138,7 +147,7 @@ export default function CaptZonesStage({ project, target, onTarget, onCamera = n
         highlight={null}
         label={
           shownZone
-            ? `Зона каптов «${shownZone.label}» в облике работы. Стрелки — повернуть, плюс и минус — приблизить, правая кнопка — полёт.`
+            ? trFill("Зона каптов «{0}» в облике работы. Стрелки — повернуть, плюс и минус — приблизить, правая кнопка — полёт.", tr(shownZone.label))
             : tr("Все зоны каптов на своих местах карты, север вверху. Стрелки — повернуть, плюс и минус — приблизить, правая кнопка — полёт.")
         }
       />
@@ -150,7 +159,7 @@ export default function CaptZonesStage({ project, target, onTarget, onCamera = n
         </StageCorner>
       )}
       <StageBar>
-        <Select className="recolor-stage-select" ariaLabel={tr("Какую зону править")} value={zone ? zone.id : ALL_ZONES} options={TARGET_OPTIONS} onChange={onTarget} />
+        <Select className="recolor-stage-select" ariaLabel={tr("Какую зону править")} value={zone ? zone.id : ALL_ZONES} options={targetOptions()} onChange={onTarget} />
         {!zone && (
           <Button size="sm" variant="ghost" title={mapView ? tr("Вернуться к куску местности") : tr("Все зоны на карте штата")} onClick={() => setMapView((value) => !value)}>
             {mapView ? tr("Кусок местности") : tr("Карта зон")}
@@ -174,7 +183,7 @@ export default function CaptZonesStage({ project, target, onTarget, onCamera = n
           trFill("Все {0} — тринадцать каптов и арена — на своих местах карты, север вверху. Правка ляжет на все сразу.", zonesCountText(CAPT_ZONES.length))
         )}
       </StageNote>
-      <StageNote>{territory && shownZone.kind === "arena" ? tr(ARENA_ROOF) : ""}</StageNote>
+      <StageNote>{territory && shownZone.kind === "arena" ? tr(ARENA_ROOF) : mapNote(map)}</StageNote>
       <StageNote>{stock ? tr("Сейчас в игре зон Astral не будет.") : inGameText(normal, zone)}</StageNote>
     </div>
   );

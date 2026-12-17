@@ -25,7 +25,7 @@ import {
   MEDIA_ORIGINS,
   normalizeAttribution,
   normalizeWork,
-} from "./closed-part/part-05.js";
+} from "./closed-part/part-06.js";
 import { writeFileAtomic } from "./atomic-file.js";
 
 /* Каталог v1 (сервер без v2, файл прежних версий) и загрузка без потока — по вызову, не на старте главного процесса (потолок исходников старта, `tests/main-startup-imports.test.js`). */

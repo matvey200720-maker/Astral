@@ -290,6 +290,30 @@
     white-space: nowrap;
   }
 
+  /* Заголовок группы строк («Маппинг · 6 частей», «Интерьеры (11)», 16.12.2026): галочка «все сразу», стрелка и название в одну линию; под ним — строки группы, когда раскрыта. */
+  .desktop-app .xw-drawer .xw-row.xw-group {
+    background: transparent;
+  }
+
+  /* Галочка группы, когда отмечена часть кусков: «частично» — тот же знак, что у групп мастерской (`.fx-check .ui-check.is-mixed`). */
+  .desktop-app .xw-drawer .xw-row.xw-group .ui-check.is-mixed {
+    border-color: var(--astral-accent);
+    background: color-mix(in srgb, var(--astral-accent) 32%, transparent);
+  }
+
+  .desktop-app .xw-drawer button.xw-row-name.xw-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .desktop-app .xw-drawer .xw-group-head > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--astral-ink-muted);
+  }
+
   /* Слова «Выключено, останется как в игре» в строку не лезут — идут в две, а не режутся многоточием. */
   .desktop-app .xw-drawer .xw-row.is-off .xw-row-name small {
     overflow: visible;

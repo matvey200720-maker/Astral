@@ -883,7 +883,8 @@ export class Avm1 {
         case 0x2b: {
           const object = pop();
           const ctor = pop();
-          stack.push(this.instanceOf(object, ctor) ? object : null);
+          /* `castThrough` — исключения дисплей-листа (текстовое поле как MovieClip у твина, `stage.js: hostOn`). */
+          stack.push(this.instanceOf(object, ctor) || this.castThrough?.(object, ctor) ? object : null);
           break;
         }
         case 0x2c: {

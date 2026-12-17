@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { isServiceWindow } from "./service-windows.js";
 import { createServiceShooterHost } from "./service-shooter-host.js";
-import { minimapRadarZoomOf, minimapSpotOf, minimapStateOf } from "./minimap-request-fields.js";
+import { minimapKeptLookOf, minimapRadarMaskOf, minimapRadarZoomOf, minimapSpotOf, minimapStateOf } from "./minimap-request-fields.js";
 
 export const PART_SHOOTER_PRELOAD = fileURLToPath(new URL("./part-shooter-preload.cjs", import.meta.url));
 
@@ -54,6 +54,13 @@ const COVER_SCHEMA = [
   ["gap", Number],
 ];
 const SEA_SCHEMA = [["gameRoot", clipped(1024)]];
+
+/* Чтение игры для окна: папка и, у части «Облака», номер открытых печью облаков автора (`sea-cover-kit.js: shoot`) — только цифры. */
+function seaOf(sea) {
+  const record = recordOf(SEA_SCHEMA, sea, strictRead);
+  return /^\d{1,9}$/.test(String(sea.clouds ?? "")) ? { ...record, clouds: String(sea.clouds) } : record;
+}
+
 const STILL_SCHEMA = [
   ["id", clipped(24)],
   ["hour", numberOrZero],
@@ -90,10 +97,14 @@ const REQUEST_FIELDS = [
   /* Состояние кадра мини-карты и место радара на карте мира: та же строгая проверка, что у печи (`minimap-request-fields.js`), лишних полей нет. */
   ["state", (request) => minimapStateOf(request?.state) ?? OMIT],
   ["spot", (request) => minimapSpotOf(request?.spot) ?? OMIT],
+  /* Вид живой карточки, который перепечь не меняет: только известные значения. */
+  ["keptLook", (request) => minimapKeptLookOf(request?.keptLook) ?? OMIT],
   /* Строгий радар печи: под рамкой радар автора или игры, образца нет (`shooter-service.js: minimapLayer`). */
   ["radarStrict", (request) => (request?.radarStrict === true ? true : OMIT)],
   /* Число приближения радара автора (его `minimap.ymt`): охват радара на строгом пути считается по нему. */
   ["radarZoom", (request) => minimapRadarZoomOf(request?.radarZoom) ?? OMIT],
+  /* Яркость маски радара автора (его `graphics.ytd`): доля радара над миром на строгом пути. */
+  ["radarMask", (request) => minimapRadarMaskOf(request?.radarMask) ?? OMIT],
   /* Под рамкой карта автора той же сборки: окно само выбирает место радара по её файлам (`minimap-radar-spot.js`); только строго true. */
   ["radarAuthor", (request) => (request?.radarStrict === true && request?.radarAuthor === true ? true : OMIT)],
   /* Цвета HUD части (`hudcolor.dat`), которыми окно красит полосы мини-карты: `{ HUD_COLOUR_X: [r, g, b] }`, негодное поля не даёт. */
@@ -113,7 +124,7 @@ const REQUEST_FIELDS = [
   ["fxView", (request) => (request?.fxView === "side" || request?.fxView === "third" ? request.fxView : OMIT)],
   ["code", (request) => (request?.code ? clipped(REQUEST_CODE_LIMIT)(request.code) : OMIT)],
   ["cover", (request) => (request?.cover ? recordOf(COVER_SCHEMA, request.cover, strictRead) : OMIT)],
-  ["sea", (request) => (request?.sea?.gameRoot ? recordOf(SEA_SCHEMA, request.sea, strictRead) : OMIT)],
+  ["sea", (request) => (request?.sea?.gameRoot ? seaOf(request.sea) : OMIT)],
   ["files", (request) => (request?.files || []).map((file) => recordOf(FILE_SCHEMA, file, strictRead))],
 ];
 

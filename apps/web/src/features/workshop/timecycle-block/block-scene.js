@@ -262,8 +262,9 @@ export function createBlockScene({ canvas, sky, quality = "medium", onStatus = n
     compositor,
     camera: eye,
     resize,
-    /** Небо на час и всё, что к нему приложено: осадки и радуга, шапки облаков, visualsettings игрока. */
+    /** Небо на час и всё, что к нему приложено: осадки и радуга, шапки облаков, visualsettings игрока; `time` — с какого момента (с) идёт движение облаков. */
     set(next) {
+      if (Number.isFinite(next.time)) hourTime = next.time;
       if ("state" in next) skyState = next.state;
       if ("weather" in next) weather = next.weather;
       if ("clouds" in next) clouds = next.clouds;

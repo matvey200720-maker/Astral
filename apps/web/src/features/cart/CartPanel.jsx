@@ -70,7 +70,7 @@ export default function CartPanel({ mods, installed, queue, onInstall, onOpenMod
     /* Условие целиком внутри `if`, как в `main.jsx`: Vite сворачивает его, и в выпуск `dev/qa-cart-seed.js` не попадает. */
     if (import.meta.env.DEV || import.meta.env.MODE === "perf") {
       if (seeded.current || !new URLSearchParams(window.location.search).has("qa-cart")) return;
-      import("../../closed-part/part-03.js").then(({ qaCartScene, seedQaCart }) => {
+      import("../../closed-part/part-04.js").then(({ qaCartScene, seedQaCart }) => {
         const scene = qaCartScene();
         if (scene && !seeded.current && seedQaCart(scene, mods)) seeded.current = true;
       });

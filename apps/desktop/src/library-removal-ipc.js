@@ -437,12 +437,14 @@ export function registerLibraryRemovalIpc({
         { gameRoot: game.path, ...reinstallRequest(value) },
         {
           ...tools,
-          restoreEngine: async () => {
+          restoreEngine: async ({ modIds = null } = {}) => {
             const profile = await inspectProfile({ stateDir });
             if (!profile?.targets?.[game.id]?.parked?.length) return { restored: [], lost: [] };
             return restoreParkedMods({
               targetId: game.id,
               stateDir,
+              /* Переустановка одной строки библиотеки возвращает только её моды; без списка — все снятые («Вернуть»). */
+              modIds,
               rpfComposer: composeRpfArchive,
               contentXmlProvider: provideUpdateContentXml,
               dlcListProvider: provideLegacyDlcList,

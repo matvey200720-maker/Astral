@@ -3,4 +3,6 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
-export const astralQaStandingBody = closedPart;
+export const astralQaSkyClip = closedPart;
+export const qaSkyHandler = closedPart;
+export const skyDir = closedPart;

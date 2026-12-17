@@ -8,7 +8,7 @@ import {
   decodePackGeometry,
   normalizeAtlas,
 } from "@modovik/vector-map";
-import { radarGameSpan, radarOverDarkBackdrop } from "./minimap-radar-game-look.js";
+import { radarGameOpacity, radarGameSpan, radarOverDarkBackdrop } from "./minimap-radar-game-look.js";
 import { RADAR_FRAME_RATIO as FRAME_RATIO, RADAR_SPOT } from "./minimap-radar-spot.js";
 
 // Пропорции кадра радара редактора (179 × 115 точек сцены, `minimap-radar-spot.js`) и размер растра.
@@ -56,31 +56,32 @@ export function radarRect(spot = RADAR_SPOT, atlas = DEFAULT_ATLAS) {
 }
 
 // Вид игры (строгий радар печи): радар с долей игры (маска × MaskNormalAlpha) и вуалью окна на тёмной подложке эталонного кадра (`minimap-radar-game-look.js`). Плотность уже проверена по плиткам.
-function overDarkBackdrop(canvas, veils) {
+function overDarkBackdrop(canvas, veils, mask) {
   const context = canvas.getContext("2d");
   const image = context.getImageData(0, 0, canvas.width, canvas.height);
-  radarOverDarkBackdrop(image.data, { veils });
+  radarOverDarkBackdrop(image.data, { veils, opacity: radarGameOpacity(mask) });
   context.putImageData(image, 0, 0);
   return canvas;
 }
 
 // Рисует кадр и отдаёт его, только если радар мода закрывает достаточную долю.
-function paintChecked(geometry, spot, game, veils) {
+function paintChecked(geometry, spot, game, { veils, mask } = {}) {
   if (!geometry?.groups?.length) return null;
   const layers = { geometry, atlas: DEFAULT_ATLAS };
   const area = radarRect(spot);
   const canvas = paintVectorCanvas(layers, area, FRAME_WIDTH, FRAME_HEIGHT, null, ON_CPU);
   if (!(canvas && denseShare(pixelsOf(canvas)) >= SCAN.needed)) return null;
-  return game ? overDarkBackdrop(canvas, veils) : canvas;
+  return game ? overDarkBackdrop(canvas, veils, mask) : canvas;
 }
 
 // `game: true` — только у строгого радара печи; без него плитки остаются как были (мастерская, каталог игрока).
+// `mask` — яркость маски радара автора (1…255, его `graphics.ytd`); без неё — маска игры.
 // `veils` — вуали окна из фильма части (`{ rgb, alpha }`, снизу вверх); без списка — штатная вуаль игры.
 // У вида игры ширина куска — охват радара игры (`radarGameSpan`: штатный или по числу приближения автора `options.zoom`): место заявка назвать может, ширину — нет.
 export function radarFieldCanvas(bytes, spot = RADAR_SPOT, options = undefined) {
   const game = options?.game === true;
   const place = game ? { ...spot, width: radarGameSpan(options.zoom) } : spot;
-  return paintChecked(decodePackGeometry(bytes), place, game, options?.veils);
+  return paintChecked(decodePackGeometry(bytes), place, game, options);
 }
 
 export async function radarFieldUrl(bytes, spot = RADAR_SPOT, options = undefined) {

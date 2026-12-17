@@ -12,6 +12,7 @@ import {
 import { inspectYpt, patchYptTextures } from "./rpf-composer.js";
 import {
   materializePlayerCoreEntry,
+  overridePlayerCore,
   playerCoreWithoutLayers,
 } from "./ptfx-player-core.js";
 
@@ -209,3 +210,5 @@ async function materializeOnSystemCore({
 /* Снятие вклада каталога из основы, вобравшей правку мастерской
    (`direct-base-cleanup.js`): только слоям пути «ядро игрока». */
 materializePtfxTextureEntry.withoutLayers = playerCoreWithoutLayers;
+/* Установка слоя отнимает пересечения у нижних (`stage-package.js`, 16.12.2026). */
+materializePtfxTextureEntry.overrides = overridePlayerCore;

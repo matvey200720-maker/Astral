@@ -35,6 +35,7 @@ import {
 } from "@modovik/clothing/model";
 import { armorItemName, armorItemWords } from "@modovik/clothing/armor";
 import { alternatesOf } from "@modovik/clothing/model-variants";
+import { DRAWABLE_BUILD } from "@modovik/rage-drawable";
 import { encodePngFast } from "./png-fast.js";
 import { garmentShape } from "@modovik/clothing/garment-shape";
 import { BLANK_MODEL_BYTES } from "@modovik/clothing/game-assortment";
@@ -1072,7 +1073,9 @@ export const forgetTextureReports = () => textureReports.clear();
 /* js7 — вещи с моделью из заплатки Rockstar (текстуры — из исходного пакета).
    js8 — листы нормалей BC5 у вещей нативной сборки декодируются верно
    (12.10.2026): прежний декодер CodeWalker писал зелёный в красный. */
-const MODEL_BUILD = "js8";
+/* Хвост — версия читателя моделей (`DRAWABLE_BUILD`): сменилась прозрачность
+   или цвета вершин — GLB собираются заново, а не берутся из кэша. */
+const MODEL_BUILD = `js8-${DRAWABLE_BUILD}`;
 
 /** Модель одной вещи из игры в GLB — из кэша или собранная заново. */
 export async function readGameClothingModel(
@@ -1480,7 +1483,7 @@ export async function catalogColourPicture({ letter = "", colours = null, textur
  * у вещей нативной сборки декодируются верно (12.10.2026). js3 — лист с прозрачным фоном больше не шахматка (`looksLikeChecker`, 09.12.2026): GLB, собранные
  * с подменой белой расцветки соседней тёмной, лежат на дисках людей под ключом js2 и без смены версии остались бы навсегда.
  */
-const CATALOG_BUILD = "js3";
+const CATALOG_BUILD = `js3-${DRAWABLE_BUILD}`;
 
 /* Высота модели вещи каталога (`top`, м): по ней окно узнаёт вещь без тела — «торс и руки пропадут» (`packages/clothing/torso-fit.js`, `bodyCut`). Нет высоты — поля нет. */
 const heightOf = (shape) => (Number.isFinite(shape?.top) ? { top: shape.top } : {});

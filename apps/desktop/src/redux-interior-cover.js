@@ -97,13 +97,20 @@ export function interiorNumber(names) {
  * @param {Set<number>} ownHashes хеши имён моделей, что лежат в файлах автора
  * @returns {{ mlo: object, entities: number, own: number }|null}
  */
-export function chooseMlo(archetypes, ownHashes) {
+export const chooseMlo = (archetypes, ownHashes) =>
+  roomRows(archetypes, ownHashes)[0] || null;
+
+/** Все комнаты типов строками `chooseMlo`, лучшая первой; комната с тем же именем из второго `.ytyp` не повторяется. */
+export function roomRows(archetypes, ownHashes) {
   const byName = new Map();
   for (const archetype of archetypes)
     if (!byName.has(archetype.name) || archetype.mlo)
       byName.set(archetype.name, archetype);
   const rows = [];
+  const seen = new Set();
   for (const mlo of archetypes.filter((archetype) => archetype.mlo)) {
+    if (seen.has(mlo.name)) continue;
+    seen.add(mlo.name);
     const entities = mloEntities(mlo);
     const own = entities.filter((entity) => {
       const def = byName.get(entity.archetype);
@@ -117,7 +124,63 @@ export function chooseMlo(archetypes, ownHashes) {
   rows.sort(
     (one, other) => other.own - one.own || other.entities - one.entities,
   );
-  return rows[0] || null;
+  return rows;
+}
+
+const modelHashes = (own) =>
+  new Set(
+    [...own.keys()]
+      .filter((name) => MODEL_FILE.test(name))
+      .map((name) => joaat(name.replace(/\.[^.]+$/, ""))),
+  );
+
+/** Хеши вещей комнаты (имя, модель, словарь типа), у которых среди файлов части нет модели или словаря: их ищут у соседних частей редукса. */
+export function missingThings(mlo, archetypes, own) {
+  const held = { model: modelHashes(own), sheet: new Set() };
+  for (const name of own.keys())
+    if (/\.ytd$/.test(name)) held.sheet.add(joaat(name.slice(0, -4)));
+  const byName = new Map(
+    archetypes.filter((item) => !item.mlo).map((item) => [item.name, item]),
+  );
+  const missing = new Set();
+  for (const { archetype } of mloEntities(mlo)) {
+    const type = byName.get(archetype);
+    for (const hash of [archetype, type?.assetName])
+      if (hash && !held.model.has(hash)) missing.add(hash >>> 0);
+    const sheet = type?.textureDictionary;
+    if (sheet && !held.sheet.has(sheet)) missing.add(sheet >>> 0);
+  }
+  return missing;
+}
+
+/** Имена моделей этой части — по ним выбирается ракурс; взятые у соседних частей (`lent`) стоят в кадре, но камеру к себе не тянут. */
+export function ownStemsOf(parts, lent = []) {
+  const stems = new Set(
+    parts
+      .filter((part) => part.own && part.model)
+      .map((part) => String(part.model).toLowerCase()),
+  );
+  for (const { name } of lent)
+    if (MODEL_FILE.test(name)) stems.delete(name.replace(/\.[^.]+$/, ""));
+  return [...stems];
+}
+
+/* Комната — работа автора, если своих вещей в ней не меньше пяти и не меньше трети: камера и огнетушитель, что стоят в банке, банк его не делают. */
+const ROOM_OWN_MIN = 5;
+const ROOM_OWN_SHARE = 0.3;
+
+/**
+ * Комнаты, которые автор переделал, по файлам части: номера MLO, первой — где его вещей больше. Пусто — комнат автора в части нет.
+ * @param {{ name?: string, bytes?: Uint8Array }[]} files файлы с байтами
+ */
+export function authorRooms(files) {
+  const own = interiorFiles(files);
+  return roomRows(archetypesOf(own), modelHashes(own))
+    .filter(
+      (row) =>
+        row.own >= ROOM_OWN_MIN && row.own >= row.entities * ROOM_OWN_SHARE,
+    )
+    .map((row) => row.mlo.name);
 }
 
 /** Типы всех `.ytyp` части: архетипы без повторов по имени (MLO главнее простого архетипа). */
@@ -311,7 +374,12 @@ const refuse = (refusal) => ({ refusal });
  * @param {{ files: { name: string, bytes: Uint8Array }[], source: { root: string, keys: string }, deps?: object }} input
  *   `source` — `{ root, keys }` игры (папка игры и папка ключей ArchiveFix); `deps.cacheDir` — где держать оглавление игры
  */
-export async function buildInteriorHall({ files, source, deps = {} }) {
+export async function buildInteriorHall({
+  files,
+  source,
+  room = null,
+  deps = {},
+}) {
   const own = interiorFiles(files);
   if (![...own.keys()].some((name) => MODEL_FILE.test(name)))
     return refuse("в файлах части нет моделей");
@@ -338,13 +406,12 @@ export async function buildInteriorHall({ files, source, deps = {} }) {
         "оглавление игры не прочиталось: нет архивов GTA V или ключей",
       );
 
-    const ownHashes = new Set(
-      [...own.keys()]
-        .filter((name) => MODEL_FILE.test(name))
-        .map((name) => joaat(name.replace(/\.[^.]+$/, ""))),
-    );
+    const ownHashes = modelHashes(own);
     let archetypes = archetypesOf(own);
-    let picked = chooseMlo(archetypes, ownHashes);
+    let picked =
+      room === null
+        ? chooseMlo(archetypes, ownHashes)
+        : roomRows(archetypes, ownHashes).find((row) => row.mlo.name === room);
     let stockTypes = false;
     if (!picked) {
       /* В типах автора комнаты нет — расстановка штатная: `v_int_<N>.ytyp` из игры. */
@@ -361,6 +428,11 @@ export async function buildInteriorHall({ files, source, deps = {} }) {
       if (!picked)
         return refuse(`в штатных типах v_int_${number} нет комнаты с вещами`);
     }
+
+    /* Вещи комнаты, чьи файлы автор положил в другую часть редукса: без них в комнату встала бы штатная модель. */
+    const lent = await (deps.borrow?.(missingThings(picked.mlo, archetypes, own)) ?? []);
+    for (const file of lent)
+      if (!own.has(file.name)) own.set(file.name, file.bytes);
 
     const memo = new Map();
     const planned = await planProjectScene({
@@ -431,14 +503,12 @@ export async function buildInteriorHall({ files, source, deps = {} }) {
         `комната слишком тяжёлая для кадра: ${Math.round(bytes.byteLength / 1048576)} МБ`,
       );
     const solids = solidsOf(built, bare);
-    const ownStems = built.parts
-      .filter((part) => part.own && part.model)
-      .map((part) => String(part.model).toLowerCase());
+    const ownStems = ownStemsOf(built.parts, lent);
     return {
       bytes: new Uint8Array(bytes),
       sheets: sheets.map(({ key, bytes: sheet }) => ({ key, bytes: sheet })),
       solids,
-      ownStems: [...new Set(ownStems)],
+      ownStems,
       bareNames,
       rooms: planned.scene.rooms,
       report: {
@@ -452,6 +522,7 @@ export async function buildInteriorHall({ files, source, deps = {} }) {
         lostSheets: lost.length,
         bareSheets: bareNames,
         stockTypes,
+        ...(lent.length ? { lent: lent.map((file) => file.name) } : {}),
       },
     };
   } catch (error) {
@@ -590,6 +661,7 @@ export async function readRoomFiles(files, limit = ROOM_BYTES_LIMIT) {
  * Обложка и галерея интерьера: `{ png, caption }` — кадр изнутри комнаты на весь кадр (ни рамки, ни поля), листы те же, что в игре, у изменённых — авторские; `{ png: null, why }` —
  * отказ с причиной словами (в журнал печи): комната не собралась, у вещи нет листа нигде, нет годного ракурса, окно не вернуло кадр.
  * `files` — файлы части `[{ name, bytes }]` или с ленивым чтением `[{ name, read() }]`, `render` — окно-съёмщик, `source` — `{ root, keys }` игры, `onGallery(кадры)` получает кадры галереи с подписью.
+ * `room` — номер MLO (`authorRooms`), когда комнат в части несколько; без него комнату выбирает `chooseMlo`.
  * `deps`: `hall` — сборка комнаты, `plan` — планировщик ракурсов, `gate` — ворота кадра (подмена в тестах), `debug(...)` — строки в журнал.
  */
 export async function interiorCover({
@@ -597,17 +669,20 @@ export async function interiorCover({
   name = "",
   render,
   source,
+  room = null,
+  focus = null,
   onGallery = null,
   onStaged = null,
   deps = {},
 }) {
   const say = deps.debug || (() => {});
   if (typeof render !== "function") return { png: null, why: "нужно окно" };
-  const room = await readRoomFiles(files, deps.bytesLimit);
-  if (room.refusal) return { png: null, why: room.refusal };
+  const taken = await readRoomFiles(files, deps.bytesLimit);
+  if (taken.refusal) return { png: null, why: taken.refusal };
   const hall = await (deps.hall || buildInteriorHall)({
-    files: room.files,
+    files: taken.files,
     source,
+    room,
     deps,
   });
   if (hall.refusal) return { png: null, why: hall.refusal };
@@ -615,6 +690,7 @@ export async function interiorCover({
   const plan = (deps.plan || planInteriorViews)({
     solids: hall.solids,
     ownStems: hall.ownStems,
+    ...(focus ? { focus } : {}),
   });
   const shaped = interiorViews(plan);
   if (!shaped) {
@@ -644,4 +720,66 @@ export async function interiorCover({
       gallery.map((bytes) => ({ bytes, caption: INTERIOR_COVER_CAPTION })),
     );
   return { png, caption: INTERIOR_COVER_CAPTION, gallery };
+}
+
+/* Комнат одной части снимается не больше этого, слайдов у карточки — тоже не больше, чем у арены. */
+const ROOMS_LIMIT = 6;
+const ROOM_SLIDES = 8;
+/* Магазин узнают по прилавку, а на прилавке у всех магазинов игры стоит касса `prop_till_01…03`. Без этого Ammu-Nation снималась из комнаты отдыха: окно тира даёт
+   больше глубины и разных моделей, чем торговый зал (SMOG KILLA, 16.12.2026). */
+const SHOP_FOCUS = /^prop_till_\d/;
+
+/**
+ * Часть с комнатами автора (магазины SMOG KILLA: 24/7, заправка, Ammu-Nation, одежда): обложка — лучшая комната изнутри, слайды — сначала по кадру
+ * каждой следующей комнаты, затем вторые ракурсы. `null` — комнат автора в части нет; `{ png: null, why }` — есть, но не снялась ни одна.
+ * Вход — как у `interiorCover`; `deps.rooms` — выбор комнат, `deps.cover` — съёмка одной (подмена в тестах).
+ */
+export async function authorRoomsCover({
+  files,
+  name = "",
+  render,
+  source,
+  onGallery = null,
+  onStaged = null,
+  deps = {},
+}) {
+  const say = deps.debug || (() => {});
+  const taken = await readRoomFiles(files, deps.bytesLimit);
+  if (taken.refusal) return { png: null, why: taken.refusal };
+  const rooms = (deps.rooms || authorRooms)(taken.files).slice(0, ROOMS_LIMIT);
+  if (!rooms.length) return null;
+  const shots = [];
+  const refusals = [];
+  for (const room of rooms) {
+    const shot = await (deps.cover || interiorCover)({
+      files: taken.files,
+      name,
+      render,
+      source,
+      room,
+      focus: SHOP_FOCUS,
+      deps,
+    });
+    if (shot.png) shots.push(shot);
+    else {
+      refusals.push(shot.why);
+      say(name, "комната", (room >>> 0).toString(16), "не снята:", shot.why);
+    }
+  }
+  const [lead, ...others] = shots;
+  if (!lead)
+    return { png: null, why: `магазины изнутри не сняты: ${refusals[0]}` };
+  say(name, "комнат автора:", rooms.length, "снято:", shots.length);
+  onStaged?.(INTERIOR_STAGE);
+  const views = shots.map((shot) => shot.gallery || []);
+  const deepest = Math.max(...views.map((list) => list.length));
+  const slides = others.map((shot) => shot.png);
+  for (let at = 0; at < deepest; at += 1)
+    for (const list of views) if (list[at]) slides.push(list[at]);
+  const gallery = slides.slice(0, ROOM_SLIDES);
+  if (gallery.length && typeof onGallery === "function")
+    await onGallery(
+      gallery.map((bytes) => ({ bytes, caption: INTERIOR_COVER_CAPTION })),
+    );
+  return { png: lead.png, caption: INTERIOR_COVER_CAPTION, gallery };
 }

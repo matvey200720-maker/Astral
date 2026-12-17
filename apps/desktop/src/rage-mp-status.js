@@ -8,16 +8,19 @@
  * (`launcher-game-paths.js`, тот же признак, что у строки журнала «RAGE MP (GTA 5 RP): game_v_path …»).
  *
  * Ответ окну — только «найден или нет»: путь окно не получает. Чтение реестра медленное и редко меняется — ответ держится минуту.
+ *
+ * Majestic (15.12.2026, `majestic-skipped-packs.js`): когда режим RP включён для Majestic, в ответе есть `rpServer: "majestic"` — окно по нему не даёт ставить звук студии (пакет `astral_audio` клиент Majestic пропускает). Не Majestic — ключа нет, ответ прежний.
  */
 
 import { rageGamePath } from "./launcher-game-paths.js";
 import { findMajestic, rpModeKindsOn } from "./rp-mode-channel.js";
+import { isMajesticRoute } from "./majestic-skipped-packs.js";
 
 const KEEP_MS = 60_000;
 
 /**
  * @param {{ read?: () => Promise<string|null|undefined>, majestic?: () => Promise<boolean>, now?: () => number }} [deps]
- * @returns {{ status: () => Promise<{ found: boolean, majestic?: true }> }}
+ * @returns {{ status: () => Promise<{ found: boolean, majestic?: true, rpServer?: "majestic" }> }}
  */
 export function createRageMpStatus({
   read = () => rageGamePath(),
@@ -31,7 +34,12 @@ export function createRageMpStatus({
   const reply = ({ found, mj }) => {
     const rpMode = rpModeKindsOn(env);
     const out = mj ? { found, majestic: true } : { found };
-    return Object.values(rpMode).some(Boolean) ? { ...out, rpMode } : out;
+    const withMode = Object.values(rpMode).some(Boolean)
+      ? { ...out, rpMode }
+      : out;
+    return isMajesticRoute(env)
+      ? { ...withMode, rpServer: "majestic" }
+      : withMode;
   };
   return {
     async status() {

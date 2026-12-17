@@ -19,7 +19,9 @@ import {
 } from "./registry-composers.js";
 import { LIVE_CARRIER_TARGETS, UPDATE_CONTENT_CARRIER_TARGETS, carrierOfTarget, isSubpackCarrier } from "./carrier-targets.js";
 import { actionOverStockAbsent, isAstralOwnEntry, isStockAbsentEntry } from "./astral-paths.js";
-import { explainPreflightRefusal } from "./preflight-refusal.js";
+import { commonBaseEntries } from "./common-base.js";
+import { resolveBaseTools } from "./direct-base-cleanup.js";
+import { explainPreflightRefusal, preflightRefusalOf } from "./preflight-refusal.js";
 import { platformOfFolder } from "./rockstar-mode/platform.js";
 import { readLinkedCopy } from "./linked-copy.js";
 import { gameStillThere, settleTargetPlace } from "./moved-target.js";
@@ -339,14 +341,24 @@ export async function planPackage({
         );
       /* Движок отказывает одной строкой «RPF preflight failed: <запись>» и на `import` над существующей записью, и на `replace` над
          отсутствующей: код и деталь добавляет вызвавший, который знает, что отправил (`preflight-refusal.js`). */
-      let result;
-      try {
-        result = await rpfProbe({
+      const ask = async () =>
+        rpfProbe({
           archivePath: probe.archivePath,
           archiveTarget,
           gameRoot: root,
           edition,
           operations: probe.operations,
+        });
+      let result;
+      try {
+        result = await ask().catch(async (error) => {
+          /* Отказ «записи нет» на файле, который игра читает из common.rpf (`common-base.js`; тем же правилом решает сборка): пакет кладёт запись новой. */
+          if (preflightRefusalOf(error, probe.operations)?.side !== "missing") throw error;
+          const replaced = probe.operations.filter((operation) => operation.action === "replace");
+          const overCommon = await commonBaseEntries({ archiveTarget, baseArchive: probe.archivePath, entries: replaced.map((operation) => operation.entry), gameRoot: root, edition, tools: resolveBaseTools() });
+          if (!overCommon.size) throw error;
+          for (const operation of replaced) if (overCommon.has(operation.entry)) operation.action = "upsert";
+          return ask();
         });
       } catch (error) {
         throw explainPreflightRefusal(error, {

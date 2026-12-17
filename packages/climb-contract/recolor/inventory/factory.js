@@ -393,8 +393,8 @@ export default Object.freeze({
   ],
   scene: {
     url: "/assets/workshop/factory/scene.bin",
-    bytes: 1646351,
-    sha256: "4b7055ecc16e2dc66255dc479c2a057d2ef9891b8dc44b0281f9e1e731bff19f",
+    bytes: 1646357,
+    sha256: "7c3d6d7bcf06c5654ca7d38253d423ceae151b396654bb3f582c6eea367148f8",
     objects: {
       models: [
         {
@@ -541,7 +541,7 @@ export default Object.freeze({
       url: "/assets/workshop/factory/factory.selmap",
       bytes: 1311,
       sha256:
-        "3ba169bfa10fd2367a51b80e67f0d08a6557a43e67046bc78be6415fe92b9827",
+        "69e60ef87c723cfd67acbef26defd0d981ad429bd820dcf90bcc2a5b16052ea6",
       version: 1,
     },
   },

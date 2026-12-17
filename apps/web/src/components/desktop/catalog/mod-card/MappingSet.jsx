@@ -36,15 +36,16 @@ function planInstall(pieces, parts) {
   return { state: missing.length === 0 ? "queued" : "idle", missing };
 }
 
-function InstallAll({ pieces, parts, words, wide }) {
+/* `compact` — только значок (заголовок группы «Маппинг» на панели карточки), слова — в подсказке. */
+export function InstallAll({ pieces, parts, words, wide, compact = false }) {
   const { state, missing } = planInstall(pieces, parts);
   const done = state === "installed";
   const label = done ? words.installedAll : words.installAll;
   const onClick = CLICKS[state](missing, parts);
   const look = {
-    variant: done || wide ? "secondary" : "primary",
-    size: wide ? "sm" : "md",
-    className: wide ? `mod-mapping-install is-${state}` : `mod-part-action is-install is-labelled is-${state}`,
+    variant: done || wide || compact ? "secondary" : "primary",
+    size: wide || compact ? "sm" : "md",
+    className: compact ? `xw-icon xw-tool mod-mapping-install is-${state}` : wide ? `mod-mapping-install is-${state}` : `mod-part-action is-install is-labelled is-${state}`,
     icon: createElement(done ? Check : DownloadSimple, { weight: "bold" }),
     ariaLabel: label,
     title: label,
@@ -52,7 +53,7 @@ function InstallAll({ pieces, parts, words, wide }) {
     "aria-busy": state === "queued" ? "true" : undefined,
     onClick,
   };
-  return <Button {...look}>{label}</Button>;
+  return compact ? <Button {...look} /> : <Button {...look}>{label}</Button>;
 }
 
 // Лицо записи: значок карты, а обложка из лица (если есть) поверх.

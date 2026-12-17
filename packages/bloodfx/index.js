@@ -1,6 +1,7 @@
 export {
   addBloodWeaponClasses, applyBloodRouting, BLOOD_ROUTING_STRATEGY, mergeBloodRouting,
   normalizeBloodRouting, revertBloodRouting, skippedRoutingNotes,
+  bloodPatchPlaces, bloodPatchWithout, bloodPlacesDiffering, bloodPlacesHeld, hasBloodPlaces, joinBloodPlaces, restoreBloodPlaces,
 } from "./routing.js";
 export {
   ASTRAL_BLOOD_REFERENCE, referenceBloodFxDocument, referenceRoutingFor, STOCK_BLOODFX_SHA256,

@@ -211,7 +211,7 @@ export function alphaShaders(resource) {
       skipped.push({ texture, reason: "деталь светится — свечение остаётся непрозрачным" });
       continue;
     }
-    if (alphaModeOf(nameHash, fileHash) === "blend") continue;
+    if (alphaModeOf(nameHash, fileHash, view.getUint8(shaderAt + FX.bucket)) === "blend") continue;
     if (!params || !texture) {
       skipped.push({ texture, reason: "у детали нет текстуры цвета" });
       continue;

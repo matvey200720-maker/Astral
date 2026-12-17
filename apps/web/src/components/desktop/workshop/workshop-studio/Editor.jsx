@@ -106,6 +106,7 @@ import { useStudioApply } from "./apply/studio-apply.js";
 import { studioWorkHandlers } from "./studio-works.js";
 import { historyKey, isTextEntry, hotkey } from "../../../../utils/hotkeys.js";
 import { tr, useTr, useUiLanguage } from "../../../../locales/ui.js";
+import { storageFullLine } from "../../../../utils/installFailure.js";
 import { fivemInstalledNote } from "./studio-lang.js";
 
 /*
@@ -476,9 +477,11 @@ function Editor({
          должен превращаться в необработанный отказ промиса. */
       return saved;
     } catch (error) {
+      /* Переполненная память окна — словами («Память окна Astral заполнена…»), а не текстом браузера про `setItem`. */
       notify(
         onNotice,
-        t(error.message || tr("Не удалось сохранить проект")),
+        storageFullLine(error) ||
+          t(error.message || tr("Не удалось сохранить проект")),
         "error",
       );
       return null;

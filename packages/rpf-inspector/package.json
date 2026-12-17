@@ -19,13 +19,15 @@
     "./anatomy-summary": "./anatomy-summary.js",
     "./anatomy": "./anatomy.js",
     "./stock-library": "./stock-library.js",
-    "./stock-routes": "./stock-routes.js"
+    "./stock-routes": "./stock-routes.js",
+    "./graphics-owner": "./graphics-owner.js"
   },
   "dependencies": {
     "@modovik/gun-studio": "*",
     "@modovik/publishing": "*",
     "@modovik/mod-targets": "*",
     "@modovik/bloodfx": "*",
+    "@modovik/dds": "*",
     "@modovik/minimap-contract": "*",
     "@modovik/climb-contract": "*"
   }

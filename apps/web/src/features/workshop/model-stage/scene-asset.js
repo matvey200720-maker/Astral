@@ -460,6 +460,14 @@ export function loadSceneAsset(url, { fetchImpl = globalThis.fetch, footprint = 
   return cache.get(url);
 }
 
+/**
+ * Забыть одну сцену кэша окна: кадр, который при уходе освобождает свою память (кадр участка «Засаженности»), убирает свои файлы, а не ждёт,
+ * пока их вытеснят четыре новые. Живая сцена у тех, кто её держит, остаётся; повторный вход прочитает файл заново.
+ */
+export function forgetSceneAsset(url) {
+  cache.delete(url);
+}
+
 /* Для тестов: кэш окна живёт весь сеанс, тестам нужен чистый. */
 export function forgetSceneAssets() {
   cache.clear();

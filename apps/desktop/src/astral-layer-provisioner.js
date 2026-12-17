@@ -39,8 +39,12 @@ export async function provisionAstralLayer({
   carrierPresence = null,
   /* Размер штатного update.rpf по описи игры — число или функция (`stock-reset/stock-update-size.js`): признак «игра изменена другой сборкой» (`install-engine/foreign-base.js`). */
   stockUpdateBytes = null,
+  /* Снятые работы мастерской: их места у слоёв каталога — штатные (`workshop-yield.js`). */
+  yieldTo = [],
+  yieldKinds = null,
 }) {
   const helper = await resolveRpfHelperExecutable().catch(() => null);
+  const adjustLayers = yieldTo.length ? async (target) => (await import("./workshop-yield.js")).yieldToRemovedWorks({ target, patches: yieldTo, stateDir, gameRoot, kinds: yieldKinds }) : null;
   const result = await prepareAstralLayer({
     gameRoot,
     targetId,
@@ -56,9 +60,10 @@ export async function provisionAstralLayer({
     signal,
     layersOverEntries,
     keepWorkOver,
-    force,
+    force: force || Boolean(adjustLayers),
     carrierPresence,
     stockUpdateBytes,
+    ...(adjustLayers ? { adjustLayers } : {}),
   });
   /* Сторож подпакетов (`carriers-start-guard.js`) называет набор по носителям (`Map` цель → `Set` имён): хозяин собирается заново с регистрацией и числом «по факту» (`carrier-host-heal.js`).
      Набор `Set` (сторож update2) или его отсутствие — прежнее поведение, хозяев не трогаем. */

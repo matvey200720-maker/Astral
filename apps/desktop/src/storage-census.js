@@ -154,32 +154,72 @@ export function classify(relative) {
   }
 }
 
-// Обход стеком: файлы папки считаются сразу, подпапки берутся с последней по порядку чтения.
-async function walkFiles(root, onFile) {
+/*
+ * Сколько `stat` и чтений папок идёт одновременно (16.12.2026, «очень долго грузит хранилище»). Прежде обход ждал каждый
+ * `stat` по одному: на кэше в десятки тысяч файлов под антивирусом это десятки секунд (73,8 с на шаге «бюджет хранилища»
+ * в журнале альфы 163). Чтобы не занять поток чтения диска целиком — потолок, а не «сколько получится»: остальным
+ * (движку, окну) остаётся очередь пула.
+ */
+export const STAT_PARALLEL = 12;
+
+// Окно в `parallel` одновременных работ: следующая ждёт, пока освободится место.
+function createGate(limit) {
+  let active = 0;
+  const queue = [];
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else active -= 1;
+  };
+  return function run(work) {
+    return new Promise((resolve, reject) => {
+      const start = () => work().then(resolve, reject).finally(release);
+      if (active < limit) {
+        active += 1;
+        start();
+      } else {
+        queue.push(start);
+      }
+    });
+  };
+}
+
+/*
+ * Обход: папки и файлы читаются вперемешку в пределах `parallel` одновременных обращений к диску. Порядок вызовов `onFile`
+ * от прежнего (по папке, потом вглубь) отличается — итог от порядка не зависит (`createLedger`: ничья между местами
+ * решается по пути, а не по порядку прихода).
+ */
+async function walkFiles(root, onFile, parallel = STAT_PARALLEL) {
+  const gate = createGate(Math.max(1, Number(parallel) || 1));
+  const statOne = async (full) => {
+    try {
+      return await fs.stat(full, { bigint: true });
+    } catch {
+      return null;
+    }
+  };
   const visit = async (dir, trail) => {
     let entries;
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      entries = await gate(() => fs.readdir(dir, { withFileTypes: true }));
     } catch {
       return;
     }
-    const folders = [];
+    const jobs = [];
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
-        folders.push(entry.name);
+        jobs.push(visit(path.join(dir, entry.name), [...trail, entry.name]));
         continue;
       }
       if (!entry.isFile()) continue;
-      let info;
-      try {
-        info = await fs.stat(path.join(dir, entry.name), { bigint: true });
-      } catch {
-        continue;
-      }
-      onFile({ trail: [...trail, entry.name], info });
+      jobs.push(
+        gate(() => statOne(path.join(dir, entry.name))).then((info) => {
+          if (info !== null) onFile({ trail: [...trail, entry.name], info });
+        }),
+      );
     }
-    for (const name of folders.reverse()) await visit(path.join(dir, name), [...trail, name]);
+    await Promise.all(jobs);
   };
   await visit(root, []);
 }
@@ -201,11 +241,40 @@ function createLedger() {
   };
 
   const rank = (place) => KIND_PRIORITY.indexOf(place.kind);
+  // Ничья по виду решается по пути единицы: ответ не зависит от того, в каком порядке диск отдал файлы.
+  const better = (place, best) => {
+    const gap = rank(place) - rank(best);
+    return gap === 0 ? String(place.unit ?? "") < String(best.unit ?? "") : gap < 0;
+  };
   const unitOf = (units, main, file) => {
     if (!units.has(main.unit)) {
-      units.set(main.unit, { kind: main.kind, path: main.unit, bytes: 0, freeable: 0, lastUsed: file.lastUsed });
+      units.set(main.unit, {
+        kind: main.kind,
+        path: main.unit,
+        bytes: 0,
+        freeable: 0,
+        files: 0,
+        shared: 0,
+        entangled: 0,
+        lastUsed: file.lastUsed,
+      });
     }
     return units.get(main.unit);
+  };
+
+  /*
+   * Единица «запутана», если у какого-то её файла есть место за её пределами (другой вид или другая единица): снять
+   * единицу целиком значит не только освободить место, но и сменить хозяина у файла. Пока запутанных нет, снятие единицы
+   * считается из её же цифр без нового обхода (`storage-usage.js`).
+   */
+  const entangle = (file, units) => {
+    const inside = new Map();
+    for (const place of file.places) {
+      if (place.unit) inside.set(place.unit, (inside.get(place.unit) || 0) + 1);
+    }
+    for (const [unitPath, count] of inside) {
+      if (file.places.length > count && units.has(unitPath)) units.get(unitPath).entangled += 1;
+    }
   };
 
   const report = () => {
@@ -214,9 +283,10 @@ function createLedger() {
     const owned = all.filter((file) => !(file.links > file.places.length));
     const kinds = Object.fromEntries(Object.keys(STORAGE_KINDS).map((kind) => [kind, { bytes: 0, freeable: 0, files: 0 }]));
     const units = new Map();
+    const mainOf = (file) => file.places.reduce((best, place) => (better(place, best) ? place : best));
 
     owned.forEach((file) => {
-      const main = file.places.reduce((best, place) => (rank(place) < rank(best) ? place : best));
+      const main = mainOf(file);
       const alone = file.places.every((place) => place.kind === main.kind && place.unit === main.unit);
       const stat = kinds[main.kind];
       stat.bytes += file.size;
@@ -225,15 +295,23 @@ function createLedger() {
       if (!main.unit) return;
       const unit = unitOf(units, main, file);
       unit.bytes += file.size;
+      unit.files += 1;
       if (alone) unit.freeable += file.size;
       unit.lastUsed = Math.max(unit.lastUsed, file.lastUsed);
     });
+    // Файлы, которые делят ссылку с игрой: у единицы они свои, пока все их места внутри неё.
+    sharedFiles.forEach((file) => {
+      const main = mainOf(file);
+      const alone = file.places.every((place) => place.kind === main.kind && place.unit === main.unit);
+      if (main.unit && alone && units.has(main.unit)) units.get(main.unit).shared += file.size;
+    });
+    all.forEach((file) => entangle(file, units));
 
     return {
       bytes: owned.reduce((total, file) => total + file.size, 0),
       sharedWithGame: sharedFiles.reduce((total, file) => total + file.size, 0),
       kinds,
-      units: [...units.values()].sort((a, b) => a.lastUsed - b.lastUsed),
+      units: [...units.values()].sort((a, b) => a.lastUsed - b.lastUsed || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     };
   };
 
@@ -247,19 +325,24 @@ export async function censusAstral(options) {
   const updates = options.updates === undefined ? null : options.updates;
   const ledger = createLedger();
   const root = path.resolve(cacheRoot);
+  const parallel = options.parallel === undefined ? STAT_PARALLEL : options.parallel;
 
   const inCache = ({ trail, info }) => {
     const { kind, unit } = classify(trail.join("/"));
     ledger.add(info, { kind, unit: unit && path.join(root, ...unit.split("/")) });
   };
-  await walkFiles(root, inCache);
+  await walkFiles(root, inCache, parallel);
 
   const outside = pointsFolder ? path.relative(root, path.resolve(pointsFolder)).startsWith("..") : false;
   if (outside) {
-    await walkFiles(path.resolve(pointsFolder), ({ trail, info }) => {
-      const { kind } = classify("backups/native-rpf/" + trail.join("/"));
-      ledger.add(info, { kind, unit: null });
-    });
+    await walkFiles(
+      path.resolve(pointsFolder),
+      ({ trail, info }) => {
+        const { kind } = classify("backups/native-rpf/" + trail.join("/"));
+        ledger.add(info, { kind, unit: null });
+      },
+      parallel,
+    );
   }
 
   // «До» рядом с живым архивом (установка из операций на другом томе, `restore-point-beside.js`): файл Astral в папке игры,
@@ -275,7 +358,7 @@ export async function censusAstral(options) {
 
   // Папки, которые считаются целиком одной единицей: кэш Chromium, затем устаревшие обновления.
   // Каждая следующая папка определяется после обхода предыдущей.
-  const wholeFolder = (kind, dir) => walkFiles(dir, ({ info }) => ledger.add(info, { kind, unit: dir }));
+  const wholeFolder = (kind, dir) => walkFiles(dir, ({ info }) => ledger.add(info, { kind, unit: dir }), parallel);
   if (userDataRoot) {
     for (const name of CHROMIUM_CACHE_DIRS) await wholeFolder("chromiumCache", path.join(userDataRoot, name));
   }

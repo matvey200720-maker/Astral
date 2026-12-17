@@ -27,6 +27,12 @@ const FLOOR_AREA = 3;
 export const NEAR_CENTRE = 1.5;
 export const CLOSE_RANGE = 3;
 export const CLOSE_SHARE = 0.4;
+/*
+ * Предмет вплотную к камере у края кадра (TEIKO, 16.12.2026: галерея снята из-за затылка сидящего на бильярде человека): середина кадра при этом
+ * свободна, а «вплотную» меньше `CLOSE_SHARE`. Пол сюда не попадает: с высоты `EYE_HEIGHT` при угле `STADIUM_FOV` он не ближе 1,8 м.
+ */
+export const BRINK_RANGE = 1.2;
+export const BRINK_SHARE = 0.04;
 const BACK_SHARE = 0.03;
 const HOLE_SHARE = 0.4;
 const MIN_STEMS = 3;
@@ -185,6 +191,7 @@ export function stadiumMetrics(
   let holes = 0;
   let back = 0;
   let close = 0;
+  let brink = 0;
   let own = 0;
   let nearCentre = Infinity;
   for (let y = 0; y < height; y += 1)
@@ -198,6 +205,7 @@ export function stadiumMetrics(
       const z = depth[at];
       depths.push(z);
       if (z < CLOSE_RANGE) close += 1;
+      if (z < BRINK_RANGE) brink += 1;
       if (x >= left && x < right && y >= top && y < bottom && z < nearCentre)
         nearCentre = z;
       counts.set(hit[at], (counts.get(hit[at]) || 0) + 1);
@@ -219,6 +227,7 @@ export function stadiumMetrics(
     hole: holes / total,
     back: back / total,
     close: seen ? close / seen : 1,
+    brink: brink / total,
     nearCentre: seen ? nearCentre : 0,
     p10: seen ? depths[Math.floor(seen * 0.1)] : 0,
     p90: seen ? depths[Math.min(seen - 1, Math.floor(seen * 0.9))] : 0,
@@ -233,6 +242,7 @@ export function stadiumMetrics(
 export const usable = (metrics) =>
   metrics.nearCentre >= NEAR_CENTRE &&
   metrics.close <= CLOSE_SHARE &&
+  metrics.brink <= BRINK_SHARE &&
   metrics.back <= BACK_SHARE &&
   metrics.hole <= HOLE_SHARE &&
   metrics.stems >= MIN_STEMS &&

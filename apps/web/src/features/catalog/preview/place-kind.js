@@ -56,8 +56,19 @@ export const isHangarPart = (part) => Boolean(part?.id) && !isCatalogBundle(part
  */
 export const isInteriorPart = (part) => Boolean(part?.id) && !isCatalogBundle(part) && hasPartPackage(part) && partKindOf(part) === "interior";
 
+/*
+ * Ряд мастерской с моделями автора (16.12.2026, слово владельца: «сделать банкоматы и остановки и все короче как в мастерской»): часть со слотом каталога `atms` или `busstops` показывает
+ * живую сцену своего редактора — все модели семейства в ряд, как в «Банкоматах» и «Остановках», только модели автора вместо одноимённых штатных (`PropsPlace.jsx`). Слот → семейство
+ * моделей (`apps/desktop/src/place-preview-props.js: PROP_ROWS`).
+ */
+const PROPS_BY_SLOT = Object.freeze({ atms: "atm", busstops: "busstop" });
+
+/** Семейство ряда мастерской у части (`atm` | `busstop`) или `""`. */
+export const propsFamilyOf = (part) =>
+  part?.id && !isCatalogBundle(part) && hasPartPackage(part) && Object.hasOwn(PROPS_BY_SLOT, partKindOf(part)) ? PROPS_BY_SLOT[partKindOf(part)] : "";
+
 /** Вид предпросмотра места (`places`) или `""`. */
-export const placeKindOf = (part) => (placeScenesOf(part).length || isHangarPart(part) || isInteriorPart(part) ? PLACE_VIEW : "");
+export const placeKindOf = (part) => (placeScenesOf(part).length || isHangarPart(part) || isInteriorPart(part) || propsFamilyOf(part) ? PLACE_VIEW : "");
 
 /* Набор подписей карточки загрузки сцены (`stage-loader/loader-kits.js`) по штатной сцене. */
 export const PLACE_LOAD_KITS = Object.freeze({

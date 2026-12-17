@@ -174,7 +174,7 @@ function SliderValue({
       autoComplete="off"
       spellCheck={false}
       disabled={disabled}
-      aria-label={name ? `${name}: ${tr("значение")}` : tr("Значение")}
+      aria-label={name ? `${tr(name)}: ${tr("значение")}` : tr("Значение")}
       value={draft ?? shown}
       onMouseDown={(event) => {
         if (document.activeElement !== event.currentTarget)
@@ -468,7 +468,7 @@ export default function Slider({
         step={step}
         value={clamped}
         disabled={disabled}
-        aria-label={name}
+        aria-label={name ? tr(name) : undefined}
         style={{ "--ui-slider-fill": sliderFill(shown, min, max) }}
         onPointerDown={drag.onPointerDown}
         onPointerUp={drag.onPointerUp}

@@ -42,6 +42,9 @@ export const modelsPlace = (request) => import("./place-preview-models.js").then
 /** Вид «зал» (`hall`, P4): интерьер редукса и закрытая оболочка; сборка — `place-preview-hall.js` (ход печи через перехват окна-съёмщика), грузится по первому вызову. */
 export const hallPlace = (request) => import("./place-preview-hall.js").then((module) => module.hallPlace(request));
 
+/** Вид «ряд мастерской с моделями автора» (`props`: банкоматы, остановки; 16.12.2026): сборка — `place-preview-props.js`, грузится по первому вызову. */
+export const propsPlace = (request) => import("./place-preview-props.js").then((module) => module.propsPlace(request));
+
 const exactBuffer = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
 /**

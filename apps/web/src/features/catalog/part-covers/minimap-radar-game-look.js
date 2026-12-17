@@ -11,5 +11,6 @@ export const RADAR_MASK_BODY = closedPart;
 export const RADAR_MASK_NORMAL_ALPHA = closedPart;
 export const RADAR_WINDOW_VEIL = closedPart;
 export const RADAR_ZOOM_RANGE = closedPart;
+export const radarGameOpacity = closedPart;
 export const radarGameSpan = closedPart;
 export const radarOverDarkBackdrop = closedPart;

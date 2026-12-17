@@ -43,6 +43,8 @@ export const ENTRY_MATERIALIZER_NAMES = Object.freeze([
   "modelSafetyGuard",
   /* Цифры HP и брони мини-карты автора шрифтом с цифрами (`apps/desktop/src/minimap-digit-font-guard.js`, 13.12.2026): `minimap.gfx` слоя, где поле набрано шрифтом без цифр, кладётся перешитой копией. Не передан — как есть. */
   "minimapDigitFontGuard",
+  /* Редукс и мод каталога под облегчённую игру встают ужатыми тем же шагом (`apps/desktop/src/slim-install-cut.js`, 16.12.2026): `{ action: "active" }` — действует ли срез текстур у этой папки игры, `{ action: "cut" }` — ужатые копии записей слоёв. Не передан — класть как есть. */
+  "slimTextureCut",
 ]);
 
 let defaults = Object.freeze({});

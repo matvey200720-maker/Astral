@@ -67,10 +67,40 @@ export const loopModeOfPart = (part) =>
 /** Нужна ли карточке петля вообще: хоть у одного мода из списка (мод и части сборки) есть режим петли. Нет — манифест петель не читается. */
 export const modsWantLoops = (mods) => Array.isArray(mods) && mods.some((mod) => loopModeOfPart(mod) !== "");
 
+/*
+ * Попадания, что живая петля честно сыграть не может (16.12.2026, GRAY WORLD «Эффекты (файлы)»): правила крови автора ведут на его собственные частицы, редактор попаданий их не повторяет
+ * (`importPart` → `refused: "blood"`), а кита ядра автора (`domain.hitKit`, `station-hit-kit.mjs`) у части нет. Печь обложек такую часть снимает (её ядро у печи под рукой), поэтому
+ * карточка показывает обложку печи, а не пустой кадр со словами: часть, о которой это узнали по её файлам, вида петли больше не получает — ни ролика на кадре, ни значка запуска.
+ * Узнаётся при первом чтении (кадр карточки читает файлы сам, `LoopCardFrame`), живёт до перезапуска окна; ключ — номер и версия части.
+ */
+const ownRefused = new Set();
+const refusalWatchers = new Set();
+let refusalCount = 0;
+const refusalKeyOf = (part) => `${part?.id || ""}|${part?.version || part?.manifest?.version || ""}`;
+function markOwnEffect(part) {
+  const key = refusalKeyOf(part);
+  if (ownRefused.has(key)) return;
+  ownRefused.add(key);
+  refusalCount += 1;
+  for (const listener of [...refusalWatchers]) listener();
+}
+const watchRefusals = (listener) => {
+  refusalWatchers.add(listener);
+  return () => refusalWatchers.delete(listener);
+};
+
+/** Попадание части — свои частицы автора без кита: живой петли у неё нет (узнано по её файлам). */
+export const ownEffectRefused = (part) => Boolean(part?.id) && ownRefused.has(refusalKeyOf(part));
+
+/** Перерисовка, когда о новой части узнали, что петли у неё нет (`ownEffectRefused`): карточка меняет ролик на обложку. */
+export const useOwnEffectRefusals = () => useSyncExternalStore(watchRefusals, () => refusalCount);
+
+const playable = (part, mode) => (mode === "hit" && ownEffectRefused(part) ? "" : mode);
+
 /** Режим, у которого сейчас есть и часть, и записанная петля (синхронно); иначе `""` — вид не показывается. */
 export const loopPreviewModeOfPart = (part) => {
   const mode = loopModeOfPart(part);
-  return mode && loopModeAvailable(mode) ? mode : "";
+  return mode && loopModeAvailable(mode) ? playable(part, mode) : "";
 };
 
 /**
@@ -79,7 +109,7 @@ export const loopPreviewModeOfPart = (part) => {
  */
 export const loopCardModeOfPart = (part) => {
   const mode = loopModeOfPart(part);
-  return LOOP_PREVIEW_MODES.includes(mode) && (!loopAvailabilityKnown() || loopModeAvailable(mode)) ? mode : "";
+  return LOOP_PREVIEW_MODES.includes(mode) && (!loopAvailabilityKnown() || loopModeAvailable(mode)) ? playable(part, mode) : "";
 };
 
 const utf8 = new TextDecoder();
@@ -219,6 +249,7 @@ export function loadLoopPreview(part, mode, deps = {}) {
       /* Кит спрашивается и тогда, когда зоны из маршрутов не собрались: у VEX и GODMODE все правила — свои частицы автора, и без кита это был отказ, хотя кит есть. */
       const own = built === OWN_EFFECT;
       const data = mode === "hit" ? await withAuthorCore(own ? null : built, part, deps) : built;
+      if (!data && own) markOwnEffect(part);
       if (!data) throw new Error(own ? "PREVIEW_OWN_EFFECT" : "PREVIEW_EMPTY");
       return data;
     })();
@@ -243,4 +274,5 @@ export const useKnownWeaponGroups = (part, mode) => useSyncExternalStore(watchGr
 export const forgetLoopPreviews = () => {
   cache.clear();
   readGroups.clear();
+  ownRefused.clear();
 };

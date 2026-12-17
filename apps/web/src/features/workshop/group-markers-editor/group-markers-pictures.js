@@ -40,9 +40,12 @@ async function sha256Hex(bytes) {
 
 function canvasPngBytes(canvas) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob(async (blob) => {
+    canvas.toBlob((blob) => {
       if (!blob) return reject(new Error(tr("Картинка метки не собралась")));
-      resolve(new Uint8Array(await blob.arrayBuffer()));
+      /* Отказ чтения PNG уходит в отказ обещания: раньше он терялся в обратном вызове, и «Идёт подготовка картинки…» не кончалась (16.12.2026). */
+      blob
+        .arrayBuffer()
+        .then((buffer) => resolve(new Uint8Array(buffer)), reject);
     }, "image/png");
   });
 }

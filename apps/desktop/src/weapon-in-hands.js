@@ -24,7 +24,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { readDrawable } from "@modovik/rage-drawable";
+import { DRAWABLE_BUILD, readDrawable } from "@modovik/rage-drawable";
 import { drawableToGlb } from "@modovik/rage-drawable/glb";
 import {
   BONE_PH_R_HAND,
@@ -47,7 +47,7 @@ import { WEAPON_GRIPS } from "./weapon-grips.js";
 const refusal = (code, message) => Object.assign(new Error(message), { code });
 
 /* Версия сборки в имени кэша: другая — тела собираются заново. */
-const IN_HANDS_BUILD = "h2";
+export const IN_HANDS_BUILD = `h2-${DRAWABLE_BUILD}`;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const WEAPON_MODEL = /^w_[a-z0-9_]{2,60}$/;
 

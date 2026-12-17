@@ -9,8 +9,8 @@
  *  • словари частиц `.ypt` автора, включая заглушки, и текстуры эффектов — записями в штатный `ptfx.rpf`;
  *  • таблицы эффектов (`*fx.dat`, `ptxclipregions.dat`, `explosion.ymt`, `peddamage.xml`…) — заменой целого файла с отметкой `boundToBuild`
  *    (привязаны к версии игры, перепроверяются после её обновления, Р4);
- *  • `core.ypt` — разницей на ядро игрока, если «ядро версии автора + разница» совпадает с ядром автора по правилам и листам; иначе —
- *    записью целиком с отметкой `boundToBuild` и списком расхождений в отчёте;
+ *  • `core.ypt` — не переносится (владелец, 16.12.2026: «брать только то что нужно для эффектов попадания»). Заявка с ним — источник (`author-core`: без
+ *    спецификации, ставить нечем), по которому ПК собирает попадания и след пули. Слой крови такого редукса ждёт ПК (`hits-need-core`, block);
  *  • привязки трассеров из `weapons.meta` и оружейных мет `dlc_patch` — своим пакетом `tracer-bindings` стратегии `weapons-meta-tracer-patch-v1`: по
  *    JSON привязок на каждый файл меты игрока в `update.rpf` (установщик собирает файл из файла игрока, меняя только правило следа и шансы по `WEAPON_*`).
  *    Привязка, чей файл меты не попадает под шаблон пути движка или чьё значение движок не примет, — в `reported` с причиной.
@@ -19,7 +19,6 @@
  *
  * Чистый модуль: байтов не читает. Внедряемые зависимости (`hooks`), все необязательные:
  *   readText(путь в update.rpf) → строка файла автора            stockText(путь) → строка файла игры той же сборки
- *   coreVerdict({ path, size, sha256 }) → { exact, drafts?, discrepancies? }  — проверка «ядро версии автора + разница = ядро автора»
  *   awcStreams(путь) → имена дорожек банка автора                refusedBlood(patch) → правила, на которые редактор крови отказал
  *   authorRules(пути .ypt автора, имена правил) → какие из этих правил есть в ядре и словарях автора (проверка отказа редактора крови)
  *   stockCoreRules(имена правил) → какие из них есть в штатном core.ypt игры (`null` — проверить нечем); с ним правило, которого нет ни у автора, ни в игре, в слое крови становится «-»
@@ -187,8 +186,15 @@ function draftOf(env, { id, kind, spec, files, card, domain, problems }) {
   return { id, archive: env.archive, kind, delivery: "package", spec: { ...spec, id }, files, card, domain, problems: [...problems, { code: "needs-media", message: NO_MEDIA, severity: "warn" }] };
 }
 
-/* Пакеты, в которых лежат правила частиц автора: кровь и привязки трассеров ссылаются на них по имени, значит ставятся после них. */
-const RULE_CARRIERS = Object.freeze(["effects-core", "particle-effects"]);
+/* Пакет, в котором лежат правила частиц автора: кровь и привязки трассеров ссылаются на них по имени, значит ставятся после него. Ядро автора сюда не входит:
+   пакетом оно не идёт (`coreSourceDraft`). */
+const RULE_CARRIERS = Object.freeze(["particle-effects"]);
+
+/** Вид заявки с ядром автора — источник для сборки частей на ПК, не карточка. */
+export const CORE_SOURCE_KIND = "author-core";
+/** Замечание `block` у слоя крови редукса со своим ядром: попадания собираются из ядра отдельной частью (`ypt-own-rules-v1`), слой сам по себе не выкладывается. */
+export const HITS_NEED_CORE = "hits-need-core";
+const CLIP_REGIONS_ENTRY = "common/data/effects/ptxclipregions.dat";
 
 /** Правила частиц, на которые ссылается штатный bloodfx.dat (они есть в штатном ядре игры). Текст не разобрать — пусто: проверка «нет нигде» тогда сомневается во всём, поэтому `null`. */
 function stockRuleSet(text) {
@@ -261,7 +267,7 @@ function entryPackage(env, { pack, items, key, kind, title, note = "", boundToBu
 
 /* ---------------------------------------------------------------- кровь */
 
-function bloodDraft(env, { file, unit, analysis, ownRules = null, ownRuleSources = [], unverifiedRules = [], danglingRules = [], replacedRules = [] }) {
+function bloodDraft(env, { file, unit, analysis, ownRules = null, ownRuleSources = [], unverifiedRules = [], danglingRules = [], replacedRules = [], hasCore = false }) {
   const payload = toBytes(`${JSON.stringify(analysis.patch, null, 2)}\n`);
   const id = idOf(env, "blood-routing");
   const rules = (analysis.rules || []).slice(0, 3);
@@ -269,6 +275,8 @@ function bloodDraft(env, { file, unit, analysis, ownRules = null, ownRuleSources
   const words = classes === 1 ? "класса" : "классов";
   const from = env.label ? ` редукса ${env.label}` : "";
   const problems = analysis.exact ? [] : [{ code: "effects-blood-inexact", message: "Слой крови повторяет файл автора не полностью: часть записей или клеток правкой не выражается.", severity: "info" }];
+  /* У автора своё ядро: правила, на которые ведёт кровь, могут быть его же, и один слой крови без них показал бы не его попадания. */
+  if (hasCore) problems.push({ code: HITS_NEED_CORE, message: "Попадания автора рисует его ядро эффектов: часть собирает ПК — правила и листы попадания в ядро игрока. Одним слоем крови она не выкладывается.", severity: "block" });
   return draftOf(env, {
     id,
     kind: "blood-routing",
@@ -288,40 +296,44 @@ function bloodDraft(env, { file, unit, analysis, ownRules = null, ownRuleSources
 /* ---------------------------------------------------------------- ядро */
 
 /*
- * Пакет «Эффекты»: ядро автора целиком, словари частиц с текстурами и таблицы — одной вещью. Ключ пакета и вид — ведущего состава (ядро, иначе частицы,
- * иначе таблицы): по ключу кровь и привязки следа находят правила частиц (`RULE_CARRIERS`, `resolveRequires`), по виду печь снимает обложку попаданием
- * и выстрелом автора. Слоты — всех составов, что вошли: два пакета «Эффектов» разных редуксов рядом не встают.
+ * Пакет «Эффекты» без ядра: словари частиц с текстурами и таблицы — одной вещью. Ключ пакета и вид — ведущего состава (частицы, иначе таблицы): по ключу кровь и
+ * привязки следа находят правила частиц (`RULE_CARRIERS`, `resolveRequires`). Слоты — всех составов, что вошли: два пакета «Эффектов» разных редуксов рядом не встают.
  */
-const WHOLE_NOTE = Object.freeze({ core: "ядро", particles: "частицы", tables: "таблицы" });
+const WHOLE_NOTE = Object.freeze({ particles: "частицы", tables: "таблицы" });
 
-function effectsWholeDraft(env, { whole, particles, tables, units, omitted, discrepancies }) {
-  const lead = whole.length ? "core" : particles.length ? "particles" : "tables";
+function effectsWholeDraft(env, { particles, tables, units, omitted }) {
+  const lead = particles.length ? "particles" : "tables";
   const key = SHELVES[lead].slot;
   /* Слово в скобках — служебное: слой крови того же редукса зовётся «<редукс> · Эффекты», а имена в списке установленного совпадать не должны; человеку окно его не показывает. */
-  const draft = entryPackage(env, { pack: lead, items: [...whole, ...particles, ...tables], key, kind: key, title: EFFECTS_TITLE, note: WHOLE_NOTE[lead], boundToBuild: true, units, omitted });
-  const slots = [whole.length ? SHELVES.core.slot : "", particles.length ? SHELVES.particles.slot : "", tables.length ? SHELVES.tables.slot : ""].filter(Boolean);
+  const draft = entryPackage(env, { pack: lead, items: [...particles, ...tables], key, kind: key, title: EFFECTS_TITLE, note: WHOLE_NOTE[lead], boundToBuild: true, units, omitted });
+  const slots = [particles.length ? SHELVES.particles.slot : "", tables.length ? SHELVES.tables.slot : ""].filter(Boolean);
   draft.spec.slots = slots;
   draft.domain.anatomy.slots = [...slots];
-  if (!whole.length) return draft;
-  draft.domain.anatomy.discrepancies = discrepancies;
-  draft.problems.unshift({ code: "core-whole", message: `Ядро эффектов автора идёт записью целиком, привязано к версии игры: ${discrepancies.length ? discrepancies.slice(0, 3).join("; ") : "проверка точности не выполнена"}.`, severity: "warn" });
   return draft;
 }
 
-function coreDiffDrafts(env, { verdict, units }) {
-  return verdict.drafts.map((made, at) => {
-    const id = made.id || idOf(env, `effects-core-${at + 1}`);
-    const slots = made.spec?.slots ?? [];
-    return draftOf(env, {
-      id,
-      kind: made.kind || "effects-core",
-      spec: made.spec,
-      files: made.files,
-      card: { author: env.author, ...made.card },
-      domain: { ...(made.domain || {}), anatomy: anatomyBlock(env, { pack: `effects-core-${at + 1}`, slots, units, omitted: [] }) },
-      problems: made.problems || [],
-    });
-  });
+/*
+ * Ядро автора — источник, а не часть (владелец, 16.12.2026: «не переносить, брать только то что нужно для эффектов попадания»). Ставить его нечем: спецификации у заявки
+ * нет (`delivery: "files"` — только папка), в сборку и в каталог она не идёт. По нему ПК собирает попадания, след пули и предпросмотр попаданий; с ним едет таблица
+ * кадров автора. Ключ пакета и id прежние (`effects-core`): по нему группа «Эффекты» делится по версиям, от id считается id работы «Трейсеры».
+ */
+function coreSourceDraft(env, { cores, clips, omitted }) {
+  const items = [...cores, ...clips];
+  const id = idOf(env, "effects-core");
+  const files = items.map((item, at) => ({ path: payloadName(lastOf(item.file.path), at), source: env.sourceOf(item.file.path), sha256: item.file.sha256, size: item.file.size }));
+  return {
+    id,
+    archive: env.archive,
+    kind: CORE_SOURCE_KIND,
+    delivery: "files",
+    files,
+    card: { name: `${env.label || env.component.label} · ${EFFECTS_TITLE} (ядро автора)`, description: "Ядро эффектов автора: из него собираются попадания и след пули. Само не ставится и в каталог не идёт.", author: env.author, ...SHELVES.core },
+    domain: {
+      anatomy: anatomyBlock(env, { pack: SHELVES.core.slot, slots: [], units: unique(items.map((item) => item.unit)).filter(Boolean), omitted, sources: Object.fromEntries(items.map((item) => [item.entry, { author: item.file.path, inventory: item.file.sha256 }])) }),
+      authorCore: { files: items.map((item, at) => ({ source: files[at].path, entry: item.entry })) },
+    },
+    problems: [{ code: "core-not-carried", message: "Ядро эффектов автора целиком не переносится: из него берётся только то, чем рисуются попадания.", severity: "block" }],
+  };
 }
 
 /* ---------------------------------------------------------------- привязки трассеров */
@@ -330,7 +342,7 @@ function coreDiffDrafts(env, { verdict, units }) {
  * Пакет привязок трассеров: по JSON на каждый файл меты игрока (`common/data/ai/weapons*.meta`, `dlc_patch/<пакет>/common/data/ai/<имя>.meta`).
  * Привязки группируются по файлу меты автора; что движок не примет, — в `reported` с причиной, ничего не теряется молча.
  */
-function tracerBindingsDraft(env, tracer, result) {
+function tracerBindingsDraft(env, tracer, result, rules = null) {
   const { anatomy, component } = env;
   const known = new Map([...anatomy.skipped.gameData, ...anatomy.skipped.unverified].map((item) => [lower(item.path), item]));
   const report = (path, why) => {
@@ -394,8 +406,15 @@ function tracerBindingsDraft(env, tracer, result) {
       ...SHELVES.tracers,
     },
     domain: { anatomy: anatomyBlock(env, { pack: "tracer-bindings", slots: [SHELVES.tracers.slot], units: [], omitted: [], sources, needs: RULE_CARRIERS, extra: { tracerBindings: packed, tracerBindingSources: files.map((file) => file.source) } }) },
-    problems: [],
+    problems: tracerRuleProblems(rules),
   }));
+}
+
+/* Привязки редукса со своим ядром: правило следа, которого у игрока не будет, — запрет выкладки; проверить нечем — предупреждение. */
+function tracerRuleProblems(rules) {
+  if (rules?.missing.length) return [{ code: "tracer-rules-not-carried", message: `Привязки ведут на правила следа ${rules.missing.join(", ")}: они есть только в ядре автора, а оно не переносится — эти стволы стреляли бы без следа. След автора ставится карточкой «Трейсеры».`, severity: "block" }];
+  if (rules && !rules.checked) return [{ code: "tracer-rules-unverified", message: "Ядро автора не переносится, а проверить, есть ли правила следа из привязок в ядре игры, нечем: стволы могут стрелять без следа.", severity: "warn" }];
+  return [];
 }
 
 /* ---------------------------------------------------------------- компонент «Эффекты» */
@@ -491,7 +510,7 @@ async function effectsDrafts(env, hooks, result) {
         const missing = found == null ? refused : refused.filter((name) => !have.has(String(name).toLowerCase()));
         if (analysis.patch && !analysis.error) {
           /* Слой собирается при любом исходе проверки: целый bloodfx.dat каталог не примет, а потерять кровь автора нельзя. */
-          result.drafts.push(bloodDraft(env, { file: blood.file, unit: blood.unit, analysis, ownRules: refused, ownRuleSources: sources, unverifiedRules: missing, danglingRules: dangling, replacedRules: replaced }));
+          result.drafts.push(bloodDraft(env, { file: blood.file, unit: blood.unit, analysis, ownRules: refused, ownRuleSources: sources, unverifiedRules: missing, danglingRules: dangling, replacedRules: replaced, hasCore: by("core").length > 0 }));
           const where = sources.length === 1 ? `(${sources[0]})` : `(${sources.length} файла)`;
           if (missing.length === 0) result.problems.push({ code: "blood-own-rules", message: `${blood.file.path}: правила частиц ${refused.join(", ")} — свои у автора, они есть в его ядре или словарях ${where}; слой крови собран и ставится вместе с ними.`, severity: "info" });
           else {
@@ -500,34 +519,45 @@ async function effectsDrafts(env, hooks, result) {
           }
         } else note(`редактор крови отказал на правилах ${refused.join(", ")}, правка крови не собирается${analysis.error ? `: ${analysis.error}` : ""}`);
       } else if (analysis && (analysis.error || !analysis.patch)) note(replaced.length && !analysis.error ? `вся правка крови вела на несуществующие правила (${unique(replaced.map((item) => item.rule)).join(", ")}): после замены на «${BLOODFX_EMPTY_NAME}» слою нечего менять, он не собран` : `правка крови не собирается${analysis.error ? `: ${analysis.error}` : ""}`);
-      else if (analysis) result.drafts.push(bloodDraft(env, { file: blood.file, unit: blood.unit, analysis, danglingRules: dangling, replacedRules: replaced }));
+      else if (analysis) result.drafts.push(bloodDraft(env, { file: blood.file, unit: blood.unit, analysis, danglingRules: dangling, replacedRules: replaced, hasCore: by("core").length > 0 }));
     }
   }
 
-  /* 3–4. Словари частиц, текстуры эффектов, таблицы и ядро целиком — ОДИН пакет «Эффекты» (владелец 12.11.2026: «particle effects, effects tables, effects
-     core — это всё одно, это просто эффекты попадания»; так и в его ручном разборе: папка «эффекты» — файлы эффектов автора вместе). Слой крови остаётся
+  /* 3–4. Словари частиц, текстуры эффектов и таблицы — ОДИН пакет «Эффекты» (владелец 12.11.2026: «это всё одно, это просто эффекты попадания»). Слой крови остаётся
      своим пакетом: каталог и установщик принимают `bloodfx.dat` только отдельным JSON маршрутов (`install-engine/manifest.js`, `api/publisher.js`).
-     Ядро разницей — когда проверка точности сошлась — идёт, как раньше, своими заявками. */
+     Ядро автора пакетом не идёт — только источником для ПК (`coreSourceDraft`). Его таблица кадров `ptxclipregions.dat` уходит вместе с ним: её строки описывают листы
+     этого ядра, и целиком поверх штатных листов игрока она поломала бы нарезку кадров. Нужные строки ПК кладёт в часть попаданий. */
+  const cores = by("core");
   const particles = by("particles");
-  const tables = by("tables");
-  const whole = [];
-  const discrepancies = [];
-  for (const core of by("core")) {
-    const verdict = hooks.coreVerdict ? await hooks.coreVerdict({ path: core.file.path, size: core.file.size, sha256: core.file.sha256 }) : null;
-    if (verdict?.exact === true && Array.isArray(verdict.drafts) && verdict.drafts.length > 0) {
-      result.drafts.push(...coreDiffDrafts(env, { verdict, units: [core.unit] }));
-      continue;
-    }
-    const why = verdict?.discrepancies?.length ? verdict.discrepancies : [verdict ? "ядро версии автора с разницей не совпало с ядром автора" : "проверка точности не подключена к разбору"];
-    whole.push(core);
-    discrepancies.push(...why);
-    result.problems.push({ code: "core-discrepancies", message: `${core.file.path}: ${why.join("; ")}`, severity: "info", discrepancies: why });
+  const isClips = (item) => cores.length > 0 && item.entry === CLIP_REGIONS_ENTRY;
+  const tables = by("tables").filter((item) => !isClips(item));
+  const together = [...particles, ...tables];
+  if (together.length) result.drafts.push(effectsWholeDraft(env, { particles, tables, units: unitsOf(together), omitted: duplicated }));
+  if (cores.length) {
+    result.drafts.push(coreSourceDraft(env, { cores, clips: by("tables").filter(isClips), omitted: together.length ? [] : duplicated }));
+    result.problems.push({ code: "core-not-carried", message: `${cores.map((core) => core.file.path).join(", ")}: ядро эффектов автора целиком не переносится; попадания и след пули из него собирает ПК.`, severity: "info" });
   }
-  const together = [...whole, ...particles, ...tables];
-  if (together.length) result.drafts.push(effectsWholeDraft(env, { whole, particles, tables, units: unitsOf(together), omitted: duplicated, discrepancies: unique(discrepancies) }));
 
   /* 5. Привязки трассеров — своим пакетом поверх мет игрока. */
-  if (tracer.bindings.length) tracerBindingsDraft(env, tracer, result);
+  if (tracer.bindings.length) tracerBindingsDraft(env, tracer, result, cores.length ? await uncarriedTracerRules(tracer.bindings, particles, hooks) : null);
+}
+
+/*
+ * Правила следа, на которые ведут привязки, а у игрока их не будет: нет ни в штатном ядре, ни в словарях частиц автора — только в его ядре, которое не переносится. Такой
+ * ствол стрелял бы без следа. `{ missing, checked }`; `checked: false` — спросить не у кого.
+ */
+async function uncarriedTracerRules(bindings, particles, hooks) {
+  const names = unique(bindings.filter((binding) => !tracerRefusal(binding)).map((binding) => binding.tracerFx));
+  const inGame = names.length && hooks.stockCoreRules ? await hooks.stockCoreRules(names) : null;
+  if (!Array.isArray(inGame)) return { missing: [], checked: names.length === 0 };
+  const lowered = (list) => new Set([...(list ?? [])].map((name) => String(name).toLowerCase()));
+  const game = lowered(inGame);
+  const outside = names.filter((name) => !game.has(name.toLowerCase()));
+  const sources = particles.map((item) => item.file.path).filter((path) => /\.ypt$/i.test(path));
+  const found = outside.length && sources.length ? (hooks.authorRules ? await hooks.authorRules(sources, outside) : null) : [];
+  if (found == null) return { missing: [], checked: false };
+  const carried = lowered(found);
+  return { missing: outside.filter((name) => !carried.has(name.toLowerCase())), checked: true };
 }
 
 /* ---------------------------------------------------------------- компонент «Звуки» */

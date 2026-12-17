@@ -6,6 +6,7 @@ import { scrubText } from "@modovik/contracts/app-errors";
 import { isCancellation } from "./operation-cancel.js";
 import { routeSummary, withRouteSession } from "./rust-routes.js";
 import { workerCensusLine } from "./worker-census.js";
+import { createLogThrottle, repeatsNote } from "./log-throttle.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -584,6 +585,11 @@ const GAME_WIDE_REFUSAL_CODES = new Set([
   "ASTRAL_GAME_TRIMMED",
 ]);
 
+/* Чтения, которые окно зовёт пачкой, и порог (мс), с которого чтение уже не шум. */
+const BURST_READS = new Set(["install-profile"]);
+const SLOW_READ_MS = 3000;
+const burstReads = new WeakMap();
+
 function noteSuccess(trail) {
   /* Подготовка прошла — занятость мастерской кончилась: следующий такой отказ снова заслуживает строки. */
   const seen = repeatedRefusals.get(trail.log);
@@ -594,7 +600,16 @@ function noteSuccess(trail) {
   const paths = routeSummary(trail.session);
   /* Пустое чтение под словом install не пишется. */
   if (trail.name === "install-profile" && !paths && spent < 50) return;
-  const message = `${trail.name}: готово за ${secondsText(spent)} с${paths ? ` · ${paths}` : ""}`;
+  /* Пачка чтений профиля (игрок 15.12: 164 за две пачки, 4 и 7 с): одно в минуту, остальные числом; ход движка, отказ и долгое чтение пишутся все. */
+  let again = "";
+  if (BURST_READS.has(trail.name) && !paths && spent < SLOW_READ_MS) {
+    let throttle = burstReads.get(trail.log);
+    if (!throttle) burstReads.set(trail.log, (throttle = createLogThrottle()));
+    const verdict = throttle(trail.name, trail.clock());
+    if (!verdict.write) return;
+    again = repeatsNote(verdict.skipped);
+  }
+  const message = `${trail.name}: готово за ${secondsText(spent)} с${paths ? ` · ${paths}` : ""}${again}`;
   trail.log.record({ level: "info", source: "install", message });
   noteWorkers(trail);
 }

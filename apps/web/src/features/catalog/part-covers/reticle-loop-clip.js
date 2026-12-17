@@ -53,7 +53,8 @@ export function ordinaryCellSvg(config, state, { width, height }, { zoom = 0 } =
 
 const canvasOf = ({ width, height }) => Object.assign(document.createElement("canvas"), { width, height });
 
-async function imageOfSvg(svg, size) {
+/** Холст `size` с картинкой SVG. */
+export async function imageOfSvg(svg, size) {
   const image = new Image();
   image.decoding = "async";
   const loaded = new Promise((resolve, reject) => {

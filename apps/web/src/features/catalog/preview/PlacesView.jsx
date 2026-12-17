@@ -7,7 +7,8 @@ import { cameraGuide } from "../../workshop/model-stage/stage-camera.js";
 import HallPlace from "./HallPlace.jsx";
 import HangarPlace from "./HangarPlace.jsx";
 import ModelsPlace from "./ModelsPlace.jsx";
-import { PLACE_LOAD_KITS, isHangarPart, isInteriorPart } from "./place-kind.js";
+import { PLACE_LOAD_KITS, isHangarPart, isInteriorPart, propsFamilyOf } from "./place-kind.js";
+import PropsPlace from "./PropsPlace.jsx";
 import { usePlacePreview, usePlaceShot } from "./place-preview.js";
 import { placeRefusalText, sheetsRefusalText, useShotReport } from "./place-words.js";
 
@@ -107,5 +108,7 @@ export default function PlacesView(props) {
   const part = props.data?.part;
   if (isHangarPart(part)) return <HangarPlace {...props} />;
   if (isInteriorPart(part)) return <HallPlace {...props} variant="interior" />;
+  /* Банкоматы и остановки (16.12.2026): ряд их редактора мастерской с моделями автора. */
+  if (propsFamilyOf(part)) return <PropsPlace {...props} />;
   return <StatPlaces {...props} />;
 }

@@ -11,6 +11,10 @@ import { backingScale, backingSize, screenRatio, watchShownWidth } from "./shown
  *
  * Пропы: `gfx` — байты `hud_reticle.gfx`; `weapon` — id из `RETICLE_WEAPONS`; `target` — на цели; `shots`, `hits` — счётчики: выросло — выстрел или
  * попадание; `onWeapons(ids)` — какое оружие есть в файле; `onFail` — файл не исполнился.
+ *
+ * Сцена мастерской (`ReticleStage`, слайд прицела в карточке с 16.12.2026): `region` — какая часть сцены видна, в точках сцены `{ x, y, width, height }`
+ * («Весь экран», «В размер игры», «Крупно»); холст — в размер этой части на экране × плотность, проигрыватель рисует векторно в этом масштабе, поэтому
+ * прицел чёткий и при «Крупно». `matte` — под прицелом подложка сцены: фон холста прозрачный, а у снайперок серый, только если на нём прицел виднее.
  */
 
 /*
@@ -41,12 +45,30 @@ function backdropFor(painter, movie, sceneWidth) {
   return visiblePoints(painter, movie, SCOPE_GREY, sceneWidth) > visiblePoints(painter, movie, BLACK, sceneWidth) ? SCOPE_GREY : BLACK;
 }
 
-export default function ReticleGfxLive({ gfx, weapon = null, target = false, shots = 0, hits = 0, onWeapons = null, onReady = null, onFail = null }) {
+export default function ReticleGfxLive({
+  gfx,
+  weapon = null,
+  target = false,
+  shots = 0,
+  hits = 0,
+  region = null,
+  matte = false,
+  className = "pv-reticle-gfx-canvas",
+  onWeapons = null,
+  onReady = null,
+  onFail = null,
+}) {
   useTr();
   const canvasRef = useRef(null);
   const playerRef = useRef(null);
+  const drawRef = useRef(null);
   const handlersRef = useRef({ onWeapons, onReady, onFail });
   handlersRef.current = { onWeapons, onReady, onFail };
+  const regionRef = useRef(region);
+  regionRef.current = region;
+  const matteRef = useRef(matte);
+  matteRef.current = matte;
+  const regionKey = region ? `${region.x} ${region.y} ${region.width} ${region.height}` : "";
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -84,18 +106,29 @@ export default function ReticleGfxLive({ gfx, weapon = null, target = false, sho
     const backdrops = new Map();
     let cssWidth = 0;
     const draw = () => {
+      /* Видимая часть сцены: вся сцена или кусок вокруг середины (`region`). */
+      const view = regionRef.current || { x: 0, y: 0, width: sceneWidth, height: sceneHeight };
       /* Холст — в размер кадра на экране × плотность (сцена 1280 × 720 — нижняя граница): прицел в 20 точек сцены не дотягивается браузером (`shown-scale.js`). */
-      const ratio = backingScale(cssWidth, screenRatio(), sceneWidth);
-      const { width, height } = backingSize({ width: sceneWidth, height: sceneHeight }, ratio);
+      const ratio = backingScale(cssWidth, screenRatio(), view.width);
+      const { width, height } = backingSize(view, ratio);
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
       }
       context.setTransform(1, 0, 0, 1, 0, 0);
       if (!backdrops.has(player.weapon)) backdrops.set(player.weapon, player.sniper ? backdropFor(painter, player.movie, sceneWidth) : BLACK);
-      context.fillStyle = backdrops.get(player.weapon);
-      context.fillRect(0, 0, width, height);
-      painter.paint(context, player.movie, { scale: ratio, clear: false, fontFamily: () => "'Arial Narrow', Arial, sans-serif" });
+      const fill = backdrops.get(player.weapon);
+      if (matteRef.current && fill === BLACK) context.clearRect(0, 0, width, height);
+      else {
+        context.fillStyle = fill;
+        context.fillRect(0, 0, width, height);
+      }
+      painter.paint(context, player.movie, {
+        scale: ratio,
+        origin: { x: -view.x * ratio, y: -view.y * ratio },
+        clear: false,
+        fontFamily: () => "'Arial Narrow', Arial, sans-serif",
+      });
       if (!shown) {
         shown = true;
         handlersRef.current.onReady?.();
@@ -118,14 +151,23 @@ export default function ReticleGfxLive({ gfx, weapon = null, target = false, sho
       if (shown) draw();
     });
     frame = requestAnimationFrame(loop);
+    drawRef.current = () => {
+      if (shown) draw();
+    };
     return () => {
       unwatch();
       cancelAnimationFrame(frame);
       playerRef.current = null;
+      drawRef.current = null;
     };
     // Фильм собирается заново только для другого файла; оружие, цель, выстрел и попадание идут вызовами ниже.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gfx]);
+
+  /* Другой масштаб кадра — перерисовать сразу, не дожидаясь шага фильма. */
+  useEffect(() => {
+    drawRef.current?.();
+  }, [regionKey, matte]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -145,5 +187,5 @@ export default function ReticleGfxLive({ gfx, weapon = null, target = false, sho
   }, [hits]);
 
   if (failed) return null;
-  return <canvas ref={canvasRef} className="pv-reticle-gfx-canvas" data-reticle-gfx="" aria-hidden="true" />;
+  return <canvas ref={canvasRef} className={className} data-reticle-gfx="" aria-hidden="true" />;
 }

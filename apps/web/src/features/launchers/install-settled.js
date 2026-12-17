@@ -12,7 +12,10 @@ import {
  * ложью). Первая отрисовка сигналом не считается: записи за сегодня уже лежат в журнале.
  */
 export function useInstallSettled(onSettled) {
-  const doneCount = useDoneLog().length;
+  /* Работы мастерской в журнале не считаются: их конец даёт второй сигнал ниже (`workshopInstallsWriting`), а не вторая запись. */
+  const doneCount = useDoneLog().filter(
+    (entry) => entry.meta?.source !== "workshop",
+  ).length;
   const mounted = useRef(false);
   useEffect(() => {
     if (!mounted.current) {

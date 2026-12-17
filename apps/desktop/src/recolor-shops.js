@@ -419,7 +419,7 @@ async function copyShineLevels(bytes, copy) {
  * `game` — читатель игры игрока, `images` — свои картинки отделки,
  * `compile` — нативный хост (листы квартала в моделях мест снаружи, копии колонок).
  */
-export async function buildShopFiles(input, { game = null, images = new Map(), compile = null, stateDir = "", emblems = new Map(), lights = null } = {}) {
+export async function buildShopFiles(input, { game = null, images = new Map(), compile = null, stateDir = "", emblems = new Map(), lights = null, lod = null } = {}) {
   const project = normalizeShopsProject(input);
   if (shopsProjectIsStock(project)) return { files: [], patches: [], report: { stock: true } };
   if (!game) throw new Error("Интерьеры собираются из файлов вашей игры — подключите GTA V.");
@@ -535,9 +535,15 @@ export async function buildShopFiles(input, { game = null, images = new Map(), c
     report.lights = (report.lights || 0) + count;
   }
   /* Снаружи: места, колонки, свои колонки станций — тем же пакетом (и постоянные типы копий). */
-  const outside = await buildShopOutsideFiles(project.outside, { game, compile, stateDir: stateDir || undefined, sourceOf, emblems, clones });
+  const outside = await buildShopOutsideFiles(project.outside, { game, compile, stateDir: stateDir || undefined, sourceOf, emblems, clones, lod });
   const names = new Set(files.map((file) => file.name.toLowerCase()));
+  /* Дальний уровень места, что делит файл с помещением, остаётся помещению: его правка уже в файле. */
+  const farNames = new Set(outside.patches.filter((patch) => patch.lod).map((patch) => patch.file.toLowerCase()));
   for (const file of outside.files) {
+    if (farNames.has(file.name.toLowerCase()) && names.has(file.name.toLowerCase())) {
+      outside.patches = outside.patches.filter((patch) => !(patch.lod && patch.file.toLowerCase() === file.name.toLowerCase()));
+      continue;
+    }
     if (names.has(file.name.toLowerCase())) throw new Error(`Файл ${file.name} правят и помещение, и место снаружи — обновите опись Astral.`);
     files.push(file);
   }
@@ -545,5 +551,5 @@ export async function buildShopFiles(input, { game = null, images = new Map(), c
   report.outside = outside.report;
   report.missing.push(...outside.report.missing);
   if (report.missing.length && !files.length) throw new Error(`В игре нет файлов помещений (${report.missing.slice(0, 3).join(", ")}) — проверьте GTA V.`);
-  return { files, patches, report };
+  return { files, patches, report, ...(outside.report.lod ? { lodReport: outside.report.lod } : {}) };
 }

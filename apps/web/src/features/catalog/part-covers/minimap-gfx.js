@@ -567,13 +567,17 @@ const barOf = (rig, row) => {
 const troughOf = (rig, row) =>
   stripeOf(rig, row.trough, rig[row.troughTone]?.rgba, row.troughPull(rig))?.rect ?? null;
 
-// Лента под радаром — безымянная фигура самого контейнера.
-const ribbonOf = ({ atlas, hub }) => {
+// Лента под радаром — безымянная фигура самого контейнера. Автор кладёт на её место и свой рисунок (tresk: логотип «812»): фигура из нескольких
+// заливок получает `drawing` — слои контуров, а не один прямоугольник цвета первой заливки. Штатная лента в одну заливку — как была.
+const ribbonOf = (rig) => {
+  const { atlas, hub } = rig;
   const spot = atlas.anon(hub.id);
   const box = spot && atlas.boxOf(spot.characterId, 0);
   if (!box) return null;
   const rgba = tint(atlas.toneOf(spot.characterId).rgba, spot.cxform);
-  return dressed(stageRect(box, inPoints(spot.matrix)), rgba);
+  const band = dressed(stageRect(box, inPoints(spot.matrix)), rgba);
+  const { mark, unread } = symbolOf(rig, spot.characterId, inPoints(spot.matrix), [spot.cxform]);
+  return band && mark?.layers.length > 1 && unread === 0 ? { ...band, drawing: mark } : band;
 };
 
 // Окно радара на сцене: фигура, чьи стороны лежат в пределах этой погрешности (точки сцены) от сторон `MINIMAP_RADAR`, — вуаль окна.
@@ -702,15 +706,16 @@ const markParts = (rig, id, matrix, tints, depth) => {
 
 // Символ игры из фильма: слои сплошных заливок снизу вверх с цветом размещений. Не сплошные заливки и обводки не читаются — их число в unread.
 // hidden — слои, что есть, но цветовое преобразование размещения свело альфу к нулю (автор спрятал символ).
-const markOf = (rig, name) => {
+const markOf = (rig, name) => symbolOf(rig, rig.gfx.exports.get(name), FLAT, []);
+
+const symbolOf = (rig, id, placed, outer) => {
   const empty = { mark: null, unread: 0, hidden: 0 };
-  const id = rig.gfx.exports.get(name);
   if (id === undefined) return empty;
   const tally = { ...empty };
   const layers = [];
   const ends = [];
   try {
-    markParts(rig, id, FLAT, [], 0).forEach(({ tag, matrix, tints }) => {
+    markParts(rig, id, placed, outer, 0).forEach(({ tag, matrix, tints }) => {
       const shape = readShape(rig.gfx.bytes, tag);
       tally.unread += (shape.edges ?? []).some((e) => e.line >= 0) ? 1 : 0;
       shape.fills.forEach((fill, index) => {

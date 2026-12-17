@@ -323,9 +323,15 @@ export function createApp({ bridge, params = new URLSearchParams(), storage = wi
     const open = snapshot.init?.open === true;
     if (snapshot.submitting || (!open && !isCodeComplete(body))) return undefined;
     put({ lastCode: body, submitting: true, ...nulls("fieldError", "notice") });
+    const before = snapshot.confirmed;
     const res = await outcome("submitCode", () => (open ? {} : { code: fullCode(body) }));
     if (res.failed) {
       put(codeRefusedPatch(res.err));
+      return undefined;
+    }
+    // Код сайта сервер подтверждает сам: событие activation.confirmed приходит раньше ответа, и экран уже ушёл дальше.
+    if (store.get().confirmed !== before) {
+      put({ submitting: false });
       return undefined;
     }
     try {

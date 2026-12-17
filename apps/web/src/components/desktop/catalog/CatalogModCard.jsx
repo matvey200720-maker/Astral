@@ -11,7 +11,7 @@ import StockCoverNote from "./StockCoverNote.jsx";
 import CartButton from "../../../features/cart/CartButton.jsx";
 import SoundFace, { faceVariant } from "./SoundFace.jsx";
 import WeeklyTileCart from "../../../features/weekly/WeeklyTileCart.jsx";
-import { catalogDownloadCount } from "../../../catalog-utils.js";
+import { catalogDownloadCount, variantPairName } from "../../../catalog-utils.js";
 import { coverThumbUrl, useCoverThumbWidth } from "../../../utils/cover-thumb.js";
 import { modPhotosAhead } from "../../../utils/photo-ahead.js";
 import { catalogMediaPresentation, coverFor, hasOwnCover } from "../../../utils/catalogMedia.js";
@@ -64,8 +64,8 @@ const weaponNames = (row) => row.weapons.map(({ name, catalog }) => tr(name) || 
 const NAME_RULES = {
   pack: ({ mod }) => soundPackName(mod.name),
   set: ({ language, owner }) => [mappingSetWords(language).kind, owner?.name].filter(Boolean).join(" · "),
-  part: ({ mod, language }) => localPartName(mod.name, language, partNamePrefixes(mod)),
-  plain: ({ mod }) => mod.name,
+  part: ({ mod, allMods, language }) => localPartName(variantPairName(mod, allMods), language, partNamePrefixes(mod)),
+  plain: ({ mod, allMods }) => variantPairName(mod, allMods),
 };
 
 // Звук на карточке — полоска голоса на месте обложки (05.12.2026): найденный поиском звук пака, иначе первый звук; нажатие на волну
@@ -185,7 +185,7 @@ const CatalogModCard = (props) => {
   const { look, src, scrolled, fill } = useArt(mod, cover);
   const found = classify(mod, mods, redux);
   const { kind } = found;
-  const shownName = NAME_RULES[kind]({ mod, language, owner: found.owner });
+  const shownName = NAME_RULES[kind]({ mod, allMods: props.allMods ?? mods, language, owner: found.owner });
   // Подпись сердца: у части редукса — переведённое название, у пака и набора — имя записи.
   const favoriteName = kind === "part" ? shownName : mod.name;
 

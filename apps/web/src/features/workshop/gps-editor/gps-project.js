@@ -12,7 +12,8 @@ import {
   normalizeGpsWork,
 } from "@modovik/minimap-contract/gps";
 
-export const GPS_DEFAULT_NAME = "Мои метка и GPS";
+/* «Моя метка и GPS» (16.12.2026, было «Мои метка…»): имя для новых работ; уже сохранённые имена остаются как были. */
+export const GPS_DEFAULT_NAME = "Моя метка и GPS";
 
 export function createGpsProject() {
   return { schema: GPS_SCHEMA_VERSION, name: "", ...createDefaultGpsWork() };

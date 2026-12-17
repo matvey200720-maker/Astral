@@ -119,6 +119,9 @@ export function ModCardActions({ view, size = "lg", className = "" }) {
   };
   /* Занятая кнопка — дверь к подробностям: «Загрузки» сами не открываются. */
   const busy = install.state === "running" || install.state === "queued";
+  /* Установка ещё готовится (строки очереди нет, `ModDetailPage.jsx`): подробностей в «Загрузках» пока нет — нажатие ничего не открывает. */
+  const starting = Boolean(plan.active?.starting);
+  const openDetails = starting ? undefined : () => requestDownloadsPanel();
   const classes = `mod-card-actions${className ? ` ${className}` : ""}`;
   /* «Установить» и «Компоненты» — одной строкой (владелец, 24.10.2026 ночью): главное решение страницы и всё, что в паке. */
   if (isCatalogBundle(mod))
@@ -176,8 +179,8 @@ export function ModCardActions({ view, size = "lg", className = "" }) {
           <Button
             size={size}
             className={`mod-card-install is-${install.state}`}
-            onClick={busy ? () => requestDownloadsPanel() : plan.onInstall}
-            title={busy ? actionCopy.detailsHint : undefined}
+            onClick={busy ? openDetails : plan.onInstall}
+            title={busy && !starting ? actionCopy.detailsHint : undefined}
             aria-busy={busy || undefined}
             {...install.button}
           />
@@ -237,8 +240,8 @@ export function ModCardActions({ view, size = "lg", className = "" }) {
         <Button
           size={size}
           className={`mod-card-install is-${install.state}`}
-          onClick={busy ? () => requestDownloadsPanel() : plan.onInstall}
-          title={busy ? actionCopy.detailsHint : undefined}
+          onClick={busy ? openDetails : plan.onInstall}
+          title={busy && !starting ? actionCopy.detailsHint : undefined}
           aria-busy={busy || undefined}
           {...install.button}
         />

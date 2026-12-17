@@ -1,3 +1,4 @@
+import { hiddenMailbox } from "./hidden-mailbox.js";
 import { runCacheHousekeepingNow } from "./cache-housekeeping.js";
 
 export function registerStorageIpc({
@@ -12,7 +13,7 @@ export function registerStorageIpc({
 }) {
   const sendProgress = (event) => (progress) => {
     if (!event.sender.isDestroyed()) {
-      event.sender.send(IPC.STORAGE_PROGRESS, progress);
+      hiddenMailbox.send(event.sender, IPC.STORAGE_PROGRESS, progress);
     }
   };
 
@@ -21,7 +22,7 @@ export function registerStorageIpc({
   );
   handleIpc(IPC.OPEN_CACHE_DIRECTORY, (event) =>
     trusted(event, async () => {
-      const { cachePath } = await desktopStorage().status();
+      const { cachePath } = await desktopStorage().cacheFolder();
       const error = await shell.openPath(cachePath);
       if (error) throw new Error(error);
       return { opened: true };

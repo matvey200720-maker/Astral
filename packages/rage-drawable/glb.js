@@ -282,6 +282,21 @@ export function imageContentKey(bytes) {
 
 // ---- модель целиком ----
 
+/**
+ * Карта нормалей игры → карта нормалей glTF. Карты GTA лежат в соглашении
+ * DirectX (зелёный канал смотрит вниз по v), а glTF и всё, что его читает
+ * (three.js, Blender), ждут OpenGL: без переворота зелёного канала рельеф
+ * стволов и одежды светится с обратной стороны — выемки выглядят выпуклыми.
+ * Возвращает копию: картинку держит вызывающий, у него она может быть в
+ * кэше и идти ещё в другие места.
+ */
+export function normalPictureForGltf(rgba) {
+  const out = new Uint8Array(rgba.length);
+  out.set(rgba);
+  for (let at = 1; at < out.length; at += 4) out[at] = 255 - out[at];
+  return out;
+}
+
 // Накопитель материалов и картинок: общие картинки по ключу «роль:имя», материалы по тождеству значения.
 class Wardrobe {
   constructor({ textureFor, encodePng, materialName, imageKeys }) {
@@ -300,7 +315,8 @@ class Wardrobe {
 
     const picture = await this.textureFor?.(material, role);
     if (!picture || !this.encodePng) return undefined;
-    const bytes = await this.encodePng(picture.rgba, picture.width, picture.height);
+    const rgba = role === "normal" ? normalPictureForGltf(picture.rgba) : picture.rgba;
+    const bytes = await this.encodePng(rgba, picture.width, picture.height);
     this.images.push({
       bytes,
       mimeType: "image/png",

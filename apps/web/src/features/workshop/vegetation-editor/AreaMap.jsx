@@ -14,6 +14,9 @@ import {
   VEGETATION_WORLD,
 } from "@modovik/climb-contract/recolor/vegetation";
 
+/* Выбранный на карте район: кольцо вокруг подписи и метка участка, что показывает кадр («Засаженность вживую»). */
+const FOCUS = [244, 248, 238];
+
 /* Свет выбранного района и тон невыбранного; густота — прозрачностью. */
 const CHOSEN = [127, 196, 73];
 const OTHER = [120, 128, 138];
@@ -26,7 +29,7 @@ const MEDIANS = [240, 120, 64];
  *  рисунком — обложка травы редукса (`part-covers/world-places-cover.js`).
  *  `planting` — засаженность `{ value, roads, medians, areas }`: где встанут
  *  ряды вдоль дорог и полосы с клумбами (сетка 50 м плана посадки). */
-export function paintAreaMap(canvas, chosen, planting = null) {
+export function paintAreaMap(canvas, chosen, planting = null, focus = null) {
   const grid = VEGETATION_WORLD.grid;
   const context = canvas?.getContext?.("2d");
   if (!context || !grid) return;
@@ -61,6 +64,8 @@ export function paintAreaMap(canvas, chosen, planting = null) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   for (const area of VEGETATION_AREAS) {
+    /* Врезка у кадра участка (есть `focus`): подписаны не все девять районов — в ней они наползали бы друг на друга, — а только показанный. */
+    if (focus && area.id !== focus.area) continue;
     const centre = VEGETATION_WORLD.areas?.[area.id]?.centre;
     if (!centre) continue;
     const x = left + ((centre[0] - grid.x0) / grid.cell) * cell;
@@ -71,6 +76,66 @@ export function paintAreaMap(canvas, chosen, planting = null) {
     context.fillStyle = chosen.has(area.id) ? "#f4f8ee" : "#c8ced6";
     context.fillText(area.label, x, y);
   }
+  if (focus) paintFocus(context, focus, { left, top, cell, grid });
+}
+
+/* Метка участка: кольцо с точкой в той точке карты, что показывает кадр. */
+function paintFocus(context, focus, { left, top, cell, grid }) {
+  const [wx, wy] = focus.point || [];
+  if (!Number.isFinite(wx) || !Number.isFinite(wy)) return;
+  const x = left + ((wx - grid.x0) / grid.cell) * cell;
+  const y = top + (grid.rows - (wy - grid.y0) / grid.cell) * cell;
+  const radius = Math.max(5, cell * 2.4);
+  const [r, g, b] = FOCUS;
+  context.lineWidth = Math.max(2, radius / 4);
+  context.strokeStyle = "rgba(8, 10, 12, 0.85)";
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.stroke();
+  context.lineWidth = Math.max(1.5, radius / 6);
+  context.strokeStyle = `rgb(${r}, ${g}, ${b})`;
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.stroke();
+  context.fillStyle = `rgb(${r}, ${g}, ${b})`;
+  context.beginPath();
+  context.arc(x, y, Math.max(1.5, radius / 4), 0, Math.PI * 2);
+  context.fill();
+}
+
+/**
+ * Район под точкой карты (`x`, `y` — в долях рамки 0…1, север вверху): район клетки с растительностью, а у пустой клетки —
+ * ближайший по середине подписи. `null`, если карты нет.
+ */
+export function areaAtMapPoint(fx, fy, width, height) {
+  const grid = VEGETATION_WORLD.grid;
+  if (!grid || !(width > 0) || !(height > 0)) return null;
+  const cell = Math.min(width / grid.cols, height / grid.rows);
+  const left = (width - cell * grid.cols) / 2;
+  const top = (height - cell * grid.rows) / 2;
+  const px = fx * width;
+  const py = fy * height;
+  const column = Math.floor((px - left) / cell);
+  const row = grid.rows - 1 - Math.floor((py - top) / cell);
+  const code = grid.data[row]?.charCodeAt(column) - 48;
+  if (Number.isFinite(code) && code % 4) {
+    const area = VEGETATION_AREAS[Math.floor(code / 4) - 1];
+    if (area) return area.id;
+  }
+  const wx = grid.x0 + ((px - left) / cell) * grid.cell;
+  const wy = grid.y0 + (grid.rows - (py - top) / cell) * grid.cell;
+  let best = null;
+  let near = Infinity;
+  for (const area of VEGETATION_AREAS) {
+    const centre = VEGETATION_WORLD.areas?.[area.id]?.centre;
+    if (!centre) continue;
+    const distance = Math.hypot(centre[0] - wx, centre[1] - wy);
+    if (distance < near) {
+      near = distance;
+      best = area.id;
+    }
+  }
+  return best;
 }
 
 /* Посадка: клетки 50 м с местами до выбранной ступени — точками поверх карты. */
@@ -118,11 +183,24 @@ function paintPlanting(context, planting, { left, top, cell, grid }) {
   }
 }
 
-export default function AreaMap({ areas = [], label = "", planting = null }) {
+/**
+ * Карта районов. `focus` — `{ area, point }`: район, что показывает кадр участка, и его точка на карте; `onPick(район)` —
+ * щелчок по карте выбирает район для кадра (клавиатура — выбор района над кадром).
+ */
+export default function AreaMap({
+  areas = [],
+  label = "",
+  planting = null,
+  focus = null,
+  onPick = null,
+}) {
   const frameRef = useRef(null);
   const canvasRef = useRef(null);
   const [size, setSize] = useState([0, 0]);
   const key = areas.join(",");
+  const focusKey = focus?.point
+    ? `${focus.area}|${focus.point[0]},${focus.point[1]}`
+    : "";
   /* Посадка: ступень и части засаженности — ключом, чтобы холст не перерисовывался зря. */
   const plantingKey = planting?.value
     ? JSON.stringify([
@@ -161,15 +239,36 @@ export default function AreaMap({ areas = [], label = "", planting = null }) {
       plan
         ? { value: plan[0], roads: plan[1], medians: plan[2], areas: plan[3] }
         : null,
+      focusKey ? { area: focus.area, point: focus.point } : null,
     );
-  }, [key, plantingKey, size]);
+    // Метка участка — отпечатком (`focusKey`), а не новым объектом.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, plantingKey, size, focusKey]);
+
+  const pick = (event) => {
+    const frame = frameRef.current;
+    if (!onPick || !frame) return;
+    const box = frame.getBoundingClientRect();
+    const area = areaAtMapPoint(
+      (event.clientX - box.left) / box.width,
+      (event.clientY - box.top) / box.height,
+      box.width,
+      box.height,
+    );
+    if (area) onPick(area);
+  };
 
   return (
     <div
       ref={frameRef}
-      className="vegetation-ground vegetation-area-map"
+      className={
+        onPick
+          ? "vegetation-ground vegetation-area-map is-pickable"
+          : "vegetation-ground vegetation-area-map"
+      }
       role="img"
       aria-label={label}
+      onClick={onPick ? pick : undefined}
     >
       <canvas ref={canvasRef} className="vegetation-ground-plane" />
     </div>

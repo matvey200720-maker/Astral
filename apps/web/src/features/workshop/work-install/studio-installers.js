@@ -90,11 +90,47 @@ const forgetInstalled = (key) =>
 const lastActiveInstall = (project, installKind) =>
   (project?.installations ?? []).findLast((one) => one.kind === installKind && one.status === "active");
 
+/*
+ * Работа, которую человек собрал сам на этом компьютере (16.12.2026): код работы несёт описание без картинок
+ * (`shared-map.js`, `docs/WORKSHOP-WORKS.md`), а проект с картинками лежит здесь же. Ставить такую работу надо из него,
+ * а не из безкартиночной копии, иначе свои значки карты, метки, эмблемы и картинка метки GPS остаются штатными, а в
+ * «Моих работах» появляется двойник. Тот же проект — когда его описание без картинок совпало с кодом слово в слово.
+ */
+async function authorProjectOf({ store, kind, incoming }) {
+  const candidates = store
+    .readWorkshopProjects()
+    .filter(
+      (one) =>
+        one.sourceModId === incoming.sourceModId &&
+        one.name === incoming.name &&
+        one.assets?.length,
+    );
+  if (!candidates.length) return null;
+  const { studioCode, readWorkCode } =
+    await import("../works/work-transfer.js");
+  const modules = WORK_KINDS[kind].modules;
+  const carried = (project) =>
+    JSON.stringify(modules.map((id) => project.modules?.[id] ?? null));
+  const wanted = carried(incoming);
+  for (const one of candidates) {
+    const shared = await studioCode(one, kind)
+      .then(({ code }) => readWorkCode(code))
+      .catch(() => null);
+    const sample = shared?.templates?.[0];
+    if (
+      sample &&
+      carried(store.migrateWorkshopProject(sample.project)) === wanted
+    )
+      return one;
+  }
+  return null;
+}
+
 // Настройки большой карты → данные для installWorldMap, пока всё тяжёлое грузится по требованию.
 async function prepareWorldMap({ saved, report }) {
   const config = saved.modules["world-map"];
   const base = config.base;
-  const [game, vector, baseModule, templates, render, measure, tones] = await Promise.all([
+  const [game, vector, baseModule, templates, render, measure, tones, sceneAssets] = await Promise.all([
     import("../../../components/desktop/workshop/world-map-game.js"),
     import("@modovik/vector-map"),
     import("../../../components/desktop/workshop/world-map-base.js"),
@@ -102,6 +138,7 @@ async function prepareWorldMap({ saved, report }) {
     import("../../../components/desktop/workshop/world-map-render.js"),
     import("../../../components/desktop/workshop/world-map-text-measure.js"),
     import("../../../components/desktop/workshop/world-map-label-tones.js"),
+    import("../../../components/desktop/workshop/world-map-customizer/scene-asset-urls.js"),
   ]);
 
   // 1. Плитки: у «игры» и «шаблона» они из игрока, у остальных основ их нет.
@@ -142,7 +179,17 @@ async function prepareWorldMap({ saved, report }) {
     await vector.loadMajesticMarks();
   }
   await vector.ensureLabelMeshes(config);
-  const sceneContext = { atlas, tiles, landTiles, assets: {}, baseImage: null, template };
+  /* Свои картинки проекта (метки, эмблемы, значки карты) — той же таблицей, что у окна: без неё установка не из окна
+     рисует карту без них, а свои значки приходят без картинок и остаются штатными. */
+  const projectAssets = await sceneAssets.readSceneAssetUrls(config, saved);
+  const sceneContext = {
+    atlas,
+    tiles,
+    landTiles,
+    assets: projectAssets.urls,
+    baseImage: null,
+    template,
+  };
   const sceneFor = (extra) => vector.buildMapScene(config, { ...sceneContext, ...extra });
   const bare = { baseRaster: null, baseProcessed: false };
 
@@ -179,6 +226,7 @@ async function prepareWorldMap({ saved, report }) {
     try {
       processor.dispose();
     } finally {
+      projectAssets.release();
       game.releaseWorldMapGameTiles(read);
     }
   };
@@ -226,7 +274,10 @@ export async function studioRequest(kind, template, options = {}) {
     addStudioWork(created.id, { origin: WORK_ORIGIN });
     return created;
   };
-  const project = store.readWorkshopProjects().find(sameWork) ?? (create ? enrol() : null);
+  const project =
+    store.readWorkshopProjects().find(sameWork) ??
+    (await authorProjectOf({ store, kind, incoming })) ??
+    (create ? enrol() : null);
 
   const projectId = project ? project.id : template.project.id;
   const key = `${apply.studioInstallKind(moduleName)}:${projectId}`;

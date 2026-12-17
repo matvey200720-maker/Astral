@@ -83,4 +83,22 @@ export const zoneOwnCovers1311 = {
     "Wolken: Dichteblätter aus der Datei des Autors (heller heißt dichter)",
     "Chmury: arkusze gęstości z pliku autora (jaśniej znaczy gęściej)",
   ],
+  "Облака в файле автора те же, что в игре": [
+    "Хмари у файлі автора ті самі, що в грі",
+    "The clouds in the author's file are the same as in the game",
+    "Die Wolken in der Datei des Autors sind dieselben wie im Spiel",
+    "Chmury w pliku autora są takie same jak w grze",
+  ],
+  "Облака из файла автора под его таймциклом": [
+    "Хмари з файлу автора під його таймциклом",
+    "Clouds from the author's file under their timecycle",
+    "Wolken aus der Datei des Autors unter dessen Timecycle",
+    "Chmury z pliku autora pod jego timecyclem",
+  ],
+  "Облака из файла автора под небом игры": [
+    "Хмари з файлу автора під небом гри",
+    "Clouds from the author's file under the game's sky",
+    "Wolken aus der Datei des Autors unter dem Himmel des Spiels",
+    "Chmury z pliku autora pod niebem z gry",
+  ],
 };

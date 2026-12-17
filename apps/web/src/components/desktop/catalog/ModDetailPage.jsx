@@ -1,4 +1,4 @@
-import { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ClipPlayer from "../../ui/ClipPlayer.jsx";
 import AuthorPage from "./AuthorPage.jsx";
 import ModOpeningFrame from "./ModOpeningFrame.jsx";
@@ -100,6 +100,10 @@ const installSoon = (finish) => {
   void Promise.resolve().then(finish);
 };
 
+/* Строка «ставится» на то время, пока установка готовится (грант и план: у пака на 400 файлов это секунды), а в очереди её ещё нет: кнопка уже в «очереди», а не мёртвая
+   (16.12.2026, «Установить» у ганпака «не реагирует»). Настоящая строка очереди, как появится, её заменит. */
+const STARTING_ROW = Object.freeze({ operation: "install", progress: 0, starting: true });
+
 // Каталог страницы: сначала образцы витрины, потом каталог; одинаковый id — одна запись, побеждает поздняя.
 const glue = (showcase, catalog) => {
   const byId = new Map();
@@ -153,9 +157,15 @@ const coverItemOf = (mod) => {
   return width ? { src, width } : src;
 };
 
+/*
+ * Кадр оптики снайперки, что печь кладёт в галерею прицела (`source` …-sniper-scope.webp): слайдом не идёт (владелец 16.12.2026: снайперка — в той же карточке прицела,
+ * пунктом «Снайперка» в списке «Оружие» живого вида, отдельного кадра не нужно).
+ */
+const isSniperScopeFrame = (item) => typeof item?.source === "string" && item.source.includes("sniper-scope");
+
 const framesOf = (mod) => {
   const sheet = skyCycleOf(mod)?.url;
-  const gallery = mod.gallery ? mod.gallery.filter((item) => !sheet || (item?.url ?? item?.src ?? item) !== sheet) : [];
+  const gallery = mod.gallery ? mod.gallery.filter((item) => (!sheet || (item?.url ?? item?.src ?? item) !== sheet) && !isSniperScopeFrame(item)) : [];
   const sources = [
     ["image", mod.media ?? []],
     ["image", [coverItemOf(mod)]],
@@ -431,9 +441,27 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
     `${ready ? "on" : "off"}:${active?.queueId ?? ""}`,
   );
 
-  const installTarget = () => {
-    onInstall?.(target);
+  /* Пока `onInstall` не вернулся — установка готовится: страница показывает «в очереди» и не принимает второго щелчка (`starting`). */
+  const [starting, setStarting] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const beginInstall = (run) => {
+    setStarting(true);
+    installSoon(async () => {
+      try {
+        await run();
+      } finally {
+        if (alive.current) setStarting(false);
+      }
+    });
   };
+
+  const installTarget = () => onInstall?.(target);
 
   // Какое окно одежды нужно этой установке: имя флага или пусто.
   const dialogFor = () => {
@@ -445,6 +473,7 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
 
   // Ветви по порядку; ничего не возвращает ни одна: наружу не уходит ни шаг установки, ни ответ обработчиков.
   const handleInstall = () => {
+    if (starting) return;
     if (active?.failed && onRetry) {
       installSoon(() => {
         onRetry(active.queueId);
@@ -457,7 +486,7 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
       const dialog = dialogFor();
       /* Вещь одежды ставится только после выбора, «на что поставить»: окно открывается всегда, без тихой установки. */
       if (dialog) setOpen(dialog, true);
-      else installSoon(installTarget);
+      else beginInstall(installTarget);
     }
   };
 
@@ -469,17 +498,13 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
             choice: { ...choice, ...record, targets: record.targets ?? [record.target] },
           }))
         : [{ mod: target, choice }];
-      installSoon(() => {
-        steps.forEach((step) => onInstall?.({ ...step.mod, clothingChoice: step.choice }));
-      });
+      beginInstall(() => Promise.all(steps.map((step) => onInstall?.({ ...step.mod, clothingChoice: step.choice }))));
     },
     place: () => {
-      installSoon(installTarget);
+      beginInstall(installTarget);
     },
     tattoo: ({ picks }) => {
-      installSoon(() => {
-        onInstall?.({ ...target, tattooSetChoice: { picks } });
-      });
+      beginInstall(() => onInstall?.({ ...target, tattooSetChoice: { picks } }));
     },
   };
   const confirmDialog = (name) => (selection) => {
@@ -514,7 +539,7 @@ function useInstallFlow({ mod, target, ready, active, catalog, handlers }) {
     const dialog = dialogFor();
     if (dialog) setOpen(dialog, true);
   };
-  return { handleInstall, dialogs, movePlaced };
+  return { handleInstall, dialogs, movePlaced, starting };
 }
 
 /* ---------- редактор в том же кадре ---------- */
@@ -580,7 +605,7 @@ function ModPage(props) {
   /* Выбранное на карточке до ухода в редактор (ствол пака): один id — тот, под которым запись сделана и забирается (`props.mod`), а не показанный вариант `mod` (ревью 16.11.2026, находка 4); считается один раз за карточку, до того как `useEditorReturn` заберёт запись. */
   const returnPick = useMemo(() => peekEditorReturnPick(props.mod.id), [props.mod.id]);
   useEditorReturn(props.mod.id);
-  const { handleInstall, dialogs, movePlaced } = useInstallFlow({
+  const { handleInstall, dialogs, movePlaced, starting } = useInstallFlow({
     mod,
     target,
     ready,
@@ -595,15 +620,17 @@ function ModPage(props) {
   const openStandardFor = useStandardEditorOpener({ mod: props.mod, language, onNavigate });
   const openCatalogFor = useCatalogOpener({ mod: props.mod, onNavigate });
 
+  /* Настоящая строка очереди главнее; пока её нет, а установка готовится, — условная «ставится» (`STARTING_ROW`). */
+  const shownActive = active || (starting ? STARTING_ROW : null);
   const plan = pick(PLAN_KEYS, {
-    ...planFacts({ mod, kind, words, language, ready, active }),
+    ...planFacts({ mod, kind, words, language, ready, active: shownActive }),
     onInstall: handleInstall,
     /* Работа-набор ставится кнопкой «Установить», а в мастерскую ведёт вторая (`DesktopShell`: `options.openInWorkshop`). */
     onOpenWork: () => onInstall?.(mod, { openInWorkshop: true }),
     installMod: target,
     variantChoice,
     ready,
-    active,
+    active: shownActive,
   });
 
   const parts = pick(PARTS_KEYS, {

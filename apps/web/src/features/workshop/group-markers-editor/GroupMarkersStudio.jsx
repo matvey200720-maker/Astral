@@ -29,6 +29,12 @@ import EditorActions from "../../../components/ui/EditorActions.jsx";
 import EditorShell from "../../../components/ui/EditorShell.jsx";
 import { useSkyHistory } from "../../../components/desktop/workshop/useSkyHistory.js";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
+import { useGameRead } from "../../../hooks/useGameRead.js";
+import {
+  PICTURE_TIMEOUT_MS,
+  isBoundedTimeout,
+  withTimeout,
+} from "../../../utils/bounded.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import { useInstallRecord } from "../useInstallRecord.js";
@@ -148,11 +154,8 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
   /* --- Игра: листы меток --- */
 
   const [gameRoot, setGameRoot] = useState("");
-  const [state, setState] = useState(null);
-  const [failure, setFailure] = useState("");
+  const [connectFailure, setConnectFailure] = useState("");
   const [stockImages, setStockImages] = useState(() => new Map());
-  /* Габарит штатной накладки радара в точках экрана — пропорции её рисунка (из чтения игры). */
-  const overlayBoxes = useMemo(() => new Map((state?.marks || []).filter((entry) => entry.overlay?.box).map((entry) => [entry.id, entry.overlay.box])), [state]);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,24 +172,44 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
     };
   }, []);
 
+  /* Чтение игры кончается всегда — ответом, отказом или сроком, — а «Прочитать ещё раз» читает снова без перезапуска (16.12.2026). */
+  const stateRead = useGameRead(() => readGroupMarkers({ gameRoot }), {
+    enabled: Boolean(gameRoot),
+    key: gameRoot,
+  });
+  const state = stateRead.status === "ready" ? stateRead.value : null;
   useEffect(() => {
-    if (!gameRoot) return undefined;
-    let cancelled = false;
-    readGroupMarkers({ gameRoot })
-      .then((result) => {
-        if (cancelled) return;
-        setState(result || null);
-        /* Обложка полки рисуется без игры: листы запоминаются окном. */
-        rememberGroupMarkerStock(result);
-        setFailure(result ? "" : tr("главный процесс ещё не знает этого раздела — перезапустите Astral"));
-      })
-      .catch((error) => {
-        if (!cancelled) setFailure(sanitizeDesktopErrorMessage(error));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [gameRoot]);
+    /* Обложка полки рисуется без игры: листы запоминаются окном. */
+    if (stateRead.status === "ready") rememberGroupMarkerStock(stateRead.value);
+  }, [stateRead.status, stateRead.value]);
+  const readFailure =
+    stateRead.status === "error"
+      ? isBoundedTimeout(stateRead.error)
+        ? tr("игра не ответила вовремя")
+        : sanitizeDesktopErrorMessage(stateRead.error)
+      : stateRead.status === "ready" && !stateRead.value
+        ? tr(
+            "главный процесс ещё не знает этого раздела — перезапустите Astral",
+          )
+        : "";
+  const failure = connectFailure || readFailure;
+  const { reload: reloadState } = stateRead;
+  const readAgain = useCallback(() => {
+    setConnectFailure("");
+    reloadState();
+  }, [reloadState]);
+  const canReadAgain = Boolean(gameRoot) && stateRead.status === "error";
+
+  /* Габарит штатной накладки радара в точках экрана — пропорции её рисунка (из чтения игры). */
+  const overlayBoxes = useMemo(
+    () =>
+      new Map(
+        (state?.marks || [])
+          .filter((entry) => entry.overlay?.box)
+          .map((entry) => [entry.id, entry.overlay.box]),
+      ),
+    [state],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -240,7 +263,11 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
       setPictureBusy(true);
       setPictureError("");
       try {
-        const next = await importGroupMarkerPicture(file);
+        const next = await withTimeout(
+          () => importGroupMarkerPicture(file),
+          PICTURE_TIMEOUT_MS,
+          "group-marker-picture",
+        );
         setPictures((current) => new Map(current).set(next.asset, next));
         commit(
           (current) =>
@@ -255,7 +282,11 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
         );
         onNotice?.(`${tr("Своя картинка метки")}: ${next.name}`);
       } catch (error) {
-        setPictureError(humanFailure(error));
+        setPictureError(
+          isBoundedTimeout(error)
+            ? tr("Картинка не подготовилась вовремя — выберите её ещё раз")
+            : humanFailure(error),
+        );
       } finally {
         setPictureBusy(false);
       }
@@ -470,9 +501,12 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
       try {
         const chosen = await chooseGameInstallation();
         const selected = chosen?.path || chosen?.gameRoot || "";
-        if (selected) setGameRoot(selected);
+        if (selected) {
+          setConnectFailure("");
+          setGameRoot(selected);
+        }
       } catch (error) {
-        setFailure(humanFailure(error));
+        setConnectFailure(humanFailure(error));
       }
     };
   }, [gameRoot]);
@@ -537,6 +571,11 @@ export default function GroupMarkersStudio({ onExit, onNotice }) {
           {connectGame && (
             <Button variant="ghost" size="sm" onClick={connectGame}>
               {tr("Подключить GTA V")}
+            </Button>
+          )}
+          {canReadAgain && (
+            <Button variant="ghost" size="sm" onClick={readAgain}>
+              {tr("Прочитать ещё раз")}
             </Button>
           )}
         </EditorActions>

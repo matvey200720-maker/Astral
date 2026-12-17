@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-import { desktopHost } from "../../../api.js";
 import { tr } from "../../../locales/ui.js";
 import { useLook } from "../../../features/appearance/look.js";
 import * as updates from "../../../features/updates/index.js";
@@ -7,7 +5,10 @@ import { useUpdates } from "../../../features/updates/store.js";
 import { describe as describeUpdate } from "../../../features/updates/model.js";
 import { formatBytes } from "./format-bytes.js";
 import { restoreModsCopy } from "./restore-mods-copy.js";
-import { storageParts } from "./storage-parts.js";
+import { usageTotal } from "./storage-parts.js";
+import { usageKnown, useStorageStatus } from "./storage-status-store.js";
+
+export { useStorageStatus };
 
 /*
  * Живые значения у разделов левого меню («Пульт», 15.11.2026): человек видит, что стоит в разделе, не заходя в него.
@@ -15,33 +16,8 @@ import { storageParts } from "./storage-parts.js";
  * Чего приложение не сообщило (нет моста, нет ответа), того в меню нет — выдумывать нечего.
  */
 
-/** Ответ приложения о занятом месте; `refresh` меняется — спрашиваем заново (после «Хранилища» цифры другие). `skip` — ответ принесли сверху. */
-export function useStorageStatus(refresh = 0, skip = false) {
-  const [answer, setAnswer] = useState(null);
-  useEffect(() => {
-    if (skip) return undefined;
-    const host = desktopHost();
-    if (host == null || host.getStorageStatus == null) return undefined;
-    const watch = new AbortController();
-    host.getStorageStatus().then(
-      (reply) => {
-        if (!watch.signal.aborted) setAnswer(reply || null);
-      },
-      () => {},
-    );
-    return () => watch.abort();
-  }, [refresh, skip]);
-  return answer;
-}
-
-// Сумма частей места — та же, что у плитки «Место Astral» в «Общем».
-export function storageTotal(status) {
-  const labels = { mods: "", cache: "", backups: "", other: "" };
-  return storageParts(status, labels).reduce(
-    (sum, part) => sum + part.bytes,
-    0,
-  );
-}
+// Сумма частей места — одна на меню, «Общие» и «Хранилище» (`storage-parts.js: usageTotal`).
+export const storageTotal = usageTotal;
 
 /* Короткое слово о состоянии игры: цвет точки и подпись у «GTA V». */
 export function gameBrief(game) {
@@ -120,7 +96,8 @@ export function useNavMeta({
       </>
     );
 
-  if (storage) {
+  // Цифр ещё нет (приложение не считало) — в меню ничего: ноль там был бы неправдой.
+  if (usageKnown(storage)) {
     const total = storageTotal(storage);
     if (total > 0) meta.storage = formatBytes(total, language);
   }

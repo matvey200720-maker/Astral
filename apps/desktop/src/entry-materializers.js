@@ -22,16 +22,23 @@ import "./direct-base-tools.js";
  * ~600 КБ исходников), а старт главного процесса держит все модули в памяти до конца, хотя собираются записи только при установке и снятии мода. Переходник
  * ведёт себя как сам сборщик: все они асинхронные, аргументы и результат — те же. Модуль грузится один раз (кэш `import()`), следующие вызовы идут без задержки.
  */
+/* С переходником едут `withoutLayers` (очистка основы) и `overrides` (установка). */
+const lazy = (load, name) => {
+  const run = async (...args) => (await load())[name](...args);
+  for (const key of ["withoutLayers", "overrides"]) run[key] = async (...args) => (await load())[name][key]?.(...args);
+  return run;
+};
+
 export const ENTRY_MATERIALIZERS = Object.freeze({
-  tracerMaterializer: async (...args) => (await import("./tracer-composer.js")).materializeTracerEntry(...args),
-  ptfxTextureMaterializer: async (...args) => (await import("./ptfx-texture-composer.js")).materializePtfxTextureEntry(...args),
+  tracerMaterializer: lazy(() => import("./tracer-composer.js"), "materializeTracerEntry"),
+  ptfxTextureMaterializer: lazy(() => import("./ptfx-texture-composer.js"), "materializePtfxTextureEntry"),
   awcMaterializer: async (...args) => (await import("./audio-composer.js")).materializeAwcEntry(...args),
-  bloodRoutingMaterializer: async (...args) => (await import("./bloodfx-composer.js")).materializeBloodRoutingEntry(...args),
+  bloodRoutingMaterializer: lazy(() => import("./bloodfx-composer.js"), "materializeBloodRoutingEntry"),
   audioRelMaterializer: async (...args) => (await import("./audio-rel-composer.js")).materializeAudioRelEntry(...args),
   weaponsMetaMaterializer: async (...args) => (await import("./weapons-meta-composer.js")).materializeWeaponsMetaEntry(...args),
   timecycleMaterializer: async (...args) => (await import("./timecycle-composer.js")).materializeTimecycleEntry(...args),
   audioChunkMaterializer: async (...args) => (await import("./audio-chunk-composer.js")).materializeAudioChunkEntry(...args),
-  clipRowsMaterializer: async (...args) => (await import("./ptfx-clip-rows.js")).materializeClipRowsEntry(...args),
+  clipRowsMaterializer: lazy(() => import("./ptfx-clip-rows.js"), "materializeClipRowsEntry"),
   packContentMaterializer: async (...args) => (await import("./clothing-pack-place.js")).readPackContentXml(...args),
   /* Слой слотов звука в audioconfig.dat4.rel под банки паков (`audio-slots.js`, 20.11.2026). */
   audioSlotSettler: async (...args) => (await import("./audio-slots.js")).settleAudioSlots(...args),
@@ -39,6 +46,8 @@ export const ENTRY_MATERIALIZERS = Object.freeze({
   modelSafetyGuard: async (...args) => (await import("./model-safety-guard.js")).guardModelEntry(...args),
   /* Цифры HP и брони мини-карты автора — шрифтом с цифрами (`minimap-digit-font-guard.js`, 13.12.2026). */
   minimapDigitFontGuard: async (...args) => (await import("./minimap-digit-font-guard.js")).guardMinimapDigitFonts(...args),
+  /* Мод каталога под облегчённую игру — ужатыми текстурами тем же шагом (`slim-install-cut.js`, 16.12.2026). */
+  slimTextureCut: async (...args) => (await import("./closed-part/part-05.js")).slimTextureCut(...args),
 });
 
 setDefaultEntryMaterializers(ENTRY_MATERIALIZERS);

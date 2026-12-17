@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ImageSquare, YoutubeLogo } from "../../../../../ui/icons.jsx";
-import { PartSign } from "../../part-face.jsx";
 import { tr } from "../../../../../../locales/ui.js";
 import { coverThumbUrl } from "../../../../../../utils/cover-thumb.js";
 import { youtubePosterUrl } from "../../../../../../features/catalog/youtube-video.js";
@@ -13,7 +12,6 @@ export const frameTitle = (view, entry, kindLabel) => entry?.name || kindLabel |
 const thumbOf = (entry, cover) => {
   const { item } = entry;
   if (item.type === "youtube") return youtubePosterUrl(item.id, "mqdefault");
-  if (item.type === "sign") return "";
   const src = item.type === "sky" ? cover : item.type === "clip" ? item.poster || cover : item.type === "video" ? item.poster || item.thumbnail || cover : item.src || cover;
   return src ? coverThumbUrl(src, 360) : "";
 };
@@ -75,11 +73,9 @@ const Thumb = memo(function Thumb({ entry, index, current, name, src, onPick }) 
       title={name}
       onClick={() => onPick(index)}
     >
-      <span className={`xw-thumb-picture${entry.item.type === "sign" ? " is-sign" : ""}`} aria-hidden="true">
+      <span className="xw-thumb-picture" aria-hidden="true">
         {src !== null ? (
           src && <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
-        ) : entry.item.type === "sign" ? (
-          <PartSign part={entry.item.part} />
         ) : entry.item.type === "youtube" ? (
           <YoutubeLogo weight="fill" />
         ) : (

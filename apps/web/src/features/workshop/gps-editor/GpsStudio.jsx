@@ -38,6 +38,12 @@ import { loadMinimapField } from "../../../components/desktop/workshop/hud-previ
 import { fieldAligned } from "../../../components/desktop/workshop/blips/blips-scene.js";
 import { StageNote } from "../../../components/ui/StageOverlay.jsx";
 import useHistoryKeys from "../../../hooks/useHistoryKeys.js";
+import { useGameRead } from "../../../hooks/useGameRead.js";
+import {
+  PICTURE_TIMEOUT_MS,
+  isBoundedTimeout,
+  withTimeout,
+} from "../../../utils/bounded.js";
 import { useRememberedState } from "../../../section-memory.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import { useInstallRecord } from "../useInstallRecord.js";
@@ -145,16 +151,9 @@ export default function GpsStudio({ onExit, onNotice }) {
   /* --- Игра: цвета, значок, узлы дорог и карта --- */
 
   const [gameRoot, setGameRoot] = useState("");
-  const [base, setBase] = useState(null);
-  const [baseFailure, setBaseFailure] = useState("");
-  const [baseLoading, setBaseLoading] = useState(false);
+  const [connectFailure, setConnectFailure] = useState("");
   const [stockImage, setStockImage] = useState(null);
   const [field, setField] = useState(null);
-  /* Граф дорог — десятки тысяч узлов: он живёт в ссылке, а не в пропсах
-     (React в разработке расписывает пропсы), наружу — только номер версии. */
-  const graphRef = useRef(null);
-  const [graphVersion, setGraphVersion] = useState(0);
-  const [graphState, setGraphState] = useState("idle");
 
   useEffect(() => {
     let cancelled = false;
@@ -189,37 +188,55 @@ export default function GpsStudio({ onExit, onNotice }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!gameRoot) return undefined;
-    let cancelled = false;
-    setBaseLoading(true);
-    readGps({ gameRoot })
-      .then((result) => {
-        if (cancelled) return;
-        setBase(result || null);
-        setBaseFailure(result ? "" : tr("главный процесс ещё не знает этого раздела — перезапустите Astral"));
-      })
-      .catch((error) => {
-        if (!cancelled) setBaseFailure(sanitizeDesktopErrorMessage(error));
-      })
-      .finally(() => {
-        if (!cancelled) setBaseLoading(false);
-      });
-    setGraphState("loading");
-    readGpsGraph({ gameRoot })
-      .then((graph) => {
-        if (cancelled) return;
-        graphRef.current = graph?.nodes?.length ? graph.nodes : null;
-        setGraphState(graphRef.current ? "ready" : "missing");
-        setGraphVersion((value) => value + 1);
-      })
-      .catch(() => {
-        if (!cancelled) setGraphState("missing");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [gameRoot]);
+  /* Чтение игры кончается всегда — ответом, отказом или сроком, — а «Прочитать ещё раз» читает снова без перезапуска (16.12.2026). */
+  const baseRead = useGameRead(() => readGps({ gameRoot }), {
+    enabled: Boolean(gameRoot),
+    key: gameRoot,
+  });
+  const graphRead = useGameRead(() => readGpsGraph({ gameRoot }), {
+    enabled: Boolean(gameRoot),
+    key: gameRoot,
+  });
+  const base = baseRead.status === "ready" ? baseRead.value : null;
+  const baseLoading = baseRead.status === "loading";
+  const readFailure =
+    baseRead.status === "error"
+      ? isBoundedTimeout(baseRead.error)
+        ? tr("игра не ответила вовремя")
+        : sanitizeDesktopErrorMessage(baseRead.error)
+      : baseRead.status === "ready" && !baseRead.value
+        ? tr(
+            "главный процесс ещё не знает этого раздела — перезапустите Astral",
+          )
+        : "";
+  const baseFailure = connectFailure || readFailure;
+  /* Граф дорог — десятки тысяч узлов: он не уходит в пропсы (React в разработке расписывает пропсы). */
+  const graphNodes =
+    graphRead.status === "ready" && graphRead.value?.nodes?.length
+      ? graphRead.value.nodes
+      : null;
+  const graphState =
+    graphRead.status === "ready"
+      ? graphNodes
+        ? "ready"
+        : "missing"
+      : graphRead.status === "loading"
+        ? "loading"
+        : graphRead.status === "error"
+          ? isBoundedTimeout(graphRead.error)
+            ? "slow"
+            : "missing"
+          : "idle";
+  const { reload: reloadBase } = baseRead;
+  const { reload: reloadGraph } = graphRead;
+  const readAgain = useCallback(() => {
+    setConnectFailure("");
+    reloadBase();
+    reloadGraph();
+  }, [reloadBase, reloadGraph]);
+  const canReadAgain =
+    Boolean(gameRoot) &&
+    (baseRead.status === "error" || graphRead.status === "error");
 
   useEffect(() => {
     let cancelled = false;
@@ -236,17 +253,17 @@ export default function GpsStudio({ onExit, onNotice }) {
   const destination = useMemo(() => gpsDestination(destinationId, customPoint), [destinationId, customPoint]);
   const accuracy = project.route.accuracy;
   const routes = useMemo(() => {
-    const nodes = graphRef.current;
+    const nodes = graphNodes;
     if (!nodes) return null;
     return {
       stock: findGpsRoute(nodes, GPS_START, destination, "stock"),
       direct: findGpsRoute(nodes, GPS_START, destination, "direct"),
       server: findGpsRoute(nodes, GPS_START, GPS_SERVER_POINT, accuracy),
     };
-    // Граф — в ссылке: пересчёт по его версии.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphVersion, destination, accuracy]);
-  const distances = routes ? { stock: routes.stock?.distance, direct: routes.direct?.distance } : null;
+  }, [graphNodes, destination, accuracy]);
+  const distances = routes
+    ? { stock: routes.stock?.distance, direct: routes.direct?.distance }
+    : null;
 
   const serverChanged = gpsServerRoutesChanged(project).length > 0;
   const serverStock = project.server.routes[0] || GPS_DEFAULT_SERVER_ROUTE;
@@ -301,12 +318,20 @@ export default function GpsStudio({ onExit, onNotice }) {
       setPictureBusy(true);
       setPictureError("");
       try {
-        const next = await importGpsIconPicture(file);
+        const next = await withTimeout(
+          () => importGpsIconPicture(file),
+          PICTURE_TIMEOUT_MS,
+          "gps-picture",
+        );
         setPicture(next);
         commit((current) => ({ ...current, marker: { ...current.marker, icon: "custom", assetId: next.asset } }), null);
         onNotice?.(`Свой значок метки: ${next.name}`);
       } catch (error) {
-        setPictureError(humanFailure(error));
+        setPictureError(
+          isBoundedTimeout(error)
+            ? tr("Картинка не подготовилась вовремя — выберите её ещё раз")
+            : humanFailure(error),
+        );
       } finally {
         setPictureBusy(false);
       }
@@ -437,9 +462,12 @@ export default function GpsStudio({ onExit, onNotice }) {
       try {
         const chosen = await chooseGameInstallation();
         const selected = chosen?.path || chosen?.gameRoot || "";
-        if (selected) setGameRoot(selected);
+        if (selected) {
+          setConnectFailure("");
+          setGameRoot(selected);
+        }
       } catch (error) {
-        setBaseFailure(humanFailure(error));
+        setConnectFailure(humanFailure(error));
       }
     };
   }, [gameRoot]);
@@ -464,8 +492,13 @@ export default function GpsStudio({ onExit, onNotice }) {
         )
       : graphState === "loading"
         ? tr("Читаем узлы дорог вашей игры — пока линии по прямой.")
-        : tr("Линии — по прямой: узлов дорог без вашей игры нет.");
-  const iconUnread = project.marker.icon === "stock" && !stockImage && !baseLoading;
+        : graphState === "slow"
+          ? tr(
+              "Узлы дорог вашей игры не прочитались вовремя — линии по прямой.",
+            )
+          : tr("Линии — по прямой: узлов дорог без вашей игры нет.");
+  const iconUnread =
+    project.marker.icon === "stock" && !stockImage && !baseLoading;
   const iconLine =
     project.marker.icon === "stock"
       ? stockImage
@@ -478,7 +511,8 @@ export default function GpsStudio({ onExit, onNotice }) {
       : tr("Значок метки — тот силуэт, что уйдёт в игру, в цвете метки.");
   const serverLine = trFill("Маршрут сервера ведёт к «{0}» — так рисуется GPS сервера отмеченного цвета.", tr(GPS_SERVER_POINT.label));
 
-  const status = `${project.name || GPS_DEFAULT_NAME} · ${describeGpsProject(project)}`;
+  /* Имя по умолчанию — слово словаря, а не данные работы: без `tr` на de/pl/fr/en в шапке оставалась кириллица (аудит языка 16.12.2026). */
+  const status = `${project.name || tr(GPS_DEFAULT_NAME)} · ${describeGpsProject(project)}`;
   const applyTitle = !installable
     ? tr("Метки и GPS ставятся только в Astral Desktop")
     : !gameRoot
@@ -535,6 +569,11 @@ export default function GpsStudio({ onExit, onNotice }) {
           {connectGame && (
             <Button variant="ghost" size="sm" onClick={connectGame}>
               {tr("Подключить GTA V")}
+            </Button>
+          )}
+          {canReadAgain && (
+            <Button variant="ghost" size="sm" onClick={readAgain}>
+              {tr("Прочитать ещё раз")}
             </Button>
           )}
         </EditorActions>

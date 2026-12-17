@@ -3,11 +3,14 @@
  *
  * Прежде радар стоял всегда на одном месте — у Legion Square (`RADAR_SPOT`). У NICK REDUX V4 там край одной жёлтой зоны: её яркая кайма читалась как «толстая
  * дорога», а подпись автора «КУБЫ» обрезал верх рамки. Теперь место выбирается по файлам автора, без ролика:
- *   1. больше всего разных зон в кадре (зона видна, если её оттенок закрывает хотя бы 2 % кадра);
- *   2. ни одна подпись автора не обрезана рамкой: подпись целиком в кадре или целиком вне его;
- *   3. стрелка игрока (середина ширины, 0,77 высоты окна, `minimap-game-arrow.js`) не стоит на подписи;
- *   4. при равенстве — ближе к прежнему месту, затем меньше x, затем меньше y: кадр один и тот же при каждой печи.
- * Нет места хотя бы с одной зоной — прежнее `RADAR_SPOT`. Рамка — та, что рисует окно: ширина — охват радара игры (`radarGameSpan`), пропорция окна 179 : 115.
+ *   1. в кадре целиком читается подпись автора — по ней карту узнают (16.12.2026: у STRUGGLE и GRAY WORLD v2 под рамкой была голая дорога с полоской зоны). Из таких мест
+ *      берётся ближайшее к прежнему: карточки каталога стоят у «Кубов», и вид их владельцу нравится, какой он есть;
+ *   2. подписи нет нигде — зоны занимают заметную часть кадра (`solidShare`), а не полоску у края, затем больше разных зон (зона видна, если её оттенок закрывает
+ *      хотя бы 2 % кадра), затем ближе к прежнему месту;
+ *   3. при равенстве — меньше x, затем меньше y: кадр один и тот же при каждой печи.
+ * Место отбрасывается, если подпись обрезана рамкой (она целиком в кадре или целиком вне его), если на ней стоит стрелка игрока (середина ширины, 0,77 высоты
+ * окна, `minimap-game-arrow.js`) или цифры здоровья и брони (верх окна, `digitsShare`; без цифр места нет — это условие снимается).
+ * Нет места ни с зоной, ни с подписью — прежнее `RADAR_SPOT`. Рамка — та, что рисует окно: ширина — охват радара игры (`radarGameSpan`), пропорция окна 179 : 115.
  * Со штатными плитками игры выбор не вызывается (`shooter-service.js: minimapLayer`), там обложки прежние байт в байт.
  *
  * Зона и подпись — по геометрии APG1 (`@modovik/vector-map`: группы «высота + цвет», треугольники в метрах мира, y — на север):
@@ -36,6 +39,13 @@ export const SPOT_RULES = Object.freeze({
   step: 20,
   /** Доля кадра, которую должна закрыть зона, чтобы считаться видимой. */
   zoneShare: 0.02,
+  /** Зоны вместе закрывают не меньше этой доли кадра — место «с зоной», а не с её краем. */
+  solidShare: 0.15,
+  /** Цифры здоровья и брони — верх окна, доля его высоты: подпись под ними не читается. */
+  digitsShare: 0.16,
+  /** Читаемая подпись: высота и ширина рамки букв в долях кадра (мельче не прочесть, крупнее — не подпись, а рисунок из мелких треугольников). */
+  nameHeight: [0.06, 0.5],
+  nameWidth: [0.08, 0.85],
   /** Насыщенность цвета (наибольший канал минус наименьший, 0…255), с которой группа цветная. */
   zoneSaturation: 24,
   /** Оттенки ближе этого (градусы) — одна зона. */
@@ -44,6 +54,10 @@ export const SPOT_RULES = Object.freeze({
   textTriangles: 24,
   textSide: 17,
   textJoin: 8,
+  /** Яркий рисунок, который тянется дальше этого (м), — кайма зоны, а не подпись. */
+  contour: 600,
+  /** Поле между читаемой подписью и рамкой, доля ширины кадра: буквы не встают впритык к краю. */
+  nameMargin: 0.03,
   /** Цвет подписи: яркий (насыщенность от 150) или белый/чёрный (насыщенность до 16, наибольший канал от 200 или до 24). */
   vivid: 150,
   grey: 16,
@@ -85,7 +99,11 @@ export function groupRole(group, rules = SPOT_RULES) {
   const saturation = max - Math.min(...rgb);
   const triangles = Math.floor(group.positions.length / 6);
   const inked = saturation >= rules.vivid || (saturation <= rules.grey && (max >= rules.white || max <= rules.black));
-  if (inked && triangles >= rules.textTriangles && medianLongSide(group.positions) <= rules.textSide) return "label";
+  if (inked && triangles >= rules.textTriangles && medianLongSide(group.positions) <= rules.textSide) {
+    /* Яркая кайма из мелких треугольников — не буквы: у tresk, GODMODE (Majestic) и ЗАВИСИМОСТЬ она тянется на 2,5 км и склеивала «КУБЫ» в одну «подпись» на полгорода. */
+    const contour = saturation >= rules.vivid && labelBoxes([group], rules.textJoin).some((box) => Math.max(box.x1 - box.x0, box.y1 - box.y0) > rules.contour);
+    if (!contour) return "label";
+  }
   return saturation >= rules.zoneSaturation ? "zone" : null;
 }
 
@@ -191,34 +209,54 @@ export function frameAt(x, y, width) {
   return { frame, arrow: { x0: px - arrow, x1: px + arrow, y0: py - arrow, y1: py + arrow } };
 }
 
-/** Почему место не годится: подпись обрезана рамкой или под стрелкой; `""` — годится. */
-export function labelTrouble(x, y, width, labels) {
+/** Почему место не годится: подпись обрезана рамкой, под стрелкой или под цифрами (`digits` — доля верха окна, 0 — не проверять); `""` — годится. */
+export function labelTrouble(x, y, width, labels, digits = 0) {
   const { frame, arrow } = frameAt(x, y, width);
+  const clear = frame.y1 - digits * (frame.y1 - frame.y0);
   for (const box of labels) {
     if (!overlaps(box, frame)) continue;
     if (!inside(box, frame)) return "подпись обрезана рамкой";
     if (overlaps(box, arrow)) return "стрелка на подписи";
+    if (box.y1 > clear) return "цифры на подписи";
   }
   return "";
+}
+
+/** Подписи, которые в кадре прочтут: размер рамки букв в пределах `nameHeight` и `nameWidth` кадра шириной `width`. */
+function readableNames(labels, width, rules) {
+  const height = width / RADAR_FRAME_RATIO;
+  const within = (value, [low, high]) => value >= low && value <= high;
+  return labels.filter((box) => within((box.y1 - box.y0) / height, rules.nameHeight) && within((box.x1 - box.x0) / width, rules.nameWidth));
 }
 
 /**
  * Место радара на карте автора. `geometry` — разобранный APG1 (`decodePackGeometry`), `width` — охват кадра по ширине (м).
  * Ответ: `{ x, y, width, zones, moved }` — `width` прежняя (`RADAR_SPOT.width`: охват окна на строгом пути считает само окно), `zones` — зон в кадре,
- * `moved` — место не прежнее. Зон нет нигде — `RADAR_SPOT` и `zones: 0`.
+ * `moved` — место не прежнее. Ни зон, ни читаемых подписей — `RADAR_SPOT` и `zones: 0`.
  */
 export function pickRadarSpot(geometry, { width, rules = SPOT_RULES } = {}) {
   const groups = Array.isArray(geometry?.groups) ? geometry.groups : [];
   const roles = groups.map((group) => groupRole(group, rules));
   const zoneGroups = groups.filter((_, at) => roles[at] === "zone");
   const fallback = { x: RADAR_SPOT.x, y: RADAR_SPOT.y, width: RADAR_SPOT.width, zones: 0, moved: false };
-  if (!zoneGroups.length || !(width > 0)) return fallback;
+  if (!(width > 0)) return fallback;
+  /* Подписи автора, которые прочтут: белые или яркие буквы (чёрное — их обводка и дороги). Карта бывает и без зон, с одними надписями (STRUGGLE v1). */
+  const labelGroups = groups.filter((_, at) => roles[at] === "label");
+  const bright = labelGroups.filter((group) => Math.max(...rgbOf(group.color)) > rules.black);
+  const names = readableNames(labelBoxes(bright, rules.textJoin), width, rules);
+  if (!zoneGroups.length && !names.length) return fallback;
   const hues = zoneGroups.map((group) => hueOf(rgbOf(group.color)));
   const family = hueFamilies(hues, rules.hueGap);
-  const families = Math.max(...family.values()) + 1;
+  const families = Math.max(-1, ...family.values()) + 1;
 
-  /* Сетка зон — по рамке всех цветных треугольников с запасом в кадр. */
+  /* Сетка зон — по рамке всех цветных треугольников и читаемых подписей с запасом в кадр. */
   let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const box of names) {
+    minX = Math.min(minX, box.x0);
+    maxX = Math.max(maxX, box.x1);
+    minY = Math.min(minY, box.y0);
+    maxY = Math.max(maxY, box.y1);
+  }
   for (const group of zoneGroups) {
     const p = group.positions;
     for (let i = 0; i + 1 < p.length; i += 2) {
@@ -242,6 +280,7 @@ export function pickRadarSpot(geometry, { width, rules = SPOT_RULES } = {}) {
   const columns = a1 - a0 + 1;
   const rows = b1 - b0 + 1;
   const zones = new Uint8Array(columns * rows);
+  const filled = new Float32Array(columns * rows);
   const window = (center, half, origin, size) => [Math.ceil((center - half - origin) / cell - 0.5), Math.floor((center + half - origin) / cell - 0.5), size];
   const cover = new Uint8Array(grid.nx * grid.ny);
   const sums = new Int32Array((grid.nx + 1) * (grid.ny + 1));
@@ -267,26 +306,41 @@ export function pickRadarSpot(geometry, { width, rules = SPOT_RULES } = {}) {
         if (ci1 < ci0 || cj1 < cj0) continue;
         const stride = grid.nx + 1;
         const got = sums[(cj1 + 1) * stride + ci1 + 1] - sums[cj0 * stride + ci1 + 1] - sums[(cj1 + 1) * stride + ci0] + sums[cj0 * stride + ci0];
+        filled[b * columns + a] += got / total;
         if (got >= rules.zoneShare * total) zones[b * columns + a] += 1;
       }
     }
   }
 
-  /* По убыванию зон, затем ближе к прежнему месту, затем меньше x и y; первое место без бед с подписями. */
+  /* Места, где подпись автора стоит в кадре целиком и ниже цифр. */
+  const named = new Uint8Array(columns * rows);
+  const margin = rules.nameMargin * width;
+  for (const box of names) {
+    const fromA = Math.max(0, Math.ceil((box.x1 + margin - hw - RADAR_SPOT.x) / step) - a0);
+    const toA = Math.min(columns - 1, Math.floor((box.x0 - margin + hw - RADAR_SPOT.x) / step) - a0);
+    const fromB = Math.max(0, Math.ceil((box.y1 - hh * (1 - 2 * rules.digitsShare) - RADAR_SPOT.y) / step) - b0);
+    const toB = Math.min(rows - 1, Math.floor((box.y0 - margin + hh - RADAR_SPOT.y) / step) - b0);
+    for (let b = fromB; b <= toB; b += 1) for (let a = fromA; a <= toA; a += 1) named[b * columns + a] = 1;
+  }
+  const solid = (at) => (filled[at] >= rules.solidShare ? 1 : 0);
+
+  /* С подписью — ближе к прежнему месту; без подписи — зона заметна, больше зон, ближе; дальше меньше x и y. Первое место без бед с подписями. */
   const order = [];
-  for (let at = 0; at < zones.length; at += 1) if (zones[at] > 0) order.push(at);
+  for (let at = 0; at < zones.length; at += 1) if (zones[at] > 0 || named[at]) order.push(at);
   const placeOf = (at) => ({ x: RADAR_SPOT.x + (a0 + (at % columns)) * step, y: RADAR_SPOT.y + (b0 + Math.floor(at / columns)) * step });
   const distance = (at) => {
     const { x, y } = placeOf(at);
     return (x - RADAR_SPOT.x) ** 2 + (y - RADAR_SPOT.y) ** 2;
   };
-  order.sort((p, q) => zones[q] - zones[p] || distance(p) - distance(q) || placeOf(p).x - placeOf(q).x || placeOf(p).y - placeOf(q).y);
-  const labels = labelBoxes(groups.filter((_, at) => roles[at] === "label"), rules.textJoin);
-  for (const at of order) {
-    const { x, y } = placeOf(at);
-    if (labelTrouble(x, y, width, labels)) continue;
-    return { x, y, width: RADAR_SPOT.width, zones: zones[at], moved: x !== RADAR_SPOT.x || y !== RADAR_SPOT.y };
-  }
+  const byZones = (p, q) => (named[p] ? 0 : solid(q) - solid(p) || zones[q] - zones[p]);
+  order.sort((p, q) => named[q] - named[p] || byZones(p, q) || distance(p) - distance(q) ||placeOf(p).x - placeOf(q).x || placeOf(p).y - placeOf(q).y);
+  const labels = labelBoxes(labelGroups, rules.textJoin);
+  for (const digits of [rules.digitsShare, 0])
+    for (const at of order) {
+      const { x, y } = placeOf(at);
+      if (labelTrouble(x, y, width, labels, digits)) continue;
+      return { x, y, width: RADAR_SPOT.width, zones: zones[at], moved: x !== RADAR_SPOT.x || y !== RADAR_SPOT.y };
+    }
   return fallback;
 }
 

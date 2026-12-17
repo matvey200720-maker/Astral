@@ -6,6 +6,8 @@
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./blank": "./blank.js",
+    "./same-drawing": "./same-drawing.js",
     "./package.json": "./package.json"
   }
 }

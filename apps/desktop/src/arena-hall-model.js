@@ -11,6 +11,7 @@ export const applyArchetypeDictionaries = closedPart;
 export const applyHallOverlay = closedPart;
 export const archiveOfEntry = closedPart;
 export const createArenaHallProvider = closedPart;
+export const dictionariesForEngine = closedPart;
 export const folderTextureLists = closedPart;
 export const hashFromText = closedPart;
 export const indexHallFolder = closedPart;

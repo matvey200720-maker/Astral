@@ -1,5 +1,9 @@
 import { tr } from "../../../locales/ui.js";
-import { isLiveFinish, liveFinishBlob } from "../../../features/workshop/finish/live-finish.js";
+import { withTimeout } from "../../../utils/bounded.js";
+import {
+  isLiveFinish,
+  liveFinishBlob,
+} from "../../../features/workshop/finish/live-finish.js";
 import { projectMessage } from "./workshop-project/project-lang.js";
 const DB_NAME = "astral-workshop-assets";
 const STORE_NAME = "assets";
@@ -236,15 +240,95 @@ export async function workshopBlobBytes(blob) {
   });
 }
 
+/*
+ * Хранилище картинок работ — IndexedDB окна. Каждое обращение к нему кончается всегда (разбор «метки зависли», 16.12.2026):
+ *   • база не открылась за срок или занята другим окном — отказ, а не вечное ожидание;
+ *   • транзакция отменена без ошибки (диск полон: браузер присылает только `abort`) — отказ словами, а не обещание, которое
+ *     не кончается, а вместе с ним и «Идёт подготовка картинки…» в редакторах меток и значков;
+ *   • база закрывается и после отказа — раньше соединение оставалось открытым;
+ *   • срок на саму транзакцию (`TRANSACTION_LIMIT_MS`).
+ * Так же устроено хранилище обложек (`covers/cover-frames.js`): там это починили раньше, здесь — для картинок.
+ */
+const OPEN_LIMIT_MS = 10_000;
+const TRANSACTION_LIMIT_MS = 30_000;
+
+/* Запись не удалась: человеку — совет, исходная причина остаётся при ошибке. */
+function storageFailure(cause) {
+  const error = new Error(
+    tr(
+      "Не удалось сохранить картинку в хранилище Astral — освободите место на диске и выберите её ещё раз",
+    ),
+  );
+  error.name = "WorkshopStorageError";
+  if (cause) error.cause = cause;
+  return error;
+}
+
 function openDatabase() {
   if (!globalThis.indexedDB) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      reject(storageFailure(new Error("indexedDB.open: нет ответа")));
+    }, OPEN_LIMIT_MS);
+    let request;
+    try {
+      request = indexedDB.open(DB_NAME, 1);
+    } catch (error) {
+      clearTimeout(timer);
+      reject(storageFailure(error));
+      return;
+    }
     request.onupgradeneeded = () =>
       request.result.createObjectStore(STORE_NAME);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      clearTimeout(timer);
+      /* Ответ пришёл после срока: никто его уже не ждёт — соединение не оставляем. */
+      if (late) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => {
+      clearTimeout(timer);
+      reject(storageFailure(request.error));
+    };
+    request.onblocked = () => {
+      clearTimeout(timer);
+      late = true;
+      reject(
+        storageFailure(new Error("indexedDB.open: база занята другим окном")),
+      );
+    };
   });
+}
+
+/* Одна запись или чтение над базой: кончается готовностью, ошибкой, отменой или сроком; база закрывается всегда. */
+async function inTransaction(database, work, { write = false } = {}) {
+  try {
+    return await withTimeout(
+      new Promise((resolve, reject) => {
+        let result;
+        const transaction = work(database, (value) => {
+          result = value;
+        });
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = (event) =>
+          reject(
+            event?.target?.error ||
+              transaction.error ||
+              new Error("transaction failed"),
+          );
+        transaction.onabort = () =>
+          reject(transaction.error || new Error("transaction aborted"));
+      }),
+      TRANSACTION_LIMIT_MS,
+      "workshop-assets",
+    );
+  } catch (error) {
+    throw write ? storageFailure(error) : error;
+  } finally {
+    database.close();
+  }
 }
 
 export const workshopAssetKey = (projectId, assetId) =>
@@ -254,26 +338,30 @@ export async function putWorkshopAsset(key, blob) {
   memoryAssets.set(key, blob);
   const database = await openDatabase();
   if (!database) return;
-  await new Promise((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).put(blob, key);
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-  });
-  database.close();
+  await inTransaction(
+    database,
+    (db) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).put(blob, key);
+      return transaction;
+    },
+    { write: true },
+  );
 }
 
 export async function deleteWorkshopAsset(key) {
   memoryAssets.delete(key);
   const database = await openDatabase();
   if (!database) return;
-  await new Promise((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).delete(key);
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-  });
-  database.close();
+  await inTransaction(
+    database,
+    (db) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).delete(key);
+      return transaction;
+    },
+    { write: true },
+  );
 }
 
 export async function getWorkshopAsset(key) {
@@ -282,16 +370,13 @@ export async function getWorkshopAsset(key) {
   if (memoryAssets.has(key)) return memoryAssets.get(key);
   const database = await openDatabase();
   if (!database) return null;
-  const result = await new Promise((resolve, reject) => {
-    const request = database
-      .transaction(STORE_NAME)
-      .objectStore(STORE_NAME)
-      .get(key);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error);
+  const result = await inTransaction(database, (db, give) => {
+    const transaction = db.transaction(STORE_NAME);
+    const request = transaction.objectStore(STORE_NAME).get(key);
+    request.onsuccess = () => give(request.result || null);
+    return transaction;
   });
-  database.close();
-  return result;
+  return result ?? null;
 }
 
 /**
@@ -310,24 +395,19 @@ export async function getWorkshopAssets(keys) {
   if (!rest.length) return found;
   const database = await openDatabase();
   if (!database) return found;
-  try {
-    const store = database.transaction(STORE_NAME).objectStore(STORE_NAME);
-    await Promise.all(
-      rest.map(
-        (key) =>
-          new Promise((resolve) => {
-            const request = store.get(key);
-            request.onsuccess = () => {
-              if (request.result) found.set(key, request.result);
-              resolve();
-            };
-            request.onerror = () => resolve();
-          }),
-      ),
-    );
-  } finally {
-    database.close();
-  }
+  await inTransaction(database, (db) => {
+    const transaction = db.transaction(STORE_NAME);
+    const store = transaction.objectStore(STORE_NAME);
+    for (const key of rest) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result) found.set(key, request.result);
+      };
+      /* Нечитаемая картинка — «нет в хранилище», остальные читаются дальше. */
+      request.onerror = (event) => event.preventDefault?.();
+    }
+    return transaction;
+  });
   return found;
 }
 
@@ -336,18 +416,17 @@ export async function listWorkshopAssetKeys(prefix = "") {
   const database = await openDatabase();
   if (!database)
     return [...memoryAssets.keys()].filter((key) => key.startsWith(prefix));
-  const keys = await new Promise((resolve, reject) => {
-    const request = database
-      .transaction(STORE_NAME)
+  const keys = await inTransaction(database, (db, give) => {
+    const transaction = db.transaction(STORE_NAME);
+    const request = transaction
       .objectStore(STORE_NAME)
       .getAllKeys(
         prefix ? IDBKeyRange.bound(prefix, `${prefix}\uffff`) : undefined,
       );
-    request.onsuccess = () => resolve(request.result || []);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => give(request.result || []);
+    return transaction;
   });
-  database.close();
-  return keys.map(String);
+  return (keys || []).map(String);
 }
 
 const assetStorageKeys = (values) => [

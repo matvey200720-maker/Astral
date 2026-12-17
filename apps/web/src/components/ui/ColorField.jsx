@@ -80,7 +80,7 @@ export default function ColorField(props) {
   const colour = colourOf(value);
   const named = typeof label === "string";
   const fieldName = ariaLabel || (named ? label : undefined);
-  const swatchLabel = named && label ? tr(label) : fieldName || tr("Цвет");
+  const swatchLabel = named && label ? tr(label) : fieldName ? tr(fieldName) : tr("Цвет");
   const alphaOn = typeof onAlphaChange === "function";
 
   if (import.meta.env.DEV && value !== undefined && !colour) {
@@ -90,7 +90,7 @@ export default function ColorField(props) {
   const picker = h(ColorInput, {
     value: draft ?? (colour || FALLBACK_COLOUR),
     disabled,
-    "aria-label": fieldName,
+    "aria-label": fieldName ? tr(fieldName) : undefined,
     swatches,
     swatchLabel,
     alpha,

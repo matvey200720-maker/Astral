@@ -37,6 +37,22 @@ const standingPacksWords = () => trFill(STANDING_PACKS, tr("Мастерская
 /* Слова строки: ключ словаря или функция, которой нужны имена кнопок. */
 const said = (words) => (typeof words === "function" ? words() : tr(words));
 
+/*
+ * Majestic (15.12.2026): клиент Majestic пропускает пакеты Astral `astral_audio` и `astral_places` (журнал игрока: «Skipping game DLC … not whitelisted»). Главный процесс отказывает до записи в игру строкой с кодом
+ * `majestic-pack-skipped` (`apps/desktop/src/majestic-skipped-packs.js`); здесь она становится словами на языке окна. Слова называют кнопки по словарю окна: «Настройки → GTA V → Где играю → Только сюжет».
+ */
+const MAJESTIC_SKIP = /отказ majestic-pack-skipped \((astral_audio|astral_places)\)/;
+const MAJESTIC_STORY = "Для сюжетной игры выберите «{0}» в разделе «{1} → {2} → {3}» и примените снова.";
+const majesticStoryWords = () => trFill(MAJESTIC_STORY, tr("Только сюжет"), tr("Настройки"), tr("GTA V"), tr("Где играю"));
+const MAJESTIC_AUDIO = "Звук из студии не поставить для Majestic: клиент Majestic не загружает файлы Astral, в которые он ложится, и на сервере его не было бы слышно. Ничего не установлено.";
+const majesticAudioWords = () => `${tr(MAJESTIC_AUDIO)} ${majesticStoryWords()}`;
+const MAJESTIC_PLACES = "Прежним способом эту работу для Majestic тоже не поставить: клиент Majestic не загружает файлы, в которые она тогда легла бы. Ничего не установлено.";
+/** Отказ студии звука на Majestic словами на языке окна: до подготовки звука, без записи в игру (`sound-kit-apply.js`). */
+export const majesticAudioRefusal = () => majesticAudioWords();
+
+/** Слова причины контейнера («на GTA 5 RP …») с именем сервера Majestic и честным итогом. */
+const majesticPlacesWords = (reason) => `${String(reason).replaceAll("GTA 5 RP", "Majestic")} ${tr(MAJESTIC_PLACES)} ${majesticStoryWords()}`;
+
 /* Откат на прежний пакет при включённом само режиме RP (`apps/desktop/src/rp-fallback.js`): причина → слова, потом общая строка «в сюжете есть, на GTA 5 RP не видно». */
 const FALLBACK_REASONS = Object.freeze({
   budget: "Этот готовый вариант пока не помещается в файл игры.",
@@ -82,6 +98,9 @@ export const humanRouteMessage = (message) => viaUpdateRefusalText(message) ?? S
  */
 export function viaUpdateRefusalText(message) {
   const text = String(message || "");
+  /* Majestic пропускает пакеты `astral_audio` и `astral_places` (15.12.2026, `majestic-skipped-packs.js`): отказ вместо тихого «установлено» при пустой игре. */
+  const skipped = MAJESTIC_SKIP.exec(text);
+  if (skipped?.[1] === "astral_audio") return majesticAudioWords();
   if (ROUTE_READ_FAILED.test(text)) return tr("Не удалось прочитать файлы игры для GTA 5 RP: закройте игру, проверьте папку и попробуйте ещё раз.");
   if (ROUTE_EMPTY_BUILD.test(text)) return tr(FALLBACK_REASONS.other);
   if (ROUTE_SHARED_UNREADABLE.test(text) && /: дороги не могут лечь поверх/.test(text)) return tr("Дороги не могут лечь поверх другой работы Astral: её файл в игре не читается. Закройте игру, проверьте папку и попробуйте ещё раз.");
@@ -90,5 +109,7 @@ export function viaUpdateRefusalText(message) {
   const hit = ROUTE_REFUSAL.exec(text);
   if (!hit) return null;
   const found = REFUSAL_WORDS.find(([codes]) => codes.includes(hit[1]));
+  /* Выбран Majestic: слова причины про Majestic и честный итог — прежним пакетом работу не поставить, ничего не записано. «Уже стоит» говорит про дороги и растительность, к местам не подходит: берём общую причину. */
+  if (skipped?.[1] === "astral_places") return majesticPlacesWords(hit[1] === "packs-standing" ? tr(FALLBACK_REASONS.other) : said(found ? found[1] : FALLBACK_REASONS.other));
   return said(found ? found[1] : FALLBACK_REASONS.other);
 }

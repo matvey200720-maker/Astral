@@ -225,6 +225,15 @@ const PHRASES = {
     "Dokładną ścieżkę pokaże aplikacja Astral.",
     "L'application Astral affiche le chemin exact.",
   ],
+  /* Приложение пересчитывает занятое место: показаны последние известные цифры (`usage.refining`). */
+  refining: [
+    "Уточняется — пока показаны последние известные цифры.",
+    "Уточнюється — поки показано останні відомі цифри.",
+    "Recalculating — the last known figures are shown for now.",
+    "Wird neu berechnet — vorerst gelten die zuletzt bekannten Zahlen.",
+    "Przeliczanie — na razie widać ostatnie znane liczby.",
+    "Recalcul en cours — les derniers chiffres connus sont affichés.",
+  ],
   openFolder: [
     "Открыть папку",
     "Відкрити папку",

@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Check, WeaponModelGlyph } from "../../../../ui/icons.jsx";
+import { CaretDown, CaretRight, Check, WeaponModelGlyph } from "../../../../ui/icons.jsx";
 import Checkbox from "../../../../ui/Checkbox.jsx";
 import SelectionMark from "../../../../ui/SelectionMark.jsx";
 import { tr } from "../../../../../locales/ui.js";
@@ -13,7 +13,9 @@ import { ROW_ART_PX } from "../../../../../utils/cover-thumb.js";
 import { useTileThumb } from "../../../../../utils/tile-thumb.js";
 import { partFace, partIcon } from "../part-face.jsx";
 import ModComponents from "../ModComponents.jsx";
-import { useComponentEntries } from "../ModContents.jsx";
+import { componentGroupTitle, useComponentEntries } from "../ModContents.jsx";
+import { InstallAll } from "../MappingSet.jsx";
+import { mappingSetWords } from "../../../../../features/catalog/mapping-sets.js";
 import { RowPen, RowPlay, RowStudio } from "./WideRowButtons.jsx";
 import { gunTitle, stageIndexOf } from "./wide-model.js";
 import useWholeRows from "./use-whole-rows.js";
@@ -91,7 +93,7 @@ function Row({ row, selected, canShow, onShow, preview }) {
       : undefined;
   const copy = (
     <>
-      <b>{row.title}</b>
+      <b title={row.fullName || undefined}>{row.title}</b>
       {(off || row.sub) && (
         <small>{off ? tr("Выключено, останется как в игре") : row.sub}</small>
       )}
@@ -191,10 +193,14 @@ function reduxRows(built, separate) {
       key: entry.key,
       face: entry.face,
       title: entry.title,
-      // Замена и отключение видны в строке: «Заменён частью другой сборки · …», «Отключён: …».
-      sub: entry.note || entry.sub,
+      fullName: entry.fullName || "",
+      /* Замена и отключение видны в строке: «Заменён частью другой сборки · …», «Отключён: …». Иначе вторая строка — только размер (владелец 16.12.2026: слово вида
+         под именем было чужим — «Зоны · 377 КБ» у звуков и оптимизации, «Маппинг · 32 МБ» у кусков маппинга; у строк, названных видом, его и так нет). */
+      sub: entry.note || ("weight" in entry ? entry.weight : entry.sub),
       installed: Boolean(entry.installed),
       menu: entry.menu ? cloneElement(entry.menu, { menu: "tray" }) : null,
+      group: entry.group || "",
+      mappingSet: entry.mappingSet || null,
       check: entry.check
         ? {
             checked: entry.check.checked,
@@ -207,13 +213,66 @@ function reduxRows(built, separate) {
     }));
 }
 
+/*
+ * Группы строк (интерьеры, куски маппинга, 16.12.2026): перед первой строкой группы — заголовок «Маппинг · 6 частей» со стрелкой и галочкой «все сразу», строки группы
+ * видны, пока она раскрыта. У маппинга в заголовке ещё «Поставить весь маппинг» значком. Счёт «N из M» идёт по строкам, а не по заголовкам.
+ */
+export function withGroupHeads(rows, { opened, onToggle, language, parts }) {
+  const out = [];
+  rows.forEach((row, index) => {
+    if (row.group && rows[index - 1]?.group !== row.group) {
+      const members = rows.filter((one) => one.group === row.group);
+      const checks = members.map((one) => one.check).filter(Boolean);
+      const title = componentGroupTitle(row.group, members.length, language);
+      out.push({
+        key: `group:${row.group}`,
+        head: true,
+        group: row.group,
+        title,
+        opened: opened.has(row.group),
+        onToggle: () => onToggle(row.group),
+        check: checks.length
+          ? { checked: checks.every((one) => one.checked), mixed: checks.some((one) => one.checked), disabled: false, hint: "", label: title, onChange: (on) => checks.forEach((one) => one.onChange(on)) }
+          : null,
+        tools:
+          row.mappingSet && parts ? (
+            <InstallAll pieces={row.mappingSet} parts={parts} words={mappingSetWords(language)} compact />
+          ) : null,
+      });
+    }
+    if (!row.group || opened.has(row.group)) out.push(row);
+  });
+  return out;
+}
+
+function GroupHead({ row }) {
+  const { check } = row;
+  return (
+    <li className="xw-row xw-comp xw-group" data-row={row.key} data-group={row.group}>
+      {check ? (
+        <span className="xw-comp-check">
+          <Checkbox ariaLabel={check.label} checked={check.checked} mixed={check.mixed} onChange={check.onChange} />
+        </span>
+      ) : null}
+      <button type="button" className="xw-row-name is-pick xw-group-head" aria-expanded={row.opened} onClick={row.onToggle}>
+        {row.opened ? <CaretDown weight="bold" aria-hidden="true" /> : <CaretRight weight="bold" aria-hidden="true" />}
+        <b>{row.title}</b>
+      </button>
+      {row.tools}
+    </li>
+  );
+}
+
 function Rows({ rows, items, current, onShow, preview }) {
   /* Список листается внутри панели: в покое нижняя строка видна целиком, до подвала — зазор. */
   const list = useRef(null);
   useWholeRows(list, ":scope > li", [rows.length]);
   return (
     <ul className="xw-rows" role="list" ref={list}>
-      {rows.map((row) => (
+      {rows.map((row) =>
+        row.head ? (
+          <GroupHead key={row.key} row={row} />
+        ) : (
         <Row
           key={row.key}
           row={row}
@@ -224,7 +283,8 @@ function Rows({ rows, items, current, onShow, preview }) {
           onShow={() => onShow(row.key)}
           preview={preview}
         />
-      ))}
+        ),
+      )}
     </ul>
   );
 }
@@ -283,6 +343,14 @@ export function ReduxComponents({
   onCounts,
 }) {
   const built = useComponentEntries(view);
+  /* Раскрытые группы строк: в покое свёрнуты. */
+  const [opened, setOpened] = useState(() => new Set());
+  const toggleGroup = (id) =>
+    setOpened((now) => {
+      const next = new Set(now);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   // Записи панели уходят карточке, а с ними сколько частей включено из скольких: «Установить 7 из 8» в шапке и внизу панели «Состав».
   useEffect(() => {
     if (!built) return;
@@ -300,7 +368,7 @@ export function ReduxComponents({
   const separate = new Set(
     built.shown.filter((tile) => tile.separate).map((tile) => tile.mod.id),
   );
-  const rows = reduxRows(built, separate);
+  const rows = withGroupHeads(reduxRows(built, separate), { opened, onToggle: toggleGroup, language: view.language, parts: view.parts });
   /* Тумблера «Оставить мой таймцикл» в панели больше нет (владелец, 22.11.2026: без переключателей): то же делает флажок строки «Таймцикл». */
   return (
     <Panel

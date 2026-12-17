@@ -15,6 +15,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { DRAWABLE_BUILD } from "@modovik/rage-drawable";
 import {
   clothingDrawable,
   clothingModelGlb,
@@ -82,7 +83,7 @@ export function editorBodyPieces(gender) {
 /* b3 — подложка из частей тела и рисунок по зонам тату (у b1 материалы были
    кожей частей, у b2 кожа переносилась в плоскости зон). b4 (12.12.2026, кадр владельца: мазок на животе повторился на трусах) — рисунок
    только по голой коже: у трусов нет зоны торса, у ног — только кожа под подолом, ступни босые; см. `bodyPartsOf`. */
-const BODY_BUILD = "b4";
+const BODY_BUILD = `b4-${DRAWABLE_BUILD}`;
 const MAX_BODY_BYTES = 96 * 1024 * 1024;
 
 const asArrayBuffer = (bytes) =>

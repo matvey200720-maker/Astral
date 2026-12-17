@@ -39,6 +39,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { ASTRAL_CONTAINER_ROOT } from "./astral-paths.js";
+import { commonBaseEntries } from "./common-base.js";
 import { assertAbsoluteInside } from "./engine-state.js";
 import { resolveEntryMaterializers } from "./entry-materializers.js";
 import { isUnifiedPtfxEntry } from "./ptfx-core-entry.js";
@@ -393,6 +394,7 @@ async function materializeOnReference({
   layers,
   materializer,
   reference,
+  overCommon,
   target,
   paths,
   targetKey,
@@ -404,6 +406,7 @@ async function materializeOnReference({
     entry,
     archiveTarget: DIRECT_BASE_TARGET,
     baseArchive: reference.path,
+    ...(overCommon ? { baseSource: overCommon } : {}),
     baseSha256: null,
     targetKey,
     edition: target.edition,
@@ -849,11 +852,27 @@ export async function cleanDirectUpdateBase({
       for (const sample of samples) {
         throwIfAborted(signal);
         let output = null;
+        /* Образец без этого файла, а в common.rpf он есть (`common-base.js`): сборка шла на тексте common.rpf, и прежний вид записи — «нет записи». */
+        let overCommon = null;
         try {
+          overCommon = layers.at(-1)?.overCommon
+            ? (
+                await commonBaseEntries({
+                  archiveTarget: DIRECT_BASE_TARGET,
+                  baseArchive: sample.path,
+                  entries: [entry],
+                  gameRoot: target.gameRoot,
+                  edition: target.edition,
+                  tools,
+                  signal,
+                })
+              ).get(entry) || null
+            : null;
           output = await materializeOnReference({
             entry,
             layers,
             materializer: build,
+            overCommon,
             reference: sample,
             target,
             paths,
@@ -866,6 +885,10 @@ export async function cleanDirectUpdateBase({
           continue;
         }
         if (output !== hashes.get(entry)?.sha256) continue;
+        if (overCommon) {
+          proven = { action: "remove" };
+          break;
+        }
         const prior = (await sample.reader.read([entry])).get(entry);
         if (prior) {
           proven = { action: "restore", from: sample.path, ...prior };
@@ -961,6 +984,8 @@ export async function cleanDirectUpdateBase({
         decided = { action: "restore", from: sample.path, ...prior };
         break;
       }
+      /* Образца нет, но слой помнит: файла в архиве игры не было, она читала его из common.rpf (`common-base.js`). */
+      if (!decided && kind !== "deleted" && layers.at(-1)?.overCommon === true) decided = { action: "remove" };
       decisions.set(
         entry,
         decided || { action: "keep", reason: "нет надёжного образца" },

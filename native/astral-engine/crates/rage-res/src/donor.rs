@@ -742,6 +742,29 @@ pub fn texture_objects(graph: &Graph, dictionary: Address) -> Result<Vec<(String
         .collect()
 }
 
+/// Листы, на которые смотрят параметры шейдеров группы: имя и адрес объекта текстуры, по разу на объект, в порядке
+/// шейдеров. У модели без своего словаря это объекты-ссылки: сам лист в модели не лежит, игра берёт его по имени из
+/// общего словаря квартала. Параметр без объекта или объект без имени пропускаются.
+pub fn shader_textures(graph: &Graph, group: usize) -> Result<Vec<(String, Address)>> {
+    let Some(roster) = Roster::of(graph, group)? else { return Ok(Vec::new()) };
+    let mut found: Vec<(String, Address)> = Vec::new();
+    for index in 0..roster.count {
+        let Some(shader) = roster.nth(graph, index) else { continue };
+        let Some(table) = ParamTable::of(graph, shader)? else { continue };
+        for (k, &kind) in table.kinds.iter().enumerate() {
+            let Some(object) = table.data(graph, k).filter(|_| kind == 0) else { continue };
+            if found.iter().any(|(_, known)| *known == object) {
+                continue;
+            }
+            let Some(texture) = graph.block_at(object) else { continue };
+            let Some(name) = rg::pointer_from(graph, texture, at::TEXTURE_NAME) else { continue };
+            let Some(name_block) = graph.block_at(name) else { continue };
+            found.push((name_at(graph, name, name_block), object));
+        }
+    }
+    Ok(found)
+}
+
 /// Переводит все указатели с `old` на `new` без проверок; байты областей не трогает.
 pub fn redirect(graph: &mut Graph, old: Address, new: Address) {
     for slot in graph.blocks.iter_mut().flat_map(|block| block.slots.iter_mut()) {

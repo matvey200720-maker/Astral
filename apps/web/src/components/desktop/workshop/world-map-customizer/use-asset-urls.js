@@ -1,22 +1,10 @@
 // Ссылки на файлы проекта (картинки, значки, подложка, текстура): читаются из
 // хранилища один раз на файл, отзываются при закрытии окна.
 import { useEffect, useReducer, useRef } from "react";
-import { blipIconAssets } from "@modovik/vector-map/blip-icons";
 import { getWorkshopAsset } from "../workshop-assets.js";
+import { worldMapAssetIds } from "./scene-asset-urls.js";
 
 const NO_ASSETS = [];
-
-// Идентификаторы ассетов, которые нужны сцене и панелям, без повторов и пустых
-function assetIdsOf({ emblems, imageId, textureId, markers, blipWork }) {
-  const lists = [
-    (emblems?.items || []).map((item) => item.assetId),
-    [imageId, textureId],
-    (markers?.items || []).map((item) => item.iconAssetId),
-    Object.values(markers?.categories || {}).map((category) => category?.iconAssetId),
-    blipIconAssets(blipWork),
-  ];
-  return [...new Set(lists.flat().filter(Boolean))];
-}
 
 // Адреса для недостающих файлов: [id, адрес] только для тех, что нашлись, пока запуск открыт
 async function readAddresses(ids, assets, issued, run) {
@@ -45,7 +33,7 @@ export function useAssetUrls({ config, project }) {
 
   useEffect(() => {
     const book = issued.current;
-    const missing = assetIdsOf({ emblems, imageId, textureId, markers, blipWork }).filter(
+    const missing = worldMapAssetIds({ emblems, imageId, textureId, markers, blipWork }).filter(
       (id) => !book.has(id),
     );
     if (missing.length === 0) return undefined;

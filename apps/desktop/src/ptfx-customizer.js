@@ -3234,9 +3234,20 @@ export async function applyPtfxCustomization(
   /* Игра уже переписана: память об оригиналах — забота о следующей установке,
      и её сбой не должен превращать удавшуюся установку в ошибку. */
   await commitOriginals().catch(() => {});
+  /* «Выключил свои и применил»: места, которые установка вернула редуксу, становятся штатными (`workshop-yield.js`). «Убрать совсем» — не сюда. */
+  const yielded = await (tools.workshopOff ?? (await import("./workshop-yield.js")).workshopOffYield)({
+    gameRoot: generated.gameRoot,
+    stateDir,
+    previousBlood: boundedJournal(input?.previousBlood),
+    bloodJournal: generated.bloodJournal,
+    environmentRestored: generated.environmentRestored,
+    removeAll: input?.project?.impact?.removeAll === true,
+    assertRuntimeSafety,
+  }).catch(() => null);
   return {
     ...installed,
     ...generated,
+    ...(yielded ? { yieldedToStock: yielded } : {}),
     platform: "Majestic / GTA5RP",
     edition: "Legacy",
   };

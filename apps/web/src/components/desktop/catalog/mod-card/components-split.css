@@ -105,6 +105,12 @@
     cursor: pointer;
   }
 
+  /* Галочка группы, когда отмечена часть кусков: «частично» — тот же знак, что у групп мастерской (`.fx-check .ui-check.is-mixed`). */
+  .desktop-app .mod-components-entries > li.mod-components-group .ui-check.is-mixed {
+    border-color: var(--astral-accent);
+    background: color-mix(in srgb, var(--astral-accent) 32%, transparent);
+  }
+
   .desktop-app .mod-components-entries > li.mod-components-group + li {
     margin-top: 0;
   }

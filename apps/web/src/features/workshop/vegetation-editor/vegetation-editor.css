@@ -11,6 +11,50 @@
   background: var(--fx-matte-stage, var(--fx-matte, #141415));
 }
 
+/* «Засаженность вживую» (14.12.2026): карта районов — врезкой в углу кадра участка; щелчок по району показывает его участок,
+   кольцо на карте стоит там, откуда взят кадр. Высоту даёт `aspect-ratio` по сетке карты. */
+.vegetation-patch-inset {
+  position: absolute;
+  z-index: 4;
+  left: 12px;
+  bottom: 12px;
+  width: clamp(150px, 22%, 240px);
+  overflow: hidden;
+  border: 1px solid var(--astral-line);
+  border-radius: var(--astral-radius);
+  background: var(--fx-matte-stage, var(--fx-matte, #141415));
+}
+
+.vegetation-patch-inset .vegetation-area-map.is-pickable {
+  cursor: pointer;
+}
+
+/* Кнопки районов над кадром: ряд тянется по ширине полосы и, если места мало, листается вбок, а не наползает на счётчик. */
+.recolor-stage .fx-stage-bar > .vegetation-patch-areas {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vegetation-patch-areas::-webkit-scrollbar {
+  display: none;
+}
+
+.vegetation-patch-areas .ui-segment {
+  white-space: nowrap;
+}
+
+/* Сколько новых деревьев стоит в кадре — в полосе органов справа, цифрами одной ширины: при протяжке ползунка не дрожит. */
+.vegetation-patch-count {
+  margin-left: auto;
+  padding: 0 6px;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Виды цветов и деревьев — плитками по две в ряд: колонка правок узкая. */
 .vegetation-kinds.ui-pick-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));

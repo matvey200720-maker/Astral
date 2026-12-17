@@ -4,6 +4,7 @@ import zlib from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import {
+  DRAWABLE_BUILD,
   MODEL_XRAY_GLOW,
   normalizeMaterialTint,
   normalizeModelMaterial,
@@ -1310,10 +1311,10 @@ const MAX_MODEL_BYTES = 96 * 1024 * 1024;
    v3 — без заводских надписей (надписи оружия, ТЗ 12.10.2026, ночь), v4 —
    нарисованные надписи закрыты фактурой листа, а не ровным пятном
    (13.10.2026). */
-const GAME_MODEL_REVISION = "v5";
+const GAME_MODEL_REVISION = `v5-${DRAWABLE_BUILD}`;
 /* Кэш прежних сборок той же модели — прочь: в них надписи или пятна, а у
    v4 — нет штатных обвесов (ствола MK2, прицела снайперки). */
-const STALE_MODEL_REVISIONS = ["v2", "v3", "v4"];
+const STALE_MODEL_REVISIONS = ["v2", "v3", "v4", "v5"];
 
 /*
  * Файлы обвесов из найденных (`part:<кость>:<роль>`) — частями для

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 /*
  * Отметки в прочитанном коде («Новая сборка» → «По коду», 31.10.2026): как у модов
@@ -10,9 +10,21 @@ import { useEffect, useState } from "react";
  * значило бы прочитать код в пустую сборку. В облаке мод без опубликованного релиза не отмечается:
  * сохранить такой сервер не может, как и в «Из установленного» (`newBuildModIds`).
  */
+const EMPTY = new Set();
+
 export function useCodePicks({ importCode, importMods, blockOf, cloud = false }) {
-  const [unticked, setUnticked] = useState(() => new Set());
-  useEffect(() => setUnticked(new Set()), [importCode]);
+  /*
+   * Снятое помнится вместе с кодом, к которому оно относится: другой код — пустой набор сразу в том же кадре. Раньше набор сбрасывал эффект после
+   * отрисовки (16.12.2026): короткий код с сервера приходит полным позже, список уже на экране, и щелчок по флажку до сброса стирался им —
+   * снятый мод уходил в сборку (шаткий тест «другой игрок вставляет адрес»).
+   */
+  const [state, setState] = useState(() => ({ code: importCode, unticked: new Set() }));
+  const unticked = state.code === importCode ? state.unticked : EMPTY;
+  const setUnticked = (update) =>
+    setState((current) => {
+      const base = current.code === importCode ? current.unticked : EMPTY;
+      return { code: importCode, unticked: typeof update === "function" ? update(base) : update };
+    });
   const tickable = importMods.filter(
     (mod) => !mod.pending && !mod.missing && !blockOf(mod.id) && (!cloud || mod.releaseId),
   );

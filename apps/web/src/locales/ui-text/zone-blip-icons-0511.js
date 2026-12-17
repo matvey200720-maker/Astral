@@ -187,4 +187,11 @@ export const zoneBlipIcons0511 = {
     "Nicht geändert: {count} Symbole — die Gründe stehen im Bereich „Symbole“",
     "Nie zmieniły się ikony: {count} — powody w sekcji „Ikony”",
   ],
+  "Своей картинки значка нет на этом компьютере — выберите её заново в «Иконках»":
+    [
+      "Власного зображення значка немає на цьому комп'ютері — виберіть його знову в «Іконках»",
+      "Your own icon picture is not on this computer — pick it again in “Icons”",
+      "Das eigene Symbolbild ist auf diesem Computer nicht vorhanden — wählen Sie es in „Symbole“ erneut aus",
+      "Własnego obrazu ikony nie ma na tym komputerze — wybierz go ponownie w „Ikonach”",
+    ],
 };

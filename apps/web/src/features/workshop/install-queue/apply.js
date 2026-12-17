@@ -28,10 +28,20 @@ import {
   workshopInstallStatusOf,
 } from "./queue.js";
 import { ownPacksOf, ragePackProblem, refreshRageMp, writeRagePackLog } from "./rage-pack.js";
+import { recordDownloadDone } from "../../downloads/done-log.js";
 import { tr } from "../../../locales/ui.js";
 import { releaseRangeSelection } from "../../../utils/rangeSelection.js";
+import { storageFullLine } from "../../../utils/installFailure.js";
 import { editorCoverKind } from "../covers/editor-covers.js";
 import { deleteWorkCover, shootEditorFrame, slotCoverKey, writeWorkCover } from "../works/work-covers.js";
+
+/*
+ * Срок «Применить» без единого признака жизни (фазы и байты главного процесса, `report` работы): дольше работа
+ * не бывает — движок сам снимается за час, а пока он пишет, признаки идут каждые доли секунды. Тихая работа
+ * дольше срока — зависшая: очередь сбрасывает её с «Повторить», а не держит всё до перезапуска приложения
+ * (`queue.js`, «метки зависли», 16.12.2026). `stallMs: 0` в заявке — без срока.
+ */
+export const APPLY_STALL_MS = 30 * 60 * 1000;
 
 /*
  * Что сказать после нажатия.
@@ -86,6 +96,18 @@ async function settleApplyCover(spec, shot) {
   else if (!spec.coverProjectId) await deleteWorkCover(key);
 }
 
+/*
+ * Почему не сохранилась правка перед установкой. Переполненное хранилище окна называется словами («Память окна
+ * Astral заполнена…»), а не текстом браузера «Failed to execute 'setItem' on 'Storage'…»; прочее — как было.
+ */
+function saveFailureText(error) {
+  return (
+    storageFullLine(error) ||
+    String(error?.message || error) ||
+    tr("Не удалось сохранить работу")
+  );
+}
+
 /**
  * @param {{
  *   key: string,
@@ -125,14 +147,12 @@ export async function applyWorkshopWork(spec) {
       /* Не сохранилось — не ставим: в игру уехала бы одна работа, а в «Моих
          работах» осталась бы другая, и понять, какая из них в игре, стало бы
          нельзя. */
-      notify(
-        String(error?.message || error) || tr("Не удалось сохранить работу"),
-        "error",
-      );
+      notify(saveFailureText(error), "error");
       return false;
     }
   }
   const before = workshopInstallStatusOf(spec.key, spec.signature);
+  const queuedAt = Date.now();
   const id = enqueueWorkshopInstall({
     key: spec.key,
     signature: spec.signature,
@@ -148,14 +168,21 @@ export async function applyWorkshopWork(spec) {
     waitForGame: Boolean(spec.waitForGame),
     /* «Применить» при открытой GTA V не пропадает: после отказа «игра запущена» работа ждёт и встаёт сама. */
     waitOnRefusal: true,
+    stallMs: spec.stallMs ?? APPLY_STALL_MS,
     onDone: (result) => {
       void settleApplyCover(spec, coverShot);
+      /* Встала в игру — в журнал «Готово сегодня»: «Последняя установка» на «Загрузках» называет и её, а не только мод каталога. Без картинки: снимок работы тяжёл для журнала в памяти окна. */
+      recordDownloadDone({ id: spec.key, name: spec.title, operation: "install", categoryLabel: spec.editor, source: "workshop", queuedAt }, "");
       /* Слова про GTA 5 RP (`rpNote` в итоге работы: «видно / не видно», откат в старый пакет) — в то же уведомление о завершении: ряд «Загрузок» держит их 30 секунд, а уведомление остаётся человеку. */
       const rpWords = typeof result?.rpNote === "string" ? result.rpNote : "";
       const done = layeredOver(spec.doneText?.(result) || `«${spec.title}» установлена в GTA V`, result) + (rpWords ? ` ${rpWords}` : "");
       /* Релиз 1.0.2: слов «на GTA 5 RP это не видно» в уведомлении об установке нет (слово владельца: «все эти плашки поубирать»). В журнал строка пишется по-прежнему, только если RAGE MP найден и работа не шла контейнером и без `rpNote`: след для поддержки. */
       const rage = result?.viaContainer || rpWords ? null : ragePackProblem(spec.key);
-      notify(done, "success");
+      /* Работа в игре, а запись о ней в проект не легла (`keepProjectInstallation`): итог прежний, к нему — предупреждение. */
+      const warning = typeof result?.warning === "string" ? result.warning : "";
+      if (warning)
+        notify(`${done.replace(/[.\s]+$/, "")}. ${warning}`, "warning");
+      else notify(done, "success");
       if (rage) writeRagePackLog(spec.title, rage.packs, rage);
     },
     onFailed: (message) => notify(message, "error"),

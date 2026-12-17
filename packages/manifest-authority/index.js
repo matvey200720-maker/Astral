@@ -6,7 +6,7 @@ import {
   validateManifest,
 } from "../install-engine/index.js";
 import { parseTimecycleModifierXml } from "../install-engine/timecycle-merge.js";
-import { WEAPONS_META_ENTRY, WEAPONS_META_STRATEGY, parseWeaponsMetaBindings } from "../install-engine/weapons-meta-bindings.js";
+import { WEAPONS_META_STRATEGY, parseWeaponsMetaBindings, weaponsMetaActionAllowed } from "../install-engine/weapons-meta-bindings.js";
 import {
   ASTRAL_PTFX_CORE_CHANNEL,
   ASTRAL_PTFX_CORE_VERSION,
@@ -184,6 +184,19 @@ function readGameSheets(sheets) {
   return result;
 }
 
+/*
+ * Имена листов ядра у своих правил автора («Трейсеры» правилом автора, §1с): `swapSheets` — штатные листы, которые автор перерисовал
+ * (клон рисует лист автора под своим именем), `gameTextures` — пустые в доноре листы игры (их берут у игрока, обложка их не рисует).
+ * Нет поля — пустой список; негодное — `null`.
+ */
+function readSheetNames(list, max) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list) || list.length > max) return null;
+  const names = list.map((item) => (typeof item === "string" ? item : ""));
+  if (names.some((name) => !/^[A-Za-z0-9_]{1,40}$/.test(name))) return null;
+  return new Set(names.map((name) => name.toLowerCase())).size === names.length ? names : null;
+}
+
 function readOwnRules(merge) {
   const rules = Array.isArray(merge.rules) ? merge.rules : [];
   if (rules.length < 1 || rules.length > 16 || typeof merge.prefix !== "string") return null;
@@ -270,7 +283,7 @@ const STRATEGIES = {
     }),
   },
   "ypt-own-rules-v1": {
-    keys: ["strategy", "coreChannel", "coreVersion", "slot", "prefix", "rules", "gameSheets"],
+    keys: ["strategy", "coreChannel", "coreVersion", "slot", "prefix", "rules", "gameSheets", "swapSheets", "gameTextures"],
     failure: "Некорректная политика своих правил автора в ядре эффектов.",
     capability: "ypt-own-rules-v1",
     valid: ({ merge, action, entry, sets }) =>
@@ -279,6 +292,8 @@ const STRATEGIES = {
       OWN_PREFIX.test(String(merge.prefix)) &&
       readOwnRules(merge) !== null &&
       (merge.gameSheets === undefined || readGameSheets(merge.gameSheets) !== null) &&
+      readSheetNames(merge.swapSheets, 8) !== null &&
+      readSheetNames(merge.gameTextures, 64) !== null &&
       sets.update &&
       action === "replace" &&
       isCoreEntry(entry),
@@ -293,6 +308,10 @@ const STRATEGIES = {
       };
       const sheets = merge.gameSheets === undefined ? [] : readGameSheets(merge.gameSheets);
       if (sheets.length > 0) result.gameSheets = sheets;
+      const swaps = readSheetNames(merge.swapSheets, 8);
+      if (swaps.length > 0) result.swapSheets = swaps;
+      const blanks = readSheetNames(merge.gameTextures, 64);
+      if (blanks.length > 0) result.gameTextures = blanks;
       return result;
     },
   },
@@ -300,8 +319,11 @@ const STRATEGIES = {
     keys: ["strategy"],
     failure: "Некорректная политика привязок трассеров weapons.meta.",
     capability: WEAPONS_META_STRATEGY,
-    valid: ({ action, entry, requested, sets }) =>
-      requested === "rpf-entry" && sets.update && action === "replace" && WEAPONS_META_ENTRY.test(entry),
+    /* Меты бортового оружия — только рядом со своими правилами («Трейсеры» правилом автора); какие это правила, проверяет `validateManifest`. */
+    valid: ({ action, entry, requested, sets, spec }) =>
+      requested === "rpf-entry" &&
+      sets.update &&
+      weaponsMetaActionAllowed(action, entry, { vehicles: (spec?.files || []).some((file) => file?.merge?.strategy === "ypt-own-rules-v1") }),
     build: () => ({ strategy: WEAPONS_META_STRATEGY }),
     reads: "weapons-bindings",
   },

@@ -649,13 +649,31 @@ export class GfxMovie {
       for (const child of node.children.values()) this.detach(child);
       if (node.maskOwner) node.maskOwner.mask = null;
     }
+    if (node instanceof TextNode && node.hosts) for (const host of node.hosts.values()) this.detach(host);
   }
 
   removeNode(node) {
     const parent = node?.parent;
     if (!parent || node === this.root) return;
-    if (parent.children.get(node.depth) === node) parent.children.delete(node.depth);
+    const list = parent instanceof TextNode ? parent.hosts : parent.children;
+    if (list?.get(node.depth) === node) list.delete(node.depth);
     this.detach(node);
+  }
+
+  /*
+   * Пустой клип «у текстового поля» — так `TweenStarLite.to` заводит счётчик твина на своей цели (`createEmptyMovieClip` на цели, приведённой к MovieClip).
+   * Поле детей не рисует: клип только держит `onEnterFrame` твина и ходит по тикам вместе с полем (`tick`). У SMOG KILLA цифры урона
+   * `healthHitMC`/`armourHitMC` — текстовые поля, и без этого вспышка цифры не гасла (владелец 16.12: «цифры накладываются друг на друга»).
+   */
+  hostOn(field, name, depth) {
+    const clip = new Clip(this, field, depth, null, this.protos.MovieClip);
+    clip.name = name;
+    clip.started = true;
+    field.hosts ??= new Map();
+    const existing = field.hosts.get(depth);
+    if (existing) this.removeNode(existing);
+    field.hosts.set(depth, clip);
+    return clip;
   }
 
   place(parent, node, depth) {
@@ -722,7 +740,10 @@ export class GfxMovie {
     const clips = [];
     const collect = (clip) => {
       clips.push(clip);
-      for (const child of [...clip.children.values()].sort((a, b) => a.depth - b.depth)) if (child instanceof Clip) collect(child);
+      for (const child of [...clip.children.values()].sort((a, b) => a.depth - b.depth)) {
+        if (child instanceof Clip) collect(child);
+        else if (child instanceof TextNode && child.hosts) for (const host of child.hosts.values()) collect(host);
+      }
     };
     collect(this.root);
     const entered = [];
@@ -1021,7 +1042,10 @@ export class GfxMovie {
     const M = vm.protos.MovieClip;
     const clipArg = (v) => (v instanceof Clip ? v : null);
     method(M, "attachMovie", (m, self, [linkage, name, depth, init]) => (self instanceof Clip ? movie.attach(self, str(linkage), str(name), num(depth), init) : undefined));
+    /* Приведение `MovieClip(поле)` пропускает текстовое поле (`hostOn`): иначе твин `TweenStarLite` на поле не заводится вовсе. */
+    vm.castThrough = (object, ctor) => object instanceof TextNode && ctor === MovieClipCtor;
     method(M, "createEmptyMovieClip", (m, self, [name, depth]) => {
+      if (self instanceof TextNode) return movie.hostOn(self, str(name), num(depth));
       if (!(self instanceof Clip)) return undefined;
       const clip = new Clip(movie, self, num(depth), null, vm.protos.MovieClip);
       clip.name = str(name);
@@ -1163,6 +1187,8 @@ export class GfxMovie {
     method(T, "getTextFormat", (m, self) => vm.newObject({ color: self?.textColor, size: self?.size, align: self?.align, font: self?.font }));
     method(T, "getNewTextFormat", (m, self) => vm.newObject({ color: self?.textColor, size: self?.size, align: self?.align, font: self?.font }));
     method(T, "removeTextField", (m, self) => self instanceof TextNode && movie.removeNode(self));
+    /* Счётчик твина на поле (`hostOn`): `MovieClip(поле).createEmptyMovieClip` у `TweenStarLite.to` ищет метод у самого поля. */
+    method(T, "createEmptyMovieClip", (m, self, [name, depth]) => (self instanceof TextNode ? movie.hostOn(self, str(name), num(depth)) : undefined));
     method(T, "getDepth", (m, self) => self?.depth);
     method(T, "setMask", () => undefined);
     cls("TextFormat", () => undefined, (m, args) => {

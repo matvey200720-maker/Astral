@@ -1,0 +1,65 @@
+/*
+ * «Архив игры заполнен»: выход под словами отказа (`ArchiveFullHelp.jsx`, 16.12.2026) — кнопка «Сбросить GTA до стандартной» и самые тяжёлые моды с «Снять».
+ * Карточка той же породы, что «Оставить своё или заменить» (`failure-details.css`): рамка стекла, мелкий кегль, без пустых мест.
+ */
+@layer overrides {
+  .archive-full-help {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--astral-glass-border);
+    border-radius: var(--astral-radius-sm);
+    font-size: var(--astral-text-micro);
+  }
+
+  .archive-full-help p {
+    margin: 0;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    color: var(--astral-ink);
+  }
+
+  .archive-full-reset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .archive-full-help ul {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .archive-full-help li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+  }
+
+  .archive-full-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--astral-ink);
+  }
+
+  .archive-full-size {
+    color: var(--astral-ink-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .archive-full-gone {
+    min-width: 64px;
+    color: var(--astral-ink-muted);
+    text-align: end;
+  }
+}

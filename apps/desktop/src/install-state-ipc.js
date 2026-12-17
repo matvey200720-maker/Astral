@@ -1,3 +1,4 @@
+import { hiddenMailbox } from "./hidden-mailbox.js";
 import {
   inspectProfile,
   readPendingForeignConflicts,
@@ -124,7 +125,10 @@ async function recoverInterruptedSwaps({ withInstallState, roots = () => writabl
 function progressSender(event, IPC, operationId) {
   return (progress) => {
     if (operationId && !event.sender.isDestroyed()) {
-      event.sender.send(IPC.INSTALL_PROGRESS, { operationId, ...progress });
+      hiddenMailbox.send(event.sender, IPC.INSTALL_PROGRESS, {
+        operationId,
+        ...progress,
+      });
     }
   };
 }
@@ -207,6 +211,8 @@ export function registerInstallStateIpc({
    * Нет сигналов (тесты) — ворота пропускают, как прежде.
    */
   quiet = null,
+  /* Уборка кэша что-то освободила: опись «Хранилища» уточнится в фоне (`storage-usage.js`). */
+  onTidied = null,
 }) {
   /* Сторож грузится по вызову (25.11.2026, потолок исходников старта): все его вызовы и так асинхронны.
      08.12.2026: отпечаток файлов прошлого чистого прохода (`carrierGuardMemo`) и чтение архивов в потоке (`runOffThread`): оглавления хозяев, подпакетов и
@@ -277,7 +283,7 @@ export function registerInstallStateIpc({
     run: async ({ forced = false } = {}) => {
       const { stateDir } = await withInstallState();
       fingerprintsIn(stateDir);
-      return tidyAstralCache({
+      const report = await tidyAstralCache({
         stateDir,
         restorePointsRoot: nativeRestorePointsRoot(),
         /* Хранилище ассетов Rust-движка рядом с кэшем Astral: то же место, что у канала окна (`wireWindowRequests`). */
@@ -291,6 +297,8 @@ export function registerInstallStateIpc({
         pace: forced ? null : gate.pace,
         onPacked: gate.markPacked,
       });
+      if (report?.bytes) onTidied?.();
+      return report;
     },
     log: recordHousekeeping,
   });
@@ -557,7 +565,14 @@ export function registerInstallStateIpc({
           await rpModeSettled();
           await guardCarriersOnAppStart().catch((error) => console.error("Astral carrier guard failed", error));
           /* Что стоит в astral_weapons — rp-mode-majestic.js. */
-          void import("./rp-mode-majestic.js").then((m) => m.noteWeaponPackStanding({ withInstallState })).catch(() => {});
+          void import("./rp-mode-majestic.js")
+            .then((m) => {
+              void m.noteWeaponPackStanding({ withInstallState }).catch(() => {});
+              /* Majestic пропускает `astral_audio` и `astral_places`: что в них стоит по записям установки — одной строкой в журнал (15.12.2026). */
+              m.setSkippedStandingSource(withInstallState);
+              return m.noteSkippedPackStanding();
+            })
+            .catch(() => {});
           return result?.recovered || null;
         })
         .catch((error) => {

@@ -93,6 +93,12 @@
     transition: opacity var(--astral-duration-fast) var(--astral-ease);
   }
 
+  /* Кадр прицела: прицел стоит в середине, значок — в правом нижнем углу, там же, где потом встанет «Остановить» (16.12.2026). */
+  .desktop-app .mod-wide .xw-slide-run[data-place="corner"] {
+    inset: auto 14px 14px auto;
+    margin: 0;
+  }
+
   .desktop-app .mod-wide .xw-slide-run svg {
     width: 28px;
     height: 28px;
@@ -230,10 +236,6 @@
     height: 100%;
     border-radius: inherit;
     object-fit: cover;
-  }
-
-  .desktop-app .mod-wide .xw-thumb-picture.is-sign {
-    overflow: hidden;
   }
 
   .desktop-app .mod-wide .xw-thumb-picture svg {

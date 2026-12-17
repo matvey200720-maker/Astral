@@ -7,6 +7,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { blipIconsSupported, readBlipIcons } from "../../../../../api.js";
 import { detectLegacyGame } from "../../../../../features/workshop/install-queue/game-root.js";
+import { tr } from "../../../../../locales/ui.js";
+import {
+  GAME_READ_TIMEOUT_MS,
+  isBoundedTimeout,
+  withTimeout,
+} from "../../../../../utils/bounded.js";
 import { indexBlipState } from "./blip-icons-model.js";
 
 const bytesOf = (base64) => {
@@ -52,17 +58,27 @@ export function useBlipIconsState(active) {
   useEffect(() => {
     if (!active || started.current === round) return;
     started.current = round;
+    const mine = round;
     if (!blipIconsSupported()) {
       setResult({ ...IDLE, status: "unsupported" });
       return;
     }
     setResult((current) => ({ ...current, status: "loading", reason: "" }));
+    /* Чтение кончается всегда: ответом, отказом или сроком — «Читаю…» без выхода было тупиком до перезапуска (16.12.2026).
+       Ответ прежнего чтения, опоздавший к «Прочитать ещё раз», не в счёт. */
+    const stillMine = () => mounted.current && started.current === mine;
     (async () => {
       try {
-        const gameRoot = await detectLegacyGame();
-        if (!gameRoot) throw new Error("");
-        const state = await readBlipIcons({ gameRoot });
-        if (!mounted.current) return;
+        const state = await withTimeout(
+          async () => {
+            const gameRoot = await detectLegacyGame();
+            if (!gameRoot) throw new Error("");
+            return readBlipIcons({ gameRoot });
+          },
+          GAME_READ_TIMEOUT_MS,
+          "blip-icons-read",
+        );
+        if (!stillMine()) return;
         if (!state?.available) {
           setResult({ ...IDLE, status: "error", reason: String(state?.reason || "") });
           return;
@@ -73,7 +89,14 @@ export function useBlipIconsState(active) {
         urlRef.current = atlasUrl;
         setResult({ status: "ready", reason: "", index: indexBlipState(state), atlasUrl });
       } catch (error) {
-        if (mounted.current) setResult({ ...IDLE, status: "error", reason: String(error?.message || "") });
+        if (stillMine())
+          setResult({
+            ...IDLE,
+            status: "error",
+            reason: isBoundedTimeout(error)
+              ? tr("игра не ответила вовремя")
+              : String(error?.message || ""),
+          });
       }
     })();
   }, [active, round]);

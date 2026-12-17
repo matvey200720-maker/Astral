@@ -11,6 +11,7 @@
  */
 
 import { EXPOSED, LOG_2811, TEXT_2811 } from "./rockstar-mode-copy-2811.js";
+import { LOG_1512 } from "./rockstar-mode-copy-1512.js";
 
 const ORDER = ["ru", "uk", "en", "de", "pl", "fr"];
 
@@ -27,6 +28,7 @@ const pick = (table, language) => {
 /* Журнал: `scope:code` → [ru, uk, en, de, pl, fr]. */
 const LOG = {
   ...LOG_2811,
+  ...LOG_1512,
   "arm:armed": [
     "Моды подставлены: {rel} ({ms} мс)",
     "Моди підставлено: {rel} ({ms} мс)",

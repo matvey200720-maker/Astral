@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { annotateRpFallback, rpFallbackInfo } from "./rp-fallback.js";
+import { isMajesticRoute, majesticSkipTail } from "./majestic-skipped-packs.js";
 import { ownReclaimBytes } from "./carrier-reclaim.js";
 import path from "node:path";
 import {
@@ -248,6 +249,7 @@ export async function placesViaUpdate({ env = process.env, setId, statUpdate, re
     request = await placesContainerRequest({ env, setId, statUpdate, readState, targetId, stateDir });
   } catch (error) {
     if (!(error instanceof PlacesContainerRefusal) || !placesRouteAuto(env)) throw error;
+    majesticPlacesRefusal(error, { env, note });
     note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`, "warn");
     return annotateRpFallback(await build(), rpFallbackInfo("places", error.code));
   }
@@ -259,9 +261,24 @@ export async function placesViaUpdate({ env = process.env, setId, statUpdate, re
     return done;
   } catch (error) {
     if (!(error instanceof PlacesContainerRefusal) || !request.auto) throw error;
+    majesticPlacesRefusal(error, { env, note });
     note(`${error.message} Режим включён автоматически: набор ставится прежним путём (пакет astral_places).`, "warn");
     return annotateRpFallback(built, rpFallbackInfo("places", error.code));
   }
+}
+
+/**
+ * Majestic (15.12.2026, `majestic-skipped-packs.js`): клиент пропускает пакет `astral_places`, и откат на него дал бы «установлено» при пустой игре. Когда выбран Majestic, отказ контейнера не откатывается
+ * на пакет, а доходит до человека: тот же код отказа (`PlacesContainerRefusal`), в конце — строка с кодом `majestic-pack-skipped`, по которой окно (`rp-update-notes.js`) собирает слова на языке интерфейса.
+ * Вне режима Majestic (GTA 5 RP, оба клиента без выбора) ничего не делает: откат остаётся как был.
+ */
+function majesticPlacesRefusal(error, { env, note }) {
+  if (!isMajesticRoute(env)) return;
+  const refusal = new PlacesContainerRefusal(error.code, error.params);
+  refusal.message = `${error.message} ${majesticSkipTail("astral_places")}`;
+  refusal.majestic = true;
+  note(refusal.message, "warn");
+  throw refusal;
 }
 
 export { PLACES_VIA_UPDATE_ENV };

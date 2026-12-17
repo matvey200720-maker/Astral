@@ -1,5 +1,7 @@
 import { WORKSHOP_DRAFT_KEY, WORKSHOP_DRAFTS_KEY, WORKSHOP_STORAGE_KEY } from "./constants.js";
 import { migrateWorkshopProject } from "./project.js";
+import { compactProjectInstallations } from "./installation-record.js";
+import { packProjectModules, unpackProjectModules } from "./pack-draft.js";
 
 // Проекты мастерской и черновики восстановления в localStorage.
 // Записи, которые не удалось привести к проекту, не теряются: они уходят в карантин
@@ -19,7 +21,9 @@ const attempt = (job, otherwise) => {
   }
 };
 
-const migrated = (value) => attempt(() => migrateWorkshopProject(value), null);
+// Черновик мог лечь сжатым (`pack-draft.js`): разворачиваем до миграции; битый сжатый — как нечитаемый.
+const migrated = (value) =>
+  attempt(() => migrateWorkshopProject(unpackProjectModules(value)), null);
 
 // ---------- проекты ----------
 
@@ -52,11 +56,87 @@ export function readWorkshopProjectRecords(storage = here()) {
 
 export const readWorkshopProjects = (storage) => readWorkshopProjectRecords(storage).projects;
 
+// Квота хранилища окна: имя в Chromium и Firefox, код у старых движков.
+const isQuotaError = (error) =>
+  error?.name === "QuotaExceededError" ||
+  error?.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+  error?.code === 22 ||
+  error?.code === 1014;
+
+// Сначала уходит то, что восстановлению не нужно: прежний общий черновик и «чистые» (без несохранённых правок).
+function releaseSpareDrafts(storage) {
+  attempt(() => storage.removeItem(WORKSHOP_DRAFT_KEY));
+  const drafts = loadDrafts(storage);
+  const open = Object.entries(drafts).filter(([, record]) =>
+    isOpenDraft(record),
+  );
+  if (open.length !== Object.keys(drafts).length)
+    commitDrafts(freshestEntries(open), storage);
+}
+
+// Потом оставшиеся черновики ложатся сжатыми; несохранённые правки не теряются.
+function packStoredDrafts(storage) {
+  const entries = freshestEntries(Object.entries(loadDrafts(storage))).map(
+    ([id, record]) => [
+      id,
+      {
+        ...record,
+        project: packProjectModules(record.project),
+        ...(record.origin && { origin: packProjectModules(record.origin) }),
+      },
+    ],
+  );
+  if (entries.length === 0) return;
+  attempt(() =>
+    storage.setItem(
+      WORKSHOP_DRAFTS_KEY,
+      JSON.stringify(Object.fromEntries(entries)),
+    ),
+  );
+}
+
+// Квота общая на всё окно: проекты делят её с черновиками, обложками и «Моими работами». Записи установок идут
+// без состояния движка (`installation-record.js`); не влезло — сначала освобождаем черновики, потом сжимаем
+// их, и только если и тогда не влезло, отказ уходит наверх прежним исключением.
+/* Чем кончилась последняя запись проектов — исключением или `null`. Студия при отказе сохранения тост уже показала и отдаёт
+   `null`; установке же нужна причина: «Не удалось сохранить работу» без слов про память окна — тот же тупик, что у залазов. */
+let lastWriteFailure = null;
+export const workshopWriteFailure = () => lastWriteFailure;
+
 export function writeWorkshopProjects(projects, storage = here()) {
+  try {
+    storeWorkshopProjects(projects, storage);
+    lastWriteFailure = null;
+  } catch (error) {
+    lastWriteFailure = error;
+    throw error;
+  }
+}
+
+function storeWorkshopProjects(projects, storage) {
   if (!storage) return;
   const { quarantined } = readWorkshopProjectRecords(storage);
-  const combined = [...projects, ...quarantined.map((entry) => entry.raw)];
-  storage.setItem(WORKSHOP_STORAGE_KEY, JSON.stringify(combined));
+  const combined = [
+    ...projects.map(compactProjectInstallations),
+    ...quarantined.map((entry) => entry.raw),
+  ];
+  const text = JSON.stringify(combined);
+  try {
+    storage.setItem(WORKSHOP_STORAGE_KEY, text);
+    return;
+  } catch (first) {
+    if (!isQuotaError(first)) throw first;
+    for (const makeRoom of [releaseSpareDrafts, packStoredDrafts]) {
+      makeRoom(storage);
+      try {
+        storage.setItem(WORKSHOP_STORAGE_KEY, text);
+        return;
+      } catch (error) {
+        if (!isQuotaError(error)) throw error;
+      }
+    }
+    throw first;
+  }
 }
 
 export function upsertWorkshopProject(project, storage = here()) {
@@ -101,7 +181,22 @@ function commitDrafts(entries, storage) {
     storage.removeItem(WORKSHOP_DRAFTS_KEY);
     return;
   }
-  const tries = [entries, entries.slice(0, 1)];
+  const packed = (chosen) =>
+    chosen.map(([id, record]) => [
+      id,
+      {
+        ...record,
+        project: packProjectModules(record.project),
+        ...(record.origin && { origin: packProjectModules(record.origin) }),
+      },
+    ]);
+  // Все как есть; не влезло — сжатыми (правки не теряются); и это не влезло — только самый свежий, тоже сначала как есть.
+  const tries = [
+    entries,
+    packed(entries),
+    entries.slice(0, 1),
+    packed(entries.slice(0, 1)),
+  ];
   tries.some((chosen) =>
     attempt(() => {
       const text = JSON.stringify(Object.fromEntries(chosen));
@@ -179,7 +274,11 @@ export function readRecoveryDraft(storage = here()) {
   return attempt(() => {
     const legacy = storage.getItem(WORKSHOP_DRAFT_KEY);
     if (legacy) return migrateWorkshopProject(JSON.parse(legacy));
-    const [newest] = Object.values(loadDrafts(storage)).filter(isOpenDraft).sort(newerStampFirst);
-    return newest ? migrateWorkshopProject(newest.project) : null;
+    const [newest] = Object.values(loadDrafts(storage))
+      .filter(isOpenDraft)
+      .sort(newerStampFirst);
+    return newest
+      ? migrateWorkshopProject(unpackProjectModules(newest.project))
+      : null;
   }, null);
 }

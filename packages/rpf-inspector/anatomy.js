@@ -3,6 +3,7 @@
 const closedPart = () => {
   throw new Error("закрытая часть: её нет в открытом репозитории");
 };
+export const STREET_FAMILIES = closedPart;
 export const analyzeAnatomy = closedPart;
 export const buildKeyOf = closedPart;
 export const createStockLibrary = closedPart;

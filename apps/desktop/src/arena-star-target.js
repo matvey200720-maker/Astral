@@ -12,7 +12,7 @@
  *     по границам её сетки, а не по сущности;
  *   • мод заменил штатную звезду (`v_62_fos_props01`) своей моделью под тем же именем — цель: место штатной статуи (28.10.2026: у Tiffany звездой
  *     выбирался стул `v_ilev_chair02_ped`, у Barbie — телевизор, а кукла в коробке и помада — в «реквизите зала», что заменил автор);
- *   • своя модель автора (имени нет среди штатных файлов арены, деталь от мода) в пределах `REACH` м от места звезды мода — ближайшая;
+ *   • своя модель автора (имени нет среди штатных файлов арены и среди моделей игры в зале, деталь от мода) в пределах `REACH` м от места звезды мода — ближайшая;
  *   • штатная звезда, если мод её не спрятал пустой моделью и карта её ставит;
  *   • звезды нет — место звезды мода (середина зала): кадр всё равно смотрит туда, там и стояла статуя.
  *
@@ -98,7 +98,8 @@ export function arenaStarTarget(
   let best = null;
   for (const entity of placements) {
     const piece = pieces[entity.piece];
-    if (!piece?.overlay || piece.stub || stock.has(piece.stem) || gone.has(piece.stem)) continue;
+    /* Перекрашенный предмет игры (`replacesGame`: урна `prop_bin_02a` у SMOG KILLA, 16.12.2026) — не звезда: обложкой арены выходил угол с урной. */
+    if (!piece?.overlay || piece.stub || piece.replacesGame || stock.has(piece.stem) || gone.has(piece.stem)) continue;
     const distance = reach(entity);
     if (distance <= radius && (!best || distance < best.distance)) best = { distance, entity, model: piece.stem };
   }

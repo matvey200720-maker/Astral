@@ -280,6 +280,8 @@ const EDITORS = {
       installedIds: installed || null,
       /* «Редактировать» со страницы мода: в «Моделях» сразу его модель. */
       initialModel: payload.model || "",
+      /* Вход «этот ствол» (плитка, скин и карандаш библиотеки): студия ствола, а не экран пака. */
+      initialView: payload.view || "",
       onOpenEditor: openEditor,
       /* Скины каталога любого ствола — экрану «Ганпак»: у него стволов сразу много. */
       catalogOf,
@@ -750,7 +752,7 @@ const OWN_EDITOR_SLOTS = {
  * Раздел важнее слота ровно в одном случае — в ганпаках, где ствол уже выбран
  * в каталоге и мастерская обязана открыться на нём, а не спросить заново.
  */
-function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
+function resolveEditor({ slotId, section, variant, catalog, model, view, locale }) {
   /* Закрытый редактор («Полоска HP», 09.12.2026, `hidden-editors.js`) не открывается ниоткуда: ни с полки, ни из «Моих работ», ни из корзины. */
   if (isWorkshopEditorClosed(slotId)) return null;
   /* «NPC» выключен (не alpha и не dev): редактора нет ни с полки, ни из «Моих работ». */
@@ -768,6 +770,8 @@ function resolveEditor({ slotId, section, variant, catalog, model, locale }) {
         slot: slotId || "",
         catalog: catalog || [],
         ...(model ? { model } : {}),
+        /* `view: "gun"` — сразу студия этого ствола, а не экран «Ганпак» (`weapon-entry.js`). */
+        ...(view === "gun" ? { view } : {}),
       },
     };
   }
@@ -908,6 +912,11 @@ export function presetWorkshopEditor(
   prefetchEditorBase(resolved);
   rememberSlotTool(query.slotId);
   /* Заход со страницы мода — новый заход: студия одежды без слота в ключе (`surface`) собирается заново, а не донашивает прежнюю. */
+  return deliverPreset(resolved, { returnPage, memoryKey });
+}
+
+/* Запись «какой редактор открыт» — в память и к странице: слушателю сразу, а у спрятанной полки — в очередь, которую она заберёт при показе. */
+function deliverPreset(resolved, { returnPage, memoryKey }) {
   editorSession += 1;
   const next = { ...resolved, session: editorSession };
   remember(memoryKey, next);
@@ -918,6 +927,25 @@ export function presetWorkshopEditor(
     for (const listener of listeners) listener(next, returnPage);
   } else pendingPresets.set(memoryKey, { next, returnPage, at: Date.now() });
   return true;
+}
+
+/**
+ * Открыть редактор готовой записью `{ editor, payload }`, минуя таблицу слотов.
+ *
+ * Нужна замеру (`dev/editor-direct.js`, аудит текстур 15.12.2026): у части редакторов плитки на полке нет, а запись в память раздела
+ * напрямую спрятанная полка не читает (`KEPT_PAGES`) — она встречала замер полкой. Запись идёт тем же путём, что и «Перейти в
+ * мастерскую» с карточки: слушателю или в очередь (`pendingPresets`). Неизвестный редактор не открывается.
+ */
+export function presetWorkshopRecord(
+  record,
+  { returnPage = "", memoryKey = "workshop:editor" } = {},
+) {
+  if (!record || !EDITORS[record.editor]) return false;
+  void EDITORS[record.editor].load().catch(() => {});
+  return deliverPreset(
+    { editor: record.editor, payload: record.payload || {} },
+    { returnPage, memoryKey },
+  );
 }
 
 /* Плитка, что открывает студию на своём инструменте («Метки и GPS» →

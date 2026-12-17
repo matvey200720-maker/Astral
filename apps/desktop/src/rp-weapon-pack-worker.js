@@ -44,12 +44,50 @@ export function weaponPackWorks(state) {
   return out;
 }
 
+/**
+ * Цели пакетов, которые клиент Majestic пропускает (15.12.2026, `majestic-skipped-packs.js`). Здесь строками: поток не тянет модули движка; равенство с движком держит `tests/majestic-skipped-packs.test.js`.
+ */
+export const SKIPPED_PACK_TARGETS = Object.freeze({
+  astral_audio: "update/x64/dlcpacks/astral_audio/dlc.rpf",
+  astral_places: "update/x64/dlcpacks/astral_places/dlc.rpf",
+});
+
+/** Работы, у которых в записи установки есть запись архива в пакете из `SKIPPED_PACK_TARGETS`: `[{ targetId, modId, pack }]`. Служебные владельцы (`@…`) не в счёт; контейнер `update.rpf` — тоже. */
+export function skippedPackWorks(state) {
+  const out = [];
+  const seen = new Set();
+  for (const item of recordsOf(state)) {
+    const modId = String(item?.modId ?? "");
+    const targetId = String(item?.targetId ?? "");
+    if (!modId || modId.startsWith("@")) continue;
+    const entries = Array.isArray(item?.archiveEntries)
+      ? item.archiveEntries
+      : [];
+    for (const [pack, target] of Object.entries(SKIPPED_PACK_TARGETS)) {
+      const key = `${pack}:${targetId}:${modId}`;
+      if (seen.has(key)) continue;
+      if (
+        entries.some(
+          (entry) => String(entry?.target ?? "").toLowerCase() === target,
+        )
+      ) {
+        seen.add(key);
+        out.push({ targetId, modId, pack });
+      }
+    }
+  }
+  return out;
+}
+
 if (parentPort && workerData?.file) {
   let works = [];
   try {
-    works = weaponPackWorks(
-      JSON.parse(await fs.readFile(workerData.file, "utf8")),
-    );
+    const state = JSON.parse(await fs.readFile(workerData.file, "utf8"));
+    /* `skipped` — какие работы стоят в пакетах, что пропускает Majestic; без него — прежний ответ про `astral_weapons`. */
+    works =
+      workerData.skipped === true
+        ? skippedPackWorks(state)
+        : weaponPackWorks(state);
   } catch {
     works = [];
   }

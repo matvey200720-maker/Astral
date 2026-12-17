@@ -154,8 +154,16 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
     return () => window.clearTimeout(timer);
   }, [shown]);
 
+  /* Не вышло: на месте остаётся фото части (у попаданий — обложка печи), причина — маленькой строкой внизу кадра, а не пустой кадр со словами (16.12.2026). Фото нет — одни слова. */
   if (state.status === "failed")
-    return (
+    return poster ? (
+      <div className="pv-stage" data-refused="">
+        <div className="pv-wait">
+          <img className="pv-poster" src={poster} alt="" data-photo="" draggable="false" />
+        </div>
+        <p className="pv-note">{failureText(state.reason)}</p>
+      </div>
+    ) : (
       <p className="pv-failure">{failureText(state.reason)}</p>
     );
   const View = VIEWS[kind];

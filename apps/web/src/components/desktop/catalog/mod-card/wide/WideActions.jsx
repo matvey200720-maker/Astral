@@ -105,7 +105,8 @@ function SingleModel({ view, kind, selection, children }) {
       }
     : {
         button: install.button,
-        onClick: busy ? () => requestDownloadsPanel() : plan.onInstall,
+        /* Установка ещё готовится (строки очереди нет): подробностей в «Загрузках» пока нет — нажатие ничего не открывает. */
+        onClick: busy ? (plan.active?.starting ? undefined : () => requestDownloadsPanel()) : plan.onInstall,
         busy,
         className: `is-${install.state}`,
       };

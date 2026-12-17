@@ -95,6 +95,21 @@ export function budgetParts(budget, words) {
   return withOther(parts, other, totals.other);
 }
 
+/*
+ * Части места для всех трёх мест окна (левое меню, «Общие», «Хранилище»): одна функция, а не по своей на каждое — прежде у меню была сумма по
+ * `storageParts`, а у страницы по описи (`budgetParts`), и рядом стояли два разных числа про одно и то же (разбор 16.12.2026).
+ * Опись есть — считаем по ней, нет — по прежним полям.
+ */
+export function usageParts(status, words) {
+  return status?.budget ? budgetParts(status.budget, words) : storageParts(status, words);
+}
+
+const NO_WORDS = { mods: "", cache: "", backups: "", other: "" };
+
+export function usageTotal(status) {
+  return usageParts(status, NO_WORDS).reduce((sum, part) => sum + part.bytes, 0);
+}
+
 function byClassThenSize(a, b) {
   const classGap = CLASS_ORDER.indexOf(a.cls) - CLASS_ORDER.indexOf(b.cls);
   return classGap || b.bytes - a.bytes;

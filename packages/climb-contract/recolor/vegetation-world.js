@@ -599,6 +599,16 @@ function occupancy(step) {
 }
 
 /**
+ * Порода нового дерева рощи при перемешке: один вид на клетку рощи, модель вида — по хешу места. `kinds` — виды
+ * (`TREE_KINDS`, по порядку смеси). Её же берёт кадр «Засаженность вживую»: порода в кадре и в игре одна.
+ */
+export function mixedPlantArchetype(x, y, kinds) {
+  const grove = mix32(Math.floor(x / GROVE_CELL), Math.floor(y / GROVE_CELL), SALT_PLANT_KIND) / 4294967296;
+  const kind = kinds[Math.min(kinds.length - 1, Math.floor(grove * kinds.length))];
+  return kind.hashes[Math.min(kind.hashes.length - 1, Math.floor(placeShare(x, y, SALT_PLANT_MODEL) * kind.hashes.length))];
+}
+
+/**
  * Новые деревья одной карты — рощами. `entities` — сущности карты `[{
  * archetype, position, scale? }]`, `points` — земля под травой рядом (`[x,
  * y, z, …]`, места травинок: на дорогах, в зданиях и в воде травы нет),
@@ -670,9 +680,7 @@ export function plantTrees({ entities, points, count, mix = null, occupied = [] 
     if (taken.near(x, y, PLANT_CLEARANCE) || planted.near(x, y, spacing)) continue;
     let archetype;
     if (kinds?.length) {
-      const grove = mix32(Math.floor(x / GROVE_CELL), Math.floor(y / GROVE_CELL), SALT_PLANT_KIND) / 4294967296;
-      const kind = kinds[Math.min(kinds.length - 1, Math.floor(grove * kinds.length))];
-      archetype = kind.hashes[Math.min(kind.hashes.length - 1, Math.floor(placeShare(x, y, SALT_PLANT_MODEL) * kind.hashes.length))];
+      archetype = mixedPlantArchetype(x, y, kinds);
     } else {
       const near = nearest(x, y);
       archetype = near.entity && near.distance < 60 ? near.entity.archetype >>> 0 : local[Math.min(local.length - 1, Math.floor(placeShare(x, y, SALT_PLANT_MODEL) * local.length))].archetype >>> 0;

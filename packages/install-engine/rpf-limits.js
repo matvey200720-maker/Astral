@@ -54,10 +54,12 @@ export const rpf7ArchiveTooLarge = (bytes, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES
  * (`update-room.js`, перенос дорог и растительности в полосы и повтор) и окно (`archive-full` в `installFailure.js`,
  * слова на шести языках уже есть), поэтому новых строк интерфейса это не добавляет.
  */
-export function rpf7TooLargeError(archive, bytes, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES) {
+export function rpf7TooLargeError(archive, bytes, limitBytes = RPF7_ARCHIVE_LIMIT_BYTES, { planned = false } = {}) {
   const mebibytes = (value) => (Number(value) / (1024 * 1024)).toFixed(1);
+  /* `planned` — отказ до сборки, по расчёту (`apps/desktop/src/update-room.js: assertRoomBeforeBuild`): архив ещё не собран, число — оценка. Первая фраза та же, по ней окно и `isArchiveFull` узнают семейство. */
+  const verdict = planned ? `вышел бы в ${mebibytes(bytes)} МиБ (оценка до загрузки пакета)` : `собран в ${mebibytes(bytes)} МиБ`;
   return Object.assign(
-    new Error(`The archive is too large for the RPF7 table of contents: ${archive} собран в ${mebibytes(bytes)} МиБ при пределе ${mebibytes(limitBytes)} МиБ, игра такой архив не откроет.`),
-    { code: "RPF7_ARCHIVE_TOO_LARGE", archive: String(archive), bytes: Number(bytes), limitBytes },
+    new Error(`The archive is too large for the RPF7 table of contents: ${archive} ${verdict} при пределе ${mebibytes(limitBytes)} МиБ, игра такой архив не откроет.`),
+    { code: "RPF7_ARCHIVE_TOO_LARGE", archive: String(archive), bytes: Number(bytes), limitBytes, ...(planned ? { planned: true } : {}) },
   );
 }

@@ -56,6 +56,7 @@ import {
   tattooShowcase,
 } from "@modovik/clothing/model";
 import {
+  DRAWABLE_BUILD,
   decodeTextureRef,
   joaat,
   readDrawable,
@@ -454,7 +455,7 @@ export function outfitAnswer(others, worn, covered) {
  * c17 (11.12.2026): без обуви персонаж босой (`bareFeet`), а не в штатных шлёпанцах — у прежних в кэше шлёпанцы.
  * c18 (12.12.2026): ткань перчатки не красится тату (`skinByPicture`) — у персонажей с рисунком на теле и перчатками в кэше чернила лежали на всей перчатке (живое окно 12.12 показало красную ткань из кэша старой сборки).
  */
-const CHARACTER_BUILD = "c18";
+const CHARACTER_BUILD = `c18-${DRAWABLE_BUILD}`;
 const MAX_CHARACTER_BYTES = 96 * 1024 * 1024;
 
 /*

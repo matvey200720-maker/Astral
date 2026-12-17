@@ -215,6 +215,7 @@ export function parkedSummary(target) {
     modId: item.modId,
     parkedAt: item.parkedAt,
     reason: item.reason,
+    ...(item.record?.installedAt ? { installedAt: item.record.installedAt } : {}),
     ...(item.waiting?.length ? { waiting: item.waiting.map((row) => row.entry) } : {}),
     /* Релиз каталога, которому отказали «в каталоге пока прежняя версия» (`stock-guard.js`). */
     ...(item.refusedRelease ? { refusedRelease: item.refusedRelease } : {}),

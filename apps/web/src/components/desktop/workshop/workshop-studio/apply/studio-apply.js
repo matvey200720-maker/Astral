@@ -15,6 +15,8 @@ import { useMemo } from "react";
 import { useSettled } from "../dirty-state.js";
 
 import { tr, useUiLanguage } from "../../../../../locales/ui.js";
+import { storageFullLine } from "../../../../../utils/installFailure.js";
+import { workshopWriteFailure } from "../../workshop-project/storage.js";
 import { mapSavedStockNote, mapTilesDoneNote } from "../studio-lang.js";
 import { withIslandNote, withPauseBlurNote, withRadarNote } from "../../world-map-radar-note.js";
 import { withBlipIconsNote } from "../../world-map-icons-note.js";
@@ -120,7 +122,11 @@ export function useStudioApply({
       coverProjectId: project.id,
       save: async () => {
         const saved = await save();
-        if (!saved) throw new Error(tr("Не удалось сохранить работу"));
+        if (!saved)
+          throw new Error(
+            storageFullLine(workshopWriteFailure()) ||
+              tr("Не удалось сохранить работу"),
+          );
         return saved;
       },
       notify,

@@ -61,6 +61,9 @@ type activation struct {
 	userCode   string
 	confirmURL string
 	confirmed  *confirmation
+	// Ответ первого опроса, сделанного сразу после start (hSubmitCode): сервер мог подтвердить установку сам, без браузера.
+	// pollLoop берёт его как первый ответ вместо ожидания шага.
+	first *betaapi.PollResponse
 }
 
 // confirmation — проверенный релиз из подтверждённого ответа.
@@ -170,6 +173,12 @@ var pollFaults = []struct {
 func (r *Runner) pollLoop(ctx context.Context, act *activation) {
 	defer r.group.Done()
 	p := &poller{r: r, act: act, step: pollEvery(r.cfg.PollInterval, act.interval)}
+	if first := act.first; first != nil {
+		act.first = nil
+		if !p.onReply(first) {
+			return
+		}
+	}
 	for sleepOrDone(ctx, p.step) && p.round(ctx) {
 	}
 }

@@ -13,6 +13,7 @@
  * Сцен огня и взрывов в наборе нет: такая карточка остаётся без обложки, причина — словами.
  */
 import { BLOOD_VARIANTS, IMPACT_TEMPLATES, bloodDonor, defaultImpactLayer, defaultImpactZone, effectTextures } from "@modovik/ptfx-studio";
+import { TRACER_CORE_RULES } from "@modovik/tracer-contract";
 
 const STORE = Object.freeze({ effect: "effects", emitter: "emitters", particle: "particles" });
 /* Обложка компонента «Эффекты» редукса (владелец 12.11.2026: «поймать момент, когда эффект уже вылетает, чтобы было видно, что это за эффекты»): попадание
@@ -221,6 +222,56 @@ export function coreCoverPlan(base, card) {
     return { scene: "hit", base: next, withZones: { body: bodyZone(layer) }, withoutZones: {}, label: `правило автора ${template.rule}` };
   }
   return { reason: "карточка не ядра эффектов" };
+}
+
+/* Правило следа пули — то, что игра играет при выстреле у пули (`combat-shot-fx.js: TRACER_RULE`). */
+const TRACER_RULE_NAME = "bullet_tracer";
+
+/*
+ * Сцена трассера с правилом следа пули из ядра автора (15.12.2026, лид 1: «второй кадр ядра играет правило ядра автора, а не слот»). В игре при стоящем ядре
+ * автора `bullet_tracer` играет все свои излучатели со своими листами: у STRUGGLE это след (сложение) и дым (`bullet_tracer_smoke`, наложение). Слот следа
+ * (`tracer-slot.js`) берёт у правила один излучатель и картинку — так ставится карточка «Трейсеры», а ядро ставится целиком.
+ *
+ * Из `card.ownExport` берётся только правило следа с его излучателями и частицами под своими именами (вспышка и попадание в стену остаются штатными — отличие
+ * кадра только от следа), листы автора — рядом с листами игры. База печи не трогается. Ответ:
+ *   `{ rule: false }`              — в ядре автора правила `bullet_tracer` нет: в игре играет штатное, кадр — штатным правилом;
+ *   `{ rule: true, plain, full, trace, smoke }` — базы кадров: `plain` без правила следа вовсе, `full` с правилом автора целиком, `trace` только с излучателями следа
+ *   (`null`, если их нет), `smoke` — есть ли у правила излучатели не-следа (дым).
+ * Излучатель следа — частица с именем правила или на сложении (`BlendSet` 1: так рисуется нить следа); прочее — дым.
+ */
+export function authorTracerPlan(base, card, sheets = {}) {
+  const own = card?.ownExport;
+  /* «Трейсеры», где автор менял не основное правило, а, скажем, пулемётное: на плите стреляет оно (сцена знает одно имя правила следа). */
+  const ruleName = own?.effects?.[TRACER_RULE_NAME]
+    ? TRACER_RULE_NAME
+    : (card?.merge?.rules || []).map((rule) => String(rule).toLowerCase()).find((rule) => TRACER_CORE_RULES.includes(rule) && own?.effects?.[rule]);
+  const effect = ruleName ? own.effects[ruleName] : null;
+  const scene = base?.tracerScene;
+  const stock = scene?.exports?.[0];
+  if (!effect || !stock) return { rule: false };
+  const events = Array.isArray(effect.EventEmitters) ? effect.EventEmitters : [];
+  const particleOf = (name) => own.particles?.[name] || stock.particles?.[name] || null;
+  const isTrace = (event) => String(event.ParticleRule) === ruleName || Number(particleOf(String(event.ParticleRule))?.BlendSet) === 1;
+  const withEvents = (kept) => {
+    const emitters = { ...(stock.emitters || {}) };
+    const particles = { ...(stock.particles || {}) };
+    for (const event of kept) {
+      const emitter = own.emitters?.[String(event.EmitterRule)];
+      if (emitter) emitters[String(event.EmitterRule)] = emitter;
+      const particle = own.particles?.[String(event.ParticleRule)];
+      if (particle) particles[String(event.ParticleRule)] = particle;
+    }
+    return tracerCopy(base, { ...stock, effects: { ...(stock.effects || {}), [TRACER_RULE_NAME]: { ...structuredClone(effect), EventEmitters: kept } }, emitters, particles }, sheets);
+  };
+  const traces = events.filter(isTrace);
+  const { [TRACER_RULE_NAME]: _gone, ...others } = stock.effects || {};
+  return {
+    rule: true,
+    plain: tracerCopy(base, { ...stock, effects: others }, sheets),
+    full: withEvents(events),
+    trace: traces.length ? withEvents(traces) : null,
+    smoke: traces.length < events.length,
+  };
 }
 
 const text = (bytes) => new TextDecoder().decode(bytes);

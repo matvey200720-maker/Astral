@@ -19,7 +19,8 @@ import { desktopNavigationItems } from "../navigation/DesktopNavigation.jsx";
 import { formatBytes } from "./format-bytes.js";
 import { useStorageStatus } from "./settings-live.jsx";
 import { driveOf, middlePath } from "./middle-path.js";
-import { storageParts } from "./storage-parts.js";
+import { usageParts } from "./storage-parts.js";
+import { usageKnown, usageRefining } from "./storage-status-store.js";
 import { DEFAULT_START_PAGE, START_PAGES } from "./useGeneralPreferences.js";
 
 // Порядок языков в каждой строке таблицы слов.
@@ -340,6 +341,15 @@ const WORDS = {
     "Choisir le dossier",
   ],
   spaceUsed: ["занято", "зайнято", "used", "belegt", "zajęte", "utilisé"],
+  // Приложение пересчитывает занятое место: пока показаны последние известные цифры.
+  refining: [
+    "уточняется",
+    "уточнюється",
+    "recalculating",
+    "wird neu berechnet",
+    "przeliczanie",
+    "recalcul en cours",
+  ],
   diskFree: [
     "Диск {0} · свободно {1}",
     "Диск {0} · вільно {1}",
@@ -483,9 +493,10 @@ const fill = (template, ...values) =>
   template.replace(/\{(\d+)\}/g, (_, at) => values[Number(at)] ?? "");
 
 /* Занятое место ещё не пришло, но спросить есть у кого (мост окна есть): на месте цифр стоят серые плиты, а не «неизвестно».
+   Ответ без цифр (приложение ещё не считало) — тоже «ещё не пришло», а не нуль.
    Нет моста (страница открыта вне приложения) — прежнее «Размер покажет приложение»: ждать там нечего. */
 const storageComing = (storage) =>
-  storage == null && desktopHost()?.getStorageStatus != null;
+  !usageKnown(storage) && desktopHost()?.getStorageStatus != null;
 
 const SumLabel = ({ children }) => (
   <span className="settings-sum-label" data-audit-ignore="caps">
@@ -571,8 +582,9 @@ function SpaceCard({ t, language, storage, onOpen }) {
     backups: t.legendBackups,
     other: t.legendOther,
   };
+  const ready = usageKnown(storage);
   const coming = storageComing(storage);
-  const parts = storage ? storageParts(storage, labels) : [];
+  const parts = ready ? usageParts(storage, labels) : [];
   let total = 0;
   for (const part of parts) total += part.bytes;
   const scale = Math.max(1, total);
@@ -581,19 +593,23 @@ function SpaceCard({ t, language, storage, onOpen }) {
     typeof storage?.diskFreeBytes === "number"
       ? formatBytes(storage.diskFreeBytes, language)
       : "";
-  const disk = free
+  const diskText = free
     ? drive
       ? fill(t.diskFree, drive.replace(":", ""), free)
       : fill(t.freeOnly, free)
     : "";
+  // «Уточняется» — приложение пересчитывает место, а цифры выше прошлые.
+  const disk = [diskText, usageRefining(storage) && ready ? t.refining : ""]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="settings-sum settings-sum-space" data-setting="usage">
       <SumLabel>{t.space}</SumLabel>
-      {storage || coming ? (
+      {ready || coming ? (
         <>
           <b className="settings-sum-big" data-audit-ignore="type-scale">
-            {storage ? formatBytes(total, language) : <Skeleton />}
+            {ready ? formatBytes(total, language) : <Skeleton />}
             <small>{t.spaceUsed}</small>
           </b>
           <span className="storage-usage-meter" aria-hidden="true">
@@ -610,14 +626,14 @@ function SpaceCard({ t, language, storage, onOpen }) {
             ))}
           </span>
           <ul className="storage-legend">
-            {(storage
+            {(ready
               ? parts
               : Object.entries(labels).map(([id, label]) => ({ id, label }))
             ).map((part) => (
               <li key={part.id}>
                 <i className={`is-${part.id}`} aria-hidden="true" />
                 <span>{part.label}</span>
-                {storage ? (
+                {ready ? (
                   <b>{formatBytes(part.bytes, language)}</b>
                 ) : (
                   <Skeleton className="settings-skel-value" />
@@ -627,7 +643,11 @@ function SpaceCard({ t, language, storage, onOpen }) {
           </ul>
           <div className="settings-sum-foot">
             <span className="settings-sum-note">
-              {storage ? disk : <Skeleton line className="settings-skel-note" />}
+              {storage ? (
+                disk
+              ) : (
+                <Skeleton line className="settings-skel-note" />
+              )}
             </span>
             <Button
               size="sm"

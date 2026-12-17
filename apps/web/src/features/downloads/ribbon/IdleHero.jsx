@@ -56,21 +56,13 @@ export function DoneHero({ batch, copy, rc, language, onOpenCatalog }) {
   return <Hero model={model} />;
 }
 
-export function EmptyHero({ last, copy, rc, onOpenCatalog }) {
-  const actions = (
-    <>
-      {onOpenCatalog ? (
-        <Button variant="primary" size="lg" onClick={onOpenCatalog}>
-          {rc.openCatalog}
-        </Button>
-      ) : null}
-      {last ? (
-        <span className="dl-hero-last">
-          {rc.lastRun(last.name, clockOf(last.at))}
-        </span>
-      ) : null}
-    </>
-  );
+/* Кнопки «Открыть каталог» здесь нет (владелец, 16.12.2026): страница говорит «Ничего не устанавливается» и называет последнюю установку; в каталог ведёт рельса. */
+export function EmptyHero({ last, copy, rc }) {
+  const actions = last ? (
+    <span className="dl-hero-last">
+      {rc.lastRun(last.name, clockOf(last.at))}
+    </span>
+  ) : null;
   const model = {
     mode: "empty",
     title: rc.nothingRuns,

@@ -36,6 +36,7 @@ import {
   referencedEffectRules,
   tableRow,
 } from "@modovik/bloodfx";
+import { drawsNothing } from "@modovik/dds/blank";
 
 /** Группы текстур ядра — по имени, в порядке показа. */
 export const EFFECT_TEXTURE_KINDS = Object.freeze([
@@ -87,13 +88,21 @@ export const effectKindLabel = (id) =>
  * Пустышка — штатная текстура, которую автор сжал до нескольких точек, чтобы
  * эффект не рисовался. В редуксах так «оптимизируют» частицы: сотня текстур
  * ядра становится 4×4. Рисунка в ней нет, слоем эффекта она не публикуется.
+ *
+ * Обнулённый лист прежнего размера — та же пустышка (`drawsNothing`): автор
+ * гасит эффект, не трогая раскладку. До 16.12.2026 такие листы считались
+ * перерисованными, и у редукса выходили карточки текстур без рисунка.
  */
 export const BLANK_TEXTURE_SIDE = 8;
 
-const isBlanked = (texture, before) =>
+const isShrunk = (texture, before) =>
   texture.width <= BLANK_TEXTURE_SIDE &&
   texture.height <= BLANK_TEXTURE_SIDE &&
   (before.width > texture.width || before.height > texture.height);
+
+const isBlanked = (texture, before) =>
+  isShrunk(texture, before) ||
+  (Boolean(texture.payload?.length && texture.format) && drawsNothing(texture));
 
 function samePayload(left, right) {
   if (!left || !right || left.length !== right.length) return false;

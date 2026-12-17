@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatTimecode } from "../../../closed-part/part-18.js";
+import { formatTimecode } from "../../../closed-part/part-15.js";
 import SoundStrip from "../../ui/voice-strip/SoundStrip.jsx";
 import { soundBurst } from "../../../features/catalog/sound-burst.js";
 

@@ -195,6 +195,14 @@ function useBriefDone(done) {
   return done && !expired;
 }
 
+/*
+ * Слова кнопки приходят от редакторов русскими ключами: без переводчика `useWorkshopApplyButton` отдаёт их как есть. Слой разметки (`locales/dom-translate.js`) обходит всё
+ * под чужим `lang`, а кнопка с подсказкой на кириллице получает `lang="ru"` (`dataLangOf`): у украинского отказ — тоже кириллица, и заголовок «Не удалось» оставался русским
+ * (15.12.2026, слова отказа Majestic), а «Идёт установка…» и подсказка к ней — русскими на любом языке. Поэтому надпись и подсказку переводит сама кнопка. Уже переведённая
+ * строка ключом словаря не стоит и остаётся как есть.
+ */
+const say = (text) => (typeof text === "string" && text ? tr(text) : text);
+
 function ApplyButton({ apply }) {
   useTr();
   const share = useApplyShare(apply.meter);
@@ -223,24 +231,26 @@ function ApplyButton({ apply }) {
   const measured =
     working && !saving && typeof share === "number" && share >= 0;
   /* Нажали — сразу «Идёт установка…»: сохранение проекта перед очередью — часть установки, а не своё слово. */
-  const label = saving
-    ? apply.meter?.busy || tr("Идёт установка…")
-    : working
-    ? apply.busy || apply.meter?.busy || tr("Идёт установка…")
-    : done
-      ? apply.meter?.done || tr("Установлено")
-      : failed
-        ? apply.meter?.failedLabel || tr("Не удалось")
-        : apply.label || tr("Применить");
+  const label = say(
+    saving
+      ? apply.meter?.busy || tr("Идёт установка…")
+      : working
+        ? apply.busy || apply.meter?.busy || tr("Идёт установка…")
+        : done
+          ? apply.meter?.done || tr("Установлено")
+          : failed
+            ? apply.meter?.failedLabel || tr("Не удалось")
+            : apply.label || tr("Применить"),
+  );
   const title = working
     ? queued
-      ? apply.meter?.queuedHint || undefined
-      : apply.meter?.detailsHint || undefined
+      ? say(apply.meter?.queuedHint) || undefined
+      : say(apply.meter?.detailsHint) || undefined
     : done
       ? undefined
       : failed
         ? failure
-        : apply.title || undefined;
+        : say(apply.title) || undefined;
   /* Отказ — вопрос, а не поломка («Выбери ниже: оставить своё или заменить»):
      выбор стоит здесь же, а после выбора та же работа ставится сама. */
   const choice = failed

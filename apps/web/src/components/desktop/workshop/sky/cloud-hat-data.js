@@ -108,23 +108,27 @@ export function loadCloudHats(gameRoot) {
   return manifests.get(key);
 }
 
+/* Запрос к хозяину чтения: `clouds` — номер облаков автора, которые печь открыла на время съёмки (`apps/desktop/src/author-clouds.js`); без него — облака игры. */
+const hatRequest = (gameRoot, authorClouds, rest = {}) => ({ gameRoot, ...rest, ...(authorClouds ? { clouds: authorClouds } : {}) });
+
 /**
  * То же, но отказ не глотается: печь обложек не может снять небо без облаков игры (кадр с процедурными облаками — не кадр игры). Кэш не трогает.
  * Не прочиталось — ошибка с текстом хозяина чтения (в нём имя архива), а не `null`.
+ * С облаками автора (`authorClouds`) в ответе есть `changed: { drawables, sheets }` — что у него не так, как в игре.
  */
-export async function loadCloudHatsOrThrow(gameRoot) {
-  const result = await readCloudHats({ gameRoot });
+export async function loadCloudHatsOrThrow(gameRoot, authorClouds = "") {
+  const result = await readCloudHats(hatRequest(gameRoot, authorClouds));
   if (!result?.manifest) throw new Error("облачные шапки игры не прочитаны: чтение игры не ответило");
   const hats = decodeCloudHatManifest(result.manifest, result.skyDome);
   if (!hats?.drawables?.size) throw new Error("в архивах игры нет облачных шапок");
   /* Без купола игры кадр печи был бы небом без облаков купола — не кадр игры. */
   if (!hats.skyDome) throw new Error("купол неба игры (x64a.rpf: textures/skydome.ytd, models/skydome.ydd) не прочитан");
-  return hats;
+  return result.changed ? { ...hats, changed: result.changed } : hats;
 }
 
 /** Лист шапки по имени, без глотания отказа (см. `loadCloudHatsOrThrow`). */
-export async function loadCloudHatSheetOrThrow(gameRoot, name) {
-  const bytes = await readCloudHatTexture({ gameRoot, name: String(name || "").toLowerCase() });
+export async function loadCloudHatSheetOrThrow(gameRoot, name, authorClouds = "") {
+  const bytes = await readCloudHatTexture(hatRequest(gameRoot, authorClouds, { name: String(name || "").toLowerCase() }));
   if (!bytes) throw new Error(`лист облаков «${name}» не прочитан`);
   return createImageBitmap(new Blob([bytes], { type: "image/png" }), {
     premultiplyAlpha: "none",

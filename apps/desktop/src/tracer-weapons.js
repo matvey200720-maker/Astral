@@ -154,11 +154,12 @@ export function boundedTracerJournal(input) {
  * XML-разбором; здесь только читается, что было до правки. `weapons` —
  * какие стволы нужны; `null` — все, что есть в файле.
  */
-export function readTracerBindings(xml, weapons = null) {
+export function readTracerBindings(xml, weapons = null, { vehicles = false } = {}) {
   const wanted = weapons ? new Set(weapons) : null;
   const result = new Map();
   const text = String(xml || "");
-  const matches = [...text.matchAll(/<Name>(WEAPON_[A-Z0-9_]+)<\/Name>/g)];
+  /* Бортовое оружие (`VEHICLE_WEAPON_…`) — только по просьбе: мастерская его не показывает, нужно оно «Трейсерам» правилом автора. */
+  const matches = [...text.matchAll(vehicles ? /<Name>((?:VEHICLE_)?WEAPON_[A-Z0-9_]+)<\/Name>/g : /<Name>(WEAPON_[A-Z0-9_]+)<\/Name>/g)];
   matches.forEach((match, index) => {
     const name = match[1];
     if ((wanted && !wanted.has(name)) || result.has(name)) return;

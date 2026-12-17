@@ -9,8 +9,11 @@ import { modPicture } from "../library/mod-picture.js";
  * «Всё готово» было не из чего собрать. Теперь оболочка записывает сюда каждую
  * удавшуюся операцию (имя, картинку, раздел, размер, когда встала в очередь и
  * когда закончилась). Записи лежат в `localStorage` — переживают перезапуск
- * окна, показываются за сегодняшний день; не больше KEEP последних. Работы
- * мастерской сюда не пишутся: у них есть свои строки со статусом «Готово».
+ * окна, показываются за сегодняшний день; не больше KEEP последних. Работа
+ * мастерской пишется сюда один раз, когда она встала в игру (`applyWorkshopWork`,
+ * `meta.source: "workshop"`): у её строки статус «Готово» живёт секунды, и без записи
+ * «Последняя установка» называла прежний мод каталога (16.12.2026: растительность
+ * встала в 01:41, а страница писала «702 v2 gp · 01:20»).
  */
 
 const KEY = "astral.downloads.done.v1";
@@ -75,6 +78,7 @@ export function recordDownloadDone(
       catalogSlot: String(item.catalogSlot || ""),
       catalogSection: String(item.catalogSection || ""),
       category: String(item.category || ""),
+      ...(item.source ? { source: String(item.source) } : {}),
     },
     sizeBytes: numberOrZero(
       item.installPlan?.summary?.writeBytes ??

@@ -619,10 +619,10 @@ SETS.shops = {
   inventory: Object.freeze({ set: "shops", title: "Интерьеры", files: [] }),
   normalize: normalizeShopsProject,
   needsGame: (project) => !shopsProjectIsStock(project),
-  lod: false,
-  /* Снаружи (второй заход): листы квартала — копией в модели мест, свои колонки станций — копиями (нативный хост). */
+  /* Снаружи (второй заход): листы квартала — копией в модели мест, свои колонки станций — копиями (нативный хост);
+     дальние уровни мест — общей системой LOD (`resources/recolor-lod/shops.json`, `recolor-shops-lod.js`). */
   build: (project, resources, context) =>
-    buildShopFiles(project, { game: context.game, images: context.images, compile: context.compile, stateDir: context.stateDir, emblems: context.emblems, lights: context.lights }),
+    buildShopFiles(project, { game: context.game, images: context.images, compile: context.compile, stateDir: context.stateDir, emblems: context.emblems, lights: context.lights, lod: context.lod }),
   summary: (project, patches) => ({
     interiors: changedShopInteriors(project),
     changed: patches.length,

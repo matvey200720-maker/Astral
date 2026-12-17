@@ -17,6 +17,8 @@
  * редактор и обложка; строку, отметку и корзину различает `rowKey`.
  */
 
+import { ONE_PER_GAME_KINDS } from "./one-per-game.js";
+
 const EMPTY = Object.freeze([]);
 
 /** Идентификатор строки плитки: свой у виртуальной, прежний `id` у обычной. */
@@ -33,6 +35,22 @@ export function workKeyOf(unit) {
     return `project:${origin.projectId || ""}:${origin.installId || origin.index || ""}`;
   if (origin?.type === "key" && origin.key) return `key:${origin.key}`;
   return unit?.key || "";
+}
+
+/**
+ * Ключ строки работы на плитке. Одна вещь в игре — одна строка (владелец, 14.12.2026), и «Моя мини-карта» с четырьмя действующими записями установок
+ * (прежние не сняты: стопка точек глубже трёх, `kept`) была четырьмя одинаковыми строками (16.12.2026):
+ *   • вид «один на игру» (мини-карта) — одна строка на игру, как бы ни называлась и из какого проекта пришла запись;
+ *   • остальные установки проекта — на ту же работу того же вида и тех же мест одна строка;
+ *   • запись без вида (прежние версии) — по `workKeyOf`, как раньше.
+ */
+export function standingKeyOf(unit) {
+  const kind = unit?.installKind || "";
+  if (kind && ONE_PER_GAME_KINDS.has(kind)) return `game:${kind}`;
+  const origin = unit?.origin;
+  if (origin?.type === "project" && kind && unit.slots?.length)
+    return `project:${origin.projectId || ""}:${kind}:${[...unit.slots].sort().join(",")}`;
+  return workKeyOf(unit);
 }
 
 const modUnit = (mod) => ({
@@ -97,14 +115,18 @@ export function standingOnTile({
       skipped += 1;
       continue;
     }
-    const key = `work:${workKeyOf(unit)}`;
+    const key = `work:${standingKeyOf(unit)}`;
     const work = works.get(key);
     if (work) work.units.push(unit);
     else works.set(key, { key, kind: "work", mod: null, units: [unit] });
   }
   for (const work of works.values()) {
-    const named = work.units.find((unit) => unit.name) || work.units[0];
-    const source = work.units.find((unit) => unit.sourceModId);
+    /* Имя, карандаш и источник — от самой новой записи: старые строки склеены под неё, а не наоборот. */
+    const newest = [...work.units].sort((a, b) =>
+      String(b.installedAt || "").localeCompare(String(a.installedAt || "")),
+    );
+    const named = newest.find((unit) => unit.name) || work.units[0];
+    const source = newest.find((unit) => unit.sourceModId);
     rows.push({
       ...work,
       mark: {

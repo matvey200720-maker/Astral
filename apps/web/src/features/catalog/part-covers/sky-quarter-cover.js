@@ -29,9 +29,10 @@ const skyOf = ({ sky, project, cloudSources }) => sky || { ...partSkyInput({ pro
  * Кадр квартала под небом части: `{ url }` (`data:` WebP) или `{ reason }`.
  * `sky` — небо части (`partSkyInput`: проект, погода кадра, файлы облаков части — облака кадра берутся из них, а не из игры). Прежний вид вызова —
  * `project` (сырой) и `cloudSources` (`cloudSourcesOf`) — работает: из них собирается тот же вход.
- * @param {{ gameRoot: string, sky?: ReturnType<typeof partSkyInput>, project?: object|null, hour?: number, size: { width: number, height: number }, cloudSources?: { clouds?: string, cloudKeyframes?: string, weather?: string }|null }} input
+ * `authorClouds` — номер облаков автора, открытых печью (часть «Облака»): шапки неба — из его архива, погода — та, где видна его работа.
+ * @param {{ gameRoot: string, sky?: ReturnType<typeof partSkyInput>, project?: object|null, hour?: number, size: { width: number, height: number }, cloudSources?: { clouds?: string, cloudKeyframes?: string, weather?: string }|null, authorClouds?: string }} input
  */
-export async function skyQuarterFrame({ gameRoot, sky: given = null, project = null, hour = QUARTER_COVER_HOUR, size, cloudSources = null }) {
+export async function skyQuarterFrame({ gameRoot, sky: given = null, project = null, hour = QUARTER_COVER_HOUR, size, cloudSources = null, authorClouds = "" }) {
   if (!gameRoot) return { reason: "no-game" };
   const sky = skyOf({ sky: given, project, cloudSources });
   /* Проект части не разобрался — штатное небо игры за небо автора не выдаём: печь нарисует прежний кадр. */
@@ -46,12 +47,13 @@ export async function skyQuarterFrame({ gameRoot, sky: given = null, project = n
     strictSources: true,
     ...(sky.cloudSources ? { cloudSources: sky.cloudSources } : {}),
     ...(sky.skyDome ? { skyDome: sky.skyDome } : {}),
+    ...(authorClouds ? { authorClouds } : {}),
   });
   /* Погода кадра идёт наружу: печь пишет её в журнал, и небо обложки сверяют с кадром из игры в той же погоде. Туда же — шапка облаков кадра и её доля
      неба (`chooseCoverCloudHat`), когда её выбирал замер. */
   if (!frame?.url) return { reason: frame?.reason || "unavailable" };
-  const hat = typeof frame.cloudHat === "string" ? { cloudHat: frame.cloudHat, cloudHatSky: frame.cloudHatSky } : {};
-  return { url: frame.url, fromGame: frame.fromGame === true, weather: sky.weather, ...hat };
+  const hat = typeof frame.cloudHat === "string" ? { cloudHat: frame.cloudHat, cloudHatSky: frame.cloudHatSky, ...(authorClouds && frame.cloudHats ? { cloudHats: frame.cloudHats } : {}) } : {};
+  return { url: frame.url, fromGame: frame.fromGame === true, weather: frame.weather || sky.weather, ...hat };
 }
 
 const bytesOfDataUrl = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
@@ -63,11 +65,11 @@ const bytesOfDataUrl = async (url) => new Uint8Array(await (await fetch(url)).ar
  * Небо части (`sky`, либо прежние `project` и `cloudSources`) собирается один раз на всю галерею: все кадры — под одним и тем же небом.
  * @returns {Promise<{ id: string, hour: number, caption: string, bytes: Uint8Array }[] | { reason: string }>}
  */
-export async function skyQuarterStills({ gameRoot, sky: given = null, project = null, size, cloudSources = null }) {
+export async function skyQuarterStills({ gameRoot, sky: given = null, project = null, size, cloudSources = null, authorClouds = "", stills = SKY_STILLS }) {
   const sky = skyOf({ sky: given, project, cloudSources });
   const out = [];
-  for (const still of SKY_STILLS) {
-    const frame = await skyQuarterFrame({ gameRoot, sky, hour: still.hour, size });
+  for (const still of stills) {
+    const frame = await skyQuarterFrame({ gameRoot, sky, hour: still.hour, size, ...(authorClouds ? { authorClouds } : {}) });
     if (!frame.url) return { reason: frame.reason || "unavailable" };
     out.push({ ...still, bytes: await bytesOfDataUrl(frame.url) });
   }

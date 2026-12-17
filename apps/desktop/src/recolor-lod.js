@@ -232,17 +232,28 @@ export function createLookField({ spacing = 2 } = {}) {
    * (поверхность в поле не идёт — стекло, наклейка); `colourOf(mesh)` →
    * `sample(u, v)` цвета листа HD (облик `transfer`) или `null`.
    */
-  function addDrawable(drawable, placement, lookOf, colourOf = null) {
+  function addDrawable(drawable, placement, lookOf, colourOf = null, { skipUpward = null } = {}) {
     const place = placementTransform(placement);
     for (const mesh of drawable.meshes || []) {
       const look = lookOf(mesh);
       if (look == null || look < 0) continue;
       const sample = mesh.uvs && colourOf ? colourOf(mesh) : null;
+      /* `skipUpward(mesh)` — у этой поверхности грани, что смотрят вверх (верх парапета, основания колонн),
+         в поле не идут: земля вокруг не берёт цвет стены пятном (как у зданий). */
+      const dropsUpward = Boolean(skipUpward?.(mesh));
       const points = [];
       for (let at = 0; at < mesh.positions.length; at += 3)
         points.push(place(toGame(mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2])));
       for (let at = 0; at + 2 < mesh.indices.length; at += 3) {
         const ids = [mesh.indices[at], mesh.indices[at + 1], mesh.indices[at + 2]];
+        if (dropsUpward) {
+          const [a, b, c] = ids.map((id) => points[id]);
+          const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+          const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+          const nz = e1[0] * e2[1] - e1[1] * e2[0];
+          const length = Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], nz);
+          if (!length || nz / length > 0.4) continue;
+        }
         addTriangle(
           points[ids[0]],
           points[ids[1]],
@@ -1085,6 +1096,26 @@ export function patchArchetypeDictionaries(bytes, changes) {
 }
 
 /**
+ * Изоляция под цепочку этой сборки. Копия словаря покрашена под уровни
+ * `lod.levels` (без соседей), и только их модели переключаются на неё: опись
+ * держит архетипы всех мест, что делят словарь, а тот, чьих граней сборка не
+ * видела (соседний магазин квартала), взял бы чужой цвет вдали, оставаясь
+ * штатным вблизи (Сенора, 16.12.2026). Записи без своих моделей отпадают.
+ */
+export function buildIsolation(lod) {
+  const built = new Set();
+  for (const level of lod?.levels || []) if (!level.context) built.add(level.archetype >>> 0);
+  const ours = (list) => (list || []).filter((archetype) => built.has(archetype >>> 0));
+  return (lod?.isolate || [])
+    .map((entry) => ({
+      ...entry,
+      archetypes: ours(entry.archetypes),
+      ydds: (entry.ydds || []).map((ydd) => ({ ...ydd, archetypes: ours(ydd.archetypes) })).filter((ydd) => ydd.archetypes.length),
+    }))
+    .filter((entry) => entry.archetypes.length);
+}
+
+/**
  * Файлы дальней прорисовки под облик работы.
  *
  * `lod` — опись набора (`resources/recolor-lod/<набор>.json`: `levels`,
@@ -1235,7 +1266,8 @@ export async function buildLodFiles({ lod, game, field, ops, wantsPoints = false
     }
     placedKeys.add(`${level.model.at}#${drawable.hash >>> 0}`);
     const embedded = new Set((drawable.embeddedTextures || []).map((item) => item.name.toLowerCase()));
-    const isolated = isolatedBy.get(level.archetype >>> 0) || null;
+    /* Копию словаря берёт только цепочка этой сборки: сосед, даже общий с чужим местом, остаётся на листах игры. */
+    const isolated = level.context ? null : isolatedBy.get(level.archetype >>> 0) || null;
     /* Свой порог набора — только своей цепочке: соседи (отбойники у
        дороги) с ним взяли бы облик места в общем словаре игры. */
     const reach = (!level.context && reaches?.[level.level]) || reachOf(level.level);
@@ -1352,7 +1384,7 @@ export async function buildLodFiles({ lod, game, field, ops, wantsPoints = false
   /* 4. Типы: нашим моделям LOD — копия словаря (если копия вообще едет). */
   const shippedCopies = new Set(out.map((file) => file.name));
   const byYtyp = new Map();
-  for (const entry of lod.isolate || []) {
+  for (const entry of buildIsolation(lod)) {
     if (!shippedCopies.has(`${entry.copy}.ytd`)) continue;
     const hash = joaatName(entry.copy);
     /* Словарь моделей, который наши модели делят с чужими (`ydds`), едет

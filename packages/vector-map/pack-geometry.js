@@ -1,4 +1,5 @@
 import { packColorOverrides } from "./pack-colors.js";
+import { addImageTriangle, createImageBucket, decodeImagesTail, encodeImagesTail, imagesOf } from "./pack-images.js";
 import { paintTerrain, terrainStyle } from "./terrain.js";
 import { viewWindow, visiblePath } from "./triangle-window.js";
 
@@ -115,10 +116,11 @@ function* readModels(list, load) {
 // Треугольники всех пригодных мешей модели: вершины идут тройками, неполный хвост отбрасывается.
 function* trianglesOf(model) {
   for (const drawable of listOf(model.drawables)) {
-    for (const { positions, colours, indices } of listOf(drawable.meshes)) {
+    for (const mesh of listOf(drawable.meshes)) {
+      const { positions, colours, indices } = mesh;
       if (!positions || !indices) continue;
       for (const at of strides(indices.length, 3)) {
-        yield { positions, colours, corners: [indices[at], indices[at + 1], indices[at + 2]] };
+        yield { positions, colours, corners: [indices[at], indices[at + 1], indices[at + 2]], drawable, mesh };
       }
     }
   }
@@ -155,6 +157,7 @@ export const parsePackGeometry = (files, { readDrawable, inflateRaw }) => {
   const buckets = new Map();
   const skipped = [];
   const tally = { tiles: 0, triangles: 0 };
+  const pictures = createImageBucket();
   const load = (bytes) => readDrawable(bytes, { inflateRaw, kind: "ydd" });
 
   for (const { file, outcome } of readModels(Array.isArray(files) ? files : [], load)) {
@@ -167,6 +170,8 @@ export const parsePackGeometry = (files, { readDrawable, inflateRaw }) => {
     for (const triangle of trianglesOf(outcome.value)) {
       const seen = describeTriangle(triangle);
       if (!seen) continue;
+      /* Меш с текстурой из словаря плитки (логотип автора) — картинка, а не белый квадрат (`pack-images.js`). */
+      if (addImageTriangle(pictures, triangle.drawable, triangle.mesh, triangle.corners, seen.points, seen.height)) continue;
       const bucket = fetchOrCreate(buckets, [seen.height, seen.color, seen.step].join("|"), () => ({
         color: seen.color,
         alpha: seen.step / 255,
@@ -183,7 +188,8 @@ export const parsePackGeometry = (files, { readDrawable, inflateRaw }) => {
     .map(([, bucket]) => bucket)
     .sort(compareBy((group) => group.height, (group) => group.order))
     .map(({ color, alpha, height, points }) => ({ color, alpha, height, positions: new Float32Array(points) }));
-  return { ...KIND, groups, triangles: tally.triangles, tiles: tally.tiles, skipped };
+  const { images, textures } = imagesOf(pictures);
+  return { ...KIND, groups, triangles: tally.triangles, tiles: tally.tiles, skipped, ...(images.length ? { images, textures } : {}) };
 };
 
 /* --- двоичный вид «APG1» --- */
@@ -225,7 +231,12 @@ export const encodePackGeometry = (geometry) => {
     }
     cursor.at = groupStart + GROUP_SIZE + (positions.length / 2) * VERTEX_SIZE;
   }
-  return cursor.bytes;
+  const tail = encodeImagesTail(geometry);
+  if (!tail.length) return cursor.bytes;
+  const whole = new Uint8Array(cursor.bytes.length + tail.length);
+  whole.set(cursor.bytes);
+  whole.set(tail, cursor.bytes.length);
+  return whole;
 };
 
 function bytesFrom(input) {
@@ -250,7 +261,8 @@ export const decodePackGeometry = (input) => {
     groups.push({ color: `#${[red, green, blue].map(hexByte).join("")}`, alpha: alpha / 255, height, positions });
     triangles += vertices / 3;
   }
-  return { ...KIND, groups, triangles, tiles: 0 };
+  const { images, textures } = decodeImagesTail(bytes, cursor.at);
+  return { ...KIND, groups, triangles, tiles: 0, ...(images.length ? { images, textures } : {}) };
 };
 
 /* --- перевод в геометрию радара --- */
@@ -430,7 +442,8 @@ export const paintPackGeometry = (context, geometry, options) => {
       if (waterHidden && group.height < EDGES.water) continue;
       if (reliefPending && terrain && group.height >= EDGES.land) paintRelief();
       assign(context, { globalAlpha: group.alpha ?? 1, fillStyle: overrides?.get(group) || group.color });
-      const visible = view && visiblePath([group], view, createPath);
+      /* Своей фабрики нет — путь собирается строкой SVG: вызовами по треугольнику окно города собиралось минутами (16.12.2026). */
+      const visible = view && visiblePath([group], view, factory || null);
       context.fill(visible ? visible.path : pathOfGroup(group, factory));
     }
     if (reliefPending && terrain) paintRelief();

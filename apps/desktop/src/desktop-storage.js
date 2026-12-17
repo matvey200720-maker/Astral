@@ -58,6 +58,11 @@ const announceFastInstall = (event) => {
   void import("./broadcast.js").then(({ broadcastFastInstall }) => broadcastFastInstall(event)).catch(() => {});
 };
 
+/* Свежая сводка «Хранилища» — всем окнам (обход описи закончился или учёт поправили). */
+const announceUsage = (status) => {
+  void import("./broadcast.js").then(({ broadcastStorageUsage }) => broadcastStorageUsage(status)).catch(() => {});
+};
+
 export function createDesktopStorage(parts) {
   const { app, session, workshopOperations, activeOperations, updates } = parts;
   const roots = storageRoots(app);
@@ -67,7 +72,20 @@ export function createDesktopStorage(parts) {
      под замком переезда отказал бы, и восстановление стёрло бы журнал. Пишут — перенос и так откажет под замком. */
   const journals = { busy: () => Boolean(writing()) || restorePointWritersBusy() || restorePointsMoving() };
   const userDataRoot = app.getPath("userData");
-  const manager = createStorageManager({ ...roots, pointsGuard, journals, userDataRoot, announceFastInstall, log: (entry) => appLog.record(entry), ...storageChores(session, updates) });
+  /* Фоновый обход описи ждёт, пока что-то пишет (установка, мастерская, уборка), и по окончании приводит кэш к бюджету. */
+  const manager = createStorageManager({
+    ...roots,
+    pointsGuard,
+    journals,
+    userDataRoot,
+    announceFastInstall,
+    announceUsage,
+    isBusy: () => Boolean(writing()),
+    keepWithinBudget: true,
+    log: (entry) => appLog.record(entry),
+    ...storageChores(session, updates),
+  });
+  manager.startUsage();
   /* Установка из мастерской началась — хранилище предлагает «Быструю установку», если ещё не предлагало. */
   workshopOperations.watchInstallStart?.(() => manager.offerFastInstall());
   return manager;

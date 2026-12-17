@@ -24,8 +24,11 @@ import {
   mapInnerWater,
   mapUnderlayOnly,
   mapWithoutUnderlay,
+  paintPackImages,
 } from "@modovik/vector-map";
-import { paintVectorCanvas } from "../../../components/desktop/workshop/world-map-vector-render.js";
+import { atlasRectWorld, paintVectorCanvas } from "../../../components/desktop/workshop/world-map-vector-render.js";
+
+const pieceCanvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
 
 const WHOLE_ATLAS = Object.freeze({ u: 0, v: 0, width: 1, height: 1 });
 
@@ -68,6 +71,11 @@ export function vectorMapCoverCanvas(bytes, size = BIG_MAP_COVER, { gap = BIG_MA
   );
   if (!map) return null;
   const mapContext = map.getContext("2d");
+  /* Картинки автора (логотип `logo_cursed` у BUBLIK и VANILLA v2 · GTA 5 RP) — поверх карты в размере острова на кадре, а не белым квадратом. */
+  if (geometry.images?.length) {
+    const view = { u: bounds.x / full.width, v: bounds.y / full.height, width: bounds.width / full.width, height: bounds.height / full.height };
+    paintPackImages(mapContext, geometry, { world: atlasRectWorld(view, DEFAULT_ATLAS), width: rect.width, createCanvas: pieceCanvas });
+  }
   if (gamma !== 1) {
     const image = mapContext.getImageData(0, 0, rect.width, rect.height);
     const curve = Uint8ClampedArray.from({ length: 256 }, (_, value) => Math.round(255 * (value / 255) ** (1 / gamma)));
@@ -82,6 +90,26 @@ export function vectorMapCoverCanvas(bytes, size = BIG_MAP_COVER, { gap = BIG_MA
   const water = exact ? innerWater(decoded, pixels.data, full, bounds, rect) : null;
   if (water) context.drawImage(water, rect.left, rect.top);
   context.drawImage(map, rect.left, rect.top);
+  return canvas;
+}
+
+/**
+ * Векторный слой карты паузы для наложения на растр автора (путь А, 15.12.2026): APG1 → прозрачный холст `width`×`height` на участке атласа `view`
+ * (`{ u, v, width, height }` — доли `DEFAULT_ATLAS`, та же сетка 4500 м, что у плиток растра). Цвета и непрозрачность автора как есть, без подъёма и без
+ * подложки моря: под ним лежит растр, и видно ровно то, что игра показывает поверх него (`map-cover.js: mapOverlayVector`). Рисовать нечего — `null`.
+ */
+export function vectorMapLayerCanvas(bytes, view, width, height) {
+  const decoded = decodePackGeometry(bytes);
+  const geometry = decoded && mapWithoutUnderlay(decoded);
+  if (!geometry?.groups?.length || !(width > 0) || !(height > 0)) return null;
+  const map = paintVectorCanvas({ geometry, atlas: DEFAULT_ATLAS }, view, width, height, null, { cpu: true });
+  if (!map) return null;
+  if (geometry.images?.length) paintPackImages(map.getContext("2d"), geometry, { world: atlasRectWorld(view, DEFAULT_ATLAS), width, createCanvas: pieceCanvas });
+  /* Холст CPU-рисования — не элемент страницы (нет `toBlob`): слой переносится на обычный холст, как кадр `vectorMapCoverCanvas`. */
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(map, 0, 0);
   return canvas;
 }
 

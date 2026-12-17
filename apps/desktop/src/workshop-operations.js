@@ -157,6 +157,27 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
 });
 
 /*
+ * Потолок записи, мс: сколько операция вправе занимать замок. Не вышла за потолок — замок снимается с ошибкой
+ * `ASTRAL_OPERATION_STALLED` (окно говорит словами и даёт «Повторить»), а не держится до перезапуска приложения:
+ * раньше `run`, который не отвечает, оставлял «Мастерская уже применяет изменения» навсегда («метки зависли»,
+ * 16.12.2026). Потолок идёт с начала записи (`beforeWrite`, `run`) и не считает ожидание подготовки игры — она
+ * бывает долгой по делу. Снятый замок не открывает дорогу порче: запись в тот же архив движок и так ставит в
+ * очередь (`archiveQueue` в `native-engine.js`). Только у редакторов меток и HUD: у них запись — минуты.
+ */
+export const WORKSHOP_STALL_MESSAGE =
+  "ASTRAL_OPERATION_STALLED: операция Мастерской не ответила дольше срока и сброшена — перезапускать приложение не нужно.";
+/* Больше часа, за который нативный движок сам снимает установку (`hostTimeout` в `native-engine.js`): честная долгая запись потолка не достаёт. */
+const HUD_WRITE_CEILING_MS = 75 * 60 * 1000;
+export const GAME_WRITING_CEILINGS = Object.freeze({
+  WORKSHOP_APPLY_GPS: HUD_WRITE_CEILING_MS,
+  WORKSHOP_APPLY_GROUP_MARKERS: HUD_WRITE_CEILING_MS,
+  WORKSHOP_APPLY_BLIP_ICONS: HUD_WRITE_CEILING_MS,
+  WORKSHOP_APPLY_MINIMAP: HUD_WRITE_CEILING_MS,
+  WORKSHOP_APPLY_TARGET_HP: HUD_WRITE_CEILING_MS,
+  WORKSHOP_APPLY_RETICLE: HUD_WRITE_CEILING_MS,
+});
+
+/*
  * Какой рассказ показывает окно. У установки шаги «резервная копия → сборка
  * → применение», у удаления из библиотеки свои: архив перематывается, моды
  * снимаются, работы, лежавшие сверху, встают обратно. Канал без записи здесь
@@ -201,7 +222,12 @@ export function guardGameWrites({ IPC, handleIpc, operations }) {
     Object.entries(GAME_WRITING_CHANNELS)
       .map(([key, title]) => [
         IPC[key],
-        { title, flow: GAME_WRITING_FLOWS[key] || "install", installs: !GAME_WRITING_FLOWS[key] && !NOT_AN_INSTALL.test(key) },
+        {
+          title,
+          flow: GAME_WRITING_FLOWS[key] || "install",
+          installs: !GAME_WRITING_FLOWS[key] && !NOT_AN_INSTALL.test(key),
+          maxMs: GAME_WRITING_CEILINGS[key] || 0,
+        },
       ])
       .filter(([channel]) => channel),
   );
@@ -214,6 +240,7 @@ export function guardGameWrites({ IPC, handleIpc, operations }) {
             operations.frame(framing.title, () => handler(event, input), {
               flow: framing.flow,
               installs: framing.installs,
+              maxMs: framing.maxMs,
               /* Папка игры из запроса: «диск полон» на её томе (D:) называет его, а не папку кэша (независимое чтение 27.11.2026). */
               roots: [input?.gameRoot],
             })
@@ -348,6 +375,29 @@ export function createWorkshopOperations({
     publish();
   };
 
+  /* `run` не дольше потолка (`maxMs` > 0): позже замок снимается ошибкой, итог опоздавшего `run` отбрасывается. */
+  const underCeiling = (run, maxMs) => {
+    if (!(maxMs > 0)) return run();
+    return new Promise((resolve, reject) => {
+      const timer = setTimer(
+        () => reject(new Error(WORKSHOP_STALL_MESSAGE)),
+        maxMs,
+      );
+      Promise.resolve()
+        .then(run)
+        .then(
+          (value) => {
+            clearTimer(timer);
+            resolve(value);
+          },
+          (error) => {
+            clearTimer(timer);
+            reject(error);
+          },
+        );
+    });
+  };
+
   const end = () => {
     if (!current) return;
     current = null;
@@ -472,7 +522,12 @@ export function createWorkshopOperations({
       /* Точки отката переезжают с кэшем (`restore-points-move.js`): запись в игру ждёт конца. */
       const blocked = restorePointsMoving() ? RESTORE_POINTS_MOVING_MESSAGE : otherWriter();
       if (blocked) throw new Error(blocked);
-      const { installs = false, roots = [], ...shown } = options || {};
+      const {
+        installs = false,
+        roots = [],
+        maxMs = 0,
+        ...shown
+      } = options || {};
       begin(title, { ...shown, waiting: preparing.size > 0 ? "prepare" : "" });
       if (installs) {
         for (const tell of [onInstallStart, ...installStartWatchers]) {
@@ -494,10 +549,12 @@ export function createWorkshopOperations({
           current.startedAt = clock();
           publish();
         }
-        await Promise.resolve()
-          .then(() => beforeWrite(title))
-          .catch(() => {});
-        return await run();
+        return await underCeiling(async () => {
+          await Promise.resolve()
+            .then(() => beforeWrite(title))
+            .catch(() => {});
+          return run();
+        }, maxMs);
       } catch (error) {
         throw await Promise.resolve()
           .then(() => explainFailure(error, { roots }))

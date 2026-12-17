@@ -7,14 +7,16 @@ import { createElement as h, Fragment, useEffect, useReducer } from "react";
 import { desktopHost } from "../../../api.js";
 import Switch from "../../ui/Switch.jsx";
 import { driveOf, middlePath } from "./middle-path.js";
-import {
-  BACKUP_KINDS,
-  budgetKindRows,
-  budgetParts,
-  kindPart,
-  storageParts,
-} from "./storage-parts.js";
+import { BACKUP_KINDS, budgetKindRows, kindPart, usageParts } from "./storage-parts.js";
 import { detailedStorageCopy } from "./storage-copy.js";
+import {
+  askStorageStatus,
+  putStorageStatus,
+  usageKnown,
+  usageRefining,
+  useStoredStorageStatus,
+} from "./storage-status-store.js";
+import { Skeleton } from "../../ui/Skeleton.jsx";
 
 const CACHE_FLAG_KEY = "modovik-cache-packages";
 const PATH_LIMIT = 34;
@@ -26,6 +28,7 @@ const LIMIT_CHOICES = gigabytes(2, 10, 15, 25, 40);
 const PANEL = "panel";
 const LIST_SEPARATOR = " · ";
 
+// Пока приложение не ответило, на экране эти значения, а цифры места — серые плиты (`waiting`).
 const STATUS_DEFAULTS = Object.fromEntries([
   ["cachePath", ""],
   ["defaultCachePath", ""],
@@ -78,19 +81,21 @@ const SETTINGS = {
 
 // ---------- состояние ----------
 
+/*
+ * Состояние панели хранит только своё: ход переноса, занятость, уведомление и значения, что поменяны в одном окне (без моста). Сводка «Хранилища» лежит в общем месте
+ * (`storage-status-store.js`) — её же читают левое меню и «Общие», так что число у всех одно и прошлое показывается сразу.
+ */
 const initialPanel = () => ({
-  status: { ...STATUS_DEFAULTS, cacheEnabled: readCacheFlag() },
-  loaded: false,
+  local: {},
   busy: null,
   pending: null,
 });
 
 const TRANSITIONS = {
-  merge: (state, { next, extra }) => ({
+  merge: (state, { extra }) => ({
     ...state,
-    status: { ...state.status, ...next, ...extra },
+    local: { ...state.local, ...extra },
   }),
-  loaded: (state) => (state.loaded ? state : { ...state, loaded: true }),
   busy: (state, { key }) => (state.busy === key ? state : { ...state, busy: key }),
   notice: (state, { pending }) => (state.pending === pending ? state : { ...state, pending }),
 };
@@ -98,8 +103,7 @@ const reducePanel = (state, { type, ...payload }) => TRANSITIONS[type](state, pa
 
 // Что может случиться с экраном; все шаги идут через dispatch.
 const bindUi = (dispatch) => ({
-  merge: (next, extra) => dispatch({ type: "merge", next, extra }),
-  loaded: () => dispatch({ type: "loaded" }),
+  merge: (extra) => dispatch({ type: "merge", extra }),
   busy: (key) => dispatch({ type: "busy", key }),
   say: (target, how) => dispatch({ type: "notice", pending: { target, say: how } }),
   hush: () => dispatch({ type: "notice", pending: null }),
@@ -133,13 +137,9 @@ function useBridgeSync(dispatch) {
     const ui = bindUi(dispatch);
     const bridge = desktopHost();
     const unsubscribe = bridge?.onStorageProgress?.((event) => ui.merge({ moving: event }));
-    const onStatus = (next) => {
-      if (!next) return;
-      ui.merge(next);
-      ui.loaded();
-    };
-    const onFailure = () => ui.say(PANEL, word("loadFailed"));
-    bridge?.getStorageStatus?.().then(onStatus, onFailure);
+    if (bridge?.getStorageStatus) {
+      askStorageStatus().catch(() => ui.say(PANEL, word("loadFailed")));
+    }
     return () => {
       unsubscribe?.();
     };
@@ -153,16 +153,17 @@ function createActions(env) {
   const { host, ui, status, busy, moving, copy, size, onNotify } = env;
   const idle = !busy && !moving;
 
+  // Ответ действия свежее всего, что было: он идёт в общее место, откуда его читают и меню, и «Общие».
   function absorb(next, extra) {
-    if (next) ui.merge(next, extra);
+    if (next) putStorageStatus(next);
+    if (next && extra) ui.merge(extra);
     return Boolean(next);
   }
 
   const refresh = async () => {
     if (!host?.getStorageStatus) return;
     try {
-      const fresh = await host.getStorageStatus();
-      if (absorb(fresh, { moving: null })) ui.loaded();
+      absorb(await askStorageStatus(), { moving: null });
     } catch {
       // об исходной ошибке уже сказано, перечитывание молчит
     }
@@ -291,7 +292,7 @@ function listParts(status, budget, copy) {
   const table = budget ? PART_WORDS.budget : PART_WORDS.plain;
   const words = {};
   for (const [id, key] of Object.entries(table)) words[id] = copy[key];
-  return budget ? budgetParts(budget, words) : storageParts(status, words);
+  return usageParts(status, words);
 }
 
 function headlineOf(copy, size, cachePath, total) {
@@ -353,6 +354,8 @@ const itemAttrs = (key, className, dataName, value) => ({ key, className, [dataN
 
 const infoMark = () => h(Info, { "aria-hidden": "true" });
 const dot = (cls) => ital({ className: cls, "aria-hidden": "true" });
+// Серое место числа или строки, пока приложение считает: нуль на его месте был бы неправдой.
+const plate = (className, line = false) => h(Skeleton, { className, line });
 
 const NOTICE_TAGS = { [PANEL]: ["p", "storage-settings-notice"] };
 const ROW_NOTICE_TAG = ["em", "storage-row-notice"];
@@ -387,21 +390,32 @@ const itemRow = (attrs, part, name, hint, bytes, tail, notice) =>
     controls(span({ className: "storage-size" }, bytes), tail),
   );
 
+// Части, что стоят в обзоре, пока цифр нет: те же три подписи, что и после ответа.
+const WAITING_PARTS = ["mods", "cache", "backups"];
+
 function usageCard(view) {
-  const { copy, size, status, parts, total, headline, loaded, notice } = view;
+  const { copy, size, status, parts, total, headline, waiting, refining, bridge, notice } = view;
   const sharedBytes = status.gameBackups?.shared?.bytes;
   const bars = [];
   const legend = [];
-  for (const { id, label, bytes } of parts) {
-    bars.push(ital({ key: id, className: `is-${id}`, style: { width: barWidth(bytes, total) } }));
-    legend.push(item({ key: id }, dot(`is-${id}`), `${label} ${size(bytes)}`));
+  if (waiting) {
+    for (const id of WAITING_PARTS) {
+      legend.push(
+        item({ key: id }, dot(`is-${id}`), `${copy[PART_WORDS.budget[id]]} `, plate("storage-skel-value")),
+      );
+    }
+  } else {
+    for (const { id, label, bytes } of parts) {
+      bars.push(ital({ key: id, className: `is-${id}`, style: { width: barWidth(bytes, total) } }));
+      legend.push(item({ key: id }, dot(`is-${id}`), `${label} ${size(bytes)}`));
+    }
   }
   const overviewNote = (text) => small({ className: "storage-overview-note" }, text);
   return section(
     { className: "settings-card storage-overview", "data-setting": "usage" },
     header(
       { className: "storage-overview-head" },
-      bold(null, headline),
+      waiting ? plate("storage-skel-headline") : bold(null, headline),
       typeof status.diskFreeBytes === "number"
         ? span(null, copy.free(size(status.diskFreeBytes)))
         : null,
@@ -410,21 +424,26 @@ function usageCard(view) {
       {bars}
     </span>,
     list({ className: "storage-legend" }, legend),
-    loaded ? null : overviewNote(copy.folderUnknown),
+    refining
+      ? small({ className: "storage-overview-note storage-refining", role: "status" }, copy.refining)
+      : null,
+    bridge ? null : overviewNote(copy.folderUnknown),
     sharedBytes > 0 ? overviewNote(copy.sharedNote(size(sharedBytes))) : null,
     noticeAt(notice, PANEL),
   );
 }
 
 function folderRow(view) {
-  const { copy, status, moving, notice, act } = view;
+  const { copy, status, moving, notice, act, bridge } = view;
   const flat = { size: "sm", disabled: moving };
+  // Путь приходит с первым ответом приложения: пока его нет — серая плита; «покажет приложение» говорится только там, где приложения нет (страница вне него).
+  const missing = bridge ? plate("storage-skel-path", true) : small({ className: "storage-path-pending" }, copy.folderUnknown);
   const where = status.cachePath
     ? small(
         { className: "storage-path", title: status.cachePath },
         middlePath(status.cachePath, PATH_LIMIT),
       )
-    : small({ className: "storage-path-pending" }, copy.folderUnknown);
+    : missing;
   const kindNote = small(
     { className: "storage-folder-kind" },
     status.isCustomPath ? copy.customFolder : copy.defaultFolder,
@@ -494,11 +513,12 @@ function moveRow(view) {
 }
 
 function clearRow(view) {
-  const { act, busy, copy, moving, notice, size, status } = view;
+  const { act, busy, copy, moving, notice, size, status, waiting } = view;
   const used = status.usedBytes;
-  const hint = used
+  const known = used
     ? `${copy.usedHint(status.fileCount)}${LIST_SEPARATOR}${copy.clearHint}`
     : copy.clearEmpty;
+  const hint = waiting ? plate("storage-skel-hint", true) : known;
 
   return row(
     rowAttrs("clear"),
@@ -507,12 +527,23 @@ function clearRow(view) {
     controls(
       <Button size="sm" className="settings-clear-cache"
         icon={<Trash />}
-        disabled={busy === "clear" || moving}
+        disabled={waiting || busy === "clear" || moving}
         onClick={act.clearCache}
       >
         {busy === "clear" ? copy.clearing : used ? copy.clearSize(size(used)) : copy.clearButton}
       </Button>,
     ),
+  );
+}
+
+// Бюджет, моды и копии зависят от описи: пока её нет — одна строка серых плит на их месте, без прыжка раскладки.
+function waitingRow(view) {
+  const { copy } = view;
+  return row(
+    rowAttrs("budget"),
+    [copy.budget],
+    [small(null, plate("storage-skel-hint", true))],
+    controls(plate("storage-skel-control")),
   );
 }
 
@@ -714,7 +745,13 @@ export default function StoragePanel({ language, onNotify = null, onOpenDownload
 
   const [state, dispatch] = useReducer(reducePanel, undefined, initialPanel);
   useBridgeSync(dispatch);
-  const { status, loaded, busy, pending } = state;
+  const stored = useStoredStorageStatus();
+  const { busy, pending } = state;
+  const status = { ...STATUS_DEFAULTS, cacheEnabled: readCacheFlag(), ...stored, ...state.local };
+  /* Приложение есть у окна — цифр места ждём от него: пока их нет, на месте чисел серые плиты, а не «0 Б». Страница вне приложения спросить не может — там нули и «покажет приложение». */
+  const bridge = Boolean(host?.getStorageStatus);
+  const waiting = bridge && !usageKnown(stored);
+  const refining = !waiting && usageRefining(stored);
   // Уведомление хранит способ сказать: язык может смениться, пока оно на экране.
   const notice = pending && { target: pending.target, text: pending.say(copy, language) };
 
@@ -732,13 +769,13 @@ export default function StoragePanel({ language, onNotify = null, onOpenDownload
   const downloads = onOpenDownloads
     ? h(Button, { variant: "ghost", size: "sm", onClick: onOpenDownloads }, copy.openDownloads)
     : null;
-  const view = { copy, size, status, budget, busy, moving, notice, locked, act, downloads };
+  const view = { copy, size, status, budget, busy, moving, notice, locked, act, downloads, waiting, bridge };
   const modsPart = parts.find((part) => part.id === "mods");
   const backupsPart = parts.find((part) => part.id === "backups");
 
   return article(
     { className: "storage-settings settings-storage" },
-    usageCard({ ...view, parts, total, headline, loaded }),
+    usageCard({ ...view, parts, total, headline, refining }),
     section(
       { className: "settings-card" },
       folderRow(view),
@@ -746,11 +783,11 @@ export default function StoragePanel({ language, onNotify = null, onOpenDownload
       status.moving ? moveRow(view) : null,
       clearRow(view),
       cacheRow(view),
-      budget ? budgetRow(view) : limitRow(view),
+      waiting ? waitingRow(view) : budget ? budgetRow(view) : limitRow(view),
       budget?.shortfall ? shortfallRows(view) : null,
       downloadRow(view),
-      !budget && modsPart ? modsRow(view, modsPart) : null,
-      budget ? null : backupsRow(view, backupsPart),
+      !waiting && !budget && modsPart ? modsRow(view, modsPart) : null,
+      waiting || budget ? null : backupsRow(view, backupsPart),
     ),
     budget ? kindsCard(view) : null,
   );

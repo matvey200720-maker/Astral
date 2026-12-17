@@ -1,6 +1,6 @@
 /*
  * Доп. кадры семейств частей маппинга (владелец, 05.12.2026): у редукса, что меняет банкоматы или остановки, в карусели карточки после кадра части идёт
- * отдельный слайд «Банкоматы» / «Остановки» — модели автора этого семейства строем (до пяти) на нейтральной сцене мастерской.
+ * отдельный слайд «Банкоматы» / «Остановки» — модели автора этого семейства рядом (до пяти), как у плитки мастерской (`workshop-row-cover.js`).
  *
  * Здесь — решение без чтения файлов и без окна: к какому семейству относится модель и какие модели автора в него попадают. Съёмку и доставку кадров делает
  * `part-covers.js` (`familyGallery`): кадры едут в галерею части (`media.gallery`) со своей подписью — новых полей каталога нет.
@@ -10,7 +10,7 @@
  * (файла нет), в слайд не идёт — ни по подсказке названия, ни по имени.
  */
 
-import { planFamilyLineup, usableModel } from "./model-cover-plan.js";
+import { usableModel } from "./model-cover-plan.js";
 
 /** Подписи слайдов. Это договор с каруселью (`apps/web/src/features/catalog/redux-gallery.js`: `FAMILY_CAPTIONS`) — менять только вместе. */
 export const FAMILY_CAPTIONS = Object.freeze({ atm: "Банкоматы", busstop: "Остановки" });
@@ -47,16 +47,6 @@ export function authoredFamilies(facts, files) {
     found.set(family, [...(found.get(family) || []), fact]);
   }
   return found;
-}
-
-/** Планы доп. кадров: `[{ family, caption, models: [имя], plan }]` в порядке `FAMILY_ORDER`. */
-export function planFamilyCovers(facts, files) {
-  const found = authoredFamilies(facts, files);
-  return FAMILY_ORDER.filter((family) => found.has(family)).map((family) => {
-    const plan = planFamilyLineup(found.get(family));
-    /* `count` — все авторские модели семейства в части (в кадр идёт до `FAMILY_MAX`): по нему карусель выбирает часть, если семейство есть в двух. */
-    return { family, caption: FAMILY_CAPTIONS[family], count: found.get(family).length, models: plan.items.map((item) => item.name), plan };
-  });
 }
 
 /**

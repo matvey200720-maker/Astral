@@ -32,7 +32,8 @@ import {
   glowShaders,
   isDecorationTexture,
 } from "./shader-glow.js";
-import { ENVIRONMENT_SAMPLER, alphaModeOf, isEmissiveShader, joaat, samplerRole, shaderName } from "./shaders.js";
+import { ENVIRONMENT_SAMPLER, RENDER_BUCKET, alphaModeOf, isEmissiveShader, joaat, samplerRole, shaderName } from "./shaders.js";
+export { DRAWABLE_BUILD } from "./build.js";
 import {
   TEXTURE_FORMATS,
   YTD_VERSION_LEGACY,
@@ -98,6 +99,7 @@ export {
   MODEL_OPACITY,
   MODEL_SCALE,
   MODEL_XRAY_GLOW,
+  RENDER_BUCKET,
   TEXTURE_FORMATS,
   VEHICLE_WHEELS,
   YTD_VERSION_LEGACY,

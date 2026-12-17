@@ -645,6 +645,49 @@ export const isAstralSmoke = (rule) =>
  */
 export const TRACER_BASE_WEAPONS_ENTRY = "common/data/ai/weapons.meta";
 
+/**
+ * Правила следа пули в `core.ypt` игры. Все пять рисуют общий лист `ptfx_bullet_tracer`: автор, перерисовавший лист, меняет вид всех, даже если
+ * сами правила не тронул. «Трейсеры» редукса правилом автора (`docs/PTFX-TRACERS-EFFECTS.md` §1с) несут каждое, чей вид у автора другой.
+ * Остальные `bullet_tracer_*` игры (турели, Opportunity, MK2 с красящими патронами) живут в словарях дополнений, ядро автора их не меняет.
+ */
+export const TRACER_CORE_RULES = Object.freeze([
+  "bullet_tracer",
+  "bullet_tracer_mg",
+  "bullet_shotgun_tracer",
+  "bullet_tracer_jet",
+  "bullet_tracer_railgun",
+]);
+
+/* Меты игры, где стволы и бортовое оружие смотрят на правило ядра (опись update.rpf и 92 dlc.rpf Legacy, 15.12.2026). У `bullet_tracer` —
+   список стволов мастерской (`STUDIO_TRACER_WEAPONS`), здесь остальные четыре. Запись update.rpf главнее файла пакета: `weaponcannonblazer.meta`
+   пакета смотрит на `bullet_tracer_mg`, а её подмена в update.rpf — уже нет, поэтому её здесь нет. */
+const dlcMeta = (pack, ...names) => names.map((name) => `dlc_patch/${pack}/common/data/ai/${name}.meta`);
+export const TRACER_CORE_RULE_METAS = Object.freeze({
+  bullet_tracer_mg: Object.freeze([
+    TRACER_BASE_WEAPONS_ENTRY,
+    ...dlcMeta("mpbattle", "vehicleweapons_menacer", "vehicleweapons_oppressor2"),
+    ...dlcMeta("mpchristmas2017", "vehicleweapons_stromberg", "vehicleweapons_xmas17"),
+    ...dlcMeta("mpgunrunning", "vehicleweapons", "weapons_combatmg_mk2"),
+    ...dlcMeta("mpheist3", "vehicleweapon_jb700"),
+    ...dlcMeta("mpsecurity", "vehicleweapons_security"),
+    ...dlcMeta("mpvinewood", "vehicleweapons_paragon2"),
+  ]),
+  bullet_shotgun_tracer: Object.freeze([TRACER_BASE_WEAPONS_ENTRY]),
+  bullet_tracer_jet: Object.freeze([
+    TRACER_BASE_WEAPONS_ENTRY,
+    ...dlcMeta("mp2023_01", "vehicleweapons_conada2", "vehicleweapons_raiju"),
+    ...dlcMeta("mp2024_02", "vehicleweapons_duster2", "vehicleweapons_titan2"),
+    ...dlcMeta("mpbattle", "vehicleweapons_strikeforce"),
+    ...dlcMeta("mpchristmas2017", "vehicleweapons_akula", "vehicleweapons_deluxo"),
+    ...dlcMeta("mpchristmas2018", "weapons_arena"),
+    ...dlcMeta("mpheist", "weaponvehiclesavage"),
+    ...dlcMeta("mpheist4", "vehicleweapons_annihilator2"),
+    ...dlcMeta("mpimportexport", "weaponvehicleruiner"),
+    ...dlcMeta("mpsmuggler", "vehicleweapons_dogfight", "vehicleweapons_mogul", "vehicleweapons_rogue"),
+  ]),
+  bullet_tracer_railgun: Object.freeze([...dlcMeta("mpchristmas3", "weapon_railgunxm3"), ...dlcMeta("spupgrade", "weaponrailgun")]),
+});
+
 const dlc = (pack, entry) => Object.freeze({ pack, entry });
 /* Штатный след ствола: правило и шансы, как у Rockstar. Пустое правило —
    ствол без следа (дробовики). */

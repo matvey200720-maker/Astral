@@ -27,4 +27,10 @@ export const frZoneOwnCovers1311 = {
     "Les nuages du fichier de l'auteur sont ceux du jeu : feuilles de densité du fichier (plus clair = plus dense)",
   "Облака: листы плотности из файла автора (светлее — гуще)":
     "Nuages : feuilles de densité du fichier de l'auteur (plus clair = plus dense)",
+  "Облака в файле автора те же, что в игре":
+    "Les nuages du fichier de l'auteur sont ceux du jeu",
+  "Облака из файла автора под его таймциклом":
+    "Les nuages du fichier de l'auteur sous son timecycle",
+  "Облака из файла автора под небом игры":
+    "Les nuages du fichier de l'auteur sous le ciel du jeu",
 };

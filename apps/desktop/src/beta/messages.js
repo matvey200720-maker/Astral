@@ -64,6 +64,58 @@ const TEXT_TABLE = [
     "Twój dostęp został przeniesiony na nowszą instalację — na tym lub innym komputerze. Ta kopia launchera jest już nieważna i nie będzie się uruchamiać; GTA V i Twoje mody pozostaną nietknięte. Jeśli nowa instalacja nie pochodzi od Ciebie, napisz do pomocy technicznej Astral na Discordzie.",
     "Votre accès a été transféré vers une nouvelle installation, sur cet ordinateur ou sur un autre. Cette copie du launcher n’est plus valide et ne démarre plus\u00A0; GTA V et les mods ne sont pas touchés. Si vous n’êtes pas à l’origine de la nouvelle installation, contactez le support Astral sur Discord.",
   ]],
+  [
+    "movePrompt",
+    [
+      "Ваш доступ сейчас на другой установке Astral — на этом или на другом компьютере. Чтобы вернуть его сюда, войдите через Discord на сайте и нажмите «Перенести сюда»: другая установка перестанет работать. GTA V и моды не трогаются. Если новую установку ставили не вы — напишите в поддержку Astral в Discord.",
+      "Ваш доступ зараз на іншому встановленні Astral — на цьому або на іншому комп’ютері. Щоб повернути його сюди, увійдіть через Discord на сайті й натисніть «Перенести сюди»: інше встановлення перестане працювати. GTA V і моди не зачіпаються. Якщо нове встановлення ставили не ви — напишіть у підтримку Astral у Discord.",
+      "Your access is now on another Astral installation, on this or another computer. To bring it back here, sign in with Discord on the website and press “Move here”: the other installation will stop working. GTA V and your mods are not touched. If you did not make that installation, contact Astral support on Discord.",
+      "Dein Zugang liegt gerade auf einer anderen Astral-Installation – auf diesem oder einem anderen Computer. Um ihn hierher zurückzuholen, melde dich auf der Website mit Discord an und klicke auf „Hierher übertragen“: Die andere Installation funktioniert dann nicht mehr. GTA V und deine Mods bleiben unberührt. Wenn die neue Installation nicht von dir stammt, wende dich auf Discord an den Astral-Support.",
+      "Twój dostęp jest teraz na innej instalacji Astral — na tym lub innym komputerze. Aby przenieść go tutaj, zaloguj się przez Discord na stronie i kliknij „Przenieś tutaj”: tamta instalacja przestanie działać. GTA V i Twoje mody pozostaną nietknięte. Jeśli nowa instalacja nie pochodzi od Ciebie, napisz do pomocy technicznej Astral na Discordzie.",
+      "Votre accès se trouve maintenant sur une autre installation d’Astral, sur cet ordinateur ou sur un autre. Pour le ramener ici, connectez-vous avec Discord sur le site et cliquez sur «\u00A0Transférer ici\u00A0»\u00A0: l’autre installation cessera de fonctionner. GTA V et les mods ne sont pas touchés. Si vous n’êtes pas à l’origine de la nouvelle installation, contactez le support Astral sur Discord.",
+    ],
+  ],
+  [
+    "moveButton",
+    [
+      "Войти через Discord и перенести доступ сюда",
+      "Увійти через Discord і перенести доступ сюди",
+      "Sign in with Discord and move access here",
+      "Mit Discord anmelden und Zugang hierher übertragen",
+      "Zaloguj się przez Discord i przenieś dostęp tutaj",
+      "Se connecter avec Discord et transférer l’accès ici",
+    ],
+  ],
+  [
+    "moveClose",
+    ["Закрыть", "Закрити", "Close", "Schließen", "Zamknij", "Fermer"],
+  ],
+  [
+    "moveWaitTitle",
+    [
+      "Ждём вас на сайте",
+      "Чекаємо на вас на сайті",
+      "Waiting for you on the website",
+      "Wir warten auf der Website auf dich",
+      "Czekamy na Ciebie na stronie",
+      "Nous vous attendons sur le site",
+    ],
+  ],
+  [
+    "moveWaitBody",
+    [
+      "В браузере войдите через Discord и нажмите «Перенести сюда». Это окно закроется само, и Astral запустится.",
+      "У браузері увійдіть через Discord і натисніть «Перенести сюди». Це вікно закриється саме, і Astral запуститься.",
+      "In your browser, sign in with Discord and press “Move here”. This window will close by itself and Astral will start.",
+      "Melde dich im Browser mit Discord an und klicke auf „Hierher übertragen“. Dieses Fenster schließt sich von selbst, und Astral startet.",
+      "W przeglądarce zaloguj się przez Discord i kliknij „Przenieś tutaj”. To okno zamknie się samo, a Astral się uruchomi.",
+      "Dans le navigateur, connectez-vous avec Discord et cliquez sur «\u00A0Transférer ici\u00A0». Cette fenêtre se fermera d’elle-même et Astral démarrera.",
+    ],
+  ],
+  [
+    "moveCancel",
+    ["Отмена", "Скасувати", "Cancel", "Abbrechen", "Anuluj", "Annuler"],
+  ],
   ["reasonLine", [
     "Код причины для поддержки: {code}",
     "Код причини для підтримки: {code}",
@@ -289,6 +341,24 @@ const joinCode = (reason, serial) => {
 
 // «Код причины для поддержки»: причина, после точки serial установки (его же показывают окна «доступ закрыт»).
 export const supportCode = joinCode;
+
+// Окно «установка заменена»: человек может вернуть доступ сюда через сайт (вход через Discord, 16.12.2026).
+export const moveDialogText = (language, serial = "") => ({
+  title: betaText(language, "replacedTitle"),
+  message: betaText(language, "movePrompt"),
+  detail: betaText(language, "reasonLine", {
+    code: joinCode("server_replaced", serial),
+  }),
+  move: betaText(language, "moveButton"),
+  close: betaText(language, "moveClose"),
+});
+
+// Окно ожидания: браузер открыт, сервер вот-вот вернёт доступ сам.
+export const moveWaitText = (language) => ({
+  title: betaText(language, "moveWaitTitle"),
+  message: betaText(language, "moveWaitBody"),
+  cancel: betaText(language, "moveCancel"),
+});
 
 // Окно «доступ закрыт»: заголовок, причина словами, код причины для поддержки. Об удалении файлов — ни слова: его нет.
 export const revokedDialogText = (language, reason, serial = "") => {

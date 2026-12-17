@@ -15,6 +15,7 @@ import { formatSize } from "../../../catalog-utils.js";
 import { trIn } from "../../../locales/ui.js";
 import { failureWords } from "../../../utils/installFailure.js";
 import FailureDetails from "../FailureDetails.jsx";
+import ArchiveFullSlot from "../ArchiveFullSlot.jsx";
 import { autoResumeCopyFor, autoResumeTitle } from "../auto-resume-copy.js";
 import { useAutoResumeSeconds } from "../useAutoResumeView.js";
 import { newestWinsLine } from "../newest-wins.js";
@@ -370,6 +371,7 @@ export function CatalogFailedHero({
   onCancel,
   onOpenLogs,
   hold = null,
+  help = null,
 }) {
   const failed = row.failed;
   const waitSeconds = useAutoResumeSeconds(row);
@@ -467,7 +469,9 @@ export function CatalogFailedHero({
           targetId={hold?.targetId}
           onDecided={() => onRetry(row.queueId)}
         />
-      ) : null,
+      ) : (
+        <ArchiveFullSlot detail={failed.detail} help={help} />
+      ),
       actions: (
         <>
           <RetryButton copy={copy} row={row} onRetry={onRetry} auto={auto} />
@@ -589,6 +593,7 @@ export const FailedRow = memo(function FailedRow({
   onRetry,
   onOpenLogs,
   hold = null,
+  help = null,
 }) {
   const view = failureView(row, copy, language, onOpenLogs, hold);
   const waitSeconds = useAutoResumeSeconds(row);
@@ -632,7 +637,9 @@ export const FailedRow = memo(function FailedRow({
             targetId={hold?.targetId}
             onDecided={retry}
           />
-        ) : null}
+        ) : (
+          <ArchiveFullSlot detail={row.failed.detail} help={help} />
+        )}
         <FailureDetails {...view.detailsProps} />
       </div>
     </article>

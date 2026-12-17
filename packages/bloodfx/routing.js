@@ -419,29 +419,20 @@ export const revertBloodRouting = (document, report) => {
 
 // ---------- слияние и добавление классов ----------
 
-// Тот же маршрут с другим номером записи — конфликт; тот же номер — остаётся первая копия.
-const pickRoute = (known, route) => {
-  if (known && known.entry !== route.entry) {
-    throw new Error(`Два эффекта попадания претендуют на ${route.bodyPart}/${route.weaponClass}.`);
-  }
-  return known ?? route;
-};
+/*
+ * Пересечение слоёв (слово владельца 27.11.2026: «при пересечении файлов двух редуксов главнее поставленное позже, игрока не спрашивать»).
+ * Правки приходят в порядке установки (слои записи, `bloodfx-composer.js`): тот же маршрут или то же поле записи у более поздней правки
+ * заменяет прежнее (`absorb`), остальное прежней правки остаётся. Противоречие внутри одной правки и битые данные по-прежнему отказ
+ * (`normalizeBloodRouting`: «задан дважды», неизвестные поля).
+ */
 
-// Складывает поля extra в base; уже заданное поле с другим значением — конфликт.
-const combine = (base, extra) => {
-  for (const [field, value] of Object.entries(extra)) {
-    if (Object.hasOwn(base, field) && JSON.stringify(base[field]) !== JSON.stringify(value)) {
-      throw new Error(`Два эффекта попадания задают ${field} для записи ${extra.id}.`);
-    }
-    base[field] = value;
-  }
-  return base;
-};
+// Складывает поля extra в base: поле, заданное раньше, берёт поздняя правка.
+const combine = (base, extra) => Object.assign(base, extra);
 
 const absorb = (pool, patch) => {
   for (const route of patch.routes) {
     const key = routeKey(route);
-    pool.routes.set(key, pickRoute(pool.routes.get(key), route));
+    pool.routes.set(key, route);
   }
   for (const effect of patch.effects) {
     const key = `${effect.section}/${effect.id}`;
@@ -459,6 +450,123 @@ export const mergeBloodRouting = (patches) => {
     effects: Array.from(pool.effects.values()),
     routes: Array.from(pool.routes.values()),
   });
+};
+
+// ---------- места правки: что отнято у слоя и что в файле ещё от него (16.12.2026) ----------
+
+/*
+ * Место — клетка «кость × класс» (`alive/HEAD/RIFLE_ASSAULT`) или поле записи (`entry/105` → `["fxSystem", "tint"]`). Решение владельца 16.12.2026: игрок
+ * поставил в мастерской свои попадания поверх редукса и потом убрал их — спорное место становится штатным, а не возвращается редуксу; редукс остаётся
+ * установленным, остальное его на месте. Такие места помнит слой (`yielded`), сборка их не кладёт; переустановка редукса даёт новый слой без отметки.
+ */
+const FIELD_COLUMNS = Object.freeze({
+  ...Object.fromEntries(NAME_KEYS.map((key) => [key, [BLOODFX_FIELD[key]]])),
+  tint: TINT_COLUMNS,
+  sizeEvolution: [BLOODFX_FIELD.sizeEvolution],
+  probability: [BLOODFX_FIELD.fxProbability],
+  decals: DECAL_COLUMNS,
+  sizeScale: SIZE_COLUMNS,
+});
+
+const effectKey = ({ section, id }) => `${section}/${id}`;
+const effectFields = (effect) => Object.keys(effect).filter((key) => key !== "section" && key !== "id");
+
+/** Места правки. */
+export const bloodPatchPlaces = (input) => {
+  const patch = normalizeBloodRouting(input);
+  return {
+    routes: patch.routes.map(routeKey),
+    effects: Object.fromEntries(patch.effects.map((effect) => [effectKey(effect), effectFields(effect)])),
+  };
+};
+
+/** Правка без мест `places`; `null` — не осталось ничего. */
+export const bloodPatchWithout = (input, places) => {
+  const patch = normalizeBloodRouting(input);
+  const routesOff = new Set(listOf(places?.routes));
+  const fieldsOff = places?.effects && typeof places.effects === "object" ? places.effects : {};
+  const routes = patch.routes.filter((route) => !routesOff.has(routeKey(route)));
+  const effects = patch.effects.flatMap((effect) => {
+    const off = new Set(listOf(fieldsOff[effectKey(effect)]));
+    const kept = Object.fromEntries(Object.entries(effect).filter(([key]) => key === "section" || key === "id" || !off.has(key)));
+    return effectFields(kept).length ? [Object.freeze(kept)] : [];
+  });
+  return routes.length + effects.length ? sealPatch(Object.freeze(routes), Object.freeze(effects)) : null;
+};
+
+// Клетки мест в документе — в одном порядке для любых документов.
+const placeCells = (document, places) => {
+  const cells = [];
+  for (const key of listOf(places?.routes)) {
+    const [table, bodyPart, weaponClass] = String(key).split("/");
+    cells.push({ kind: "route", key, row: rowOfRoute(document, { table, bodyPart }), column: classColumn({ weaponClass }) });
+  }
+  for (const [key, fields] of Object.entries(places?.effects ?? {})) {
+    const cut = key.lastIndexOf("/");
+    const row = rowOfRecord(document, { section: key.slice(0, cut), id: key.slice(cut + 1) });
+    for (const field of listOf(fields))
+      for (const column of FIELD_COLUMNS[field] ?? []) cells.push({ kind: "effect", key, field, row, column });
+  }
+  return cells;
+};
+
+const wordOf = (cell) => (cell.row && cell.column > 0 ? cell.row.tokens[cell.column]?.text : undefined);
+
+const pickPlaces = (cells, keep) => {
+  const routes = new Set();
+  const effects = {};
+  for (const cell of cells) {
+    if (!keep(cell)) continue;
+    if (cell.kind === "route") routes.add(cell.key);
+    else (effects[cell.key] ??= new Set()).add(cell.field);
+  }
+  return {
+    routes: [...routes].sort(byLocale),
+    effects: Object.fromEntries(Object.entries(effects).map(([key, set]) => [key, [...set].sort(byLocale)])),
+  };
+};
+
+/** Места `places`, где `document` расходится с `expected` (тем, что положила бы сборка). */
+export const bloodPlacesDiffering = (document, expected, places) => {
+  const ours = placeCells(document, places);
+  const theirs = placeCells(expected, places);
+  const differs = new Set(ours.filter((cell, index) => wordOf(cell) !== wordOf(theirs[index])).map((cell) => `${cell.kind}:${cell.key}:${cell.field ?? ""}`));
+  return pickPlaces(ours, (cell) => differs.has(`${cell.kind}:${cell.key}:${cell.field ?? ""}`));
+};
+
+/** Места `places`, где `document` целиком совпадает с `expected`. */
+export const bloodPlacesHeld = (document, expected, places) => {
+  const differing = bloodPlacesDiffering(document, expected, places);
+  const routesOff = new Set(differing.routes);
+  const ours = placeCells(document, places);
+  return pickPlaces(ours, (cell) => (cell.kind === "route" ? !routesOff.has(cell.key) : !(differing.effects[cell.key] ?? []).includes(cell.field)));
+};
+
+/** Возвращает местам `places` слова образца `sample`; число изменённых слов. */
+export const restoreBloodPlaces = (document, sample, places) => {
+  const ours = placeCells(document, places);
+  const theirs = placeCells(sample, places);
+  let changed = 0;
+  ours.forEach((cell, index) => {
+    const word = wordOf(theirs[index]);
+    if (word === undefined || !cell.row || wordOf(cell) === undefined || wordOf(cell) === word) return;
+    replaceToken(document, cell.row.line, cell.row.tokens, cell.column, word);
+    changed += 1;
+  });
+  return changed;
+};
+
+/** Есть ли в местах хоть что-то. */
+export const hasBloodPlaces = (places) =>
+  listOf(places?.routes).length > 0 || Object.values(places?.effects ?? {}).some((fields) => listOf(fields).length > 0);
+
+/** Объединение мест. */
+export const joinBloodPlaces = (left, right) => {
+  const routes = new Set([...listOf(left?.routes), ...listOf(right?.routes)]);
+  const effects = {};
+  for (const side of [left, right])
+    for (const [key, fields] of Object.entries(side?.effects ?? {})) effects[key] = [...new Set([...(effects[key] ?? []), ...listOf(fields)])].sort(byLocale);
+  return { routes: [...routes].sort(byLocale), effects };
 };
 
 const preparedFor = (extra, weaponClass) => {

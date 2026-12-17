@@ -347,6 +347,8 @@ const IPC_CHANNELS = Object.freeze({
      запросу — см. `apps/desktop/src/window-attention.js`. */
   WINDOW_ATTENTION: "modovik:window-attention",
   WINDOW_ATTENTION_GET: "modovik:window-attention-get",
+  /* Окно после разворачивания говорит главному, что нарисовало первый кадр (`apps/desktop/src/restore-frame-log.js`): строка журнала «развернули → первый кадр за N мс». */
+  WINDOW_FIRST_FRAME: "modovik:window-first-frame",
   /* Спячка окна (`apps/desktop/src/hibernation.js`): главный просит снимок перед сном, окно отдаёт его (или «занято»),
      после пробуждения забирает обратно и говорит «готово». */
   HIBERNATION_PREPARE: "modovik:hibernation-prepare",
@@ -464,6 +466,8 @@ const IPC_CHANNELS = Object.freeze({
   CLEAR_CACHE: "modovik:clear-cache",
   CANCEL_CACHE_MOVE: "modovik:cancel-cache-move",
   STORAGE_PROGRESS: "modovik:storage-progress",
+  /* Свежая сводка «Хранилища» всем окнам: обход описи закончился или учёт поправили (16.12.2026). */
+  STORAGE_USAGE: "modovik:storage-usage",
   DEEP_LINK: "modovik:deep-link",
   INSTALL_PROGRESS: "modovik:install-progress",
   WORKSHOP_CHOOSE_RESOURCE_ROOT: "modovik:workshop-choose-resource-root",

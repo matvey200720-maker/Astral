@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { variantOf } from "../../../closed-part/part-18.js";
+import { variantOf } from "../../../closed-part/part-15.js";
 import { REDUX_BASE_SLOT, groupKeyOf, isReduxBase, workSlotsOf } from "./component-groups.js";
 
 /*
@@ -197,11 +197,18 @@ export function slotsOf(part) {
  * «Заменить» и «Вернуть родную» действуют на все пакеты слота. Часть без слота — свой компонент (`part:<id>`). Интерьеры — слоты `interior-<N>`, каждый свой.
  * @returns {{ key: string, parts: object[] }[]}
  */
+/*
+ * Кусок маппинга редукса без манифеста (облачная витрина): слот у него — общий слот полки `mapping` (им пользуются вид строки и работы мастерской), но компонентом он
+ * идёт своим, `part:<id>`: иначе все куски слиплись бы в один компонент, и выключить или поставить кусок по одному было бы нельзя (владелец 16.12.2026). С манифестом
+ * у куска свой слот `mapping-<имя>` — он и ключ.
+ */
+const isLooseMappingPiece = (part) => part.catalogSection === "redux" && part.catalogSlot === "mapping" && !hasDeclaredSlots(part) && !isReduxBase(part);
+
 export function componentsOf(parts = []) {
   const found = new Map();
   for (const part of parts) {
     if (!part?.id) continue;
-    const key = componentSlotOf(part) || `part:${part.id}`;
+    const key = isLooseMappingPiece(part) ? `part:${part.id}` : componentSlotOf(part) || `part:${part.id}`;
     if (!found.has(key)) found.set(key, { key, parts: [] });
     found.get(key).parts.push(part);
   }

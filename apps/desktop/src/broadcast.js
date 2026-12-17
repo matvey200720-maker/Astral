@@ -2,6 +2,7 @@ import ipcContract from "@modovik/contracts/ipc";
 import { BrowserWindow } from "electron";
 import { isServiceWindow } from "./service-windows.js";
 import { sendEach } from "./window-send.js";
+import { hiddenMailbox } from "./hidden-mailbox.js";
 import { createCatalogWindowFeed } from "./catalog-window-feed.js";
 
 const { IPC_CHANNELS } = ipcContract;
@@ -16,12 +17,27 @@ function* userWindows() {
   }
 }
 
+/* Каналы хода (`hidden-mailbox.js`) скрытому окну не шлются кадр за кадром: ящик отдаст последние при разворачивании. Остальное — как было. */
 function deliver(channel, data) {
-  sendEach(userWindows(), channel, data);
+  if (!hiddenMailbox.coalesces(channel)) {
+    sendEach(userWindows(), channel, data);
+    return;
+  }
+  for (const window of userWindows()) {
+    try {
+      hiddenMailbox.send(window.webContents, channel, data);
+    } catch {
+      /* Окно ушло между проверкой и отправкой. */
+    }
+  }
 }
 
 export function broadcastFastInstall(event) {
   deliver(IPC_CHANNELS.FAST_INSTALL_EVENT, event);
+}
+
+export function broadcastStorageUsage(status) {
+  deliver(IPC_CHANNELS.STORAGE_USAGE, status);
 }
 
 export function broadcastRockstarDelivery(event) {

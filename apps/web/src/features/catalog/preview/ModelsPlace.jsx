@@ -34,10 +34,23 @@ const SKY_DAYLIGHT = Object.freeze({
   sunDirection: [0, -0.3, 0.9],
 });
 
-export default function ModelsPlace({ data, onReady = null, onFail = null, registerEscape = null }) {
+/*
+ * `usePlace`, `refusalText`, `label`, `studio` — подмена для ряда мастерской (банкоматы и остановки, `PropsPlace.jsx`, 16.12.2026): та же сцена моделей автора и тот же кадр, только заявка к Desktop
+ * своя (`usePlaceProps`), свои слова и сцена мастерской (`studio`: тёмный матовый пол и набор света вещей, как у `AtmsStage`/`BusStopsStage`, без неба места). Хук не меняется за жизнь вида.
+ */
+export default function ModelsPlace({
+  data,
+  onReady = null,
+  onFail = null,
+  registerEscape = null,
+  usePlace = usePlaceModels,
+  refusalText = placeRefusalText,
+  label = "",
+  studio = false,
+}) {
   useTr();
   useEditorRoom();
-  const place = usePlaceModels(data.part);
+  const place = usePlace(data.part);
   const found = place.status === "ready" ? place.models : null;
   const [frame, setFrame] = useState(null);
   useEffect(() => {
@@ -77,7 +90,7 @@ export default function ModelsPlace({ data, onReady = null, onFail = null, regis
     [registerEscape, toHall],
   );
 
-  const failure = toHall ? "" : place.status === "refused" ? placeRefusalText(place) : answered?.verdict ? sheetsRefusalText(answered.verdict) : "";
+  const failure = toHall ? "" : place.status === "refused" ? refusalText(place) : answered?.verdict ? sheetsRefusalText(answered.verdict) : "";
   const cleared = Boolean(shot) && Boolean(answered) && !answered.verdict;
   useEffect(() => {
     if (failure) onFail?.(failure);
@@ -94,9 +107,9 @@ export default function ModelsPlace({ data, onReady = null, onFail = null, regis
   ];
   return (
     <div className="pv-places">
-      <div className="fx-stage recolor-stage is-studio" data-backdrop="daylight">
+      <div className="fx-stage recolor-stage is-studio" data-backdrop={studio ? undefined : "daylight"}>
         <ModelStage
-          loadKit="building"
+          loadKit={studio ? "props" : "building"}
           ref={stageRef}
           scene={shot.url}
           look={shot.look}
@@ -105,7 +118,7 @@ export default function ModelsPlace({ data, onReady = null, onFail = null, regis
           daylight={shot.sky ? SKY_DAYLIGHT : null}
           onCamera={onCamera}
           onMissingSheets={onMissingSheets}
-          label={tr("Место из моделей автора: мышь — оглядеться, правая кнопка или W A S D — полёт")}
+          label={label || tr("Место из моделей автора: мышь — оглядеться, правая кнопка или W A S D — полёт")}
         />
       </div>
       <KeyHints items={items} />

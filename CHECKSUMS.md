@@ -24,6 +24,15 @@ Get-FileHash .\AstralBetaSetup.exe -Algorithm SHA256
 
 | Версия | Файл | SHA-256 |
 |---|---|---|
+| 1.0.39 | `base.zip` | `a3e94fcfb47395820cff0a4f6ca5ca9cf4b456701a496339f3cc292bbbc1c650` |
+| 1.0.39 | `web.bundle` | `92ad1ed102f4e659dd1e20505b684af060ed800613c73846e7d184cc3169001b` |
+| 1.0.39 | `manifest.json` | `cb26a831d1340346584cd2517c7a605a972b39a870919c52ba440828fcbac099` |
+| 1.0.38 | `base.zip` | `cea9a5fb1df087feeabe710b4d9f560e9ae5f0673de4e17589e76a45656de3c1` |
+| 1.0.38 | `web.bundle` | `7048bbbbad9d5b59e1a9c6a008a3f7fef940d9c16199b5851ce2265810a711bf` |
+| 1.0.38 | `manifest.json` | `c3695e716a096a374d452ed814ce967d5d064dbde1eeb9f3560b2d3dcaac09fb` |
+| 1.0.37 | `base.zip` | `1ead8f927c950d13beecaa9fcb990b6b831126c75cbd10064435fca31eaf264a` |
+| 1.0.37 | `web.bundle` | `df944c3dab22285555dcff988764cddfda122c3dae49a6f3309e3324e7d170f7` |
+| 1.0.37 | `manifest.json` | `4a32d28d881e96df77a71f6652ed11f17ba74f61e5d6028e838f3b37365ccc25` |
 | 1.0.36 | `base.zip` | `3065fd46ac413a8e92932b090d4133cd57a29600f366703b427f3903347b9cab` |
 | 1.0.36 | `web.bundle` | `fc5b8027c64144b27aae5831caaa2095b4d229bb0c33382a46b3ba86d92a7763` |
 | 1.0.36 | `manifest.json` | `b885713b1391aae4028f963c7d5c463e425e540c41993767a7a3a8b0247b634c` |

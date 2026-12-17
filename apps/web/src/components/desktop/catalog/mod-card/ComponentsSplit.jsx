@@ -58,7 +58,7 @@ function Entry({ entry, selected, onSelect }) {
           <PickTile look="poster" mode="static" {...(entry.thumb || entry.face)} title="" coverTile={ENTRY_ART_PX} />
         </span>
         <span className="mod-components-entry-name">
-          <b className="mod-components-title">{entry.title}</b>
+          <b className="mod-components-title" title={entry.fullName || undefined}>{entry.title}</b>
           {entry.sub && <span className="mod-components-figures">{entry.sub}</span>}
         </span>
         {entry.badge && !entry.installed && <Warning className="mod-components-entry-mark is-warning" weight="fill" aria-hidden="true" />}
@@ -107,23 +107,24 @@ function Panel({ entry }) {
 /*
  * Группы строк (10.11.2026): запись с `group` (id группы) стоит под заголовком «Название (N)», который раскрывается и сворачивается; галочка заголовка включает и
  * выключает все записи группы разом. Так показаны интерьеры сборки — их у редукса бывает одиннадцать, и каждый свой компонент со своим выбором.
- * `groups` — `{ id: () => слово заголовка }`.
+ * `groups` — `{ id: (число записей) => заголовок }`: «Интерьеры (11)», «Маппинг · 6 частей».
  */
 function GroupRow({ id, groups, members, opened, onToggle }) {
-  const title = groups?.[id]?.() ?? id;
+  const title = groups?.[id]?.(members.length) ?? `${id} (${members.length})`;
   const checks = members.map((member) => member.check).filter(Boolean);
   const all = checks.length > 0 && checks.every((one) => one.checked);
   return (
     <li className="mod-components-group" data-group={id}>
       <button type="button" className="mod-components-group-head" aria-expanded={opened} onClick={onToggle}>
         {opened ? <CaretDown weight="bold" aria-hidden="true" /> : <CaretRight weight="bold" aria-hidden="true" />}
-        <b className="mod-components-title">{`${title} (${members.length})`}</b>
+        <b className="mod-components-title">{title}</b>
       </button>
       {checks.length > 0 && (
         <Checkbox
           className="mod-components-entry-check"
-          ariaLabel={`${title} (${members.length})`}
+          ariaLabel={title}
           checked={all}
+          mixed={checks.some((one) => one.checked)}
           onChange={(on) => checks.forEach((one) => one.onChange(on))}
         />
       )}

@@ -6,8 +6,13 @@ import { watchShownPhotos } from "./shown-photos.js";
  *
  * Облачная обложка — оригинал 1200 × 800 (медиана 263 КБ), а карточка сетки показывает её шириной 200–550 px. Локальный API отдаёт по `?w=<ширина>` уменьшенный webp
  * (`apps/api/src/media-thumb.js`, ряд ширин тот же и сверяется тестом `cloud-media-thumb`); окно просит наименьшую ширину из ряда, которой хватает карточке с запасом на
- * плотность экрана. Ширину карточки даёт окно, а не замер плитки: замер раскладки на каждой карточке дороже самой картинки. Четыре колонки (две до 900 px), рейка и поля
- * ~240 px; запас, а не недобор — недобор дал бы мягкую картинку, запас стоит только лишних килобайт.
+ * плотность экрана. Ширину карточки даёт окно, а не замер плитки: замер раскладки на каждой карточке дороже самой картинки. Колонки — по правилам сетки каталога
+ * (`catalogGridTile`); запас, а не недобор — недобор дал бы мягкую картинку, запас стоит только лишних килобайт.
+ *
+ * 16.12.2026 (владелец: «плохое качество у превьюшек»): здесь считалось четыре колонки на всё окно минус 240 px, а сетка каталога с 13.12 — три колонки до 1700 px
+ * и с меню разделов сбоку. Замер стенда: окно 1431, плотность 1 — плитка 333 css (меню открыто) и 407 (закрыто), превью 360; с приближением «Афиши» (×1,07)
+ * у открытого меню запаса 1 %, у закрытого — недобор до 0,75 (окно 1280, плотность 1,25). Резкость в окне на плитке 333 css (модуль лапласиана против оригинала):
+ * 360 — 35–54 %, 540 — 51–70 %, 720 — 63–80 %; качество webp q80 → q95 добавляет 3–9 % при весе ×2,5, поэтому поднята ширина, а не качество.
  *
  * Ширина запоминается и пересчитывается по `resize`; хук будит карточки, только когда ширина из ряда сменилась.
  */
@@ -15,18 +20,28 @@ import { watchShownPhotos } from "./shown-photos.js";
 /* 1280 и 1600 — кадр открытой карточки (18.11.2026): рамка кадра 750–1100 css px, на экранах 125–150 % ей нужно 1200–1600 пикселей. Выше ряда (оригинал шире 1600) — оригинал. */
 export const COVER_THUMB_WIDTHS = Object.freeze([360, 540, 720, 960, 1280, 1600]);
 const CLOUD_COVER = /^\/api\/media\/cloud\/[0-9a-f]{64}$/;
-const DESKTOP_COLUMNS = 4;
-const NARROW_COLUMNS = 2;
-const NARROW_WINDOW = 900;
 const FRAME_AND_GUTTERS = 240;
+/*
+ * Сетка каталога (`features/catalog/menu/catalog-menu.css`): четыре колонки от 1700 px, три — от 1100, две — от 761, иначе одна; промежуток 14 px
+ * (`catalog-browse.css`). Ширина сетки — окно без рейки и полей (181 px при свёрнутом меню разделов, 405 при открытом): берётся свёрнутое — плитка там шире.
+ */
+const CATALOG_FRAME = 181;
+const CATALOG_GAP = 14;
+const catalogColumns = (viewport) => (viewport >= 1700 ? 4 : viewport >= 1100 ? 3 : viewport > 760 ? 2 : 1);
+
+/** Ширина плитки сетки каталога в окне шириной `viewport` css px (меню разделов свёрнуто — наибольшая). */
+export function catalogGridTile(viewport) {
+  const columns = catalogColumns(viewport);
+  return (Math.max(0, viewport - CATALOG_FRAME) - (columns - 1) * CATALOG_GAP) / columns;
+}
 /** Рейка и поля окна, css px: от ширины окна до ширины страницы (плитки «Библиотеки» и сборок считаются от неё же, `tile-thumb.js`). */
 export const WINDOW_FRAME = FRAME_AND_GUTTERS;
+/* Запас 8 %: покрывает и приближение «Афиши» под курсором (`poster-card.css`, `scale(1.07)`). */
 const SAFETY = 1.08;
 
 /** Ширина из ряда для карточки в окне шириной `viewport` css px на экране плотности `ratio`; 0 — картинка шире ряда, нужен оригинал. */
 export function coverThumbWidthFor(viewport, ratio = 1) {
-  const columns = viewport > NARROW_WINDOW ? DESKTOP_COLUMNS : NARROW_COLUMNS;
-  const card = Math.max(160, (viewport - FRAME_AND_GUTTERS) / columns) * SAFETY;
+  const card = Math.max(160, catalogGridTile(viewport)) * SAFETY;
   const need = Math.ceil(card * Math.min(2, Math.max(1, ratio || 1)));
   return COVER_THUMB_WIDTHS.find((width) => width >= need) || 0;
 }

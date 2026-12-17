@@ -5,7 +5,8 @@ import { MINIMAP_CLIP, clipFps, loopLength, playingBars } from "./minimap-clip-p
 /*
  * Кадр и петля мини-карты для печи обложек (решение лида 14.12.2026: «печь рисует мини-карту тем же кодом, что слайды мастерской»). Это кадр слайда `MinimapGfxLive`: фильм `minimap.gfx`
  * автора исполняет проигрыватель `@modovik/gfx/player` (`createMinimapMovie`), здоровье 70 и броня 60 — вызовами игры `SET_PLAYER_HEALTH` / `SET_PLAYER_ARMOUR`, под фильмом радар печи,
- * поверх — стрелка игрока и «N» игры (`preview/minimap-gfx-scene.js`: тот же код, что у слайда). Фон чёрный.
+ * поверх — стрелка игрока и «N» игры (`preview/minimap-gfx-scene.js`: тот же код, что у слайда). Фона у сцены нет: с чёрным фоном слайда пустые края сцены считались рисунком,
+ * и мини-карта выходила на обложке мельче, чем у остальных карточек (TEIKO V2, STRUGGLE v1: 34 % кадра против 40 %, владелец 16.12.2026: «меньше и с чёрными полосками»).
  *
  * Откат — ровно как у слайда (`MinimapView`): файла нет или фильм не исполнился — `null` / `FILM_UNAVAILABLE`, и печь рисует прежний вид по описанию файла (`MinimapPreview`), как слайд рисует его
  * при `onFail`. Радар строгий: его проверку (нет радара — кадр не снимается) делает `shooter-service.js: minimapLayer`, здесь радар приходит готовым.
@@ -67,7 +68,7 @@ export function minimapGfxCanvas({ gfx, radar = null, north = true, textures = n
   }
   const { width, height } = sizeOfScene();
   const canvas = makeCanvas(width, height);
-  paint(canvas.getContext("2d"), { film, radar, scale: GAME_SCALE, width, height, north });
+  paint(canvas.getContext("2d"), { film, radar, scale: GAME_SCALE, width, height, north, ground: null });
   return canvas;
 }
 
@@ -110,7 +111,7 @@ export async function minimapGfxMotion({ state, gfx, radar = null, textures = nu
   let first = null;
   const frameAt = (index) => {
     if (index > 0) film.player.tick();
-    paint(sceneContext, { film, radar, scale: GAME_SCALE, width, height, north });
+    paint(sceneContext, { film, radar, scale: GAME_SCALE, width, height, north, ground: null });
     if (index === 0) {
       first = makeCanvas(width, height);
       first.getContext("2d").drawImage(scene, 0, 0);

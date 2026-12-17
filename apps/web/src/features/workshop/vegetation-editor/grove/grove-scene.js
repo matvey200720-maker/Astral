@@ -49,6 +49,8 @@ function solidEffect(colour) {
 
 /* Пиксели листов — модульным кэшем по адресу, а не в состоянии (React в разработке расписывал бы буферы). */
 const pixelCache = new Map();
+/* Сколько рощ живо: когда последняя уходит, пиксели листов в окне больше никому не нужны (выход из редактора возвращает память). */
+let liveGroves = 0;
 
 let drawnLeaf = null;
 /* Нарисованный лист — пока лист игры не пришёл или игры нет. */
@@ -100,12 +102,15 @@ function pixelsTexture({ rgba, width, height }) {
 
 /**
  * Роща места: `asset` — разобранный `models.bin`, `plan` — расстановка (`parseGrovePlants`).
+ * `lodBias` < 1 — уровни детализации сдвигаются к дальним (слабым ПК), `warmLods` — какие уровни грунтуются заранее (участок
+ * «Засаженности» грунтует средний и дальний: ближний сетка заводится, когда глаз подойдёт). Экземпляры участка не все видны сразу:
+ * `setVisible(mask)` — какие рисуются (ползунок «Сколько сажать» меняет только маску, сетки остаются).
  * `{ object, beforeDraw(camera), prepare(), configure(project), stats(), dispose() }`:
  * `prepare()` читает листы игры (обещание: прочитался ли хоть один лист листвы), `configure(project)`
  * раздаёт растениям места палитры и облик работы — можно звать сколько угодно, листы пересобираются
  * только если изменился смысл палитры.
  */
-export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
+export function createGrove({ asset, plan, onChange = null, onBusy = null, lodBias = 1, warmLods = [0, 1, 2] }) {
   const models = indexGroveModels(asset);
   const modelList = plan.models.map((name) => models.get(name) || null);
   const kinds = modelList.map((model) => model?.kind || null);
@@ -216,6 +221,7 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
 
   /* --- Облик --- */
   const uid = ++groveCounter;
+  liveGroves += 1;
   const recolourer = leafRecolourer();
   let slots = [];
   let assigned = new Uint8Array(plan.count).fill(GROVE_PLAIN);
@@ -456,6 +462,8 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
   let lastEye = new THREE.Vector3(Infinity, 0, 0);
   let lastLook = new THREE.Vector3(1, 0, 0);
   let dirty = true;
+  /* Какие экземпляры рисуются (`null` — все): маска участка «Засаженность вживую». */
+  let visible = null;
   /* Первый кадр рощи рисует все сетки нулевого размера: геометрия и листы уходят на видеокарту сразу, а не рывками в полёте. */
   let needsWarm = false;
   const counts = [0, 0, 0];
@@ -481,7 +489,7 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
       const slot = assigned[index];
       if (seen.has(modelIndex * 256 + slot)) continue;
       seen.add(modelIndex * 256 + slot);
-      for (let lod = 0; lod < 3; lod += 1) for (const mesh of model.lods[lod].meshes) queue.push({ modelIndex, lod, mesh, slot });
+      for (const lod of warmLods) for (const mesh of model.lods[lod].meshes) queue.push({ modelIndex, lod, mesh, slot });
     }
     return queue;
   }
@@ -549,6 +557,7 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
     counts[2] = 0;
     const touched = new Set();
     for (let index = 0; index < plan.count; index += 1) {
+      if (visible && !visible[index]) continue;
       const modelIndex = plan.model[index];
       const model = modelList[modelIndex];
       if (!model) continue;
@@ -561,7 +570,7 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
       sphere.center.set(px, py, pz + height * 0.5);
       sphere.radius = Math.max(model.radius * sxy, height * 0.5);
       if (!frustum.intersectsSphere(sphere)) continue;
-      const lod = groveLod(model.kind, height, Math.hypot(px - eye.x, py - eye.y, pz + height * 0.5 - eye.z));
+      const lod = groveLod(model.kind, height, Math.hypot(px - eye.x, py - eye.y, pz + height * 0.5 - eye.z) / lodBias);
       if (lod < 0) continue;
       counts[lod] += 1;
       const slot = assigned[index];
@@ -585,6 +594,14 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
     if (needsWarm || warming) warmUpload(touched);
   }
 
+  /** Какие экземпляры рисуются: `Uint8Array` по экземплярам плана (`null` — все). Кадр перерисовывается одной отрисовкой. */
+  function setVisible(mask) {
+    if (disposed) return;
+    visible = mask || null;
+    dirty = true;
+    onChange?.();
+  }
+
   function stats() {
     let calls = 0;
     let triangles = 0;
@@ -593,11 +610,60 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
       calls += 1;
       triangles += bucket.count * bucket.tris;
     }
-    return { plants: plan.count, drawn: [...counts], calls, triangles, buckets: buckets.size, real, busy, warming: needsWarm || warming };
+    return { plants: plan.count, shown: visible ? visible.reduce((sum, value) => sum + value, 0) : plan.count, drawn: [...counts], calls, triangles, buckets: buckets.size, real, busy, warming: needsWarm || warming };
+  }
+
+  /* Сколько памяти роща держит, МБ — для замера (разбор «куда уходят мегабайты», 14.12.2026): сетки, копии, листы окна и листы видеокарты. */
+  function memory() {
+    const mb = (bytes) => Math.round((bytes / 1048576) * 10) / 10;
+    let geometry = 0;
+    for (const item of geometries.values()) {
+      for (const name of Object.keys(item.attributes)) geometry += item.attributes[name].array.byteLength;
+      geometry += item.index?.array.byteLength || 0;
+    }
+    let instances = 0;
+    for (const bucket of buckets.values()) instances += (bucket?.mesh.instanceMatrix?.array.byteLength || 0) + (bucket?.mesh.instanceColor?.array.byteLength || 0);
+    let bitmaps = 0;
+    for (const image of images.values()) bitmaps += image ? (image.width || 0) * (image.height || 0) * 4 : 0;
+    const arrays = new Set();
+    let pixels = 0;
+    for (const item of [...pixelCache.values(), ...leafRgba.values()]) {
+      const array = item.rgba ?? item.data;
+      if (!array || arrays.has(array.buffer)) continue;
+      arrays.add(array.buffer);
+      pixels += array.byteLength;
+    }
+    const sheetBytes = (texture) => (texture?.image?.width ? texture.image.width * texture.image.height * 4 * (4 / 3) : 0);
+    let leafGpu = 0;
+    let leafTextures = 0;
+    for (const holder of holders.values()) if (holder.texture) {
+      leafTextures += 1;
+      leafGpu += sheetBytes(holder.texture);
+    }
+    let trunkGpu = 0;
+    for (const texture of sheets.values()) trunkGpu += sheetBytes(texture);
+    return {
+      meshesMB: mb(geometry),
+      instancesMB: mb(instances),
+      bitmapsMB: mb(bitmaps),
+      bitmaps: images.size,
+      pixelsMB: mb(pixels),
+      leafHolders: holders.size,
+      leafTextures,
+      leafGpuMB: mb(leafGpu),
+      trunkSheets: sheets.size,
+      trunkGpuMB: mb(trunkGpu),
+    };
   }
 
   function dispose() {
+    if (disposed) return;
     disposed = true;
+    liveGroves -= 1;
+    if (liveGroves <= 0) {
+      liveGroves = 0;
+      pixelCache.clear();
+    }
     recolourer.cancel((tag) => !tag.startsWith(`${uid}|`));
     for (const bucket of buckets.values()) bucket?.mesh.dispose();
     for (const material of materials.values()) material?.dispose();
@@ -619,12 +685,14 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
     geometries.clear();
   }
 
-  return {
+  const api = {
     object: group,
     beforeDraw,
     prepare,
     configure,
+    setVisible,
     stats,
+    memory,
     dispose,
     get ready() {
       return ready;
@@ -635,4 +703,14 @@ export function createGrove({ asset, plan, onChange = null, onBusy = null }) {
     plan,
     kinds,
   };
+  /* Разработка и сборка замера (`vite build --mode perf`): живые рощи — `window.__astralGroves` (замер памяти); в поставке тестерам их нет. */
+  if (typeof window !== "undefined" && (import.meta.env?.DEV || import.meta.env?.MODE === "perf")) {
+    (window.__astralGroves ||= new Set()).add(api);
+    const release = dispose;
+    api.dispose = () => {
+      window.__astralGroves?.delete(api);
+      release();
+    };
+  }
+  return api;
 }

@@ -134,7 +134,7 @@ export function materialShaders(resource, material, { glow = MODEL_XRAY_GLOW.sta
       skipped.push({ texture, reason: "деталь светится — свечение остаётся как было" });
       continue;
     }
-    if (alphaModeOf(nameHash, fileHash) === "blend" || fileHash === joaat("glass_env.sps")) continue;
+    if (alphaModeOf(nameHash, fileHash, view.getUint8(shaderAt + FX.bucket)) === "blend" || fileHash === joaat("glass_env.sps")) continue;
     if (!params || !texture) {
       skipped.push({ texture, reason: "у детали нет текстуры цвета" });
       continue;

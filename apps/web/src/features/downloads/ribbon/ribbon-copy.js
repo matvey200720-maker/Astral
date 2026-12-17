@@ -104,5 +104,22 @@ export function ribbonCopyFor(language) {
     removeFromGame: say("Убрать из игры"),
     editLabel: (verb, name) => fill("{verb}: {name}", { verb, name }),
     editFailed: say("Не удалось открыть редактор."),
+    /* «Переустановить» у строки (16.12.2026): подсказка кнопки; когда строку переставить нельзя — почему и куда идти. */
+    reinstall: say("Переустановить"),
+    reinstalling: say("Ставим заново…"),
+    reinstallBlocked: (reason, hasEditor) =>
+      [
+        {
+          resource: say(
+            "Это работа для сервера FiveM: из библиотеки её не переставить",
+          ),
+          record: say(
+            "У этой установки нет сохранённых файлов для переустановки",
+          ),
+        }[reason] || say("Файлов этой работы больше нет в кэше Astral"),
+        hasEditor
+          ? say("Откройте её карандашом и нажмите «Применить»")
+          : say("Поставьте её заново из мастерской"),
+      ].join(". "),
   };
 }

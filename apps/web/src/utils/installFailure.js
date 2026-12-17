@@ -128,6 +128,12 @@ const READABILITY = [
 
 // Слова семейств: что случилось и что делать. Ключи — русские строки словаря.
 const WORDS = [
+  /* Операция в главном процессе или очередь окна не отвечала дольше срока и сброшена (`workshop-operations.js`, `install-queue/queue.js`; «метки зависли», 16.12.2026). */
+  [
+    "operation-stalled",
+    "Операция слишком долго не отвечает",
+    "Astral перестал её ждать — перезапускать приложение не нужно. Нажмите «Повторить»; если Мастерская ответит, что ещё применяет изменения, подождите пару минут и повторите. Не помогло — скачайте журнал ({logs}) и приложите его к тикету в поддержку Astral.",
+  ],
   [
     "sound-pack-slot",
     "Пак звуков не помещается в память игры",
@@ -577,6 +583,12 @@ const WORDS = [
     "Для мини-карты выбрана своя картинка, но файла нет",
     "Откройте мини-карту в мастерской: в разделе, где выбрано «Своя», загрузите картинку или верните «Как в игре», и нажмите «Повторить». В игру ничего не записано.",
   ],
+  /* Хранилище окна переполнено (`QuotaExceededError`, разбор 16.12.2026: залазы у игрока кончались «Операция не удалась» после удачной записи в игру). Слова без «В игру ничего не записано»: запись в хранилище бывает и после записи в игру. */
+  [
+    "storage-full",
+    "Память окна Astral заполнена",
+    "Работе негде сохранить запись о себе. Удалите ненужные работы в «Мои работы» и нажмите «Повторить». Не помогло — скачайте журнал ({logs}) и приложите его к тикету в поддержку Astral.",
+  ],
   [
     "unknown",
     "Операция не удалась",
@@ -592,6 +604,12 @@ const WORDS_BY_KIND = Object.fromEntries(
 // Правила распознавания по тексту движка. Побеждает первое подошедшее
 // правило, поэтому порядок менять нельзя.
 const RULES = [
+  /* Квота `localStorage`: Chromium («Failed to execute 'setItem' on 'Storage': Setting the value of '…' exceeded the quota»), Firefox, jsdom («…storage quota has been exceeded»). Имя исключения проверяет `describeInstallFailure`. */
+  [
+    "storage-full",
+    /QuotaExceededError|exceeded the quota|storage quota has been exceeded|QUOTA_EXCEEDED_ERR|NS_ERROR_DOM_QUOTA_REACHED/i,
+  ],
+  ["operation-stalled", /ASTRAL_OPERATION_STALLED/],
   ["waiting-same-version", /\(waiting-same-version\)/],
   /* Отказы по сдвигу громкости звука (`direct-base-cleanup.js`, `pristine-shift.js`, 04.12.2026) — по метке в тексте движка. В тексте лежит и
      ошибка помощника («identifier … 0x52504637»), а её семейство («update.rpf в игре не читается») было бы неправдой: не читается копия Astral. */
@@ -1124,14 +1142,90 @@ const INTERIORS_ARCHIVE_FULL_ADVICE =
 
 /* Отказ «архив за пределом» с числами (`update-room.js: roomMark`, 09.12.2026): что не влезло, сколько свободно и что занимает больше всего.
  * Метка — в конце сообщения движка: `[astral-room need=МБ free=МБ archive=МБ limit=МБ top=вид|МБ;вид|МБ]`. Числа и названия наборов — словами языка человека;
- * без метки (старые журналы, чужой отказ) — прежние слова семейства. */
-const ROOM_MARK =
-  /\[astral-room need=(\d+) free=(\d+) archive=(\d+) limit=(\d+)(?: top=([^\]]*))?\]/;
+ * без метки (старые журналы, чужой отказ) — прежние слова семейства.
+ * С 16.12.2026 у метки есть необязательные поля (все числа — целые МБ, `top=` всегда последним, оно может быть с пробелами): `short` — точная нехватка до предела
+ * (есть, только когда известна), `build` — каким стал бы update.rpf, `base` — размер основы сборки, `dead` — мёртвое место чужой сборки в основе, `mods` — самые тяжёлые
+ * моды по id (`id|МБ;id|МБ`, до пяти, по убыванию; их снимают по одному, `features/downloads/ArchiveFullHelp.jsx`). Метка без новых полей читается как раньше. */
+const ROOM_MARK = /\[astral-room\s+([^\]]*)\]/;
+const ROOM_WHOLE = /^\d+$/;
+const ROOM_MODS_MAX = 5;
+/* С какого размера мёртвое место основы считается причиной (и «Сбросить GTA до стандартной» — первым советом), а не округлением. */
+export const ROOM_DEAD_MIN = 32;
 const KEY_ROOM_NEED =
   "Не влезло: {need} МБ, свободно {free} МБ (архив занят на {archive} из {limit} МБ).";
 const KEY_ROOM_FREE =
   "Свободно {free} МБ из {limit} МБ (архив занят на {archive} МБ).";
 const KEY_ROOM_TOP = "Больше всего места занимают: {top}.";
+const KEY_ROOM_SHORT =
+  "Не хватает {short} МБ: после установки архив игры занял бы {build} МБ при пределе {limit} МБ.";
+/* Основа сборки раздута чужой сборкой игры (Steam, OpenIV подменили update.rpf): сброс до стандартной даёт сжатую основу, а снимать моды не нужно. Имя кнопки — словарь, равное `stockResetCopyFor(язык).title` (тест). */
+const KEY_ROOM_DEAD_ENOUGH =
+  "В основе архива около {dead} МБ мёртвых данных от чужой сборки игры: сначала Настройки → Игра → {reset}, места станет достаточно.";
+const KEY_ROOM_DEAD_PART =
+  "В основе архива около {dead} МБ мёртвых данных от чужой сборки игры: часть места вернёт Настройки → Игра → {reset}.";
+const KEY_ROOM_RESET = "Сбросить GTA до стандартной";
+const KEY_NOTHING_WRITTEN = "В игру ничего не записано.";
+
+const roomWhole = (value) => (ROOM_WHOLE.test(value ?? "") ? Number(value) : null);
+
+/**
+ * Метка `[astral-room …]` из текста отказа: `{ need, free, archive, limit, short, build, base, dead, mods, top }`
+ * или `null`, когда метки нет или в ней нет четырёх обязательных чисел. Необязательные числа — `null`, если поля нет
+ * или оно битое; `mods` — `[{ id, mb }]` (до пяти, без записей без размера); `top` — как есть, строкой (`вид|МБ;вид|МБ`).
+ */
+export function parseRoomMark(text) {
+  const found = ROOM_MARK.exec(String(text ?? ""));
+  if (!found) return null;
+  let body = found[1];
+  let top = "";
+  const topAt = body.search(/(?:^|\s)top=/);
+  if (topAt >= 0) {
+    top = body.slice(topAt).trim().slice("top=".length);
+    body = body.slice(0, topAt);
+  }
+  const fields = new Map();
+  for (const token of body.split(/\s+/)) {
+    const at = token.indexOf("=");
+    if (at > 0) fields.set(token.slice(0, at), token.slice(at + 1));
+  }
+  const [need, free, archive, limit] = ["need", "free", "archive", "limit"].map(
+    (key) => roomWhole(fields.get(key)),
+  );
+  if ([need, free, archive, limit].includes(null)) return null;
+  const short = roomWhole(fields.get("short"));
+  const mods = String(fields.get("mods") ?? "")
+    .split(";")
+    .map((part) => {
+      const at = part.indexOf("|");
+      return at > 0
+        ? { id: part.slice(0, at), mb: roomWhole(part.slice(at + 1)) }
+        : null;
+    })
+    .filter((mod) => mod && mod.mb !== null)
+    .slice(0, ROOM_MODS_MAX);
+  return {
+    need,
+    free,
+    archive,
+    limit,
+    short: short >= 1 ? short : null,
+    build: roomWhole(fields.get("build")),
+    base: roomWhole(fields.get("base")),
+    dead: roomWhole(fields.get("dead")),
+    mods,
+    top,
+  };
+}
+
+/* Хватит ли сброса до стандартной одного: мёртвое место основы не меньше нехватки (нехватка неизвестна — не обещаем). */
+export function resetFixesRoom(mark) {
+  return Boolean(
+    mark &&
+      mark.dead >= ROOM_DEAD_MIN &&
+      mark.short !== null &&
+      mark.dead >= mark.short,
+  );
+}
 /* Порядок языков в таблицах ниже: ru, uk, en, de, pl, fr. Единица — «МБ»; у французского «Mo» и неразрывный пробел перед ней (в исходнике — только escape `\xa0`). */
 const ROOM_LANGUAGES = ["ru", "uk", "en", "de", "pl", "fr"];
 const ROOM_UNITS = ["МБ", "МБ", "MB", "MB", "MB", "Mo"];
@@ -1203,41 +1297,83 @@ const ROOM_KINDS = {
   ],
 };
 
-function roomWords(mark, code) {
+/* Слово единицы и пробел перед ней на языке `code` (у французского — неразрывный): для строк «N МБ» в совете и в списке мастерской. */
+function roomUnit(code) {
   const at = Math.max(0, ROOM_LANGUAGES.indexOf(code));
-  const gap = ROOM_LANGUAGES[at] === "fr" ? "\xa0" : " ";
-  const unit = `${gap}${ROOM_UNITS[at]}`;
-  const [, need, free, archive, limit, top] = mark;
-  const fill = (template) =>
-    template
-      .replace("{need}", need)
-      .replace("{free}", free)
-      .replace("{archive}", archive)
-      .replace("{limit}", limit)
+  return `${ROOM_LANGUAGES[at] === "fr" ? "\xa0" : " "}${ROOM_UNITS[at]}`;
+}
+
+export function roomSize(mb, code = currentUiLanguage()) {
+  return `${mb}${roomUnit(code)}`;
+}
+
+/* Предложения совета по метке: числа словами языка человека. `sentences` — по порядку; пустой список — метки нет. */
+function roomSentences(mark, code) {
+  const at = Math.max(0, ROOM_LANGUAGES.indexOf(code));
+  const unit = roomUnit(code);
+  const fill = (template, values) =>
+    Object.entries(values)
+      .reduce(
+        (text, [key, value]) => text.replaceAll(`{${key}}`, String(value)),
+        template,
+      )
       .replaceAll(" МБ", unit);
-  const numbers = fill(
-    trIn(code, Number(need) > 0 ? KEY_ROOM_NEED : KEY_ROOM_FREE),
-  );
-  const named = String(top || "")
-    .split(";")
-    .map((part) => part.split("|"))
-    .filter(([kind, size]) => kind && /^\d+$/.test(size || ""))
-    .map(([kind, size]) => `${ROOM_KINDS[kind]?.[at] || kind} ${size}${unit}`);
-  return named.length
-    ? `${numbers} ${trIn(code, KEY_ROOM_TOP).replace("{top}", named.join(", "))}`
-    : numbers;
+  const sentences = [];
+  if (mark.short !== null) {
+    /* Точная нехватка: после установки архив занял бы `build` при пределе `limit`; сборка не названа — она равна пределу и нехватке. */
+    sentences.push(
+      fill(trIn(code, KEY_ROOM_SHORT), {
+        short: mark.short,
+        build: mark.build ?? mark.limit + mark.short,
+        limit: mark.limit,
+      }),
+    );
+  } else {
+    const { need, free, archive, limit } = mark;
+    sentences.push(
+      fill(trIn(code, need > 0 ? KEY_ROOM_NEED : KEY_ROOM_FREE), {
+        need,
+        free,
+        archive,
+        limit,
+      }),
+    );
+  }
+  const enough = resetFixesRoom(mark);
+  if (mark.dead >= ROOM_DEAD_MIN)
+    sentences.push(
+      fill(trIn(code, enough ? KEY_ROOM_DEAD_ENOUGH : KEY_ROOM_DEAD_PART), {
+        dead: mark.dead,
+        reset: trIn(code, KEY_ROOM_RESET),
+      }),
+    );
+  /* Сброс до стандартной один возвращает всё нужное место: список «что снять» только отвлёк бы от него. */
+  const named = enough
+    ? []
+    : String(mark.top)
+        .split(";")
+        .map((part) => part.split("|"))
+        .filter(([kind, size]) => kind && /^\d+$/.test(size || ""))
+        .map(
+          ([kind, size]) => `${ROOM_KINDS[kind]?.[at] || kind} ${size}${unit}`,
+        );
+  if (named.length)
+    sentences.push(trIn(code, KEY_ROOM_TOP).replace("{top}", named.join(", ")));
+  return sentences;
 }
 
 function refineArchiveFull({ text, reason, advice, code }) {
-  const mark = ROOM_MARK.exec(text);
-  const numbers = mark ? `${roomWords(mark, code)} ` : "";
+  const mark = parseRoomMark(text);
+  const numbers = mark ? `${roomSentences(mark, code).join(" ")} ` : "";
   /* Интерьеры (отказ сборки набора) числа несут и сами; метка добавляет, что занимает больше всего, — что снять. */
   if (INTERIORS_ARCHIVE_FULL.test(text))
     return {
       reason: trIn(code, INTERIORS_ARCHIVE_FULL_REASON),
       advice: `${numbers}${trIn(code, INTERIORS_ARCHIVE_FULL_ADVICE)}`,
     };
-  return { reason, advice: `${numbers}${advice}` };
+  /* Совет семейства («удалите моды») при сбросе, которого хватает, — не первый шаг: остаётся «ничего не записано». */
+  const tail = resetFixesRoom(mark) ? trIn(code, KEY_NOTHING_WRITTEN) : advice;
+  return { reason, advice: `${numbers}${tail}` };
 }
 
 const REFINERS = new Map([
@@ -1294,7 +1430,9 @@ export function describeInstallFailure(error, language = currentUiLanguage()) {
 
   const detail = String(error?.message || error || "").trim();
   const kind =
-    RULES.find(([, pattern]) => pattern.test(detail))?.[0] ?? "unknown";
+    error?.name === "QuotaExceededError"
+      ? "storage-full"
+      : (RULES.find(([, pattern]) => pattern.test(detail))?.[0] ?? "unknown");
   const { reason, advice } = failureWords({ kind, detail }, language);
   return { kind, detail, reason, advice };
 }
@@ -1303,6 +1441,19 @@ export function failureLine(failure) {
   if (!failure) return "";
   if (failure.reason === failure.detail) return failure.reason;
   return joinSentences(failure.reason, failure.advice);
+}
+
+/**
+ * Слова про переполненную память окна, если отказ — он (`QuotaExceededError`, «exceeded the quota»); иначе пустая строка.
+ * Сохранение работы в `localStorage` падает с текстом браузера «Failed to execute 'setItem' on 'Storage'…», который человеку
+ * ничего не говорит; те же слова, что у карточки «Загрузок».
+ */
+export function storageFullLine(error, language = currentUiLanguage()) {
+  const failure = describeInstallFailure(
+    { name: error?.name, message: String(error?.message || error || "") },
+    language,
+  );
+  return failure?.kind === "storage-full" ? failureLine(failure) : "";
 }
 
 // Отмена — не отказ: вместо причины человеку показывают слово об отмене.
