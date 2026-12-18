@@ -490,6 +490,7 @@ function VitalsHandle({ config, onVitals, bounds = undefined }) {
 function ScreenPositionStage({
   config: savedConfig,
   demo,
+  holdFlash = false,
   /* Ход демонстрации урона и жилет рядом с выбором кадра: на «Экране» индикатор стоит на своём месте, и плашка с бронёй видна именно здесь. */
   transport = null,
   assetUrls,
@@ -772,6 +773,7 @@ function ScreenPositionStage({
                     demo={demo}
                     compact
                     open={screenHp}
+                    holdFlash={holdFlash}
                     assetUrls={assetUrls}
                   />
                   {!pick && config.layout.vitalsDetached && !map.hidden && onVitals && (
@@ -953,6 +955,7 @@ export default function MinimapCustomizer({
   const [screenGroup, setScreenGroup] = useState([]);
   /* «Держать вспышку в предпросмотре» (ТЗ 05.11.2026): только в окне, в проект не идёт. */
   const [holdFlash, setHoldFlash] = useState(false);
+  const flashHeld = holdFlash && tool === "icons";
   /* Какие цифры ставит щелчок по карте и ставит ли он их вообще: в «Значках» щелчок по карте — выбор элемента, пока не
      включено «Ставить щелчком по карте» (ТЗ 22.10). */
   const [numberTarget, setNumberTarget] = useState("healthNumber");
@@ -2092,8 +2095,7 @@ export default function MinimapCustomizer({
           selected={bigView || coverPose ? null : selected}
           onSelect={bigView ? null : setSelected}
           onWidgetPointerDown={bigView ? startBigDrag : startWidgetDrag}
-          damageImage={assetUrls.damage}
-          holdFlash={holdFlash && tool === "icons"}
+          holdFlash={flashHeld}
           assetUrls={assetUrls}
           radarRef={radarRef}
           zoomState={zoomState}
@@ -2315,6 +2317,7 @@ export default function MinimapCustomizer({
         <ScreenPositionStage
           config={config}
           demo={demo}
+          holdFlash={flashHeld}
           transport={probe}
           assetUrls={assetUrls}
           onPlacement={patchMap}
@@ -2351,6 +2354,7 @@ export default function MinimapCustomizer({
         <ScreenPositionStage
           config={config}
           demo={demo}
+          holdFlash={flashHeld}
           transport={probe}
           assetUrls={assetUrls}
           onPlacement={patchMap}

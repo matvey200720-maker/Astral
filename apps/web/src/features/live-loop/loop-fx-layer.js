@@ -129,6 +129,8 @@ export function createLoopFxStage({ canvas, share = true, sprites = () => ({}), 
 
   function draw() {
     const { batches, models, trails } = collect();
+    /* Дырки от пуль на теле — по плите до частиц (`frame-wound.js`). */
+    renderer.setSceneObjects(hits.wounds());
     renderer.render(batches, models, lookup, trails);
     onDraw?.(canvas);
     dirty = false;

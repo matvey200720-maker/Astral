@@ -91,6 +91,8 @@ async function placesReclaimBytes({
 /**
  * Запрос режима для сборки набора мест: `{ setId, updateLength, auto }` или `null` (выключатель пуст или это не набор мест). Отказывает до сборки: набор с перекрытием карт и типов игры,
  * набор в архивах сетевой карты, набор уже стоит в пакете `astral_places`. Длину `update.rpf` не прочитать — ошибка: режим не гадает про бюджет.
+ * Majestic (18.12.2026, журнал игрока 1.0.40): набор, уже стоящий в `astral_places`, не отказ, а переезд (`moved`): клиент этот пакет пропускает, и отказ запирал работу в месте, где её не видно. Прежняя запись
+ * набора уходит той же транзакцией (`replaceModIds` в `recolor-customizer.js`), соседи в пакете остаются (`supersede-empty-direct-dlc.test.js`). Вне Majestic отказ прежний.
  */
 export async function placesContainerRequest({ env = process.env, setId, statUpdate, readState, targetId = "", stateDir = "" } = {}) {
   if (!placesUpdateRouteEnabled(env) || !PLACES_DLC_SETS.includes(setId)) return null;
@@ -101,7 +103,8 @@ export async function placesContainerRequest({ env = process.env, setId, statUpd
   if (!answer.ok && !partial) throw new PlacesContainerRefusal(answer.code, { setId, count: answer.count });
   const state = await readState({ stateDir });
   const installed = state?.targets?.[targetId]?.installed || [];
-  if (placesPacksStanding({ setId, installed })) throw new PlacesContainerRefusal("packs-standing", { setId });
+  const moved = placesPacksStanding({ setId, installed });
+  if (moved && !isMajesticRoute(env)) throw new PlacesContainerRefusal("packs-standing", { setId });
   let updateLength;
   try {
     updateLength = Number(await statUpdate());
@@ -124,6 +127,7 @@ export async function placesContainerRequest({ env = process.env, setId, statUpd
     updateLength,
     ...(reclaimBytes > 0 ? { reclaimBytes } : {}),
     auto: placesRouteAuto(env),
+    ...(moved ? { moved: true } : {}),
     ...(partial ? { partial: true, code: answer.code, hall: placesRpHallEnabled(setId, env), types: placesRpTypesEnabled(setId, env), ...(mapCarrier ? { mapCarrier: true } : {}) } : {}),
   };
 }
@@ -154,6 +158,10 @@ async function partialPlacesManifest({ setId, built, kept, compile }) {
     await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+/** Строка журнала о переезде: набор стоял в пакете, который клиент Majestic пропускает, а ставится контейнером. */
+const placesMoveLine = (setId) =>
+  `Места на Majestic: набор ${setId} стоял в пакете astral_places, его клиент Majestic пропускает; ставится контейнером в update.rpf, прежняя запись уходит той же установкой.`;
 
 /** Строка журнала про носитель сетевой карты: сколько файлов и что осталось «не видно». */
 const carrierLine = (setId, files, split) =>
@@ -257,6 +265,7 @@ export async function placesViaUpdate({ env = process.env, setId, statUpdate, re
   if (!request) return built;
   try {
     const done = await finishPlacesContainer({ built, request: project ? { ...request, project } : request, ...(statSize ? { statSize } : {}), ...(compile ? { compile } : {}) });
+    if (request.moved) note(placesMoveLine(setId));
     for (const line of done.summary?.viaUpdate?.lines || []) note(line);
     return done;
   } catch (error) {

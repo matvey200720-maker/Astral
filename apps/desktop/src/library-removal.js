@@ -21,6 +21,7 @@ import {
 } from "./native-restore-chain.js";
 import { besideCopiesOfPoint, removeBesideCopies } from "./restore-point-beside.js";
 import { gbDown, gbUp } from "./disk-space.js";
+import { standingVersions, withStandingVersions } from "./removal-standing-version.js";
 
 /*
  * Удаление из библиотеки: работы мастерской и моды каталога одной операцией.
@@ -381,7 +382,7 @@ async function locateRemoval(input, tools) {
   if (!gameRoot || !path.isAbsolute(gameRoot))
     throw new Error("Не найдена папка GTA V для удаления.");
   const natives = requestedNatives(input?.natives);
-  const mods = requestedMods(input?.mods);
+  const asked = requestedMods(input?.mods);
   const stored = await readRestorePoints(tools.restorePointsRoot, gameRoot);
   const live = await tools.fingerprint(liveArchivePath(gameRoot));
   if (!live)
@@ -410,6 +411,9 @@ async function locateRemoval(input, tools) {
 
   const engine = await tools.engineTarget();
   const installedMods = new Set(engine?.installed || []);
+  /* Запись окна отстала от игры (18.12.2026): снимается та версия места, что стоит. */
+  const standing = standingVersions(asked, installedMods);
+  const mods = withStandingVersions(asked, standing);
   const modsToRemove = mods.filter((modId) => installedMods.has(modId));
   /* Слои каталога поверх работ — ступень стопки (Т-107): работу под модом
      каталога снимает перемотка, а мод встаёт обратно пересборкой движка. */
@@ -430,6 +434,7 @@ async function locateRemoval(input, tools) {
     resolved,
     engine,
     installedMods,
+    standing,
     modsToRemove,
     points,
     chainPlan,
@@ -448,6 +453,7 @@ async function preparePlan(input, tools) {
     resolved,
     engine,
     installedMods,
+    standing,
     modsToRemove,
     points,
     chainPlan,
@@ -683,6 +689,7 @@ async function preparePlan(input, tools) {
   const modItems = mods.map((modId) => ({
     modId,
     action: installedMods.has(modId) ? "remove" : "missing",
+    ...(standing.has(modId) ? { standing: standing.get(modId) } : {}),
   }));
 
   const work =

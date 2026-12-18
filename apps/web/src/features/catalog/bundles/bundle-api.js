@@ -7,10 +7,19 @@
  * Сторож — `tests/bundles-node-safe.test.js`: в статическом графе модулей `features/catalog/bundles/` нет `api.js`, `qa-*` и `dev/`.
  */
 
+import { reportSignedOut } from "../../onboarding/signed-out.js";
+
 const api = () => import("../../../api.js");
 
 /** Ссылка на скачивание пакета с облака (`getCloudDownloadGrant` общего входа). */
-export const getCloudDownloadGrant = async (...args) => (await api()).getCloudDownloadGrant(...args);
+export const getCloudDownloadGrant = async (...args) => {
+  try {
+    return await (await api()).getCloudDownloadGrant(...args);
+  } catch (error) {
+    reportSignedOut(error);
+    throw error;
+  }
+};
 
 /** План установки пакета на игру (`planLocalPackage`). */
 export const planLocalPackage = async (...args) => (await api()).planLocalPackage(...args);

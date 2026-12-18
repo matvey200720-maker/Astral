@@ -117,14 +117,16 @@ export class EffectInstance {
     this.aspectOf = typeof options.aspectOf === "function" ? options.aspectOf : null;
     /*
      * Скорость с длиной отрезка до точки цели (масштаб в нём уже есть), а не
-     * по одному направлению. Так в игре: у SMOG KILLA цель пыли в 0.2 м, и
-     * через 0.13 с пыль в 13 см от груди, а по одному направлению — в 33 см
-     * (покадрово, заход 17.12.2026). То же говорят числа штатных правил:
+     * по одному направлению. Измерено в игре на двух слоях с известными числами
+     * (заход 17.12.2026, по таймеру игры): путь частиц к этому правилу 1.02 и
+     * 1.04, к одному направлению — 0.51 и 0.21. То же говорят числа штатных правил:
      * факел `ent_sht_flame` (цель в 25 м, множитель 1) без длины летел бы
      * 0.3 м/с. Включают попадания на кадре; прочие сцены подобраны на глаз
      * под прежнюю скорость и переходят на эту отдельно.
      */
     this.speedByTarget = options.speedByTarget === true;
+    /* Флаг `NearClip` спрайта (`draw.js`). Включают попадания на кадре: там он измерен. У трассеров и искр дула он тоже стоит, но их в игре не сверяли. */
+    this.nearClip = options.nearClip === true;
     const next = sequence(this.seed ^ 0x2545f491);
     this.duration = lerp(rule.duration[0], rule.duration[1], next());
     this.playback = lerp(rule.playback[0], rule.playback[1], next()) || 1;
@@ -229,6 +231,9 @@ export class EffectInstance {
       dampScalar: [1, 1, 1],
       angle: [0, 0, 0],
       frame0: 0,
+      /* Пройденные кадры листа и возраст, до которого они сосчитаны (`animate`). */
+      animRun: 0,
+      animAge: 0,
       flipU: false,
       flipV: false,
       alive: true,
@@ -524,7 +529,10 @@ export class EffectInstance {
    * Листание кадров. `IsScaledOverParticleLife` — от кадра рождения до
    * `LastFrameID` за всю жизнь частицы, скорость не участвует (у многих таких
    * правил игры дорожка скорости пуста); иначе — `animRate` кадров в секунду
-   * времени частицы. После последнего кадра — держать его
+   * времени частицы, и кадр — сумма скорости по шагам жизни, а не скорость
+   * сейчас × возраст: у струи крови скорость к концу жизни падает с 13 до 3,7,
+   * и произведение уводило кадр назад (31 → 28 к 0,6 с), а squib при скорости
+   * 0 возвращался к первому кадру (18.12.2026). После последнего кадра — держать его
    * (`IsHeldOnLastFrame`) или, при `LoopMode` 0, идти по кругу от первого
    * кадра правила. `IsRandomised` — на каждом шаге случайный кадр диапазона.
    */
@@ -542,10 +550,13 @@ export class EffectInstance {
       particle.frameBlend = 0;
       return;
     }
+    const step = Math.max(0, particle.age - (particle.animAge ?? 0));
+    particle.animAge = particle.age;
+    particle.animRun = (particle.animRun ?? 0) + Math.max(0, fps) * step;
     let frame =
       Number(behaviour.IsScaledOverParticleLife) === 1
         ? first + t * (last - first + 1)
-        : first + fps * particle.age;
+        : first + particle.animRun;
     const held = Number(behaviour.IsHeldOnLastFrame) === 1;
     const loops = !held && Number(behaviour.LoopMode) === 0;
     if (frame >= last + 1 || (held && frame > last)) {

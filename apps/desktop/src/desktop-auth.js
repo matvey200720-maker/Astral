@@ -626,6 +626,7 @@ export function createDesktopAuth({
       /* Не записалось — вход не состоялся, и человек узнаёт об этом сразу, а
          не на следующем запуске. */
       await vault.exclusive(() => vault.store(stored));
+      closedByCloud = false;
       note("info", "сессия: вход выполнен — учётка записана на диск");
       /* Новый аккаунт — каталог его глазами (команде видно больше). */
       reloadCatalog("вход в аккаунт");
@@ -658,7 +659,62 @@ export function createDesktopAuth({
     return Boolean(pendingLoginCancel?.());
   }
 
+  /*
+   * Обновление, которое уже ушло в облако: `{ token, answer }`.
+   *
+   * Refresh-токен одноразовый. Облако могло принять его и выдать новую пару, а
+   * ответ — задержаться. Журнал игрока 18.12.2026: через 8 с запрос обрывался,
+   * следующий предъявлял тот же токен, облако считало это кражей и закрывало
+   * вход. Поэтому окно ждёт прежние 8 с, но сам запрос живёт дольше
+   * (`REFRESH_LATE_MS`): пока он в пути, второй не уходит — ждут его же, а
+   * опоздавшая пара ложится в хранилище.
+   */
+  let rotation = null;
   async function refresh(stored) {
+    if (rotation?.token !== stored.refresh_token) {
+      const sent = { token: stored.refresh_token, answer: requestRotation(stored) };
+      rotation = sent;
+      sent.answer.catch(() => {
+        if (rotation === sent) rotation = null;
+      });
+    }
+    const sent = rotation;
+    let pair;
+    try {
+      pair = await withinBudget(sent.answer, timeoutMs);
+    } catch (error) {
+      if (error.late) void acceptLate(sent);
+      throw error;
+    }
+    const next = { ...stored, ...pair };
+    /* Пара принята облаком, прежней больше нет: сначала в память, диск
+       повторяется и не стирает пару. */
+    await vault.rotate(next);
+    if (rotation === sent) rotation = null;
+    note("info", "сессия: токены обновлены (refresh-токен сменился)");
+    return next;
+  }
+
+  /** Пара пришла, когда её уже не ждали: записать, если вход за это время не сменился и её не забрал следующий запрос. */
+  async function acceptLate(sent) {
+    if (sent.awaited) return;
+    sent.awaited = true;
+    let pair;
+    try {
+      pair = await sent.answer;
+    } catch {
+      return; /* Не дошёл и поздний ответ: следующий запрос спросит заново. */
+    }
+    await vault.exclusive(async () => {
+      const latest = await vault.load().catch(() => null);
+      if (latest?.refresh_token !== sent.token) return;
+      await vault.rotate({ ...latest, ...pair });
+      if (rotation === sent) rotation = null;
+      note("info", "сессия: ответ облака на обновление опоздал — токены приняты, вход сохранён");
+    });
+  }
+
+  async function requestRotation(stored) {
     const privateKey = importPrivateKey(stored.privateJwk);
     const tokenTarget = new URL("/oauth2/token", cloudOrigin).toString();
     /* Отказ по подписи из-за сбитых часов refresh-токен не тратит (облако
@@ -679,7 +735,7 @@ export function createDesktopAuth({
             client_id: "astral-desktop",
             refresh_token: stored.refresh_token,
           }),
-        }),
+        }, Math.max(REFRESH_LATE_MS, timeoutMs)),
       () => note("info", "сессия: часы компьютера сбиты — обновление повторено по часам облака", describeClockSkew()),
     );
     /* 5xx и 429 — про связь, а не про вход: учётку не трогают. */
@@ -701,16 +757,7 @@ export function createDesktopAuth({
         throw cloudRejected(error);
       throw cloudUnclear(error);
     }
-    const next = {
-      ...stored,
-      ...tokens,
-      accessExpiresAt: now() + tokens.expires_in * 1000,
-    };
-    /* Пара принята облаком, прежней больше нет: сначала в память, диск
-       повторяется и не стирает пару. */
-    await vault.rotate(next);
-    note("info", "сессия: токены обновлены (refresh-токен сменился)");
-    return next;
+    return { ...tokens, accessExpiresAt: now() + tokens.expires_in * 1000 };
   }
 
   /*
@@ -723,6 +770,11 @@ export function createDesktopAuth({
    */
   /* Когда и чем кончилось последнее обновление, до которого облако не дотянулось: ждущие в очереди хранилища получают тот же отказ сразу, а не повторяют его каждый со своим потолком. */
   let refreshFailure = null;
+  /* Вход закрыло облако, а не человек: учётки на диске уже нет, и без этой отметки следующий вопрос окна получил бы «никто не входил» — экран входа не объяснил бы, что случилось. */
+  let closedByCloud = false;
+  async function dropSignIn(reason, options) {
+    if (await vault.forget(reason, options)) closedByCloud = true;
+  }
   function currentState() {
     return vault.exclusive(async () => {
       let stored = await vault.load();
@@ -748,6 +800,7 @@ export function createDesktopAuth({
           await vault.forgetNow(
             `облако отказало при обновлении (${error.detail || describeError(error.cause || error)})`,
           );
+          closedByCloud = true;
           throw error;
         }
       }
@@ -799,7 +852,7 @@ export function createDesktopAuth({
     } catch (error) {
       return sessionAfterFailure(error);
     }
-    if (!stored) return { user: null };
+    if (!stored) return closedByCloud ? { user: null, ended: true } : { user: null };
     const remembered = rememberedUser(stored.user);
     try {
       const target = new URL("/api/v1/app/me", cloudOrigin).toString();
@@ -827,7 +880,7 @@ export function createDesktopAuth({
       if (response.status === 401 || response.status === 403) {
         /* Облако не приняло и только что выданный access. */
         await response.body?.cancel?.().catch(() => {});
-        await vault.forget(
+        await dropSignIn(
           `облако не приняло свежий access (HTTP ${response.status})`,
           { onlyIfAccess: current.access_token },
         );
@@ -1226,7 +1279,7 @@ export function createDesktopAuth({
     if (!stored) throw new Error("Sign in to download Astral packages.");
     if (response.status === 401) {
       const failureCode = await readProblemCode(response);
-      await vault.forget(`облако не приняло свежий access (${failureCode})`, {
+      await dropSignIn(`облако не приняло свежий access (${failureCode})`, {
         onlyIfAccess: stored.access_token,
       });
       throw new Error(
@@ -1629,7 +1682,7 @@ export function createDesktopAuth({
     if (!stored) throw new Error("Sign in to use Astral cloud library.");
     if (response.status === 401) {
       const failureCode = await readProblemCode(response);
-      await vault.forget(`облако не приняло свежий access (${failureCode})`, {
+      await dropSignIn(`облако не приняло свежий access (${failureCode})`, {
         onlyIfAccess: stored.access_token,
       });
       throw new Error(
@@ -1693,6 +1746,7 @@ export function createDesktopAuth({
       // Local logout is final even if the server is temporarily unreachable.
     } finally {
       await vault.forget("выход из аккаунта");
+      closedByCloud = false;
     }
     /* Ещё раз, когда вход уже забыт: ответ, спрошенный с ним по дороге, не вернёт подарки ни в каталог, ни на диск. */
     await adventGifts.clear().catch((error) => note("warn", `подарки календаря: копия не стёрта — ${describeError(error)}`));
@@ -2242,6 +2296,8 @@ export const CLOUD_TIMEOUT_MS = 8000;
 const SLOW_REQUEST_MS = 2000;
 /* Проваленное обновление токена не повторяется чаще: ждущие в очереди входа получают тот же отказ сразу (`currentState`). Пауза короче шага переподключения, «Повторить» её не чувствует. */
 const REFRESH_RETRY_GAP_MS = 1500;
+/* Сколько живёт сам запрос обновления, когда окно его уже не ждёт: ответ может нести новую пару (см. `refresh`). */
+const REFRESH_LATE_MS = 30_000;
 /* Бюджет вопроса «открыт ли каталог» для запомненного каталога без метки аккаунта. */
 export const OPEN_CHECK_BUDGET_MS = 1500;
 
@@ -2308,6 +2364,23 @@ async function fetchWithin(fetchImpl, target, options, timeoutMs) {
     });
   } catch (error) {
     throw cloudUnreachable(error);
+  }
+}
+
+/** Ответ в пределах `budgetMs`; дольше — «нет связи» с отметкой `late`: сам запрос при этом не обрывается. */
+async function withinBudget(answer, budgetMs) {
+  let timer;
+  const budget = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = cloudUnreachable(new Error(`ответа нет за ${(budgetMs / 1000).toFixed(1)} с, запрос ещё идёт`));
+      error.late = true;
+      reject(error);
+    }, budgetMs);
+  });
+  try {
+    return await Promise.race([answer, budget]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

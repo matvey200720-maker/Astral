@@ -1036,9 +1036,11 @@ internal static class Program
             var createdArchive = Path.Combine(root, "created.rpf");
             var soundBank = Path.Combine(root, "bank.awc");
             var hugeEntry = Path.Combine(root, "huge.dat");
+            var emptyEntry = Path.Combine(root, "mcl_version");
             await File.WriteAllTextAsync(replacement, "modovik-entry-ready");
             await File.WriteAllTextAsync(addition, "modovik-import-ready");
             await File.WriteAllTextAsync(soundBank, new string('a', 4096));
+            await File.WriteAllBytesAsync(emptyEntry, []);
             // Несжимаемые 17 МБ: сжатое больше 24-битного поля оглавления.
             var hugeBytes = new byte[17 * 1024 * 1024];
             RandomNumberGenerator.Fill(hugeBytes);
@@ -1066,6 +1068,10 @@ internal static class Program
                     obsolete.Name = "obsolete.dat";
                     using var obsoleteContent = new MemoryStream("obsolete"u8.ToArray());
                     obsolete.ImportCompressed(obsoleteContent);
+                    var blanked = nested.Root.CreateBinaryFile();
+                    blanked.Name = "blanked.dat";
+                    using var blankedContent = new MemoryStream("blanked"u8.ToArray());
+                    blanked.ImportCompressed(blankedContent);
                     nested.Flush();
                     nestedBytes = nestedStream.ToArray();
                 }
@@ -1079,6 +1085,7 @@ internal static class Program
             var baseHash = await HashFileAsync(baseArchive);
             var replacementHash = await HashFileAsync(replacement);
             var additionHash = await HashFileAsync(addition);
+            var emptyHash = await HashFileAsync(emptyEntry);
             await ComposeAsync(new RpfRequest(
                 "compose", baseArchive, outputArchive, "mods/fixture.rpf", "Legacy", null,
                 [
@@ -1117,6 +1124,14 @@ internal static class Program
                         "self-test",
                         "delete",
                         true),
+                    // Пустые файлы: новая запись в корне и во вложенном архиве
+                    // и пустое на месте записи с содержимым.
+                    new ComposeOperation(
+                        "mcl_version", emptyEntry, emptyHash, "self-test", "upsert", false),
+                    new ComposeOperation(
+                        "x64/models/weapons.rpf/empty.dat", emptyEntry, emptyHash, "self-test", "import", false),
+                    new ComposeOperation(
+                        "x64/models/weapons.rpf/blanked.dat", emptyEntry, emptyHash, "self-test", "replace", false),
                 ],
                 true, null, null, null));
 
@@ -1173,6 +1188,14 @@ internal static class Program
                 ?? throw new InvalidDataException("Self-test large entry missing.");
             if (hugeBinary.IsCompressed || hugeBinary.UncompressedSize != hugeBytes.Length)
                 throw new InvalidDataException("Self-test: an entry whose compressed size overflows the table must be stored as is.");
+            var emptyEntries = new[]
+            {
+                composed.Root.GetFile("mcl_version"),
+                nestedArchive.Root.GetFile("empty.dat"),
+                nestedArchive.Root.GetFile("blanked.dat"),
+            }.All(file => file is IArchiveBinaryFile { IsCompressed: true, UncompressedSize: 0 });
+            if (!emptyEntries)
+                throw new InvalidDataException("Self-test: an empty file must stay an empty entry.");
             nestedArchive.Dispose();
             composed.Dispose();
 
@@ -1235,6 +1258,7 @@ internal static class Program
                 readOnlyExtract = await File.ReadAllTextAsync(extracted) == "modovik-entry-ready",
                 crashSafety = failedSafely,
                 archiveFixCrashDialogsOff = SuppressChildCrashDialogs(),
+                emptyEntries,
                 lampLightPatching,
                 yptForeignNameHashes,
                 yptCloneInPlace,
@@ -3485,10 +3509,20 @@ internal static class Program
             var packed = Deflate(content);
             if (packed.Length <= RpfCompressedSizeLimit)
             {
-                binary.UncompressedSize = content.Length;
+                /*
+                 * Пустой файл (метка `mcl_version`, пустой cloudkeyframes.xml):
+                 * сжатое у него — два байта, а «сжато» в оглавлении значит
+                 * «размер сжатого не ноль» и от нуля байт не включалось. Запись
+                 * ложилась несжатой в два байта, и проверка сборки отказывала
+                 * «RPF entry content differs from its payload» (журналы игроков
+                 * 28.11 и 18.12.2026). Настоящий размер ставится после записи —
+                 * так же, как у Rust-движка: сжатого два байта, размер ноль.
+                 */
+                binary.UncompressedSize = Math.Max(content.Length, 1);
                 binary.IsCompressed = true;
                 using var compressed = new MemoryStream(packed, writable: false);
                 binary.Import(compressed);
+                binary.UncompressedSize = content.Length;
                 return;
             }
         }

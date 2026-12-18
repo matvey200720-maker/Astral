@@ -858,7 +858,6 @@ export default function MinimapPreview({
   still = false,
   /* Сцена без обрезки: HP стоят за её краем («HP отдельно от карты») и всё равно видны. */
   open = false,
-  damageImage = "",
   /* «Держать вспышку в предпросмотре»: вспышка стоит на пике, пока её настраивают. */
   holdFlash = false,
   assetUrls = {},
@@ -928,6 +927,8 @@ export default function MinimapPreview({
      в игре на месте радара мир. В редакторе остаётся пунктир, чтобы было
      видно, откуда считаются полосы. */
   const mapHidden = layout.map?.hidden === true;
+  /* Своя картинка урона — из общего набора картинок: отдельным полем её забывали передать в «Экран игры», и вместо неё мигала вспышка. */
+  const damageImage = (effects.damageAssetId && assetUrls?.damage) || "";
   const damageImageSize = useImageSize(damageImage);
   const damageImageBox = damageImageSize
     ? minimapDamageImageBox(effects, damageImageSize.width, damageImageSize.height, MINIMAP_RADAR_ASPECT)

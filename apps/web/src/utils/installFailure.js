@@ -539,6 +539,12 @@ const WORDS = [
     "Windows не даёт Astral создавать папки в {path}",
     "Создайте папку, например {folder}, и выберите её. Если не поможет — разрешите Astral в \u00abКонтролируемом доступе к папкам\u00bb Защитника Windows.",
   ],
+  /* Облако закрыло вход посреди сеанса (журнал игрока 18.12.2026): раньше — «пакет сейчас не получить», и что делать, человек не знал. */
+  [
+    "signed-out",
+    "Вход в Astral закончился",
+    "Войдите в аккаунт снова и повторите. Моды в игре остались на месте.",
+  ],
   [
     "network",
     "Не удалось скачать",
@@ -849,6 +855,10 @@ const RULES = [
   [
     "no-space",
     /ASTRAL_INSUFFICIENT_SPACE|Недостаточно места|Недостатньо місця|Диск заполнен|Диск заповнений|not enough space|not enough disk space|disk is full|Za mało miejsca|Dysk jest pełny|nicht genügend Speicherplatz|Datenträger ist voll|0x80070070|ENOSPC|no space left|\(os error (?:112|39)\)|0x80070027/i,
+  ],
+  [
+    "signed-out",
+    /Sign in to (?:download|use) Astral|Astral cloud session is no longer valid|Вход в Astral закончился/i,
   ],
   [
     "network",

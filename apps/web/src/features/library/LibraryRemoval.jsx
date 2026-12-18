@@ -465,7 +465,9 @@ export function LibraryRemovalDialog({
     }
     if (unit.kind === "mod") {
       const item = plan?.mods?.find((mod) => mod.modId === unit.modId);
-      if (item?.action === "missing") return { tone: "gone", text: copy.gone };
+      /* `standing` — в игре стоит другая версия этого же места: снимется она. */
+      if (item?.action === "missing" && !item.standing)
+        return { tone: "gone", text: copy.gone };
     }
     return null;
   };

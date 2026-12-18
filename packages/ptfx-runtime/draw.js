@@ -127,6 +127,13 @@ export function spriteBatches(effect, camera, textures, key = "fx") {
       attributes[name] = new Float32Array(count * size);
     const align = Number(sprite.AlignmentMode) || 0;
     const frame = effect.frame;
+    /*
+     * `NearClip`: хвост спрайта, летящего по скорости, не заходит за точку эффекта. Лист при этом не режется, а сжимается в оставшуюся длину (`UVClip` 0): струя
+     * GRAY WORLD (`leks11k_dir`) растёт из раны по полёту, а не стоит в ней серединой. Измерено в игре 17.12.2026 на слое с известными числами
+     * (`tests/fixtures/hit-near-clip.json`). С `UVClip` 1 и у повёрнутых спрайтов флаг не мерили — там всё по-прежнему, как и у сцен без `nearClip`.
+     */
+    const clipTail = effect.nearClip === true && align === 1 && Number(sprite.NearClip) === 1 && Number(sprite.UVClip) !== 1;
+    const nearClip = Number(sprite.NearClipDist) || 0;
     /* Ось выравнивания режима 2 — из пространства эффекта в мир. */
     let axis = null;
     if (align === 2 && Array.isArray(sprite.AlignAxis)) {
@@ -221,7 +228,8 @@ export function spriteBatches(effect, camera, textures, key = "fx") {
       const [tt, tb, tl, tr] = particle.tblr;
       const [vt, vb, vl, vr] = particle.tblrVel;
       const top = (height / 2) * tt + speed * vt * shrink;
-      const bottom = (height / 2) * tb + speed * vb * shrink;
+      const tail = (height / 2) * tb + speed * vb * shrink;
+      const bottom = clipTail && !particle.angle[0] ? Math.min(tail, Math.max(0, Math.hypot(x - frame.origin[0], y - frame.origin[1], z - frame.origin[2]) - nearClip)) : tail;
       const left = (width / 2) * tl + speed * vl * shrink;
       const rightExtent = (width / 2) * tr + speed * vr * shrink;
       const o3 = index * 3;

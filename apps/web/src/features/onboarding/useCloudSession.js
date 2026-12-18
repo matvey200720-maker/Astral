@@ -5,6 +5,7 @@ import {
   withFreshPackage,
   withNewGifts,
 } from "./catalog-freeze.js";
+import { onSignedOut } from "./signed-out.js";
 
 /*
  * Аккаунт окна и связь с облаком.
@@ -304,6 +305,15 @@ export function useCloudSession({
     },
     [acceptCatalog, syncLibrary],
   );
+
+  /* Установка из каталога отказала из-за закрытого входа: спросить сессию сейчас, а не ждать перезапуска. Экран входа — только если закрытие подтвердил главный процесс. */
+  useEffect(() => {
+    if (localOnly) return undefined;
+    return onSignedOut(async () => {
+      const session = await handlers.current.loadSession().catch(() => null);
+      if (session?.ended) await activateCloudAccount(null, { ended: true });
+    });
+  }, [activateCloudAccount, localOnly]);
 
   const reconnect = useReconnect({ active: Boolean(gap), recover });
   return {

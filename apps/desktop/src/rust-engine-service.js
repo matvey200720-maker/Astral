@@ -32,6 +32,11 @@ export const RUST_SERVE_COMMANDS = new Set([
  */
 export const RUST_SERVE_INSTALL_COMMANDS = new Set(["compose-rpf", "install-rpf-patch", "probe-rpf"]);
 
+/* Токен канала данных (`http.rs`): процесс, поднятый без него, канал не откроет до своего выхода. */
+const CHANNEL_TOKEN_KEY = "ASTRAL_ENGINE_HTTP_TOKEN";
+const CHANNEL_DRAIN_MS = 15000;
+const CHANNEL_DRAIN_STEP_MS = 50;
+
 /* Переменные окружения, которые установка читает у процесса. Резидент получил своё окружение при запуске; если с тех пор оно разошлось, установка идёт процессом на команду. */
 export const INSTALL_ENV_KEYS = [
   "LOCALAPPDATA",
@@ -199,6 +204,32 @@ class Supervisor {
     this.start(path);
   }
 
+  /*
+   * Процесс поднят раньше, чем главный процесс настроил канал данных (18.12.2026: движок ответил на «не запущена ли игра»
+   * через секунду после старта Astral и жил без канала весь сеанс — окно шло запасным путём).
+   */
+  bornWithoutChannel() {
+    return this.live !== null
+      && !envValue(this.launchedEnv, CHANNEL_TOKEN_KEY)
+      && Boolean(envValue(this.currentEnv(), CHANNEL_TOKEN_KEY));
+  }
+
+  /* Нужен новый процесс: его нет, он от другого файла или без канала и сейчас ничем не занят. */
+  needsProcess(path) {
+    if (!this.live || this.live.path !== path) return true;
+    return this.waiting.size === 0 && this.bornWithoutChannel();
+  }
+
+  /*
+   * Запросу нужен канал данных: процесс без канала доделывает начатое, и следующий запрос поднимает новый. Не успел за
+   * `waitMs` — запрос идёт как есть, отказ скажет сам движок.
+   */
+  async settleForChannel(waitMs) {
+    const deadline = Date.now() + waitMs;
+    while (this.bornWithoutChannel() && this.waiting.size > 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, CHANNEL_DRAIN_STEP_MS));
+  }
+
   // --- запросы ------------------------------------------------------------
 
   submit(path, argv, onProgress, timeoutMs) {
@@ -216,7 +247,7 @@ class Supervisor {
         )),
       };
     }
-    if (!this.live || this.live.path !== path) this.replaceWith(path);
+    if (this.needsProcess(path)) this.replaceWith(path);
     clearTimeout(this.idleHandle);
     this.idleHandle = null;
     const id = ++this.serial;
@@ -270,7 +301,7 @@ class Supervisor {
    */
   hello(path) {
     if (!this.available()) return Promise.resolve(null);
-    if (!this.live || this.live.path !== path) this.replaceWith(path);
+    if (this.needsProcess(path)) this.replaceWith(path);
     if (this.live.hello === undefined) {
       this.live.hello = this.control({ control: "hello" })
         .then((reply) => {
@@ -421,7 +452,7 @@ class Supervisor {
 
   warm(path) {
     if (!this.available()) return false;
-    if (this.live === null || this.live.path !== path) this.replaceWith(path);
+    if (this.needsProcess(path)) this.replaceWith(path);
     else if (this.waiting.size === 0) this.armIdle();
     return true;
   }
@@ -489,6 +520,10 @@ export function createRustEngineService({
     },
     touch() {
       core.touch();
+    },
+    /** Перед запросом, чей ответ идёт каналом данных: процесс, поднятый без канала, доделывает начатое и сменяется. */
+    settleForChannel({ waitMs = CHANNEL_DRAIN_MS } = {}) {
+      return core.settleForChannel(waitMs);
     },
     stop({ planned = false } = {}) {
       core.halt(planned);

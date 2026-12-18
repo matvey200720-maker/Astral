@@ -60,7 +60,9 @@ const GAP_PX = 12;
  * Живой вид в кадре нарисовал первый кадр петли (`.fx-frame-box` без `data-fx-undrawn`) или отказал (`data-refused`, `.pv-failure`): с этого такта картинка плитки
  * на входе больше не держится (`SlideView`, `held`). Слой вида — по ссылке, ответ — один раз на запуск.
  */
+/* Вид не петли (небо, мини-карта, прицел, эффекты без петли) отмечает показ `.pv-stage[data-shown]`; петля внутри него — своим первым кадром. */
 const LIVE_SETTLED = ".fx-frame-box:not([data-fx-undrawn]), [data-refused], .pv-failure";
+const liveSettledIn = (node) => Boolean(node.querySelector(LIVE_SETTLED) || (node.querySelector(".pv-stage[data-shown]") && !node.querySelector(".fx-frame-box[data-fx-undrawn]")));
 function useLiveSettled() {
   const [node, setNode] = useState(null);
   const [settled, setSettled] = useState(false);
@@ -68,7 +70,7 @@ function useLiveSettled() {
     setSettled(false);
     if (!node) return undefined;
     const check = () => {
-      if (!node.querySelector(LIVE_SETTLED)) return false;
+      if (!liveSettledIn(node)) return false;
       setSettled(true);
       return true;
     };
@@ -76,7 +78,7 @@ function useLiveSettled() {
     const watch = new MutationObserver(() => {
       if (check()) watch.disconnect();
     });
-    watch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-fx-undrawn", "data-refused"] });
+    watch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-fx-undrawn", "data-refused", "data-shown"] });
     return () => watch.disconnect();
   }, [node]);
   return [setNode, settled];
@@ -375,14 +377,7 @@ function SlideView({
           <Play weight="fill" />
         </span>
       )}
-      {/* Текущий кадр с видом: значок ▶ под курсором и при фокусе — отдельной кнопки под кадром нет (слово владельца, 14.12.2026). */}
-      {/* У прицела (`badge.corner`) значок в правом нижнем углу: прицел стоит в середине кадра, и круг в центре закрывал его (16.12.2026). */}
-      {/* Кадр с петлёй эффекта вид открывает сам (`badge.auto`, 17.12.2026): значка ▶ на нём нет. */}
-      {badge && !badge.play && !badge.auto && current && (
-        <span className="xw-slide-run" data-place={badge.corner ? "corner" : undefined} aria-hidden="true">
-          <Play weight="fill" />
-        </span>
-      )}
+      {/* Значка ▶ «открыть вид» на кадре нет: вид любого кадра встаёт сам (владелец 17.12.2026: «без ▶»; прежние слова 14.12 о значке под курсором и 16.12 о значке в углу у прицела этим заменены). */}
       {/* На кадре с живой петлёй плашки нет (владелец, 12.12.2026): что за кадр — только в подсказке (`title`), надпись на картинке не нужна. */}
       {label && badge && !loopPart && !skyWanted && (
         <span className="xw-slide-chip" data-audit-ignore="caps">
@@ -397,7 +392,7 @@ function SlideView({
 }
 
 /* Кадр перерисовывается, только когда меняется то, что на нём: при листании это два-три кадра из всей ленты, а не все (замер листания ×4, 14.12.2026). */
-const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live && a.corner === b.corner && a.auto === b.auto);
+const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live);
 const Slide = memo(SlideView, (before, after) => Object.keys(after).every((key) => (key === "badge" ? sameBadge(before.badge, after.badge) : Object.is(before[key], after[key]))));
 
 export default function CardGallery({

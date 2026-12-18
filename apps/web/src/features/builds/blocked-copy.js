@@ -23,6 +23,8 @@ const COPY = {
     unpick: "Снимите отметку в окне сборки — остальное встанет.",
     repair:
       "Проверьте целостность файлов игры и повторите — или снимите отметку в окне сборки, остальное встанет.",
+    signIn:
+      "Войдите в аккаунт снова и поставьте сборку ещё раз. Моды в игре остались на месте.",
     missingTitle: "Мод не найден",
     reasons: {
       missing: "удалён из каталога — поставить нельзя",
@@ -43,6 +45,8 @@ const COPY = {
     unpick: "Зніміть позначку у вікні збірки — решта встановиться.",
     repair:
       "Перевірте цілісність файлів гри й повторіть — або зніміть позначку у вікні збірки, решта встановиться.",
+    signIn:
+      "Увійдіть в акаунт знову й встановіть збірку ще раз. Моди в грі залишилися на місці.",
     missingTitle: "Мод не знайдено",
     reasons: {
       missing: "видалений з каталогу — встановити не можна",
@@ -63,6 +67,8 @@ const COPY = {
     unpick: "Untick it in the build window and the rest will install.",
     repair:
       "Verify the game files and try again, or untick it in the build window and the rest will install.",
+    signIn:
+      "Sign in again and install the build once more. The mods in the game are still in place.",
     missingTitle: "Mod not found",
     reasons: {
       missing: "removed from the catalog — can’t be installed",
@@ -85,6 +91,8 @@ const COPY = {
       "Entferne das Häkchen im Sammlungsfenster — der Rest wird installiert.",
     repair:
       "Prüfe die Spieldateien und versuche es erneut — oder entferne das Häkchen im Sammlungsfenster, der Rest wird installiert.",
+    signIn:
+      "Melde dich erneut an und installiere die Sammlung noch einmal. Die Mods im Spiel sind noch da.",
     missingTitle: "Mod nicht gefunden",
     reasons: {
       missing: "aus dem Katalog entfernt — nicht installierbar",
@@ -107,6 +115,8 @@ const COPY = {
     unpick: "Odznacz w oknie zestawu — reszta się zainstaluje.",
     repair:
       "Sprawdź integralność plików gry i spróbuj ponownie — albo odznacz w oknie zestawu, reszta się zainstaluje.",
+    signIn:
+      "Zaloguj się ponownie i zainstaluj zestaw jeszcze raz. Mody w grze zostały na miejscu.",
     missingTitle: "Nie znaleziono moda",
     reasons: {
       missing: "usunięty z katalogu — nie da się zainstalować",
@@ -127,6 +137,8 @@ const COPY = {
     unpick: "Décochez-le dans la fenêtre du build — le reste sera installé.",
     repair:
       "Vérifiez l’intégrité des fichiers du jeu et réessayez — ou décochez-le dans la fenêtre du build, le reste sera installé.",
+    signIn:
+      "Reconnectez-vous et relancez l’installation du build. Les mods du jeu sont toujours en place.",
     missingTitle: "Mod introuvable",
     reasons: {
       missing: "supprimé du catalogue — installation impossible",
@@ -169,10 +181,10 @@ const GAME_FILE_KINDS = new Set([
   "game-update-broken",
 ]);
 
-function blamesGameFiles(entry, language) {
-  if (entry.reason !== "unavailable" || !entry.failure) return false;
-  const failure = describeInstallFailure(entry.failure, language);
-  return Boolean(failure) && GAME_FILE_KINDS.has(failure.kind);
+/* Семейство отказа сервера или движка; пусто — причина из плана или отмена. */
+function failureKind(entry, language) {
+  if (entry.reason !== "unavailable" || !entry.failure) return "";
+  return describeInstallFailure(entry.failure, language)?.kind || "";
 }
 
 /**
@@ -216,8 +228,13 @@ export function buildBlockedNotice(
     const [{ first, second }] = internalConflicts;
     parts.push(copy.conflict(quote(first.name), quote(second.name)));
   }
-  const next = blocked.some((entry) => blamesGameFiles(entry, lang))
-    ? copy.repair
-    : copy.unpick;
+  /* Вход закончился: снимать отметки бесполезно, без входа не скачать ни один мод сборки. */
+  const signedOut = blocked.some(
+    (entry) => failureKind(entry, lang) === "signed-out",
+  );
+  const repair = blocked.some((entry) =>
+    GAME_FILE_KINDS.has(failureKind(entry, lang)),
+  );
+  const next = signedOut ? copy.signIn : repair ? copy.repair : copy.unpick;
   return `${copy.head(quote(build))}: ${parts.join("; ")}. ${next}`;
 }

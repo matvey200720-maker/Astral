@@ -90,7 +90,7 @@ export function selectPlacesSet({ setId, files = [], budget } = {}) {
 
 const PACK_TARGET = /^update\/x64\/dlcpacks\/astral_places\/dlc\.rpf$/i;
 
-/** Стоит ли этот набор мест в пакете `astral_places` (по записям установленных работ): режим при этом отказывает — автопереноса нет. */
+/** Стоит ли этот набор мест в пакете `astral_places` (по записям установленных работ): режим при этом отказывает. На Majestic (18.12.2026) — не отказ, а переезд: `placesContainerRequest` ставит набор контейнером, прежняя запись уходит той же установкой. */
 export function placesPacksStanding({ setId, installed = [] } = {}) {
   const mark = `local-legacy-${setId}-`;
   return (installed || []).some((item) => String(item?.modId || "").startsWith(mark) && (item?.archiveEntries || []).some((entry) => PACK_TARGET.test(String(entry?.target || ""))));

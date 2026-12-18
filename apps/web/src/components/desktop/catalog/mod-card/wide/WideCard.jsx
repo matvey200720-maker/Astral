@@ -94,6 +94,9 @@ import {
   weaponTiles,
 } from "./wide-model.js";
 
+/* Виды кадра, что встают сами (`autoKey`); все они отмечают свой первый показанный кадр, и плитка держится до него (`tileWait`). */
+const AUTO_VIEWS = new Set(["mod", "part"]);
+
 /*
  * Страница мода — «карточки» (21.11.2026, макет владельца «Да, очень хорошо, делаем такой дизайн»); до этого — карточка «Пульт» с правой панелью. Одна раскладка на все виды модов.
  *
@@ -610,11 +613,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     if (found.type === "person")
       return { play: false, label: tr("Примерка на персонаже") };
     if (found.type === "mod" || found.type === "part") {
-      /* Прицел стоит ровно в середине кадра: значок ▶ уезжает в угол, чтобы не закрыть его (16.12.2026). */
-      const kind = found.type === "mod" ? previewKindOfMod(view.mod) : found.kind;
-      /* Кадр с петлёй эффекта открывает вид сам (`autoLive`): значка ▶ на нём нет (владелец, 17.12.2026). */
-      const auto = Boolean(liveOf(entry));
-      return { play: false, live: true, label: tr("Живой предпросмотр"), ...(kind === "crosshair" ? { corner: true } : {}), ...(auto ? { auto: true } : {}) };
+      /* Вид встаёт сам (`autoKey`), значка ▶ на кадре нет (владелец, 17.12.2026). */
+      return { play: false, live: true, label: tr("Живой предпросмотр") };
     }
     return null;
   };
@@ -645,8 +645,14 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
    * не возвращается, пока кадр тот же.
    */
   /* Вид у кадра должен уже быть (`previewFor`): манифест петель приходит после первой отрисовки, и ключ появляется вместе с ним. */
-  const autoKey =
-    current && !opening && liveOf(current) && current.key !== stoppedKey && previewFor(current).type !== "image" ? current.key : "";
+  /*
+   * Владелец 17.12.2026, «без ▶»: живой вид встаёт сам у каждого кадра с живым видом мода или части — небо, мини-карта, прицел, эффекты с петлёй и без
+   * (прежде сам вставал только кадр с петлёй, остальные ждали щелчка по ▶ — слова 06.12 и 14.12 этим заменены). 3D ствола и примерка (`model`, `person`)
+   * сами не встают: сборка персонажа тяжёлая, а цвет вещи выбирают до неё; они открываются щелчком по кадру, значка ▶ у них тоже нет. Ролик и YouTube
+   * (`player`) сами не играют: у них свой ▶ «Смотреть видео». Снятый человеком вид (■, Esc) на том же кадре сам не встаёт.
+   */
+  const autoType = current && !opening && current.key !== stoppedKey ? previewFor(current).type : "image";
+  const autoKey = AUTO_VIEWS.has(autoType) ? current.key : "";
   /* Вид прежнего кадра (вариант сменили, кадр ушёл) не считается: на новом кадре вид встаёт свой. */
   const liveKey = live?.key ?? "";
   useEffect(() => {

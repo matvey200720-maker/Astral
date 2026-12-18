@@ -98,6 +98,32 @@ export async function readFxCoverBase({ gameRoot, keys, cacheDir = path.join(os.
   }
 }
 
+/**
+ * Рана от пули для кадров попадания (`frame-wound.js`): `peddamage.xml`, листы ядра `pd_wound_sheet` и каймы `pd_soak_splat` из игры игрока тем же
+ * читателем, что у 3D-сцены боя (`combat-decals.js`), ключи — вызывающего. `{ pedDamage, sheets }`, байты листов — `Uint8Array` (база едет в окно JSON-ом,
+ * `encodeBytes`).
+ * `read` — чтение записи архива (проверки подставляют своё).
+ */
+export async function readFxCoverWound({ gameRoot, keys, read = null }) {
+  if (!gameRoot || !keys) throw new Error("Для раны нужны игра (--game) и ключи (--keys).");
+  const [{ readCombatDecals }, engine] = await Promise.all([import("./combat-decals.js"), import("./native-engine.js")]);
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), "astral-fx-cover-wound-"));
+  try {
+    const data = await readCombatDecals({ gameRoot }, { packaged: false, resourcesPath: undefined, projectRoot }, work, {
+      read: read || ((input, context) => engine.callNativeEngine("read-archive-file", { ...input, keys }, context)),
+    });
+    const sheets = {};
+    for (const name of ["pd_wound_sheet", "pd_soak_splat"]) {
+      const sheet = data.sheets?.[name];
+      if (sheet) sheets[name] = { ...sheet, data: new Uint8Array(sheet.data) };
+    }
+    return { pedDamage: data.pedDamage, sheets };
+  } finally {
+    engine.stopResidentEngine?.();
+    await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /* Что окно берёт из базы: вспышка, след, клоны попаданий, свет. Окружение и сцена дальности — десятки мегабайт, окну обложек они не нужны. */
 const WINDOW_KEYS = Object.freeze(["bloodfx", "version", "entries", "core", "tracerScene", "tracerSceneError", "impact", "impactError", "light", "lightError"]);
 

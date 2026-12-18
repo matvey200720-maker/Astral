@@ -394,7 +394,8 @@ export default function AnimationsStudio({ onExit, onNotice = null }) {
       (lastTarget && library.entries.find((item) => item.id === lastTarget)) ||
       shown[0] ||
       null;
-    if (first) setTarget(first);
+    /* Щелчок по плитке мог успеть раньше этого шага: выбор человека не затираем. */
+    if (first) setTarget((now) => now || first);
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (target?.id) setLastTarget(target.id);

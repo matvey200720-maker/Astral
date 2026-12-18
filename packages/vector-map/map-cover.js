@@ -6,7 +6,13 @@ import { mapClearRim } from "./map-rim.js";
 const frozenSize = (width, height) => Object.freeze({ width, height });
 
 export const MAP_COVER = frozenSize(1200, 800);
-export const BIG_MAP_COVER = frozenSize(1200, 675);
+/*
+ * Кадр большой карты (18.12.2026, было 1200 × 675): страница мода показывает его слайдом 1133 × 637 css px, а окно просит у медиа-хоста
+ * ширину не больше верхнего яруса превью — 1600 (`apps/web/src/utils/stage-photo.js`, `apps/api/src/media-thumb.js`). Остров вписан
+ * по высоте, и на экране 150 % 675 точек растягивались до 956: карта мылилась. 1600 × 900 — наименьший кадр, который этот ярус
+ * отдаёт без растяжки; шире 1600 окно всё равно получило бы уменьшенный. Вид прежний: остров, зазор и цвета — долями кадра.
+ */
+export const BIG_MAP_COVER = frozenSize(1600, 900);
 export const BIG_MAP_GAP = 0.03,
   MAP_UNDERLAY_MAX_HEIGHT = -9,
   MAP_GAMMA_TARGET = 0.42,

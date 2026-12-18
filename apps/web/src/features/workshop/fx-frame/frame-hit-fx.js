@@ -11,13 +11,15 @@ import { PLACEMENTS, cloneName, createImpactClones } from "../../../components/d
 import { shotLod } from "../combat-stage/combat-schedule.js";
 import { REBIND_BUDGET_MS, ageInstance } from "../combat-stage/combat-shot-fx.js";
 import { EXIT_DEPTH } from "./frame-shot-plan.js";
+import { createFrameWounds } from "./frame-wound.js";
 
 /*
- * Вход впереди груди (к стрелку): игра ловит пулю телом столкновений, а оно толще модели. По кадрам захода 17.12.2026 капли рождаются примерно в 10 см
- * перед майкой; 8 см — число, при котором сошлись оба автора: мазки GRAY WORLD видны (в 2 см их гасит мягкость), дымка SMOG KILLA почти не видна.
- * Выход — за телом по полёту пули.
+ * Вход рождается на поверхности груди, в точке входа пули (18.12.2026, blood-routing 16). Прежние 8 см перед майкой (17.12, «капли примерно в 10 см
+ * перед майкой») опровергли три замера игры: проба А — частицы рождаются у майки; вид сбоку GRAY WORLD и VEX — при подъёме 0 досяг и центр сходятся
+ * с игрой до 0,3 с (≤ 1 см); листы печи 0,08 / 0 — при 8 см мягкие слои не гаснут о тело (красный мазок squib GRAY на 0,2–0,3 с, розовые облака VEX),
+ * в игре их нет. Замеры — qa/vex-hole-1812 (soft-a, sverka/sim-reach.mjs, ns/side-cut.mjs, sverka/grid-ab-*). Выход — за телом по полёту пули.
  */
-const ENTRY_LIFT = 0.08;
+const ENTRY_LIFT = 0;
 /* Сколько попаданий живёт разом: очередь рисует по попаданию на выстрел. */
 const MAX_HITS = 12;
 const HIT_LIMIT = 6;
@@ -38,6 +40,8 @@ const now = () =>(typeof performance !== "undefined" ? performance.now() : Date.
  */
 export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) }) {
   const clones = createImpactClones({ bank, sprites });
+  /* Дырка от пули на теле — рана игры, а не эффект автора: она есть и у зоны без клона (`frame-wound.js`). */
+  const wounds = createFrameWounds();
   let hits = [];
   let counter = 0;
 
@@ -60,6 +64,7 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
         seed: seed + (front ? 0 : 101),
         evolutions: { LOD: shotLod({ distance, lod: rule.lod }), angle: 0 },
         speedByTarget: true,
+        nearClip: true,
       });
       counter += 1;
       effects.push({ key: `hit${counter}:${zone}:${placement}`, instance, placement, wall: !front && behindBody ? point : null });
@@ -107,6 +112,7 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
     },
     setBase(base) {
       clones.setBase(base);
+      wounds.setBase(base);
       hits = [];
     },
     /** Зоны редактора и какие играют: `true`, если очередь другая. */
@@ -118,7 +124,10 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
     },
     reset() {
       hits = [];
+      wounds.reset();
     },
+    /** Сетки дырок от пуль для `renderer.setSceneObjects`: рисуются по кадру до частиц. */
+    wounds: () => wounds.objects(),
     /**
      * Попадание в зону: `origin` — точка попадания, `direction` — от тела к стрелку (против полёта пули), `entryDepth` и `exitDepth` — на сколько метров за точкой
      * по полёту пули стартуют вход и выход, `behindBody` — держать весь выход за его точкой (все три — `exit-surface.js: exitPlace`). Возвращает `true`, если
@@ -126,6 +135,7 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
      */
     strike({ origin, direction, zone, seed, lag = 0, entryDepth = 0, exitDepth = EXIT_DEPTH, behindBody = false }) {
       const spawn = { origin, direction, zone, seed, entryDepth, exitDepth, behindBody };
+      wounds.strike({ origin: along(origin, direction, -entryDepth), direction, zone, seed, lag });
       const effects = spawnEffects(spawn);
       if (!effects.length) return false;
       for (const item of effects) if (lag > 0) item.instance.step(lag);
@@ -135,13 +145,14 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
     },
     /** Шаг времени; `true`, если картинка изменилась. */
     step(dt) {
+      const wounded = wounds.step(dt);
       for (const hit of hits) {
         hit.time += dt;
         for (const item of hit.effects) item.instance.step(dt);
       }
       const before = hits.length;
       hits = hits.filter((hit) => hit.time < HIT_LIMIT && !hit.effects.every((item) => item.instance.finished));
-      return hits.length !== before || hits.length > 0;
+      return hits.length !== before || hits.length > 0 || wounded;
     },
     collect(camera) {
       const batches = [];

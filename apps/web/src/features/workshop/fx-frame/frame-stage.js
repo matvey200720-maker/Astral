@@ -222,6 +222,8 @@ export function createFrameStage({ canvas, share = true, onShot = null, onFrame 
 
   function draw() {
     const { batches, models, trails } = collect();
+    /* Дырки от пуль на теле — по кадру до частиц (`frame-wound.js`). */
+    renderer.setSceneObjects(hits.wounds());
     renderer.render(batches, models, lookup, trails);
     onDraw?.(canvas);
     dirty = false;
