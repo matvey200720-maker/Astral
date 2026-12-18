@@ -8,14 +8,26 @@
 
 export const OPTIMIZATION_LAYER_IDS = Object.freeze([
   "grass",
-  "lawn-grass",
+  /* Газоны — по местности (13.12.2026): прежний цельный слой «lawn-grass» разрезан по тем же файлам. */
+  "lawn-city",
+  "lawn-hills",
+  "lawn-country",
   "retexture",
   "particles",
   "wheel-smoke",
   "litter-small",
-  "litter-large",
+  /* Урны и мешки — части прежнего слоя «litter-large». */
+  "litter-bins",
+  "litter-bags",
   "street-dirt",
-  "shelf-goods",
+  /* Магазины — по одному на слой: прежний «shelf-goods» разрезан по тем же файлам. */
+  "shelf-store",
+  "shelf-gas",
+  "shelf-liquor",
+  "shelf-binco",
+  "shelf-suburban",
+  "shelf-ponsonbys",
+  "shelf-guns",
   "car-dirt",
   "decals",
   "explosion-shake",
@@ -36,20 +48,62 @@ export const OPTIMIZATION_LAYER_IDS = Object.freeze([
   "textures-16",
 ]);
 
+/**
+ * Слои, которых в списке больше нет: цельные слои прежних версий разрезаны по тем же
+ * файлам (13.12.2026). Запись установки, работа мастерской или набор прежней версии,
+ * где стоит такой слой, читается как все его части: человек видит их включёнными (так и
+ * есть в игре), а выключение одной пересобирает набор без неё. Игре и движку такие id
+ * не передаются никогда: их разворачивает `expandOptimizationLayers`.
+ */
+export const OPTIMIZATION_LEGACY_LAYERS = Object.freeze({
+  "lawn-grass": Object.freeze(["lawn-city", "lawn-hills", "lawn-country"]),
+  "litter-large": Object.freeze(["litter-bins", "litter-bags"]),
+  "shelf-goods": Object.freeze([
+    "shelf-store",
+    "shelf-gas",
+    "shelf-liquor",
+    "shelf-binco",
+    "shelf-suburban",
+    "shelf-ponsonbys",
+    "shelf-guns",
+  ]),
+});
+
+export const OPTIMIZATION_LEGACY_LAYER_IDS = Object.freeze(Object.keys(OPTIMIZATION_LEGACY_LAYERS));
+
+/** Список слоёв без прежних цельных: каждый заменён своими частями, повторы и чужие id выпадают. */
+export function expandOptimizationLayers(ids) {
+  const expanded = [];
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const parts = Object.hasOwn(OPTIMIZATION_LEGACY_LAYERS, id) ? OPTIMIZATION_LEGACY_LAYERS[id] : [id];
+    for (const part of parts) if (OPTIMIZATION_LAYER_IDS.includes(part) && !expanded.includes(part)) expanded.push(part);
+  }
+  return expanded;
+}
+
 /*
  * Имена слоёв: их показывает библиотека в стартовом куске окна, а остальные
  * тексты (`layers.js`) нужны только разделу оптимизации.
  */
 export const OPTIMIZATION_LAYER_TITLES = Object.freeze({
   grass: Object.freeze({ ru: "Мелкая трава", uk: "Дрібна трава", en: "Small grass", de: "Kleines Gras", pl: "Drobna trawa", fr: "Herbe basse" }),
-  "lawn-grass": Object.freeze({ ru: "Трава на газонах и сорняки", uk: "Трава на газонах і бур'яни", en: "Lawn grass and weeds", de: "Rasengras und Unkraut", pl: "Trawa na trawnikach i chwasty", fr: "Herbe des pelouses et mauvaises herbes" }),
+  "lawn-city": Object.freeze({ ru: "Газоны города и сорняки", uk: "Газони міста й бур'яни", en: "City lawns and weeds", de: "Stadtrasen und Unkraut", pl: "Trawniki miasta i chwasty", fr: "Pelouses de la ville et mauvaises herbes" }),
+  "lawn-hills": Object.freeze({ ru: "Газоны городских холмов", uk: "Газони міських пагорбів", en: "City hill lawns", de: "Rasen der Stadthügel", pl: "Trawniki wzgórz miasta", fr: "Pelouses des collines de la ville" }),
+  "lawn-country": Object.freeze({ ru: "Газоны за городом", uk: "Газони за містом", en: "Countryside lawns", de: "Rasen auf dem Land", pl: "Trawniki poza miastem", fr: "Pelouses de la campagne" }),
   retexture: Object.freeze({ ru: "Ухудшение текстур: как в моде", uk: "Погіршення текстур: як у моді", en: "Texture downgrade: as in the mod", de: "Texturverschlechterung: wie in der Mod", pl: "Pogorszenie tekstur: jak w modzie", fr: "Dégradation des textures\u00a0: comme dans le mod" }),
   particles: Object.freeze({ ru: "Частицы эффектов", uk: "Частинки ефектів", en: "Effect particles", de: "Effektpartikel", pl: "Cząsteczki efektów", fr: "Particules d'effets" }),
   "wheel-smoke": Object.freeze({ ru: "Дым из-под колёс", uk: "Дим із-під коліс", en: "Tyre smoke", de: "Reifenrauch", pl: "Dym spod kół", fr: "Fumée sous les roues" }),
-  "litter-small": Object.freeze({ ru: "Мелкий мусор", uk: "Дрібне сміття", en: "Small litter", de: "Kleinmüll", pl: "Drobne śmieci", fr: "Petits déchets" }),
-  "litter-large": Object.freeze({ ru: "Крупный мусор", uk: "Велике сміття", en: "Large litter", de: "Großmüll", pl: "Duże śmieci", fr: "Gros déchets" }),
-  "street-dirt": Object.freeze({ ru: "Грязь на улицах", uk: "Бруд на вулицях", en: "Street grime", de: "Straßenschmutz", pl: "Brud na ulicach", fr: "Saleté dans les rues" }),
-  "shelf-goods": Object.freeze({ ru: "Товары на полках", uk: "Товари на полицях", en: "Shop shelf goods", de: "Waren in den Regalen", pl: "Towary na półkach", fr: "Produits en rayon" }),
+  "litter-small": Object.freeze({ ru: "Мелкий мусор на земле", uk: "Дрібне сміття на землі", en: "Small litter on the ground", de: "Kleinmüll am Boden", pl: "Drobne śmieci na ziemi", fr: "Petits déchets au sol" }),
+  "litter-bins": Object.freeze({ ru: "Урны", uk: "Урни", en: "Bins", de: "Mülltonnen", pl: "Kosze", fr: "Poubelles" }),
+  "litter-bags": Object.freeze({ ru: "Мешки и картон", uk: "Мішки й картон", en: "Bags and cardboard", de: "Säcke und Pappe", pl: "Worki i karton", fr: "Sacs et cartons" }),
+  "street-dirt": Object.freeze({ ru: "Весь уличный мусор разом", uk: "Усе вуличне сміття разом", en: "All street litter at once", de: "Straßenmüll komplett", pl: "Wszystkie śmieci uliczne naraz", fr: "Tous les déchets de rue d'un coup" }),
+  "shelf-store": Object.freeze({ ru: "Магазины 24/7", uk: "Магазини 24/7", en: "24/7 stores", de: "24/7-Läden", pl: "Sklepy 24/7", fr: "Supérettes 24/7" }),
+  "shelf-gas": Object.freeze({ ru: "Магазины на заправках", uk: "Магазини на заправках", en: "Gas station shops", de: "Tankstellenshops", pl: "Sklepy na stacjach", fr: "Boutiques des stations-service" }),
+  "shelf-liquor": Object.freeze({ ru: "Алкомаркеты", uk: "Алкомаркети", en: "Liquor stores", de: "Spirituosenläden", pl: "Sklepy monopolowe", fr: "Magasins d'alcool" }),
+  "shelf-binco": Object.freeze({ ru: "Одежда: Binco и Discount", uk: "Одяг: Binco й Discount", en: "Clothes: Binco and Discount", de: "Kleidung: Binco und Discount", pl: "Odzież: Binco i Discount", fr: "Vêtements\u00a0: Binco et Discount" }),
+  "shelf-suburban": Object.freeze({ ru: "Одежда: Suburban", uk: "Одяг: Suburban", en: "Clothes: Suburban", de: "Kleidung: Suburban", pl: "Odzież: Suburban", fr: "Vêtements\u00a0: Suburban" }),
+  "shelf-ponsonbys": Object.freeze({ ru: "Одежда: Ponsonbys, очки и украшения", uk: "Одяг: Ponsonbys, окуляри й прикраси", en: "Clothes: Ponsonbys, glasses and jewellery", de: "Kleidung: Ponsonbys, Brillen und Schmuck", pl: "Odzież: Ponsonbys, okulary i biżuteria", fr: "Vêtements\u00a0: Ponsonbys, lunettes et bijoux" }),
+  "shelf-guns": Object.freeze({ ru: "Оружейные Ammu-Nation", uk: "Збройові Ammu-Nation", en: "Ammu-Nation gun shops", de: "Ammu-Nation-Waffenläden", pl: "Sklepy z bronią Ammu-Nation", fr: "Armureries Ammu-Nation" }),
   "car-dirt": Object.freeze({ ru: "Грязь на машинах", uk: "Бруд на машинах", en: "Mud on cars", de: "Schmutz an Fahrzeugen", pl: "Brud na pojazdach", fr: "Saleté sur les voitures" }),
   decals: Object.freeze({ ru: "Следы пуль и крови", uk: "Сліди куль і крові", en: "Bullet and blood marks", de: "Einschuss- und Blutspuren", pl: "Ślady kul i krwi", fr: "Traces de balles et de sang" }),
   "explosion-shake": Object.freeze({ ru: "Тряска от взрывов", uk: "Трус від вибухів", en: "Explosion shake", de: "Explosionswackeln", pl: "Wstrząsy od wybuchów", fr: "Secousses des explosions" }),
@@ -119,8 +173,9 @@ export const optimizationLayerTitle = (layerId, locale = "ru") =>
 export const optimizationLayerRecordKey = (layerId) =>
   `astral.optimization.${layerId}.install.v1`;
 
+/* Прежние записи цельных слоёв читаются и стираются так же, как записи нынешних. */
 export const OPTIMIZATION_LAYER_RECORD_KEYS = Object.freeze(
-  OPTIMIZATION_LAYER_IDS.map(optimizationLayerRecordKey),
+  [...OPTIMIZATION_LAYER_IDS, ...OPTIMIZATION_LEGACY_LAYER_IDS].map(optimizationLayerRecordKey),
 );
 
 /** Запись установки набора слоёв (задача 8): все включённые слои одним пакетом. */

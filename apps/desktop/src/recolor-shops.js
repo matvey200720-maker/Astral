@@ -146,6 +146,31 @@ export function readMloEntities(bytes) {
   return out;
 }
 
+/**
+ * Прячет вещи интерьера `mlo` (хеш имени) по модели: у каждой сущности — своей и из наборов, — чья модель из
+ * `models` (хеши имён), дальность прорисовки 1 см. Остальное в файле как есть; комнаты, порталы и номера
+ * сущностей прежние. Повтор по уже правленому файлу даёт те же байты (`changed: false`). Нет интерьера в
+ * файле — отказ: файл игры другой версии. `{ bytes, hidden, changed }`: `hidden` — сколько сущностей спрятано.
+ */
+export function hideMloModels(bytes, { mlo, models }) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const resource = openResourceWith(raw, inflateRaw);
+  const view = resource.view;
+  const found = mloEntityTable(resource).get(mlo >>> 0);
+  if (!found) throw new Error("В типах помещения нет интерьера: файл игры другой версии.");
+  const wanted = new Set(models.map((hash) => hash >>> 0));
+  let hidden = 0;
+  let changed = 0;
+  for (const at of [...found.own, ...found.sets.flat()]) {
+    if (!wanted.has(view.getUint32(at + 8, true) >>> 0)) continue;
+    hidden += 1;
+    if (view.getFloat32(at + 76, true) === Math.fround(HIDDEN_LOD)) continue;
+    view.setFloat32(at + 76, HIDDEN_LOD, true);
+    changed += 1;
+  }
+  return changed ? { bytes: repacked(raw, resource), hidden, changed: true } : { bytes: raw, hidden, changed: false };
+}
+
 /* Ресурс типов обратно в файл: данные сжимаются заново, заголовок прежний. */
 function repacked(raw, resource) {
   const compressed = deflateRaw(resource.data, { level: zlib.constants.Z_BEST_COMPRESSION });

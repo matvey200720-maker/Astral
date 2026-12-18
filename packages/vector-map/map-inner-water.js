@@ -9,6 +9,9 @@
  * и заливка от края через проток не проходит. Внешняя область потом раздувается обратно на `close + 1`, чтобы полка у самого берега тоже ушла.
  * Остаётся подложка, которая не суша и не внешнее море, — озёра и реки цветом автора.
  *
+ * Раздувание закрывает и бухты между островками и знаками автора у берега, и порт внутри круга разметки: их полка оставалась на обложке светлыми пятнами у берега
+ * (NICK V4, Hysteria V2, DOWN, UZI PURPLE V2, 16.12.2026). Озеро от бухты отличает устье (`dropCoast`): Аламо-Си выходит к морю 4 точками при 11 675, бухта — 94 при 1447.
+ *
  * Вход — RGBA двух снимков одной рамки: суша без подложки (`land`) и только подложка (`under`). Ответ: `{ mask, kept }`, `mask[i] = 1` — точка внутренней воды.
  */
 
@@ -72,6 +75,46 @@ function reachFromEdge(open, width, height) {
   return reached;
 }
 
+/*
+ * Убирает из маски куски моря: связный кусок, чьё устье (точки рядом с водой вне маски) широко для его площади — `устье² × MOUTH > площадь`.
+ * Кусок без выхода к морю остаётся любой. Ответ — сколько точек снято.
+ */
+const MOUTH = 4;
+function dropCoast(mask, isLand, width) {
+  const seen = new Uint8Array(mask.length);
+  const queue = new Int32Array(mask.length);
+  let dropped = 0;
+  for (let start = 0; start < mask.length; start += 1) {
+    if (!mask[start] || seen[start]) continue;
+    let tail = 0;
+    let mouth = 0;
+    queue[tail++] = start;
+    seen[start] = 1;
+    for (let head = 0; head < tail; head += 1) {
+      const at = queue[head];
+      const x = at % width;
+      let sea = false;
+      const look = (next) => {
+        if (mask[next]) {
+          if (!seen[next]) {
+            seen[next] = 1;
+            queue[tail++] = next;
+          }
+        } else if (!isLand[next]) sea = true;
+      };
+      if (x > 0) look(at - 1);
+      if (x < width - 1) look(at + 1);
+      if (at >= width) look(at - width);
+      if (at < mask.length - width) look(at + width);
+      if (sea) mouth += 1;
+    }
+    if (mouth * mouth * MOUTH <= tail) continue;
+    for (let n = 0; n < tail; n += 1) mask[queue[n]] = 0;
+    dropped += tail;
+  }
+  return dropped;
+}
+
 export function mapInnerWater(land, under, width, height, { close = 4 } = {}) {
   const size = width * height;
   const isLand = new Uint8Array(size);
@@ -88,5 +131,5 @@ export function mapInnerWater(land, under, width, height, { close = 4 } = {}) {
       kept += 1;
     }
   }
-  return { mask, kept };
+  return { mask, kept: kept - dropCoast(mask, isLand, width) };
 }

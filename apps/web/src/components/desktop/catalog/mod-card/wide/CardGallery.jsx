@@ -18,7 +18,9 @@ import {
 } from "../../../../../utils/stage-photo.js";
 import { knownWeaponGroups, loopCardModeOfPart, useKnownWeaponGroups } from "../../../../../features/live-loop/loop-preview-source.js";
 import { loopQueryOfMode, prepareCardLoop, useLoopPoster } from "../../../../../features/live-loop/loop-poster.js";
+import { FxBarSlot } from "../../../../../features/live-loop/fx-bar-slot.js";
 import { FrameCaption, FrameList } from "./big-slide/BigSlideParts.jsx";
+import { tileBackdrop, tilePictureOf } from "../../ModOpeningFrame.jsx";
 import "./big-slide/big-slide.css";
 
 /*
@@ -53,6 +55,76 @@ const LoopCardFrame = lazy(() => import("../../../../../features/live-loop/LoopC
 const SkyCardFrame = lazy(() => import("../../../../../features/catalog/preview/SkyCardFrame.jsx"));
 
 const GAP_PX = 12;
+
+/*
+ * Живой вид в кадре нарисовал первый кадр петли (`.fx-frame-box` без `data-fx-undrawn`) или отказал (`data-refused`, `.pv-failure`): с этого такта картинка плитки
+ * на входе больше не держится (`SlideView`, `held`). Слой вида — по ссылке, ответ — один раз на запуск.
+ */
+const LIVE_SETTLED = ".fx-frame-box:not([data-fx-undrawn]), [data-refused], .pv-failure";
+function useLiveSettled() {
+  const [node, setNode] = useState(null);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (!node) return undefined;
+    const check = () => {
+      if (!node.querySelector(LIVE_SETTLED)) return false;
+      setSettled(true);
+      return true;
+    };
+    if (check()) return undefined;
+    const watch = new MutationObserver(() => {
+      if (check()) watch.disconnect();
+    });
+    watch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-fx-undrawn", "data-refused"] });
+    return () => watch.disconnect();
+  }, [node]);
+  return [setNode, settled];
+}
+
+/*
+ * Ряд строки выбора живой петли под кадром (17.12.2026, владелец: «карточки разных размеров»). Он стоит у всей галереи, где есть кадр с петлёй, — и пустым, пока вид не
+ * запущен: картинка у всех слайдов одного размера, высота карточки при листании, запуске и остановке вида не меняется. Строка переносится на узком окне —
+ * ряд держит наибольшую высоту при той же ширине, и снятие вида его не сжимает.
+ */
+function useHeldRow() {
+  const [node, setNode] = useState(null);
+  const [held, setHeld] = useState(0);
+  useEffect(() => {
+    if (!node || typeof ResizeObserver !== "function") return undefined;
+    let width = -1;
+    let best = 0;
+    const measure = () => {
+      const now = node.clientWidth;
+      const bar = node.firstElementChild;
+      const height = bar ? bar.offsetHeight : 0;
+      if (now !== width) {
+        width = now;
+        best = height;
+        setHeld(height);
+        return;
+      }
+      if (height > best) {
+        best = height;
+        setHeld(height);
+      }
+    };
+    const resize = new ResizeObserver(measure);
+    resize.observe(node);
+    /* Строка приходит порталом из вида и уходит вместе с ним: её размер меряется, когда она встала. */
+    const children = new MutationObserver(() => {
+      const bar = node.firstElementChild;
+      if (bar) resize.observe(bar);
+      measure();
+    });
+    children.observe(node, { childList: true });
+    return () => {
+      resize.disconnect();
+      children.disconnect();
+    };
+  }, [node]);
+  return [node, setNode, held];
+}
 
 /* Городок на кадре таймцикла не запускается, пока открывается страница мода и пока кадры листают: раньше этих сроков его кадр не ставится вовсе. */
 const SKY_QUIET_MS = 1600;
@@ -93,6 +165,20 @@ const posterOf = (item, cover) => {
   return item.src;
 };
 
+/*
+ * Картинка, близкая к 16 : 9 (от 3 : 2 до 16 : 9 с запасом), заполняет рамку кадра (`data-frame="fill"`, `big-slide.css`): у слайдов одной карточки один
+ * прямоугольник — 3 : 2 обложки частей (прицел, мини-карта, Timecycle, арена) стояли уже живых 16 : 9 видов и лента «дёргалась» (владелец 17.12.2026). Срез — не больше
+ * ~16 % по высоте; дальше от 16 : 9 (4 : 3, вертикальные) картинка стоит целиком, как раньше.
+ */
+export const FILL_ASPECT = Object.freeze({ min: 1.45, max: 1.85 });
+export function markFrameFill(image) {
+  const { naturalWidth: width, naturalHeight: height } = image || {};
+  if (!width || !height) return;
+  const aspect = width / height;
+  if (aspect >= FILL_ASPECT.min && aspect <= FILL_ASPECT.max) image.dataset.frame = "fill";
+  else delete image.dataset.frame;
+}
+
 /* Сдвиг ряда: текущий кадр стоит по центру, соседние выглядывают по бокам; ширина кадра — переменная `--bs-w` (`big-slide/big-slide.css`). Один сдвиг на весь ряд (`.xw-strip`). */
 export const centredShift = (at) => `calc((100% - var(--bs-w)) / 2 - ${at} * (var(--bs-w) + ${GAP_PX}px))`;
 
@@ -114,6 +200,9 @@ function SlideView({
   onPick,
   onDead,
   frameRef,
+  tile = "",
+  liveSettled = false,
+  tileWait = false,
 }) {
   const { item } = entry;
   const tube = item.type === "youtube";
@@ -148,6 +237,30 @@ function SlideView({
   const [liveShown, setLiveShown] = useState(false);
   const [skyState, setSkyState] = useState("wait");
   const skyWanted = Boolean(sky) && skyState !== "failed";
+  /*
+   * Картинка плитки, по которой щёлкнули (`tile`, 17.12.2026, «пролаг»): стоит в рамке с первого кадра — ровно там, где стояла в каркасе, — пока своя картинка кадра
+   * (постер петли, фото) не загрузилась. Свою кладёт поверх в тот такт, когда она готова; чёрной или серой рамки на входе нет.
+   */
+  const shownSrc = clip || (sized && !awaiting && !skyWanted ? sized : "");
+  /* У ролика (постер YouTube) — так же: картинка плитки, пока постер ролика не доехал из сети. */
+  const [loadedSrc, setLoadedSrc] = useState("");
+  const [tileDead, setTileDead] = useState("");
+  /*
+   * Кадр с автозапуском петли (`tileWait` от `WideCard`: вид встанет сам или манифест петель ещё не ответил; 17.12.2026, «мигание»): плитка держится, пока живой вид не нарисовал первый кадр петли, — постер петли между ними не
+   * показывается, смена одна: плитка → вид. Вид отказал — его фото встаёт поверх плитки (тоже одна смена, `big-slide.css`). Вид на этом кадре сняли (кнопкой или
+   * листанием) — плитка отпущена насовсем: дальше кадр как обычно, со своей картинкой.
+   */
+  const [released, setReleased] = useState(false);
+  const wasPlaying = useRef(false);
+  useEffect(() => {
+    if (playing) wasPlaying.current = true;
+    else if (wasPlaying.current) setReleased(true);
+  }, [playing]);
+  useEffect(() => {
+    if (liveSettled && current) setReleased(true);
+  }, [liveSettled, current]);
+  const held = current && tileWait && !released && !liveSettled;
+  const tileShown = Boolean(tile) && tile !== tileDead && !skyWanted && (held || (tile !== shownSrc && !(shownSrc && loadedSrc === shownSrc)));
   const skyMounted = useCalm(skyQuiet, skyWanted && near && !playing);
   useEffect(() => setSkyState("wait"), [sky?.id]);
   /* Кадр ушёл из соседних или в нём открылся живой вид: следующий городок рисуется заново, и до первого кадра снова стоит скелет. */
@@ -177,7 +290,8 @@ function SlideView({
       {src || clip || awaiting || skyWanted ? (
         <>
           {/* Серое место, пока кадр едет: плиты идут волной слева направо (скелет, `docs/3D.md`, правило 22). */}
-          {!(skyMounted && skyState === "ready") && <PhotoSkeleton delay={skeletonDelay(index)} />}
+          {/* Под картинкой плитки серой плиты нет: она шире картинки и светлела по бокам (17.12.2026). */}
+          {!(skyMounted && skyState === "ready") && !tileShown && <PhotoSkeleton delay={skeletonDelay(index)} />}
           {clip && (
             <img
               key="clip"
@@ -190,6 +304,10 @@ function SlideView({
               loading={near ? "eager" : "lazy"}
               decoding="async"
               fetchPriority={current ? "high" : "low"}
+              onLoad={(event) => {
+                markFrameFill(event.currentTarget);
+                setLoadedSrc(clip);
+              }}
               onError={() => setBrokenStill(clip)}
             />
           )}
@@ -210,12 +328,17 @@ function SlideView({
               onLoad={
                 tube
                   ? (event) => {
+                      markFrameFill(event.currentTarget);
+                      setLoadedSrc(sized);
                       if (event.currentTarget.naturalWidth > 120) return;
                       /* Заглушка и вместо средней картинки — ролика на YouTube нет: слайд мёртвый. */
                       if (tubeSize === "hqdefault") onDead?.(entry.key);
                       nextTube();
                     }
-                  : undefined
+                  : (event) => {
+                      markFrameFill(event.currentTarget);
+                      setLoadedSrc(sized);
+                    }
               }
               onError={(event) => {
                 /* Постер YouTube не доехал по сети (`error`) — ролик, может быть, жив: берётся другой размер, слайд остаётся. */
@@ -225,6 +348,8 @@ function SlideView({
               }}
             />
           )}
+          {/* Плитка — последней, поверх своей картинки кадра: пока держится (`held`), под ней может доехать постер петли, но на экране его нет. */}
+          {tileShown && <img key="tile" className="xw-slide-image" data-tile="" src={tile} style={tileBackdrop(tile)} alt="" draggable="false" decoding="sync" onError={() => setTileDead(tile)} />}
         </>
       ) : (
         <span className="xw-slide-empty" aria-hidden="true">
@@ -252,7 +377,8 @@ function SlideView({
       )}
       {/* Текущий кадр с видом: значок ▶ под курсором и при фокусе — отдельной кнопки под кадром нет (слово владельца, 14.12.2026). */}
       {/* У прицела (`badge.corner`) значок в правом нижнем углу: прицел стоит в середине кадра, и круг в центре закрывал его (16.12.2026). */}
-      {badge && !badge.play && current && (
+      {/* Кадр с петлёй эффекта вид открывает сам (`badge.auto`, 17.12.2026): значка ▶ на нём нет. */}
+      {badge && !badge.play && !badge.auto && current && (
         <span className="xw-slide-run" data-place={badge.corner ? "corner" : undefined} aria-hidden="true">
           <Play weight="fill" />
         </span>
@@ -271,7 +397,7 @@ function SlideView({
 }
 
 /* Кадр перерисовывается, только когда меняется то, что на нём: при листании это два-три кадра из всей ленты, а не все (замер листания ×4, 14.12.2026). */
-const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live && a.corner === b.corner);
+const sameBadge = (a, b) => (!a && !b) || (Boolean(a && b) && a.label === b.label && a.play === b.play && a.live === b.live && a.corner === b.corner && a.auto === b.auto);
 const Slide = memo(SlideView, (before, after) => Object.keys(after).every((key) => (key === "badge" ? sameBadge(before.badge, after.badge) : Object.is(before[key], after[key]))));
 
 export default function CardGallery({
@@ -282,6 +408,7 @@ export default function CardGallery({
   onOpen,
   badgeOf,
   liveOf = null,
+  tileWait = false,
   skyOf = null,
   cover = "",
   stage = null,
@@ -296,6 +423,12 @@ export default function CardGallery({
   const root = useRef(null);
   const width = useStageThumbWidth(first, count > 0);
   const playing = Boolean(stage);
+  const [barSlot, setBarSlot, barHeld] = useHeldRow();
+  const [setLiveNode, liveSettled] = useLiveSettled();
+  /* Картинка плитки, по которой открыли страницу: в первом кадре, пока его своя картинка едет (`SlideView`, `tile`). */
+  const tile = tilePictureOf(view.mod);
+  /* Кадр с живой петлёй в галерее есть — под кадрами стоит ряд её строки выбора (`useHeldRow`). */
+  const barRow = Boolean(liveOf) && items.some((entry) => liveOf(entry));
   const quiet = useMemo(() => ({ mod: view.mod.id, until: performance.now() + SKY_QUIET_MS }), [view.mod.id]);
   /* Кадр сменили — городок ждёт, пока листание не кончится: срок сдвигается, `useCalm` перечитывает его по своему таймеру. */
   const settled = useRef(at);
@@ -337,7 +470,7 @@ export default function CardGallery({
     if (count < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight"))
       return;
     /* Стрелки внутри вида (ползунок часов неба, переключатель прицела, 3D) — его, а не галереи. */
-    if (event.target?.closest?.(".xw-live")) return;
+    if (event.target?.closest?.(".xw-live, .xw-bar-row")) return;
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -1 : 1);
   };
@@ -388,36 +521,44 @@ export default function CardGallery({
                 onPick={onPick}
                 onDead={onDead}
                 frameRef={index === 0 ? first : undefined}
+                tile={index === 0 ? tile : ""}
+                liveSettled={liveSettled}
+                tileWait={tileWait}
               />
             );
           })}
-        </div>
-        {stage && (
-          <div
-            className="xw-live"
-            role="region"
-            aria-label={stage.label || view.mod.name}
-            data-kind={stage.kind || undefined}
-            data-view={stage.view || undefined}
-            data-audit-ignore="box-overflow"
-          >
-            {stage.node}
-            {stage.label && (
-              <span className="xw-live-chip" data-audit-ignore="caps">
-                {stage.label}
-              </span>
-            )}
-            <button
-              type="button"
-              className="xw-live-stop"
-              aria-label={tr("Остановить предпросмотр")}
-              title={tr("Остановить предпросмотр")}
-              onClick={stop}
+          {/*
+           * Слой вида — внутри ряда, над своим слайдом (`left` в `big-slide.css` вычитает сдвиг ряда): едет вместе с рядом, а не встаёт на место
+           * сразу, пока ряд ещё листается (17.12.2026, «два кадра сразу»). Пока ряд едет, на месте старого кадра — старый кадр, на месте нового — новый.
+           */}
+          {stage && (
+            <div
+              ref={setLiveNode}
+              className="xw-live"
+              role="region"
+              aria-label={stage.label || view.mod.name}
+              data-kind={stage.kind || undefined}
+              data-view={stage.view || undefined}
+              data-audit-ignore="box-overflow"
             >
-              <Stop weight="fill" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+              <FxBarSlot.Provider value={barSlot}>{stage.node}</FxBarSlot.Provider>
+              {stage.label && (
+                <span className="xw-live-chip" data-audit-ignore="caps">
+                  {stage.label}
+                </span>
+              )}
+              <button
+                type="button"
+                className="xw-live-stop"
+                aria-label={tr("Остановить предпросмотр")}
+                title={tr("Остановить предпросмотр")}
+                onClick={stop}
+              >
+                <Stop weight="fill" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       {count > 1 && (
         <>
@@ -444,6 +585,7 @@ export default function CardGallery({
         </>
       )}
       </div>
+      {barRow ? <div className="xw-bar-row" ref={setBarSlot} style={barHeld ? { minHeight: barHeld } : undefined} /> : null}
       <FrameCaption view={view} items={items} at={at} badges={badges} kindLabel={kindLabel} />
       <FrameList view={view} items={items} at={at} cover={cover} badges={badges} onPick={onActive} />
     </div>

@@ -277,6 +277,9 @@ export function registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth, dialog =
   handleIpc(IPC.CLOUD_LOGIN_LINK, (event) =>
     trusted(event, () => auth.loginLink()),
   );
+  handleIpc(IPC.CLOUD_LOGIN_BROWSER, (event) =>
+    trusted(event, () => auth.loginBrowser()),
+  );
   handleIpc(IPC.CLOUD_SESSION, (event) => trusted(event, () => auth.session()));
   /* Окно говорит, какой каталог у него (`revision`), и получает разницу к нему (catalog-0812, `catalog-window-feed.js`). */
   handleIpc(IPC.CLOUD_CATALOG, (event, known) =>
@@ -451,6 +454,8 @@ export function createDesktopAuth({
   let pendingLoginCancel = null;
   /* Ссылка входа, пока вход ждёт браузер: окно даёт открыть её ещё раз или скопировать. */
   let pendingLoginLink = "";
+  /* Браузер входа: "opening" | "opened" (доказательство — `link-open.js`) | "failed" (не открылся нигде: окно даёт скопировать ссылку). */
+  let pendingLoginBrowser = "";
   /* «Вход подтверждён облаком» пишется в журнал один раз за запуск. */
   let announcedOnline = false;
   /* Учётка на диске: чтение, запись и стирание — одним местом и по одному
@@ -507,18 +512,35 @@ export function createDesktopAuth({
          ни строки между нажатием и итогом). */
       note("info", `сессия: вход (${mode}) — открываем браузер`);
       pendingLoginLink = authorize.toString();
+      pendingLoginBrowser = "opening";
       /* Открытие браузера ждём не дольше `browserOpenWaitMs` и не дольше самого входа
          (25.10.2026): у тестеров альфы оно не возвращалось, вход висел на нём, а «Отменить
          вход» и возврат фокуса закрывали только ожидание кода — каждое следующее «Войти»
          получало тот же повисший вход. На сервере за полдня не было ни одного
          /oauth2/authorize. Теперь вход идёт к ожиданию кода, ссылку окно открывает ещё раз
-         или копирует (`loginLink`). */
-      const opening = Promise.resolve().then(() => openExternal(pendingLoginLink));
+         или копирует (`loginLink`).
+         Не открылось совсем (17.12.2026, нет браузера по умолчанию) — вход не обрывается: "failed" видно окну (`loginBrowser`). */
+      const settleBrowser = (state) => {
+        if (pendingLoginCancel === cancelCallback) pendingLoginBrowser = state;
+      };
+      const opening = Promise.resolve()
+        .then(() => openExternal(pendingLoginLink))
+        .then(
+          () => {
+            settleBrowser("opened");
+            return "opened";
+          },
+          (error) => {
+            settleBrowser("failed");
+            note("warn", "сессия: вход — браузер не открылся", describeError(error));
+            return "failed";
+          },
+        );
       let openTimer;
       let opened;
       try {
         opened = await Promise.race([
-          opening.then(() => "opened"),
+          opening,
           callback.result.then(
             () => "returned",
             () => "settled",
@@ -527,19 +549,16 @@ export function createDesktopAuth({
             openTimer = setTimeout(() => resolve("slow"), browserOpenWaitMs);
           }),
         ]);
-      } catch (error) {
-        note("warn", "сессия: вход — браузер не открылся", describeError(error));
-        throw error;
       } finally {
         clearTimeout(openTimer);
       }
-      if (opened !== "opened")
-        opening.catch((error) => note("warn", "сессия: вход — браузер не открылся", describeError(error)));
       if (opened === "slow") {
         note(
           "warn",
           `сессия: вход — браузер не ответил за ${Math.round(browserOpenWaitMs / 1000)} с; ждём возврат, ссылку можно открыть ещё раз или скопировать`,
         );
+      } else if (opened === "failed") {
+        note("warn", "сессия: вход — ждём код: ссылку можно скопировать и открыть в любом браузере");
       } else if (opened !== "settled") {
         note("info", "сессия: вход — браузер открыт, ждём возврат на 127.0.0.1");
       }
@@ -615,6 +634,7 @@ export function createDesktopAuth({
       if (pendingLoginCancel === cancelCallback) {
         pendingLoginCancel = null;
         pendingLoginLink = "";
+        pendingLoginBrowser = "";
       }
       callback.close();
     }
@@ -627,6 +647,11 @@ export function createDesktopAuth({
   /** Ссылка входа, пока вход ждёт браузер; пусто — ждать нечего. */
   function loginLink() {
     return pendingLoginCancel ? pendingLoginLink : "";
+  }
+
+  /** Что с браузером входа: "opening" | "opened" | "failed"; пусто — вход не ждёт браузер. */
+  function loginBrowser() {
+    return pendingLoginCancel ? pendingLoginBrowser : "";
   }
 
   function cancelLogin() {
@@ -1720,6 +1745,7 @@ export function createDesktopAuth({
     isLoginPending,
     cancelLogin,
     loginLink,
+    loginBrowser,
     session,
     catalog,
     news,
@@ -2074,17 +2100,20 @@ export const LOGIN_CANCELLED_TEXT = "Desktop authorization was cancelled.";
    и его переводах (`zone-h3-login-2410.js`) — то же; тест держит их вместе. */
 export const LOGIN_BROWSER_WAIT_MS = 15 * 60_000;
 /* Сколько вход ждёт, что браузер откроется (`openExternal` вернётся). Из-под администратора открытие само ждёт
-   браузер до 10 с (`elevation.js`, `BROWSER_OPEN_GRACE_MS`) и потом открывает напрямую — потолок выше этого. */
+   браузер до 10 с (`link-open.js`, `BROWSER_OPEN_GRACE_MS`) и потом открывает напрямую — потолок выше этого. Дольше
+   (запасные браузеры, до 40 с) вход не держится: состояние окно читает через `loginBrowser`. */
 export const LOGIN_BROWSER_OPEN_WAIT_MS = 25_000;
 /* Обмен кода на токены: дольше обычного запроса (первая подпись, холодное соединение), но не вечно. */
 export const LOGIN_EXCHANGE_TIMEOUT_MS = 20_000;
 
 /* Отказ сайта словами. Код — тот, что край кладёт в `discord_error` / `beta_error`
    (`backend/internal/services/edge/discord.go`); неизвестный — общая фраза. */
+/* Кодов беты у человека нет (17.12.2026): отказы `beta_code_*` бывают только в аварийном режиме `closed`, а слова одни — войти
+   через Discord на сайте и скачать Astral там. Слово в слово повторены в `features/onboarding/login-failure.js`. */
 const LOGIN_BETA_REQUIRED_TEXT =
-  "Для входа нужен код доступа: получите его у бота Astral в Discord и введите на сайте.";
+  "Для входа нужен доступ: войдите через Discord на сайте Astral и скачайте Astral оттуда.";
 const LOGIN_BETA_CODE_TEXT =
-  "Код доступа не подошёл. Проверьте его на сайте или получите новый у бота Astral в Discord.";
+  "Доступ не подтвердился. Войдите через Discord на сайте Astral и скачайте Astral заново.";
 export const LOGIN_NO_ACCOUNT_TEXT =
   "Для этого Discord нет аккаунта Astral. Нажмите «Продолжить с Discord» ещё раз — аккаунт создастся сам.";
 /* Человек снял галочку в окне Discord: без разрешения вступить на сервер Astral mods вход не завершается (код `scope`, дизайн 15.11.2026).

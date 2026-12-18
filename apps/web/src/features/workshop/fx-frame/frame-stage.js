@@ -14,10 +14,11 @@
 import { createPtfxRenderer } from "../../../components/desktop/workshop/ptfx/ptfx-renderer.js";
 import { sceneLighting } from "../../../components/desktop/workshop/ptfx/ptfx-lighting.js";
 import { createTextureBank } from "../../../components/desktop/workshop/ptfx/ptfx-textures.js";
-import { projectPoint, threeCamera } from "@modovik/fx-scenes/camera.js";
+import { threeCamera } from "@modovik/fx-scenes/camera.js";
 import { createShotFx } from "../combat-stage/combat-shot-fx.js";
+import { exitPlace } from "./exit-surface.js";
 import { createFrameHitFx } from "./frame-hit-fx.js";
-import { EXIT_DEPTH, burstShot, burstShotTime, cycleSeconds, frameIndexAt, shotPlan } from "./frame-shot-plan.js";
+import { burstShot, burstShotTime, cycleSeconds, frameIndexAt, shotPlan } from "./frame-shot-plan.js";
 
 /* Самый длинный шаг времени (вкладку свернули — выстрел не должен «догонять»). */
 const MAX_STEP = 0.1;
@@ -27,11 +28,6 @@ const BLOOM_CAP = 0.15;
 const MAX_BURST_CATCH_UP = 4;
 
 export const SPEEDS = Object.freeze([1, 0.5, 0.25, 0.1]);
-
-/* Поиск выхода пули к поверхности спины (вид от лица жертвы): шаг, предел и допуск глубины, м. */
-const EXIT_STEP = 0.04;
-const EXIT_SEARCH = 0.9;
-const EXIT_BIAS = 0.05;
 
 /* С какого числа идёт счёт случайных зёрен частиц выстрела. */
 const SEED_START = 100;
@@ -118,25 +114,8 @@ export function createFrameStage({ canvas, share = true, onShot = null, onFrame 
 
   /* --- Выстрел --- */
 
-  /*
-   * Вид от лица жертвы: камера за спиной жертвы, поэтому точка выхода пули (`EXIT_DEPTH` за входом) оказывается внутри тела, и карта глубины кадра прячет весь выход.
-   * Двигаем её по полёту пули к камере, пока она не выйдет из-за поверхности спины (глубина точки не больше глубины кадра в этом пикселе), — так выход брызжет
-   * из спины наружу, как видит жертва. Не нашлось до `EXIT_SEARCH` метров — обычная глубина.
-   */
-  function exitToSurface(origin, direction) {
-    const depth = frame?.depth;
-    const scene = frame?.scene;
-    if (!depth || !scene) return EXIT_DEPTH;
-    for (let k = EXIT_DEPTH; k <= EXIT_SEARCH; k += EXIT_STEP) {
-      const point = [origin[0] - direction[0] * k, origin[1] - direction[1] * k, origin[2] - direction[2] * k];
-      const projected = projectPoint(scene.camera, point, scene.resolution);
-      const [u, v] = projected?.screen || [];
-      if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return EXIT_DEPTH;
-      const surface = depth.data[Math.floor(v * depth.height) * depth.width + Math.floor(u * depth.width)];
-      if (projected.depthMeters <= surface + EXIT_BIAS) return k;
-    }
-    return EXIT_DEPTH;
-  }
+  /* Выход пули: от лица жертвы — у поверхности спины, со стороны стрелка — за телом (`exit-surface.js`). */
+  const exitOf = (step) => exitPlace(step, { camera: frame?.scene?.camera, resolution: frame?.scene?.resolution, depth: frame?.depth });
 
   /* Запустить событие плана `step`; `lag` — на сколько оно опоздало (шаг времени шире момента события). */
   function run(step, lag = 0) {
@@ -144,7 +123,7 @@ export function createFrameStage({ canvas, share = true, onShot = null, onFrame 
     if (step.kind === "flash") fx.flash({ origin: step.origin, direction: step.direction, seed, lag });
     else if (step.kind === "tracer") fx.tracer({ from: step.from, direction: step.direction, reach: step.reach, fps: step.fps, seed, lag, speed: plan?.burst?.speed, cover: true });
     else if (step.kind === "impact") fx.impact({ origin: step.origin, direction: step.direction, seed, delay: step.at, lag });
-    else if (step.kind === "hit") hits.strike({ origin: step.origin, direction: step.direction, zone: step.zone, seed, lag, ...(step.surface ? { exitDepth: exitToSurface(step.origin, step.direction) } : {}) });
+    else if (step.kind === "hit") hits.strike({ origin: step.origin, direction: step.direction, zone: step.zone, seed, lag, ...exitOf(step) });
   }
 
   /* События одного выстрела: мгновенные — сразу, остальное (попадание, когда пуля долетит) — в очередь по времени. След и «стена» ведёт

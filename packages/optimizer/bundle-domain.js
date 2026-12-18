@@ -1,6 +1,6 @@
 // Блок domain.optimization карточки каталога: проверка при публикации и
 // безопасное чтение списка слоёв для окна.
-import { OPTIMIZATION_LAYER_IDS, OPTIMIZATION_LAYER_TITLES } from "./layer-ids.js";
+import { OPTIMIZATION_LAYER_IDS, OPTIMIZATION_LAYER_TITLES, OPTIMIZATION_LEGACY_LAYER_IDS, expandOptimizationLayers } from "./layer-ids.js";
 import { TEXTURE_LEVEL_LAYERS } from "./texture-levels.js";
 
 export const OPTIMIZATION_PART_KINDS = Object.freeze([
@@ -41,8 +41,10 @@ export function normalizeOptimizationDomain(block) {
   if (block == null) return null;
   if (typeof block !== "object" || Array.isArray(block)) throw new Error(NOT_A_BLOCK);
 
-  const names = readLayerNames(block);
-  const unknown = names.filter((name) => !BUNDLE_LAYER_SET.has(name));
+  /* Сборки, выпущенные до разреза слоёв (13.12.2026), называют прежние цельные слои — они читаются как все их части. */
+  const listed = readLayerNames(block);
+  const unknown = listed.filter((name) => !BUNDLE_LAYER_SET.has(name) && !OPTIMIZATION_LEGACY_LAYER_IDS.includes(name));
+  const names = expandOptimizationLayers(listed);
   if (unknown.length > 0) {
     throw new Error(`Оптимизация сборки: у Astral нет слоёв ${unknown.join(", ")}.`);
   }

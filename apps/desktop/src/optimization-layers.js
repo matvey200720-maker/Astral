@@ -52,7 +52,7 @@ import { nativeRestorePointsRoot } from "./native-restore-chain.js";
 import { isVegetationModId } from "@modovik/install-engine/vegetation-ids.js";
 import { buildTexturesManifest, isLocalTexturesManifest, isTexturesModId, texturesSourceDigest } from "@modovik/install-engine/textures-manifest-trust.js";
 import { TEXTURES_DLC_B_TARGET, TEXTURES_DLC_C_TARGET, texturesPackByTarget } from "@modovik/install-engine/textures-dlc.js";
-import { OPTIMIZATION_LAYER_IDS, OPTIMIZATION_LAYER_MAP } from "@modovik/optimizer/layers.js";
+import { OPTIMIZATION_LAYER_MAP, expandOptimizationLayers } from "@modovik/optimizer/layers.js";
 import { GENERATED_TEXTURE_LAYERS, TEXTURE_LEVEL_LAYERS, textureLevelAt } from "@modovik/optimizer/texture-levels.js";
 import { styleOfStages, textureLookCap, worldDetailOf, worldStages, worldStyleOf } from "@modovik/optimizer/texture-stages.js";
 import {
@@ -247,7 +247,36 @@ async function inventoryFiles(layerId, reader, root) {
   const pack = layer.pack ? await resourceFile(root, layer.pack) : null;
   const files = [];
   const skipped = { missing: 0, changed: 0 };
+  /* Файлы, оставленные как в игре, поимённо и с причиной: тихого отказа нет (слово ведущей 14.12). */
+  const left = [];
   for (const file of layer.files) {
+    /* Магазины: файл игры игрока, из которого вычеркнут товар (опись хранит правило, не файл). */
+    if (file.strip) {
+      const original = await reader.read(file.at);
+      if (!original) {
+        skipped.missing += 1;
+        continue;
+      }
+      /* Читатель моделей нужен только тем, кто ставит магазины, — на старте главного процесса его нет. */
+      const { stripLayerFile } = await import("./layer-strip.js");
+      let stripped;
+      try {
+        stripped = stripLayerFile(original, file, inventory.strip || {});
+      } catch (error) {
+        /* Структура файла не та, что ждём (игра обновилась): файл остаётся как в игре. */
+        skipped.changed += 1;
+        left.push({ name: file.name, reason: String(error?.message || error) });
+        continue;
+      }
+      /* Нечего вычёркивать — файл уходит как есть: слой уже стоит, и читается он сам (повтор даёт те же байты). */
+      files.push({
+        name: file.name,
+        bytes: stripped.empty ? await template(file.empty) : Buffer.from(stripped.bytes),
+        /* Правило остаётся при файле: если то же имя везёт другой слой набора, правка ляжет на его файл (`mergeSharedFiles`). */
+        ...(stripped.empty ? {} : { strip: { file, rules: inventory.strip || {} } }),
+      });
+      continue;
+    }
     if (file.template) {
       if (!(await reader.has(file.at))) {
         skipped.missing += 1;
@@ -276,13 +305,14 @@ async function inventoryFiles(layerId, reader, root) {
     const current = sha256(original);
     if (current !== file.base.sha256 && current !== file.sha256) {
       skipped.changed += 1;
+      left.push({ name: file.name, reason: "оригинал в игре другой, чем при сборке слоя" });
       continue;
     }
     files.push({ name: file.name, bytes: await resourceFile(root, file.source, file.sha256) });
   }
   if (!files.length)
     throw new Error("Ни один файл слоя не подошёл к этой сборке игры — слой для неё не собрать.");
-  return { files, note: { total: layer.files.length, skipped } };
+  return { files, note: { total: layer.files.length, skipped, left } };
 }
 
 /**
@@ -327,6 +357,43 @@ export async function buildOptimizationLayerPackage(layerId, stateDir, { reader,
 }
 
 /*
+ * Один файл в двух слоях набора. «Одежда: Binco и Discount» стирает пятна теней в словаре комнаты
+ * (`v_51_v_clothlo2_txd`), а «Ретекстур» тем же словарём везёт ужатые текстуры; два контейнера с
+ * одним именем — какой из них увидит игра, мы не выбираем. Поэтому при включённых обоих файл
+ * остаётся у слоя, который его уже вёз (готовая заглушка), а правка магазина ложится на неё; у
+ * слоя магазина этого имени в наборе нет. Набор строится заново из списка слоёв при каждом
+ * включении и снятии, так что порядок включения роли не играет: у одного слоя магазина — файл
+ * игрока с правкой, у одного «Ретекстура» — заглушка, у обоих — заглушка с правкой.
+ * Меняет `built` на месте; возвращает, сколько файлов слито, по слоям магазинов. `strip` — правка файла
+ * (в тестах подставная; по умолчанию `stripLayerFile`).
+ */
+export async function mergeSharedFiles(built, { strip = null } = {}) {
+  const byName = new Map();
+  for (const item of built)
+    for (const file of item.files) byName.set(file.name, [...(byName.get(file.name) || []), { item, file }]);
+  const merged = {};
+  for (const owners of byName.values()) {
+    const shelf = owners.filter(({ file }) => file.strip);
+    const plain = owners.filter(({ file }) => !file.strip && file.bytes);
+    if (owners.length !== 2 || shelf.length !== 1 || plain.length !== 1) continue;
+    const [{ item: from, file }] = shelf;
+    const [{ file: base }] = plain;
+    /* Слой не остаётся без файлов: пустой слой набор не принимает. */
+    if (from.files.length < 2) continue;
+    const run = strip || (await import("./layer-strip.js")).stripLayerFile;
+    try {
+      const done = run(base.bytes, file.strip.file, file.strip.rules);
+      if (done.changed && !done.empty) base.bytes = Buffer.from(done.bytes);
+    } catch {
+      /* Заглушка другой формы, чем ждёт правка: остаётся как есть. */
+    }
+    from.files.splice(from.files.indexOf(file), 1);
+    merged[from.layerId] = (merged[from.layerId] || 0) + 1;
+  }
+  return merged;
+}
+
+/*
  * Набор слоёв (задача 8, 05.10.2026): все включённые слои — одним пакетом
  * движка (`buildOptimizationSetManifest`). Переключение карточки — одна
  * пересборка update.rpf на все её слои, а выключение — замена набора без
@@ -346,6 +413,7 @@ export async function buildOptimizationSetPackage(layerIds, stateDir, { reader, 
     built.push({ layerId, files: files.files });
     notes[layerId] = files.note;
   }
+  for (const [layerId, shared] of Object.entries(await mergeSharedFiles(built))) notes[layerId] = { ...notes[layerId], shared };
   /* Файл слоя — байтами (собран в памяти) или путём с готовыми размером и
      отпечатком (ступень текстур из кэша). */
   const describe = (file) =>
@@ -704,7 +772,8 @@ export function createOptimizationService({
    * переключения. Пустой набор — снять всё, что стоит из оптимизации.
    */
   async function planSet(input) {
-    const layers = [...new Set(input.layers.map(String))].filter((layerId) => OPTIMIZATION_LAYER_IDS.includes(layerId)).sort();
+    /* Прежнее имя цельного слоя в плане (набор до разреза 13.12.2026) — все его части. */
+    const layers = expandOptimizationLayers(input.layers.map(String)).sort();
     const gameRoot = path.resolve(String(input?.gameRoot || ""));
     const game = await confirmedGame(gameRoot, tools.discover);
     const targetId = String(game.id);

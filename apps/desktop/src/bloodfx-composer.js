@@ -40,6 +40,7 @@ import {
   bloodPatchWithout,
   bloodPlacesDiffering,
   bloodPlacesHeld,
+  bloodPlacesRerouted,
   hasBloodPlaces,
   joinBloodPlaces,
   mergeBloodRouting,
@@ -315,7 +316,10 @@ export async function bloodPlacesTakenByWork({ layers, workText, baseText }) {
   if (!merged) return new Map();
   const expected = parseBloodFx(baseText);
   applyBloodRouting(expected, merged, { lenient: true });
-  const differing = bloodPlacesDiffering(parseBloodFx(workText), expected, bloodPatchPlaces(merged));
+  const work = parseBloodFx(workText);
+  const layerPlaces = bloodPatchPlaces(merged);
+  /* И записи, с которых работа увела клетки маршрутом (дробовик S1): попадание на этих клетках было её. */
+  const differing = joinBloodPlaces(bloodPlacesDiffering(work, expected, layerPlaces), bloodPlacesRerouted(work, expected, layerPlaces));
   const taken = new Map();
   layers.forEach((layer, index) => {
     if (!kept[index]) return;

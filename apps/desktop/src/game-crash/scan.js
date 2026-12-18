@@ -8,7 +8,7 @@
 import { buildReason, classifyWhere, isRageLauncherAbort, rageMpRootOf } from "./classify.js";
 import { crashContextLines, readCrashContext } from "./crash-context.js";
 import { readRecentArchiveWrites } from "./game-archives.js";
-import { unverifiedOnRageMpLine } from "./rage-unverified.js";
+import { isRageEarlyMemmoveCrash, knownCrashOnRageMp, knownCrashOnRageMpLine, unverifiedOnRageMpLine } from "./rage-unverified.js";
 import { rageMpRoots, readGameCrashLogs, readMajesticCrashes, readQuickGameExits, readRageMpCrashes, readSinglePlayerHints } from "./client-logs.js";
 import { scrubLine } from "./scrub.js";
 import { readInstallIndex, resolveSuspects, wantedFiles } from "./suspects.js";
@@ -132,6 +132,10 @@ export function toRecord(item, { suspects, index, via, detectedAt }) {
   const t = item.t;
   /* Без события Windows время жизни — метка падения в журнале RAGE MP (миллисекунды от старта процесса). */
   const uptime = uptimeOf(wer) ?? (seh && Number.isFinite(seh.atMs) ? Math.round(seh.atMs / 1000) : null);
+  /* «Деревья» и «Растительность» с известным вылетом на RAGE MP (17.12.2026): улика есть у любого падения GTA 5 RP, а `knownCrash` — только когда подпись падения та же (memmove в multiplayer.dll, ранняя загрузка). */
+  const knownFamilies = item.where === "gta5rp" ? knownCrashOnRageMp(suspects.installed) : [];
+  if (knownFamilies.length) evidence.push({ source: "astral-known-crash", file: "library", lines: [knownCrashOnRageMpLine(suspects.installed)] });
+  const knownCrash = knownFamilies.length && isRageEarlyMemmoveCrash({ reason: item.reason, uptimeSec: uptime, crashContext: item.crashContext?.context }) ? { families: knownFamilies } : null;
   const sehModule = seh ? seh.owner?.module || seh.faultModule : "";
   return {
     id: `gc-${stamp(t)}-${item.where}`,
@@ -152,6 +156,7 @@ export function toRecord(item, { suspects, index, via, detectedAt }) {
     foreign: suspects.foreign,
     mods: suspects.installed,
     modsTotal: suspects.installedTotal,
+    ...(knownCrash ? { knownCrash } : {}),
     index: index?.tooBig ? "too-big" : index?.missing ? "missing" : index?.unreadable ? "unreadable" : "ok",
     plugins: item.plugins,
     via,

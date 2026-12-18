@@ -22,10 +22,10 @@ const bridge = window.astralBridge || (await import("../bridge/mock.js").then(()
 const options = { bridge, params };
 const app = createApp(options);
 const { store, actions } = app;
-createView({ root, store, actions });
+const view = createView({ root, store, actions });
 
 // Ручка для съёмщика снимков и проверок; в боевой сборке она остаётся.
-window.__astralInstaller = { store, actions, bridge };
+window.__astralInstaller = { store, actions, bridge, view };
 
 // Первую отрисовку делает boot().
 const booting = app.boot();

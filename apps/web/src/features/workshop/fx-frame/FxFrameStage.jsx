@@ -37,6 +37,8 @@ import { useFxScene } from "./useFxScene.js";
 import FxLoopStage from "../../live-loop/FxLoopStage.jsx";
 import { useFxLoop } from "../../live-loop/useFxLoop.js";
 
+const ZONE_BONES = Object.freeze(Object.values(BONE_OF_ZONE));
+
 const ZONE_OPTIONS = Object.freeze([
   { value: "body", label: "В тело" },
   { value: "head", label: "В голову" },
@@ -302,6 +304,8 @@ function FxFrameStage(props) {
   const loop = useFxLoop({
     mode,
     bone: mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined,
+    /* Оси строки выбора — по записям всех зон: состав кнопок не меняется от «В тело» / «В голову». */
+    axisBones: mode === "hit" ? ZONE_BONES : null,
     weaponGroups,
     weapon: rememberedWeapon || undefined,
     view: view ?? (rememberedView || undefined),

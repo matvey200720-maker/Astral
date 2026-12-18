@@ -81,7 +81,7 @@ const CHANNELS = {
   animals: words(`
     ANIMALS_LIST ANIMALS_READ WORKSHOP_PLAN_ANIMALS WORKSHOP_APPLY_ANIMALS
   `),
-  npc: words("NPC_LIST NPC_READ NPC_ANIMATION NPC_TRACK WORKSHOP_PLAN_NPC WORKSHOP_APPLY_NPC WORKSHOP_REMOVE_NPC"),
+  npc: words("NPC_LIST NPC_READ NPC_ANIMATION NPC_TRACK NPC_OWN WORKSHOP_PLAN_NPC WORKSHOP_APPLY_NPC WORKSHOP_REMOVE_NPC"),
   "wheel-smoke-read": words("WORKSHOP_READ_WHEEL_SMOKE WORKSHOP_READ_WHEEL_SMOKE_CAR WORKSHOP_READ_VEHICLE_SIRENS"),
   "wheel-smoke": words("WORKSHOP_PLAN_WHEEL_SMOKE WORKSHOP_APPLY_WHEEL_SMOKE"),
   recolor: words(`
@@ -156,6 +156,10 @@ const CHANNELS = {
   `),
   "place-preview": words("WORKSHOP_PLACE_PREVIEW"),
   reshade: words("RESHADE_READ RESHADE_APPLY RESHADE_REMOVE"),
+  "astral-reshade": words(`
+    ASTRAL_RESHADE_READ ASTRAL_RESHADE_APPLY ASTRAL_RESHADE_REMOVE
+    ASTRAL_RESHADE_SETTINGS_READ ASTRAL_RESHADE_SETTINGS_WRITE ASTRAL_RESHADE_DRAFT
+  `),
   "stock-reset": words(`
     STOCK_RESET_SCAN STOCK_RESET_PROGRESS STOCK_RESET_APPLY STOCK_RESET_VERIFY
     STOCK_QUARANTINE_LIST STOCK_QUARANTINE_RESTORE
@@ -394,7 +398,7 @@ const MODULES = [
   lazy("tree-leaves", () => import("./tree-leaves-ipc.js"), "registerTreeLeavesIpc", asIs),
   lazy("wallbang", () => import("./wallbang-ipc.js"), "registerWallbangIpc", asIs),
   lazy("animals", () => import("./animals/animals-ipc.js"), "registerAnimalsIpc", asIs),
-  lazy("npc", () => import("./npc/npc-ipc.js"), "registerNpcIpc", asIs),
+  lazy("npc", () => import("./npc/npc-ipc.js"), "registerNpcIpc", extend([["dialog", "dialog"]])),
   /* Каналы чтения, которые окно зовёт само, — свои маленькие модули без сборщиков редактора (03.12.2026): дым, база эффектов, значки стволов. */
   lazy("wheel-smoke-read", () => import("./wheel-smoke-read-ipc.js"), "registerWheelSmokeReadIpc", extend([])),
   lazy("wheel-smoke", () => import("./wheel-smoke-ipc.js"), "registerWheelSmokeIpc", asIs),
@@ -454,6 +458,7 @@ const MODULES = [
   /* Предпросмотр мест части — без модуля арены (30.11.2026). */
   lazy("place-preview", () => import("./place-preview-ipc.js"), "registerPlacePreviewIpc", extend([])),
   lazy("reshade", () => import("./reshade-ipc.js"), "registerReshadeIpc", extend([])),
+  lazy("astral-reshade", () => import("./astral-reshade-ipc.js"), "registerAstralReshadeIpc", extend([])),
   lazy(
     "stock-reset",
     () => import("./stock-reset/stock-reset-ipc.js"),

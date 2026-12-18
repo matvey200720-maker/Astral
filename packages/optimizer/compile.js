@@ -2,7 +2,8 @@
 // новые тексты (с размером и хэшем), набор игровых настроек и отчёт о том, что
 // изменится; умеет вернуть файлы к штатному виду и собрать манифест патча.
 import { createHash } from "node:crypto";
-import { OPTIMIZER_TWEAK_MAP, OPTIMIZER_TWEAKS, localizedText } from "./catalog.js";
+import { OPTIMIZER_LEGACY_SCATTER_RULES, OPTIMIZER_TWEAK_MAP, OPTIMIZER_TWEAKS, localizedText } from "./catalog.js";
+import { applyPlantRule, revertPlantRules } from "./plants.js";
 import { OPTIMIZER_TARGETS } from "./targets.js";
 import {
   applyProceduralRule,
@@ -47,7 +48,9 @@ const TEXT = {
 const utf8Size = (text) => Buffer.byteLength(text, "utf8");
 const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const kindOf = (tweak) => tweak.recipe.kind;
-const touches = (tweaks, kind) => tweaks.some((tweak) => kindOf(tweak) === kind);
+/* Файл правки: мусор (`procedural`) и плотность растений (`plants`) пишут один procedural.meta. */
+const targetOf = (tweak) => (kindOf(tweak) === "plants" ? OPTIMIZER_TARGETS.procedural.id : kindOf(tweak));
+const touches = (tweaks, target) => tweaks.some((tweak) => targetOf(tweak) === target);
 const describeChange = ({ key, from, to }) => `${key}: ${from} → ${to}`;
 
 // Переключатели профиля в порядке профиля: повторы остаются, неизвестные пропущены.
@@ -95,24 +98,38 @@ function parseTextualTree(text) {
 
 // ---------------------------------------------------------------- россыпь: правила
 
-const isScatter = (tweak) => kindOf(tweak) === "procedural";
+const isScatter = (tweak) => targetOf(tweak) === OPTIMIZER_TARGETS.procedural.id;
+const isEntryRule = (tweak) => kindOf(tweak) === "procedural";
+const isPlantRule = (tweak) => kindOf(tweak) === "plants";
 const removesRecords = (tweak) => Boolean(tweak.recipe.action.remove);
+const plantRuleOf = (tweak) => ({ group: tweak.recipe.group, action: tweak.recipe.action });
 
 // Удаления идут первыми, остальные следом — так отчёт описывает итог, а не
-// показывает разреженным то, что тут же удалено.
+// показывает разреженным то, что тут же удалено. Растения — после записей мусора,
+// обнуление раньше «реже»: тот же итог, а в отчёте не «разрежено» то, что тут же убрано.
 function applyScatterRules(document, tweaks) {
-  const ordered = [...tweaks.filter(removesRecords), ...tweaks.filter((tweak) => !removesRecords(tweak))];
-  return ordered.map((tweak) => {
+  const entries = tweaks.filter(isEntryRule);
+  const ordered = [...entries.filter(removesRecords), ...entries.filter((tweak) => !removesRecords(tweak))];
+  const steps = ordered.map((tweak) => {
     const { removed, adjusted } = applyProceduralRule(document, tweak.recipe.match, tweak.recipe.action);
     return { tweak, removed, adjusted: adjusted.map(({ model }) => model) };
   });
+  const plants = tweaks.filter(isPlantRule).sort((a, b) => a.recipe.action.density - b.recipe.action.density);
+  for (const tweak of plants) {
+    const { adjusted } = applyPlantRule(document, tweak.recipe.group, tweak.recipe.action.density);
+    steps.push({ tweak, removed: [], adjusted, plants: true });
+  }
+  return steps;
 }
 
-function scatterLines({ tweak, removed, adjusted }, titled) {
+function scatterLines({ tweak, removed, adjusted, plants }, titled) {
   const { title } = titled(tweak);
   const lines = [];
   if (removed.length > 0) lines.push(`${title}: убрано моделей — ${removed.length}`);
-  if (adjusted.length > 0) lines.push(`${title}: разрежено моделей — ${adjusted.length}`);
+  if (adjusted.length > 0)
+    lines.push(
+      plants ? `${title}: растений в таблице изменено — ${adjusted.length}` : `${title}: разрежено моделей — ${adjusted.length}`,
+    );
   return lines;
 }
 
@@ -161,7 +178,7 @@ function planScatter(tweaks, base, titled) {
 const FILE_PLANNERS = { visualsettings: planSettings, procedural: planScatter };
 
 export function requiredBases(profile) {
-  const kinds = new Set(profileTweaks(profile).map(kindOf));
+  const kinds = new Set(profileTweaks(profile).map(targetOf));
   return Object.values(OPTIMIZER_TARGETS).filter((target) => kinds.has(target.id));
 }
 
@@ -178,7 +195,7 @@ export function compileOptimizerPlan({ profile, bases = {}, locale = "ru" } = {}
   const files = [];
   const skipped = [];
   for (const target of Object.values(OPTIMIZER_TARGETS)) {
-    const group = tweaks.filter((tweak) => kindOf(tweak) === target.id);
+    const group = tweaks.filter((tweak) => targetOf(tweak) === target.id);
     if (group.length === 0) continue;
     const skipAll = (reason, extra) => group.map((tweak) => ({ ...titled(tweak), reason, ...extra }));
 
@@ -309,7 +326,10 @@ function scatterRevertBase(live, stock) {
   }
 }
 
-const catalogScatterRules = () => OPTIMIZER_TWEAKS.filter(isScatter);
+// Правки записей россыпи, которые знает каталог: нынешние и прежних версий (их
+// пунктов в списке уже нет, а файл игры после них остаётся прежним).
+const currentEntryRules = () => OPTIMIZER_TWEAKS.filter(isEntryRule);
+const catalogScatterRules = () => [...currentEntryRules(), ...OPTIMIZER_LEGACY_SCATTER_RULES];
 
 function renderWith(baseTree, rules) {
   const copy = cloneElement(baseTree);
@@ -317,7 +337,8 @@ function renderWith(baseTree, rules) {
   return render(copy);
 }
 
-// Все непустые наборы из списка (для шести правок — 63 набора).
+// Все непустые наборы из списка (для семи нынешних правок записей — 127 наборов;
+// растения сюда не входят: их множители не перебираются, а снимаются делением).
 function nonEmptySubsets(items) {
   let subsets = [[]];
   for (const item of items) subsets = subsets.concat(subsets.map((subset) => [...subset, item]));
@@ -327,8 +348,8 @@ function nonEmptySubsets(items) {
 // Тексты, которые дала бы сборка основы: сначала набор из профиля, затем любой
 // непустой набор из правок россыпи каталога.
 function* scatterCandidates(baseTree, profileRules) {
-  yield renderWith(baseTree, profileRules);
-  for (const rules of nonEmptySubsets(catalogScatterRules())) yield renderWith(baseTree, rules);
+  yield renderWith(baseTree, profileRules.filter(isEntryRule));
+  for (const rules of nonEmptySubsets(currentEntryRules())) yield renderWith(baseTree, rules);
 }
 
 // Знает ли каталог правку этого действия, выбирающую модель записи.
@@ -543,23 +564,54 @@ function returnToRemembered(ctx, live, before) {
   if (typeof before !== "string" || before === "") return false;
   try {
     const base = scatterRevertBase(live, before);
-    if (live === base) return true;
+    const back = withPlantsReverted(ctx, base, [before, null]);
+    if (live === back) return true;
     if (!isOurScatter(live, parseTextualTree(base), ctx.tweaks)) return false;
-    putScatterBack(ctx, base, TEXT.restoredToBefore);
+    putScatterBack(ctx, back, TEXT.restoredToBefore);
     return true;
   } catch {
     return false;
   }
 }
 
+/*
+ * Таблица растений после снятия правок оптимизатора. Опознают файл по основе с
+ * ЖИВЫМ разделом растений (правки растений снимаются отдельно и в сверке не
+ * участвуют), а возвращают — основу с растениями, с которых снята наша доля:
+ * множители мастерской «Растительность» остаются (`plants.js`).
+ * `references` — основа «до правок оптимизатора» и штатный файл, откуда берутся
+ * числа обнулённых записей.
+ */
+function withPlantsReverted(ctx, base, references) {
+  const rules = ctx.tweaks.filter(isPlantRule).map(plantRuleOf);
+  if (rules.length === 0 || typeof base !== "string") return base;
+  try {
+    const tree = parseProceduralMeta(base);
+    const normalized = render(tree);
+    const trees = references.map((text) => {
+      try {
+        return typeof text === "string" && text !== "" ? parseProceduralMeta(text) : null;
+      } catch {
+        return null;
+      }
+    });
+    revertPlantRules(tree, rules, trees);
+    const reverted = render(tree);
+    return reverted === normalized ? base : reverted;
+  } catch {
+    return base;
+  }
+}
+
 function revertScatter(ctx, live, stock, before) {
   const base = scatterRevertBase(live, stock);
-  if (!live || live === base) return;
+  const back = withPlantsReverted(ctx, base, [before, stock]);
+  if (!live || live === back) return;
 
   const baseTree = stock ? parseTextualTree(base) : null;
   const ours = baseTree !== null && isOurScatter(live, baseTree, ctx.tweaks);
   if (baseTree !== null && (ours || ctx.forceScatter)) {
-    putScatterBack(ctx, base, ours ? TEXT.restored : TEXT.restoredByChoice);
+    putScatterBack(ctx, back, ours ? TEXT.restored : TEXT.restoredByChoice);
     return;
   }
   /* «Вернуть штатной» (`forceScatter`) просит штатную и только её; иначе — к основе, на которую ставили. */

@@ -294,6 +294,8 @@ export function installedWorkItems({
           state: typeof record.installedState === "string" ? record.installedState : null,
           updatedAt: text(record.installedAt),
           installed: true,
+          /* Кадр покраски, снятый при установке: тот же, что библиотека ставит справа в паре «вещь → заменёнка» (`paintPairOf`), — сама вещь в расцветке человека. */
+          ...(text(record.cover) ? { picture: text(record.cover) } : {}),
         },
         engineIds: modIds,
         installedAt: text(record.installedAt),

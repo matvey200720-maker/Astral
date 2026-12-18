@@ -16,6 +16,7 @@
 import * as THREE from "three";
 import { normalizeColourEffect } from "@modovik/climb-contract/recolor/colour-effects";
 import { shownPlaceModels } from "@modovik/climb-contract/recolor/place-models";
+import { SHELF_GOODS_TEXTURES } from "@modovik/optimizer/shelf-strip.js";
 import {
   SHOP_CATEGORIES,
   SHOP_INTERIOR_LIST,
@@ -70,7 +71,7 @@ export function plural(count, [one, few, many]) {
 /** Шаблон словаря со вставками: `fill(tr("Облик «{0}» — {1}"), a, b)`. */
 export const fill = (template, ...values) => String(template).replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? ""));
 
-export const placesText = (count) => `${count} ${plural(count, [tr("место"), tr("места"), tr("мест")])} на карте`;
+export const placesText = (count) => `${count} ${plural(count, [tr("место"), tr("места"), tr("мест")])} ${tr("на карте")}`;
 
 /** Подпись помещения с местом: «24/7 — 9 мест на карте». */
 export function interiorLine(interior) {
@@ -166,7 +167,9 @@ function solidTexture(hex) {
  * `info` — запись материала (`surface` — стена, пол, потолок, вещь или
  * ничего), `finishes` — текстуры отделки поверхностей по их id (снаружи).
  */
-export function shopFrameLook(look, info, { finishes = {} } = {}) {
+export function shopFrameLook(look, info, { finishes = {}, noGoods = false } = {}) {
+  /* «Убрать товар» (15.12.2026): материал с текстурой-товаром (`goodsMaterials`) не рисуется — как у слоёв оптимизации. */
+  if (noGoods) return { colour: info.colour, visible: false };
   /* Свечение — множитель шейдера игры (сцена из игры, задача 5 ТЗ 11.10.2026). */
   const emission = info.emissive ? (info.emission ?? 0.6) : 0;
   /* Зеркало: отражения игры у кадра нет — гладкий металл отражает студию. */
@@ -205,8 +208,52 @@ export function itemSurfaceOf(interiorId, index) {
 export function visibleParts(asset, project, interiorId) {
   if (!asset) return null;
   /* Заменённая вещь в кадре — коробкой новой модели (`swapBoxes`), прежней модели нет. */
-  const hidden = new Set([...shopHiddenItems(project, interiorId), ...shopSwappedItems(project, interiorId)].map((item) => item.index));
-  if (!hidden.size) return null;
+  return partsWithout(asset, [...shopHiddenItems(project, interiorId), ...shopSwappedItems(project, interiorId)].map((item) => item.index));
+}
+
+/*
+ * Материалы сцены, что слои оптимизации «Магазины» вычёркивают как товар (`@modovik/optimizer/shelf-strip.js`: слой убирает
+ * сетки, чья цветовая текстура подходит под правило). Правило без границ — материал целиком. Правило с границами по числу
+ * вершин (`minVertices`/`maxVertices`: мелкая серая сетка — рубашка, крупная — зеркало на стене) слой применяет к каждой сетке
+ * отдельно, а кадр прячет материал целиком, поэтому берёт его, когда в границах лежит не меньше половины его вершин.
+ * Тени вещей — запечённые теневые карты (полупрозрачные листы `…shadow…`, `…_shad`): слои стирают пятна и мелкие куски-прокси
+ * (`SHELF_SHADOW_*`), и без вещей на стенах и полу остаются белые силуэты курток и коробок. Кадр не умеет стирать пятна на
+ * месте, поэтому прячет такой лист целиком (в игре тени полок и стен останутся — это небольшая разница в кадре).
+ * Возвращает номера материалов (`asset.materials`).
+ */
+const isShadowSheet = (material) => /shadow|_shad$/i.test(String(material?.name || "")) && Boolean(material.dirt || material.through || material.alpha === "blend");
+const GOODS_RULES = SHELF_GOODS_TEXTURES.map((rule) => ({ test: new RegExp(rule.match, "i"), min: rule.minVertices, max: rule.maxVertices }));
+const inBounds = (rule, count) => (rule.min === undefined || count >= rule.min) && (rule.max === undefined || count <= rule.max);
+export function goodsMaterials(asset) {
+  const out = new Set();
+  const bounded = new Map();
+  (asset?.materials || []).forEach((material, index) => {
+    if (isShadowSheet(material)) out.add(index);
+    const rules = GOODS_RULES.filter((rule) => rule.test.test(String(material?.name || "")));
+    if (!rules.length) return;
+    if (rules.some((rule) => rule.min === undefined && rule.max === undefined)) out.add(index);
+    else bounded.set(index, { rules, goods: 0, total: 0 });
+  });
+  if (bounded.size) {
+    for (const mesh of asset.meshes || []) {
+      const entry = bounded.get(mesh.material);
+      if (!entry) continue;
+      const count = mesh.positions ? mesh.positions.length / 3 : 0;
+      entry.total += count;
+      if (entry.rules.some((rule) => inBounds(rule, count))) entry.goods += count;
+    }
+    for (const [index, entry] of bounded) if (entry.total && entry.goods * 2 >= entry.total) out.add(index);
+  }
+  return out;
+}
+
+/**
+ * Части сцены без вещей с этими номерами сущностей (`part.entity`); `null` — прятать нечего. Сетки сцены магазинов номеров
+ * сущностей не несут (`encodeShopScene` без `entities`), поэтому прячутся части целиком (`ModelStage` `parts`), а не сущности.
+ */
+export function partsWithout(asset, entities) {
+  const hidden = new Set(entities);
+  if (!asset || !hidden.size) return null;
   return asset.parts.map((part, index) => (hidden.has(part.entity) ? -1 : index)).filter((index) => index >= 0);
 }
 

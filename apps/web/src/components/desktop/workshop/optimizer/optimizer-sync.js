@@ -38,7 +38,7 @@
  * записи нового возвращает прежний.
  */
 
-import { optimizationLayerTitle } from "@modovik/optimizer/layer-ids.js";
+import { expandOptimizationLayers, optimizationLayerTitle } from "@modovik/optimizer/layer-ids.js";
 import { createOptimizerProfile } from "@modovik/optimizer";
 import { optimizationCardParts } from "@modovik/optimizer/cards.js";
 import {
@@ -243,10 +243,12 @@ export async function syncOptimizerProfile(target, { locale = "ru", forceScatter
  */
 export async function syncOptimizationLayers(layers) {
   const target = installedOptimizationLayers();
-  for (const [layerId, on] of Object.entries(layers)) {
-    if (on) target.add(layerId);
-    else target.delete(layerId);
-  }
+  /* Прежнее имя цельного слоя в работе — это все его части. */
+  for (const [layerId, on] of Object.entries(layers))
+    for (const part of expandOptimizationLayers([layerId])) {
+      if (on) target.add(part);
+      else target.delete(part);
+    }
   return installOptimizationSet({ layers: [...target] });
 }
 

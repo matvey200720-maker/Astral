@@ -212,15 +212,127 @@
   overflow: hidden;
 }
 
-.fx-frame[data-fx-fill] > .fx-frame-box {
+.fx-frame[data-fx-fill] > .fx-frame-box,
+.fx-frame[data-fx-fill] .fx-frame-area > .fx-frame-box {
   position: absolute;
   top: 50%;
   left: 50%;
   translate: -50% -50%;
 }
 
+/*
+ * Строка выбора под кадром (`FxLoopBar.jsx`, владелец 17.12.2026: «строка под кадром, кадр чистый»). Рамка хозяина держит прежнее место, внутри — колонка: место
+ * картинки (`.fx-frame-area`, его мерит `useFrameBox`) и строка под ним. Картинка ужимается над строкой, на самой картинке органов нет.
+ */
+.fx-frame-column {
+  display: flex;
+  flex-direction: column;
+  place-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fx-frame-area {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fx-frame[data-fx-fill] .fx-frame-area {
+  overflow: hidden;
+}
+
+/* Лёгкие сегменты без общей подложки, выбранный — светлым; строк столько, сколько просит ширина. */
+.fx-bar-under {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  max-width: 100%;
+  padding: 8px 12px 10px;
+}
+
+/* Тонкая черта между органами; перед тем, кто начал новый ряд, она прячется (`data-line-break`), но место держит — перенос от неё не меняется. */
+.fx-bar-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--astral-line-strong);
+}
+
+.fx-bar-sep[data-line-break] {
+  visibility: hidden;
+}
+
+.fx-bar-under > .fx-bar-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-bar-under .ui-segmented.fx-bar-group {
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.fx-bar-under .fx-bar-group .ui-segment {
+  min-block-size: var(--astral-control-h-xs);
+  padding: 0 9px;
+  border-radius: var(--astral-radius-sm);
+  color: var(--astral-ink-faint);
+  font-size: var(--astral-text-small);
+}
+
+/* Запас ширины под жирную подпись выбранной кнопки (`FxLoopBar`, `steadyLabels`): невидимая жирная копия во второй строке нулевой высоты — ширина кнопки одна при любом выделении. */
+.fx-bar-under .fx-bar-text {
+  display: inline-grid;
+  grid-template-columns: auto;
+  justify-items: center;
+}
+
+.fx-bar-under .fx-bar-text::after {
+  content: attr(data-text) / "";
+  grid-row: 2;
+  block-size: 0;
+  visibility: hidden;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.fx-bar-under .fx-bar-group .ui-segment:hover {
+  color: var(--astral-ink-muted);
+}
+
+.fx-bar-under .fx-bar-group .ui-segment.is-active {
+  background: var(--astral-surface-hover);
+  color: var(--astral-ink);
+  font-weight: 600;
+}
+
+/* Высота ряда — высота сегментов (`--astral-control-h-xs`): «Повторить» не выше их, и ряд под галереей страницы мода (`.xw-bar-row`) держит ту же высоту без строки. */
+.fx-bar-under .fx-bar-again {
+  inline-size: var(--astral-control-h-xs);
+  block-size: var(--astral-control-h-xs);
+  min-block-size: var(--astral-control-h-xs);
+  padding: 0;
+}
+
 /* Постер петли (ниже) в кадре на всё место — тоже без скругления, как холст. */
 .fx-frame[data-fx-fill] .fx-frame-canvas,
+.fx-frame[data-fx-fill] .fx-frame-hold,
 .fx-frame[data-fx-fill] .fx-frame-poster {
   border-radius: 0;
 }
@@ -236,8 +348,34 @@
   border-radius: calc(var(--astral-radius-lg) - 4px);
 }
 
+/*
+ * Последний кадр прежней петли на смене кнопками строки (`FxLoopStage`, `holdFrame`): стоит поверх холста, пока новая петля не нарисовала свой кадр, затем
+ * быстро растворяется. Постера новой записи между ними нет — кадр меняется один раз (17.12.2026, «камера прыгает»).
+ */
+.fx-frame-box > canvas.fx-frame-hold {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: calc(var(--astral-radius-lg) - 4px);
+  visibility: hidden;
+}
+
+.fx-frame-box > canvas.fx-frame-hold[data-hold="on"] {
+  visibility: visible;
+  opacity: 1;
+  transition: none;
+}
+
+.fx-frame-box > canvas.fx-frame-hold[data-hold="fade"] {
+  visibility: visible;
+  opacity: 0;
+  transition: opacity var(--astral-duration-fast) var(--astral-ease);
+}
+
 /* Пока кадра записи на холсте нет, экранные слои хозяина спрятаны: холст килл-эффекта без кадра под собой непрозрачно чёрный и закрыл бы постер. */
-.fx-frame-box[data-fx-undrawn] > :not(.fx-frame-canvas, .fx-frame-poster) {
+.fx-frame-box[data-fx-undrawn] > :not(.fx-frame-canvas, .fx-frame-poster, .fx-frame-hold) {
   visibility: hidden;
 }
 

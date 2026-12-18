@@ -56,7 +56,7 @@ export const initialState = () =>
   rec(
     ["mode", "install"], ["lang", "ru"], ["screen", "boot"], ["frame", "custom"], ["init", null],
     ["code", ""], ["rejected", []], ["truncated", false], ["submitting", false], ["fieldError", null],
-    ["choosingDir", false], ["folderError", null], ["notice", null], ["lastCode", ""], ["confirm", null],
+    ["choosingDir", false], ["folderError", null], ["notice", null], ["lastCode", ""], ["discord", false], ["confirm", null],
     ["confirmed", null], ["selected", null],
     ["options", rec(["desktopShortcut", true], ["startMenu", true])],
     ["download", freshDownload()],
@@ -184,12 +184,45 @@ function confirmedPatch(s, data) {
   });
 }
 
+// Событие хоста «подтверждено» и ответ submitCode — два отдельных сообщения, порядок не обещан: в хосте событие шлёт
+// горутина опроса, ответ возвращает сам вызов (проверено на настоящем окне: ответ приходит первым). Код сайта сервер
+// уже подтвердил, поэтому после ответа событие ждём (его шлют сразу), а не рисуем «подтвердите в браузере».
+const CONFIRM_GRACE_MS = 1500;
+
+function untilConfirmed(store, before, ms) {
+  return new Promise((resolve) => {
+    let timer = 0;
+    let stop = () => {};
+    const done = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    stop = store.subscribe((s) => {
+      if (s.confirmed !== before || s.screen !== "welcome") done();
+    });
+    timer = setTimeout(done, ms);
+  });
+}
+
+// Новый поток (открытый режим, код в имени файла): человек нажал «Установить» на первом экране и выбрал там же ярлыки.
+// Подтверждение пришло, пока кнопка занята, ветка одна и места хватает: отдельного экрана «готово к установке» нет, сразу скачивание.
+// Не для входа через Discord (s.discord): там человек выбирает ярлыки на экране «готово к установке» после подтверждения на сайте.
+function installsAtOnce(s, data) {
+  if (!(s.init?.open === true && s.init?.openCode === true && s.submitting && s.discord !== true)) return false;
+  if (branchList(data).length > 1) return false;
+  const { requiredBytes: need, freeBytes: free } = data ?? {};
+  return !(Number.isFinite(need) && Number.isFinite(free) && need > free);
+}
+
 // Правила событий хоста: (имя, состояние, данные) → патч или null.
 // Ни одно правило не сверяется с текущим экраном: экран определяет последнее событие.
 function eventPatch(name, s, d) {
   switch (name) {
-    case "activation.confirmed":
-      return confirmedPatch(s, d);
+    case "activation.confirmed": {
+      const patch = confirmedPatch(s, d);
+      return installsAtOnce(s, d) ? { ...patch, screen: s.screen } : patch;
+    }
     case "activation.expired":
       return at("welcome", { notice: "expired", submitting: false, code: s.lastCode || s.code, ...nulls("confirm") });
     case "connection": {
@@ -316,21 +349,28 @@ export function createApp({ bridge, params = new URLSearchParams(), storage = wi
     }
   }
 
-  async function submitCode() {
+  async function submitCode(options) {
     const snapshot = store.get();
     const body = snapshot.code;
     // Открытый режим (init().open): кода нет, хост берёт его из имени файла или спрашивает подтверждение в браузере.
     const open = snapshot.init?.open === true;
     if (snapshot.submitting || (!open && !isCodeComplete(body))) return undefined;
-    put({ lastCode: body, submitting: true, ...nulls("fieldError", "notice") });
+    // Вход через Discord (17.12.2026): кода в имени нет или он отказан, хост начинает установку без кода, сайт привязывает её.
+    const discord = open && (options?.discord === true || snapshot.init?.openCode !== true);
+    put({ lastCode: body, submitting: true, discord, ...nulls("fieldError", "notice") });
     const before = snapshot.confirmed;
-    const res = await outcome("submitCode", () => (open ? {} : { code: fullCode(body) }));
+    const res = await outcome("submitCode", () => (!open ? { code: fullCode(body) } : discord ? { discord: true } : {}));
     if (res.failed) {
       put(codeRefusedPatch(res.err));
       return undefined;
     }
-    // Код сайта сервер подтверждает сам: событие activation.confirmed приходит раньше ответа, и экран уже ушёл дальше.
+    // Код сайта сервер подтверждает сам: событие activation.confirmed приходит раньше ответа или сразу за ним.
+    if (open && !discord && snapshot.init?.openCode === true && store.get().confirmed === before) {
+      await untilConfirmed(store, before, CONFIRM_GRACE_MS);
+    }
     if (store.get().confirmed !== before) {
+      // Экран остался первым (installsAtOnce): скачивание сразу, а кнопка отпускается уже на экране скачивания.
+      if (open && !discord && snapshot.init?.openCode === true && store.get().screen === "welcome") await startInstall();
       put({ submitting: false });
       return undefined;
     }

@@ -212,16 +212,46 @@ export function FirstRunHello({
   );
 }
 
-/** Ожидание браузера: что уже сделано, что ждём, как выйти. `link` — ссылка входа, `slow` — Discord отвечает долго. */
+/**
+ * Ожидание браузера: что уже сделано, что ждём, как выйти. `link` — ссылка входа, `slow` — Discord отвечает долго.
+ * `browser` — что с браузером по слову главного процесса: "opening" (открываем), "opened" (открылся — есть доказательство),
+ * "failed" (не открылся: ни браузера по умолчанию, ни запасных) или "" (не знаем — главный процесс старее окна: как раньше).
+ * Шаг «Открыли браузер» стоит с галочкой только когда браузер правда открылся; не открылся — честное состояние и
+ * «Скопировать ссылку» главной кнопкой (17.12.2026, тикет: в Windows нет браузера по умолчанию).
+ */
 export function FirstRunWait({
   link,
   copied,
   slow,
+  browser = "",
   onCancel,
   onReopen,
   onCopy,
 }) {
   useTr();
+  const failed = browser === "failed";
+  const opening = browser === "opening";
+  const reopenButton = (
+    <Button
+      size="sm"
+      className="fr-sm"
+      icon={<FrIcon name="ext" />}
+      onClick={onReopen}
+    >
+      {tr("Открыть ещё раз")}
+    </Button>
+  );
+  const copyButton = (
+    <Button
+      size="sm"
+      variant={failed ? "primary" : undefined}
+      className={failed ? "fr-sm fr-main" : "fr-sm"}
+      icon={<FrIcon name="copy" />}
+      onClick={onCopy}
+    >
+      {tr("Скопировать ссылку")}
+    </Button>
+  );
   return (
     <>
       <FrHead
@@ -232,7 +262,10 @@ export function FirstRunWait({
           "Discord спросит разрешение — это пара секунд. Окно Astral подождёт.",
         )}
       />
-      <FrGlass aria-labelledby="first-run-title" aria-busy="true">
+      <FrGlass
+        aria-labelledby="first-run-title"
+        aria-busy={failed ? undefined : "true"}
+      >
         <div className="fr-stat" role="status">
           <span className="fr-dcg">
             <FrIcon name="dc" />
@@ -240,20 +273,39 @@ export function FirstRunWait({
           <div>
             <b>{tr("Входим через Discord…")}</b>
             <small>
-              {tr("Браузер открыт — закончи вход там и вернись сюда.")}
+              {failed
+                ? tr(
+                    "Скопируй ссылку и открой её в любом браузере — вход продолжится сам.",
+                  )
+                : opening
+                  ? tr("Открываем браузер…")
+                  : tr("Браузер открыт — закончи вход там и вернись сюда.")}
             </small>
           </div>
         </div>
         <ol className="fr-prog">
-          <li className="is-done">
+          <li className={failed ? "is-fail" : opening ? "is-now" : "is-done"}>
             <span className="fr-m">
-              <FrIcon name="ok" />
+              <FrIcon
+                name={failed ? "alert" : opening ? "spin" : "ok"}
+                className={opening ? "fr-spin" : undefined}
+              />
             </span>
-            <span>{tr("Открыли браузер")}</span>
+            <span>
+              {failed
+                ? tr("Браузер не открылся")
+                : opening
+                  ? tr("Открываем браузер…")
+                  : tr("Открыли браузер")}
+            </span>
           </li>
-          <li className="is-now">
+          <li className={failed || opening ? undefined : "is-now"}>
             <span className="fr-m">
-              <FrIcon name="spin" className="fr-spin" />
+              {failed || opening ? (
+                <u />
+              ) : (
+                <FrIcon name="spin" className="fr-spin" />
+              )}
             </span>
             <span>
               {tr("Подтверди вход в Discord")}
@@ -267,7 +319,23 @@ export function FirstRunWait({
             <span>{tr("Входим в Astral")}</span>
           </li>
         </ol>
-        {link && slow ? (
+        {failed ? (
+          <div className="fr-al is-note" role="status">
+            <FrIcon name="alert" />
+            <div>
+              <p>
+                {tr(
+                  "Windows не открыл ссылку: возможно, не выбран браузер по умолчанию.",
+                )}
+              </p>
+              <p>
+                {tr(
+                  "Выбери его в Параметрах: Приложения → Приложения по умолчанию.",
+                )}
+              </p>
+            </div>
+          </div>
+        ) : link && slow ? (
           <div className="fr-al is-note" role="status">
             <FrIcon name="wifi" />
             <div>
@@ -289,24 +357,21 @@ export function FirstRunWait({
             <span>
               {copied
                 ? tr("Ссылка скопирована — вставь её в браузер")
-                : tr("Браузер не открылся?")}
+                : failed
+                  ? tr("Вставь ссылку в любой браузер")
+                  : tr("Браузер не открылся?")}
             </span>
-            <Button
-              size="sm"
-              className="fr-sm"
-              icon={<FrIcon name="ext" />}
-              onClick={onReopen}
-            >
-              {tr("Открыть ещё раз")}
-            </Button>
-            <Button
-              size="sm"
-              className="fr-sm"
-              icon={<FrIcon name="copy" />}
-              onClick={onCopy}
-            >
-              {tr("Скопировать ссылку")}
-            </Button>
+            {failed ? (
+              <>
+                {copyButton}
+                {reopenButton}
+              </>
+            ) : (
+              <>
+                {reopenButton}
+                {copyButton}
+              </>
+            )}
           </div>
         ) : null}
         <Button variant="ghost" className="fr-ghost" onClick={onCancel}>

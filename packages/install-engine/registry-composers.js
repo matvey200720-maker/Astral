@@ -355,8 +355,10 @@ export async function composeAstralContentRegistry({
     if (!registrations.includes(container)) registrations.push(container);
   }
   const baseXml = base.path;
+  /* Контейнеры каталога в носителе встают в общий ряд по возрасту (`overflow-order.js`). */
+  const overflow = archiveTarget === ASTRAL_UPDATE_TARGET && carrierRegistrations.length ? (await import("./overflow-order.js")).interleaveOverflow(target, registrations, carrierRegistrations, archive) : null;
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ base: await sha256File(baseXml), registrations, ...(carrierRegistrations.length ? { carrierRegistrations } : {}) }))
+    .update(JSON.stringify({ base: await sha256File(baseXml), registrations, ...(carrierRegistrations.length ? { carrierRegistrations } : {}), ...(overflow ? { overflow: overflow.ordered } : {}) }))
     .digest("hex");
   const output = path.join(
     paths.payloads,
@@ -371,8 +373,8 @@ export async function composeAstralContentRegistry({
       const xml = mergeAstralContentXml(
         await fs.readFile(baseXml, "utf8"),
         registrations,
-        carrierRegistrations,
-        { keepOrder: true },
+        overflow ? overflow.rest : carrierRegistrations,
+        { keepOrder: true, ...(overflow ? { interleaved: overflow.ordered } : {}) },
       );
       await fs.writeFile(stage, xml, "utf8");
       await fs.rename(stage, output);

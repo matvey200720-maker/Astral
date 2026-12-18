@@ -45,6 +45,7 @@ import ColourEffectField from "../colour-effects/ColourEffectField.jsx";
 import ShopsPlacesMap from "./ShopsPlacesMap.jsx";
 import ShopsPresets from "./ShopsPresets.jsx";
 import { SHOP_SWATCHES, categoryLabel, fill, interiorLine, plural } from "./shops-text.js";
+import { goodsCountOf } from "./shops-goods.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import SectionHeading from "../section-help.jsx";
 
@@ -88,10 +89,39 @@ function everywhere(interior) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Товар на полках (слово владельца 15.12.2026): «убрать объекты с полок, чтобы они прям пропадали»
+ * ------------------------------------------------------------------ */
+
+const GOODS_MODES = () => [
+  { value: "stock", label: tr("Как в игре") },
+  { value: "none", label: tr("Убрать товар") },
+];
+
+/* Один выключатель на всю работу: товар уходит из всех помещений сразу, а пункт «Магазины» в «Оптимизации» включается тем же нажатием. */
+function GoodsSection({ project, interior, onNoGoods }) {
+  useTr();
+  const noGoods = project.noGoods === true;
+  const count = goodsCountOf(interior?.id);
+  return (
+    <Section
+      id="goods"
+      title={tr("Товар на полках")}
+      note={count > 0 ? fill(tr("Вещей на полках здесь: {0}"), count) : tr("Здесь товара нет")}
+      help={[
+        tr("Бутылки, журналы, сигареты, коробки и вся одежда на вешалках и стенах пропадают сразу во всех помещениях. Мебель, прилавки и свет остаются."),
+        tr("Заодно включается пункт «Магазины» в «Оптимизации» каталога: тот же список, второго нет. Выключить его можно там."),
+      ]}
+    >
+      <SegmentedControl label={tr("Товар на полках")} size="sm" value={noGoods ? "none" : "stock"} options={GOODS_MODES()} onChange={(value) => onNoGoods(value === "none")} />
+    </Section>
+  );
+}
+
+/* ------------------------------------------------------------------ *
  * Помещение
  * ------------------------------------------------------------------ */
 
-function PlaceTool({ project, interiorId, onInterior, onCopy }) {
+function PlaceTool({ project, interiorId, onInterior, onCopy, onNoGoods }) {
   useTr();
   const interior = shopInterior(interiorId);
   const siblings = shopInteriorsOf(interior?.category);
@@ -124,6 +154,7 @@ function PlaceTool({ project, interiorId, onInterior, onCopy }) {
           ))}
         </ListGroup>
       )}
+      <GoodsSection project={project} interior={interior} onNoGoods={onNoGoods} />
       <Section id="where" title={tr("Где стоит")} help={everywhere(interior)}>
         {instances.length > 0 && (
           <>
@@ -366,8 +397,8 @@ function TemplatesTool({ project, interiorId, onPreset, onInteriorStandard, onSt
   );
 }
 
-export default function ShopsInspector({ tool, project, interiorId, focus = null, onInterior, onCopy, onSurface, onSurfacesStandard, onPreset, onInteriorStandard, onStandard, onLight }) {
-  if (tool === "place") return <PlaceTool project={project} interiorId={interiorId} onInterior={onInterior} onCopy={onCopy} />;
+export default function ShopsInspector({ tool, project, interiorId, focus = null, onInterior, onCopy, onSurface, onSurfacesStandard, onPreset, onInteriorStandard, onStandard, onLight, onNoGoods }) {
+  if (tool === "place") return <PlaceTool project={project} interiorId={interiorId} onInterior={onInterior} onCopy={onCopy} onNoGoods={onNoGoods} />;
   if (tool === "light") return <LightTool project={project} interiorId={interiorId} onLight={onLight} />;
   if (tool === "surfaces") return <SurfacesTool project={project} interiorId={interiorId} focus={focus} onSurface={onSurface} onSurfacesStandard={onSurfacesStandard} />;
   return <TemplatesTool project={project} interiorId={interiorId} onPreset={onPreset} onInteriorStandard={onInteriorStandard} onStandard={onStandard} />;

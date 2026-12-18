@@ -1,5 +1,6 @@
 import * as lazy from "./lazy-page.jsx";
 import { modOpeningFallback } from "./catalog/mod-opening-fallback.jsx";
+import { astralReshadeEnabled } from "../../features/astral-reshade/enabled.js";
 
 // Пути в import() нельзя прятать в таблицы: бандлер режет куски по литералам.
 const feature = (name, loader) => lazy.featurePage(loader, name);
@@ -12,7 +13,13 @@ function loadCatalogPages() {
 export const OptimizationPage = feature("OptimizationPage", () =>
   import("../../features/optimization/index.js"),
 );
-export const ReshadePage = feature("ReshadePage", () => import("../../features/reshade/index.js"));
+const ClassicReshadePage = feature("ReshadePage", () => import("../../features/reshade/index.js"));
+const AstralReshadePage = feature("AstralReshadePage", () =>
+  import("../../features/astral-reshade/index.js"),
+);
+/* Страница под ключом раздела `reshade` (15.12.2026): на альфе — «Astral ReShade», на остальных каналах прежняя «ReShade · DLSS 5». Решает мост окна, а он не меняется, пока окно живо, —
+   поэтому выбор один раз при загрузке модуля: роутер (`DesktopPageRouter.jsx`, потолок 80 строк) и подтяжка в простое (`HEAVY`) получают одну страницу и не знают о второй. */
+export const ReshadePage = astralReshadeEnabled() ? AstralReshadePage : ClassicReshadePage;
 export const GameSettingsPage = feature("GameSettingsPage", () =>
   import("../../features/game-settings/index.js"),
 );

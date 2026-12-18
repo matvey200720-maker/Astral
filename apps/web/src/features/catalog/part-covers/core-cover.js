@@ -19,8 +19,20 @@ const STORE = Object.freeze({ effect: "effects", emitter: "emitters", particle: 
 /* Обложка компонента «Эффекты» редукса (владелец 12.11.2026: «поймать момент, когда эффект уже вылетает, чтобы было видно, что это за эффекты»): попадание
    в тело так, как его сыграет ядро автора. Не стратегия установки — только вид обложки; файлы готовит печь (`cover-stage.js: authorHitFiles`). */
 export const AUTHOR_HIT = "author-hit-v1";
-/* Имя, под которым сцена кадра играет эффект зоны «тело» спереди (`impact-clones.js: cloneName`). */
-const BODY_FRONT_CLONE = "astral_preview_body_front";
+/**
+ * Имя, под которым сцена кадра и живая петля играют правило автора в зоне (`impact-clones.js: cloneName`): спереди, у входа пули. Правило, которое таблица крови автора
+ * ставит только на выход (`merge.side: "exit"`, `cover-stage.js: hitRuleSides`), — за спиной, как в игре: NICK REDUX V4 (16.12.2026), дым шёл из груди.
+ */
+export const authorCloneName = (zone, merge) => `astral_preview_${zone}_${merge?.side === "exit" ? "back" : "front"}`;
+/**
+ * Клоны зоны под правила автора: `[{ name, rule }]`. Обычно один; у автора с эффектом и на входе, и на выходе пули (`merge.exit`, `cover-stage.js: bodyExitRule`)
+ * второй стоит за спиной, как в игре. У правила на одном выходе спина уже занята им самим.
+ */
+export function authorClones(zone, merge) {
+  const clones = [{ name: authorCloneName(zone, merge), rule: String(merge?.rule || "") }];
+  if (merge?.exit && merge.side !== "exit") clones.push({ name: authorCloneName(zone, { side: "exit" }), rule: String(merge.exit) });
+  return clones;
+}
 /* Что играет сцена трассера: вспышка ствола карабина, штатный след, попадание в стену (`combat-shot-fx.js`) — и где это видно на кадре. */
 export const TRACER_SCENE_PLAYS = Object.freeze(["muz_assault_rifle", "bullet_tracer", "bul_concrete"]);
 const SPOT = Object.freeze({ muz_assault_rifle: "muzzle", bullet_tracer: "muzzle", bul_concrete: "impact" });
@@ -199,7 +211,11 @@ export function coreCoverPlan(base, card) {
     /* Ядро сцены — штатное, поверх него всё, что выгружено из ядра автора (правило, его излучатели и частицы под своими именами), и то же правило под
        именем клона зоны «тело»: сцена играет попадание именно им, слоёв мастерской у зоны нет. */
     const { copy, core } = authorImpactCopy(base, card);
-    core.effects = { ...core.effects, [BODY_FRONT_CLONE]: structuredClone(effect) };
+    core.effects = { ...core.effects };
+    for (const clone of authorClones("body", card.merge)) {
+      const played = card.ownExport.effects[clone.rule];
+      if (played) core.effects[clone.name] = structuredClone(played);
+    }
     /* `blankOk`: правило автора может ничего не рисовать (листы — пустышки, «оптимизация» крови) — кадр выстрела без эффекта честнее чужой картинки.
        Сравнивается с выстрелом ВОВСЕ без эффекта зоны (`withoutZones` молчит, клона в базе игры нет): отличие — ровно то, что рисует автор, а не
        «штатная кровь пропала». `fine`: эффект автора бывает с ладонь (чёрные брызги GODMODE) — мерить тонко, снимать крупно. `scatter`: миг — разлёт, а не раскрытие

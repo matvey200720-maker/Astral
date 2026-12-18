@@ -91,8 +91,14 @@ const ownTraceRulePackage = (ownRuleEntries) =>
   ownRuleEntries.every(
     (item) => Array.isArray(item.merge.rules) && item.merge.rules.length > 0 && item.merge.rules.every((rule) => TRACER_CORE_RULES.includes(String(rule).toLowerCase())),
   );
-/* Словари Rockstar вне ядра, из которых установщик берёт листы игры игрока для своих правил автора. */
-const OWN_GAME_DICTIONARIES = new Set(["scr_rcbarry2"]);
+/* Лист игры для своих правил автора или `null`; правило — `manifest-authority: readGameSheets`. */
+const ownGameSheet = (sheet) => {
+  const { texture, dictionary, stockTexture, ...rest } = sheet || {};
+  const name = String(texture || "");
+  if (Object.keys(rest).length || !OWN_RULE_NAME.test(name) || !["scr_rcbarry2", "core"].includes(dictionary)) return null;
+  if (stockTexture === undefined) return dictionary === "core" ? null : { texture: name, dictionary };
+  return typeof stockTexture === "string" && OWN_RULE_NAME.test(stockTexture) && stockTexture.toLowerCase() !== name.toLowerCase() ? { texture: name, dictionary, stockTexture } : null;
+};
 const CLIP_REGIONS_ENTRY_PATTERN = /^common\/data\/effects\/ptxclipregions\.dat$/i;
 /* Метаданные звука, которые правит `audio-rel-patch-v1`: звуки (dat54),
    настройки игры (dat151) и категории звука (dat22, «Окружение» студии
@@ -419,14 +425,7 @@ function normalizeEntryMerge(value) {
       rules.some((rule) => !OWN_RULE_NAME.test(rule) || `${prefix}${rule}`.length > 55) ||
       !Array.isArray(gameSheets) ||
       gameSheets.length > 32 ||
-      gameSheets.some(
-        (sheet) =>
-          !sheet ||
-          typeof sheet !== "object" ||
-          Object.keys(sheet).some((key) => !["texture", "dictionary"].includes(key)) ||
-          !OWN_RULE_NAME.test(String(sheet.texture || "")) ||
-          !OWN_GAME_DICTIONARIES.has(sheet.dictionary),
-      )
+      !gameSheets.every(ownGameSheet)
     ) {
       throw new Error("Некорректная политика своих правил автора в ядре эффектов.");
     }
@@ -437,7 +436,7 @@ function normalizeEntryMerge(value) {
       slot,
       prefix,
       rules,
-      ...(gameSheets.length ? { gameSheets: gameSheets.map((sheet) => ({ texture: String(sheet.texture), dictionary: sheet.dictionary })) } : {}),
+      ...(gameSheets.length ? { gameSheets: gameSheets.map(ownGameSheet) } : {}),
       ...(swapSheets.length ? { swapSheets: [...swapSheets] } : {}),
       ...(gameTextures.length ? { gameTextures: [...gameTextures] } : {}),
     };
@@ -709,7 +708,7 @@ export function stripAstralDlcListXml(xml) {
 /* `carrierEntries` — контейнеры в носителе `update2.rpf`: строки с корнем `update2:/%PLATFORM%/astral` (`carrier-targets.js`), форма та же, что у `update:/…`.
    `keepOrder` — `archiveEntries` уже стоят в порядке регистрации (`container-order.js`: «что поставил позже, то главнее», слово владельца 27.11.2026), и сортировка по имени их не переставляет;
    по умолчанию имена сортируются, как всегда. Носители в любом режиме идут по имени. */
-export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = [], { keepOrder = false } = {}) {
+export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = [], { keepOrder = false, interleaved = null } = {}) {
   const source = String(xml || "");
   if (/<!DOCTYPE\b|<!ENTITY\b/i.test(source)) {
     throw new Error(
@@ -750,7 +749,8 @@ export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = [], 
     }
     return names;
   };
-  const entries = namesOf(archiveEntries, keepOrder === true);
+  /* `interleaved` — `[{ entry, carrier }]`: общий ряд (`overflow-order.js`). */
+  const entries = interleaved?.length ? namesOf(interleaved.map((item) => item.entry), true) : namesOf(archiveEntries, keepOrder === true);
   const carriers = namesOf(carrierEntries);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   /* Регистрации прежних сборок (в том числе с заглавной `Astral`) снимаются
@@ -758,7 +758,7 @@ export function mergeAstralContentXml(xml, archiveEntries, carrierEntries = [], 
      её прочтёт игра. */
   let result = stripAstralContentXml(source).xml;
   const registered = [
-    ...entries.map((entry) => `${ASTRAL_REGISTRATION_ROOT}/${entry}`),
+    ...entries.map((entry, at) => `${interleaved?.[at]?.carrier ? CARRIER_REGISTRATION_ROOT : ASTRAL_REGISTRATION_ROOT}/${entry}`),
     ...carriers.map((entry) => `${CARRIER_REGISTRATION_ROOT}/${entry}`),
   ];
   for (const filename of registered) {

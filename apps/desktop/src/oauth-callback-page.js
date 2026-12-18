@@ -129,10 +129,10 @@ const star = (n) => {
 };
 const SKY = Array.from({ length: 40 }, (_, index) => star(index + 1)).join("");
 
-export function oauthCallbackPage({ ok, refused = false, language = "ru" }) {
+export function oauthCallbackPage({ ok, refused = false, words, language = "ru" }) {
   const lang = LANGUAGES.includes(language) ? language : "ru";
   const outcome = ok ? "ok" : refused ? "refused" : "bad";
-  const [title, text] = WORDS[lang][outcome];
+  const [title, text] = words || WORDS[lang][outcome];
   const tone = ok ? "ok" : "bad";
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

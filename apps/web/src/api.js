@@ -1239,7 +1239,14 @@ export async function applyAnimals(input) {
  * NPC (13.12.2026, только Astral Alpha и dev): список и тело педа читает поток чтения игры, план собирает заплатки в том же потоке,
  * «Применить» кладёт их в `update.rpf`, «Убрать из игры» удаляет. Моста нет (beta, release, браузер) — редактора нет.
  */
-const NPC_ONLY_DESKTOP = "NPC ставятся только в Astral Desktop — перезапустите приложение, если оно уже открыто.";
+/* Окно показывает слова по коду `NPC_DESKTOP` (`features/workshop/npc-editor/npc-install-text.js`); русский текст — запасной. */
+const npcOnlyDesktop = () =>
+  Object.assign(
+    new Error(
+      "NPC_DESKTOP: NPC ставятся только в Astral Desktop — перезапустите приложение, если оно уже открыто.",
+    ),
+    { code: "NPC_DESKTOP" },
+  );
 export function npcSupported() {
   return typeof desktopBridge()?.applyNpc === "function";
 }
@@ -1264,19 +1271,32 @@ export async function readNpcTrack(input) {
   if (!desktop?.readNpcTrack) return null;
   return desktop.readNpcTrack(input);
 }
+/**
+ * «Своя модель» NPC (14.12.2026): `.glb` игрока подгоняется под штатного педа в главном процессе. Один канал, действие в
+ * заявке: `choose` (окно выбора файла), `height`, `cancel`, `clear`, `state`. Ответ — `{ ok, state?, code? }`: отказ — код,
+ * текст пишет окно. Моста с этим словом нет (всё, кроме разработки) — функции нет.
+ */
+export function ownNpcModelSupported() {
+  return typeof desktopBridge()?.ownNpcModel === "function";
+}
+export async function ownNpcModel(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.ownNpcModel) return null;
+  return desktop.ownNpcModel(input);
+}
 export async function planNpc(input) {
   const desktop = desktopBridge();
-  if (!desktop?.planNpc) throw new Error(NPC_ONLY_DESKTOP);
+  if (!desktop?.planNpc) throw npcOnlyDesktop();
   return desktop.planNpc(input);
 }
 export async function applyNpc(input) {
   const desktop = desktopBridge();
-  if (!desktop?.applyNpc) throw new Error(NPC_ONLY_DESKTOP);
+  if (!desktop?.applyNpc) throw npcOnlyDesktop();
   return desktop.applyNpc(input);
 }
 export async function removeNpc(input) {
   const desktop = desktopBridge();
-  if (!desktop?.removeNpc) throw new Error(NPC_ONLY_DESKTOP);
+  if (!desktop?.removeNpc) throw npcOnlyDesktop();
   return desktop.removeNpc(input);
 }
 /*
@@ -1619,6 +1639,40 @@ export async function removeReshade(input) {
   if (!desktop?.removeReshade)
     throw new Error("DLSS 5 снимается только в Astral Desktop.");
   return desktop.removeReshade(input);
+}
+/*
+ * Astral ReShade (15.12.2026, только Astral Alpha): подключение дополнения к ReShade в играх и общий файл настроек
+ * `settings.json`. Методы лежат в `window.modovik.astralReshade` и есть только там, где признак включён
+ * (`apps/desktop/src/astral-reshade-flag.js`); без моста — `null` на чтение и понятный отказ на запись.
+ */
+const astralReshadeOnlyDesktop = () =>
+  tr("Astral ReShade подключается только в приложении");
+export const astralReshadeAvailable = () =>
+  typeof desktopBridge()?.astralReshade?.read === "function";
+export async function readAstralReshade(input) {
+  return desktopBridge()?.astralReshade?.read?.(input) ?? null;
+}
+export async function connectAstralReshade(input) {
+  const astral = desktopBridge()?.astralReshade;
+  if (!astral?.connect) throw new Error(astralReshadeOnlyDesktop());
+  return astral.connect(input);
+}
+export async function disconnectAstralReshade(input) {
+  const astral = desktopBridge()?.astralReshade;
+  if (!astral?.disconnect) throw new Error(astralReshadeOnlyDesktop());
+  return astral.disconnect(input);
+}
+/* Черновик сохранённой работы для наборов (круг C10): тихо, без Astral ReShade и без моста — `null`. */
+export async function astralReshadeDraft(input) {
+  return desktopBridge()?.astralReshade?.draft?.(input) ?? null;
+}
+export async function readAstralReshadeSettings() {
+  return desktopBridge()?.astralReshade?.readSettings?.() ?? null;
+}
+export async function writeAstralReshadeSettings(input) {
+  const astral = desktopBridge()?.astralReshade;
+  if (!astral?.writeSettings) throw new Error(astralReshadeOnlyDesktop());
+  return astral.writeSettings(input);
 }
 /*
  * Настройки графики (задача 15, 06.10.2026): шаблон — в settings.xml игры.
@@ -2915,6 +2969,13 @@ export async function loginAccountLink() {
   const desktop = desktopBridge();
   if (!desktop?.getCloudLoginLink) return "";
   return String((await desktop.getCloudLoginLink()) || "");
+}
+/** Открылся ли браузер входа: "opening" | "opened" | "failed"; пусто — не знаем (вход ничего не ждёт или главный процесс старее окна). */
+export async function loginAccountBrowser() {
+  const desktop = desktopBridge();
+  if (!desktop?.getCloudLoginBrowser) return "";
+  const state = String((await desktop.getCloudLoginBrowser()) || "");
+  return ["opening", "opened", "failed"].includes(state) ? state : "";
 }
 export async function logoutAccount() {
   const desktop = desktopBridge();

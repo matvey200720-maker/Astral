@@ -8,7 +8,9 @@
 
 import {
   OPTIMIZATION_LAYER_IDS,
+  OPTIMIZATION_LEGACY_LAYER_IDS,
   OPTIMIZATION_SET_RECORD_KEY,
+  expandOptimizationLayers,
   optimizationLayerRecordKey,
 } from "@modovik/optimizer/layer-ids.js";
 import { TEXTURE_LEVEL_LAYERS } from "@modovik/optimizer/texture-levels.js";
@@ -32,8 +34,9 @@ function readRecord(storage, key) {
 export function installedOptimizationLayerIds(storage = globalThis.localStorage) {
   if (!storage) return [];
   const set = readRecord(storage, OPTIMIZATION_SET_RECORD_KEY);
-  const standing = new Set(Array.isArray(set?.layers) ? set.layers.map(String) : []);
-  for (const { layerId } of installedOptimizationLayers(storage)) standing.add(layerId);
+  /* Прежний цельный слой (до разреза 13.12.2026) — это все его части: так они и стоят в игре. */
+  const standing = new Set(expandOptimizationLayers(Array.isArray(set?.layers) ? set.layers.map(String) : []));
+  for (const { layerId } of installedOptimizationLayers(storage)) for (const part of expandOptimizationLayers([layerId])) standing.add(part);
   return OPTIMIZATION_LAYER_IDS.filter((layerId) => standing.has(layerId) && !TEXTURE_LEVEL_LAYERS.includes(layerId));
 }
 
@@ -55,7 +58,7 @@ export function installedOptimizationSet(storage = globalThis.localStorage) {
 /** Записи слоёв прежнего вида (каждый слой своим пакетом): `[{ layerId, key, record }]` в порядке раздела. Слоёв набора здесь нет: что стоит в игре, отвечает `installedOptimizationLayerIds`. */
 export function installedOptimizationLayers(storage = globalThis.localStorage) {
   if (!storage) return [];
-  return OPTIMIZATION_LAYER_IDS.map((layerId) => {
+  return [...OPTIMIZATION_LAYER_IDS, ...OPTIMIZATION_LEGACY_LAYER_IDS].map((layerId) => {
     const key = optimizationLayerRecordKey(layerId);
     return { layerId, key, record: readRecord(storage, key) };
   }).filter((item) => item.record);

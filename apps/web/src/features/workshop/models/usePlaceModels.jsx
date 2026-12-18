@@ -45,6 +45,10 @@ export function usePlaceModels({
   onNotice = null,
   /* Чем назвать вещь в списке, если не её формой (`ModelsPanel`, `describe`). */
   describe = null,
+  /* Плашке-картинке — ширина и высота отдельно вместо «Размера» (логотип на стене в «Интерьерах»). */
+  stretchPlates = false,
+  /* «На подставку»: кнопка у модели на полу (интерьер, 16.12.2026). */
+  pedestal = false,
 }) {
   const stageRef = useRef(null);
   const [bounds, setBounds] = useState(null);
@@ -64,6 +68,8 @@ export function usePlaceModels({
     onListPick,
     blocked,
     onNotice,
+    stretchPlates,
+    pedestal,
   });
   const looks = usePlaceModelLooks(edit.items, scene);
   const fixedSize = Boolean(

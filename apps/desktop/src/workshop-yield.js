@@ -156,11 +156,29 @@ const intersect = (own, picked) => ({
   ),
 });
 
-/* Места журнала правки bloodfx.dat мастерской (`bloodJournal`: `{ routes, effects: [{ section, id, changes }] }`). */
-export const journalPlaces = (journal) => ({
-  routes: (journal?.routes || []).map((route) => `${route.table}/${route.bodyPart}/${route.weaponClass}`),
-  effects: Object.fromEntries((journal?.effects || []).map((effect) => [`${effect.section}/${effect.id}`, Object.keys(effect.changes || {})])),
-});
+/*
+ * Места журнала правки bloodfx.dat мастерской (`bloodJournal`: `{ routes, effects: [{ section, id, changes }] }`). Клетка, уведённая маршрутом с записи
+ * X на запись Y (стенд стака S1: дробовик 108 → 105), отнимает и у X те поля, что мастерская правит на Y: попадание на этой клетке было её.
+ */
+export const journalPlaces = (journal) => {
+  const effects = new Map((journal?.effects || []).map((effect) => [`${effect.section}/${effect.id}`, new Set(Object.keys(effect.changes || {}))]));
+  for (const route of journal?.routes || []) {
+    const from = String(route?.previous ?? "");
+    const to = String(route?.entry ?? "");
+    if (!from || !to || from === to) continue;
+    for (const [key, fields] of [...effects]) {
+      const cut = key.lastIndexOf("/");
+      if (key.slice(cut + 1) !== to) continue;
+      const moved = `${key.slice(0, cut)}/${from}`;
+      if (!effects.has(moved)) effects.set(moved, new Set());
+      for (const field of fields) effects.get(moved).add(field);
+    }
+  }
+  return {
+    routes: (journal?.routes || []).map((route) => `${route.table}/${route.bodyPart}/${route.weaponClass}`),
+    effects: Object.fromEntries([...effects].map(([key, fields]) => [key, [...fields].sort()])),
+  };
+};
 
 /*
  * «Выключил свои попадания и применил» (решение владельца 16.12.2026, «удалил свои эффекты → стало обычным»): мастерская вернула по журналу то, что

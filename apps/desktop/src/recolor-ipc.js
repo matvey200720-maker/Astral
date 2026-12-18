@@ -170,7 +170,13 @@ export function registerRecolorIpc({
   arenaModGrant = null,
   /* Источник ключа каталога (`catalogPublicKey`): ключ ставится при первом обращении к правке листов мода (`arena-mod-key.js`). */
   arenaModCatalogKey = null,
+  /* Запрет деревьев и растительности на папке клиента RAGE MP (17.12.2026): по вызову, в стартовый граф не входит; тесты подают свой. */
+  rageGuard = (family, gameRoot) => import("./rage-trees-veg-guard.js").then((guard) => guard.assertNotRageMpFolder(family, gameRoot)),
 }) {
+  /* Только набор «Растительность»: остальные наборы перекраски на RAGE MP ставятся как раньше. */
+  const refuseOnRageMp = async (set, gameRoot) => {
+    if (set === "vegetation") await rageGuard("vegetation", gameRoot);
+  };
   const frameStateDir = createFrameStateDir({ installOptions, log: (entry) => appLog.record(entry) });
   /* После плана и после установки набора собранное не лежит сверх предела кэша человека (18.11.2026): отказ «не помещается»
      оставлял 7,35 ГБ при пределе 2 ГБ. Ответ окну этого не ждёт, сбой уборки работу не роняет. */
@@ -237,17 +243,24 @@ export function registerRecolorIpc({
   handleIpc(IPC.WORKSHOP_PLAN_RECOLOR, (event, input) =>
     trusted(event, async () => {
       const value = safeInput(input);
+      /* Сборка набора — минуты работы на всех ядрах и гигабайты записи (растительность у тестера альфы 0.9.0-beta.108 — 6,5 минуты).
+         Замка записи в игру план не берёт, и фоновая уборка кэша стартовала посреди сборки: её ворота открываются через
+         5 минут после запуска (`housekeeping-gate.js`), а сборку они работой не считали. Теперь уборка ждёт с первого такта
+         плана — и пока идёт проверка RAGE MP, которая грузит свой модуль, — а идущий проход встаёт на следующем блоке (18.11.2026). */
+      const releaseHousekeeping = holdHousekeeping();
+      /* Растительность на папке клиента RAGE MP не собирается вовсе: отказ до плана, а не после минут сборки (17.12.2026, `rage-trees-veg-guard.js`). */
+      try {
+        await refuseOnRageMp(value?.set, value?.gameRoot);
+      } catch (error) {
+        releaseHousekeeping();
+        throw error;
+      }
       const operationId = String(value?.operationId || "").replace(/[^a-z0-9._-]/gi, "").slice(0, 120);
       delete value?.operationId;
       const controller = new AbortController();
       if (operationId) activePlans.set(operationId, controller);
       const previous = planProgress;
       if (operationId) planProgress = { operationId, send: throttledSend((payload) => { if (!event.sender.isDestroyed()) event.sender.send(IPC.WORKSHOP_PLAN_PROGRESS, payload); }) };
-      /* Сборка набора — минуты работы на всех ядрах и гигабайты записи (растительность у тестера альфы 0.9.0-beta.108 — 6,5 минуты).
-         Замка записи в игру план не берёт, и фоновая уборка кэша стартовала посреди сборки: её ворота открываются через
-         5 минут после запуска (`housekeeping-gate.js`), а сборку они работой не считали. Теперь уборка ждёт конца плана,
-         а идущий проход встаёт на следующем блоке (18.11.2026). */
-      const releaseHousekeeping = holdHousekeeping();
       try {
         return await (await service()).plan(value, { signal: controller.signal });
       } catch (error) {
@@ -324,6 +337,8 @@ export function registerRecolorIpc({
       trusted(event, async () => {
         const request = safeInput(input);
         if (request?.set && request.set !== set) throw new Error("Канал другого набора.");
+        /* «Применить» растительности на папке RAGE MP отказывает до записи; пересборка уже стоящей растительности (`registerLayerRebuilder`) идёт мимо этого канала и ничего нового не ставит. */
+        await refuseOnRageMp(set, request?.gameRoot);
         try {
           return await journalInstall(set, async () =>
             (await service()).apply({ ...request, set }, { assertRuntimeSafety: guard.assertRuntimeSafety }),

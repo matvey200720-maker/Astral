@@ -103,10 +103,12 @@ const speed = askedSpeed > 0 ? askedSpeed : idleSpeed;
 const freeze = pick("freeze", "").split(":");
 const rawConfirm = params.get("confirmAfter");
 const confirmAfter = rawConfirm === null ? 3500 : Number(rawConfirm);
+// ?preconfirmed=1 — новый поток (16.12.2026): код из имени файла сервер подтверждает сам, первый опрос сразу отвечает «подтверждено».
+const preconfirmed = params.get("preconfirmed") === "1";
 const hint = pick("hint", null);
 // ?access=open — открытый режим (BRIDGE.md, init().open): кода нет, submitCode принимает пустой код.
 const openAccess = ["open", "open-nocode"].includes(params.get("access"));
-// open-nocode — открытый режим, а в имени файла кода нет: окно просит скачать установщик заново.
+// open-nocode — открытый режим, а в имени файла кода нет (17.12.2026): окно предлагает «Войти через Discord», submitCode({discord:true}).
 const openWithCode = params.get("access") === "open";
 // ?access=open-offline — кода в имени нет, а сервер не ответил: «нет связи с сервером» и «Повторить» (init().access).
 const offlineAccess = params.get("access") === "open-offline";
@@ -267,7 +269,7 @@ const startPolling = async () => {
   const expiring = scenario === "act-expired";
   const flaky = scenario === "net-drop";
   const refused = scenario === "denied";
-  await wait(3000);
+  await wait(preconfirmed ? 200 : 3000);
   if (stale()) return;
   if (expiring) {
     await wait(1500);
@@ -280,7 +282,7 @@ const startPolling = async () => {
     if (stale()) return;
     online(true);
   }
-  await wait(confirmAfter);
+  await wait(preconfirmed ? 0 : confirmAfter);
   if (stale()) return;
   if (refused) {
     fail("BETA_ACTIVATION_DENIED", "poll", rec("httpStatus", 410));
@@ -484,13 +486,13 @@ function initReply() {
       installedNow(),
     ),
   };
-  // Открытый режим — обычный человек с веткой release: папка Astral, версия установщика 1.0.16, чипа ветки нет.
+  // Открытый режим — обычный человек с веткой release: папка Astral, версия установщика 1.0.20, чипа ветки нет.
   if (offlineAccess) values.access = "unreachable";
   if (openAccess) {
     // ?hint=alpha — установщик с именем AstralSetup-alpha-….exe: ветка и папка по подсказке из имени.
     const branch = ["alpha", "beta"].includes(hint) ? hint : "release";
     const folder = { alpha: "Astral Alpha", beta: "Astral Beta", release: "Astral" }[branch];
-    Object.assign(values, rec("channel version installDir hintChannel", branch, "1.0.16", PROGRAMS + folder, branch));
+    Object.assign(values, rec("channel version installDir hintChannel", branch, "1.0.20", PROGRAMS + folder, branch));
     if (scenario === "existing") values.existing = rec("version channel", "1.0.0", branch);
   }
   return Object.fromEntries(words(openAccess ? INIT_KEYS + (openWithCode ? " open openCode" : " open") : offlineAccess ? INIT_KEYS + " access" : INIT_KEYS).map((key) => [key, key === "open" || key === "openCode" ? true : values[key]]));
@@ -522,11 +524,16 @@ const newTicket = () =>
   );
 
 async function submitCode({ code } = {}) {
+  // submitCode({discord:true}) без кода: ответ тот же, что с кодом из имени файла (номер для сверки и адрес сайта).
   await wait(jitter(400, 800));
   const refusal = refusalFor(code);
   if (refusal) throw refusal;
   const heldOnFrame = scene === "confirm" && !SELF_CONFIRMING.includes(scenario);
-  if (scenario !== "hold" && !heldOnFrame) startPolling();
+  // Новый поток: событие «подтверждено» приходит раньше ответа, и экран подтверждения не показывается совсем.
+  if (scenario !== "hold" && !heldOnFrame) {
+    const polling = startPolling();
+    if (preconfirmed) await polling;
+  }
   return newTicket();
 }
 

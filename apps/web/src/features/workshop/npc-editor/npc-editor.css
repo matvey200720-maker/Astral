@@ -122,6 +122,9 @@
 }
 
 .npc-row {
+  /* Пятьсот строк списка педов: что вне экрана, браузер не рисует. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -169,6 +172,83 @@
 
 .npc-empty {
   margin: 12px 4px;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+}
+
+/* --- «Своя модель» (14.12.2026): контур рядом со штатным NPC и отчёт --- */
+
+.npc-own-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.npc-own-silhouette {
+  display: block;
+  width: 100%;
+  height: 220px;
+  border-radius: var(--astral-radius-sm);
+  background: var(--astral-surface-sunken);
+}
+
+.npc-own-stock {
+  fill: var(--astral-ink-faint);
+  stroke: var(--astral-ink-faint);
+  stroke-width: 0.004;
+  stroke-linejoin: round;
+  opacity: 0.55;
+}
+
+.npc-own-custom {
+  fill: var(--astral-accent);
+  stroke: var(--astral-accent);
+  stroke-width: 0.004;
+  stroke-linejoin: round;
+  opacity: 0.75;
+}
+
+.npc-own-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--astral-ink-muted);
+  font-size: var(--astral-text-small);
+}
+
+.npc-own-key::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--astral-ink-faint);
+}
+
+.npc-own-key-custom::before {
+  background: var(--astral-accent);
+}
+
+.npc-own-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.npc-own-report-title {
+  margin: 0;
+  color: var(--astral-ink);
+  font-size: var(--astral-text-small);
+}
+
+.npc-own-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
   color: var(--astral-ink-muted);
   font-size: var(--astral-text-small);
 }

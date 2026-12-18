@@ -14,6 +14,7 @@
 
 import * as THREE from "three";
 import { LOCAL_LIGHT_GLSL, localLightUniforms } from "./ptfx-lights.js";
+import { NEAREST_GLSL, nearestOf } from "./ptfx-nearest.js";
 
 export const MODEL_VERTEX = /* glsl */ `
 precision highp float;
@@ -24,6 +25,7 @@ in mat4 instanceMatrix;
 in vec4 iColour;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
+${NEAREST_GLSL}
 out vec2 vUv;
 out vec3 vNormal;
 out vec4 vColour;
@@ -34,7 +36,8 @@ void main() {
   vNormal = normalize(mat3(instanceMatrix) * normal);
   vUv = uv;
   vColour = iColour;
-  gl_Position = projectionMatrix * viewMatrix * world;
+  vec4 view = viewMatrix * world;
+  gl_Position = pushedBack(view, projectionMatrix * view);
 }
 `;
 
@@ -56,6 +59,8 @@ in vec3 vWorld;
 out vec4 outColour;
 void main() {
   vec4 tex = texture(uTexture, vUv);
+  /* Прозрачная точка модели глубину не пишет: пустой лист автора у осколков (blood_head_seg, ENEMY V2) вырезал в крови дыры до футболки. */
+  if (tex.a * vColour.a <= 0.0) discard;
   vec3 base = tex.rgb * vColour.rgb;
   base *= base;
   vec3 normal = normalize(gl_FrontFacing ? vNormal : -vNormal);
@@ -104,6 +109,7 @@ export class ModelBatch {
       fragmentShader: MODEL_FRAGMENT,
       uniforms: {
         uTexture: { value: null },
+        uNearest: { value: 0 },
         uSunDirection: shared.uSunDirection,
         uSunColour: shared.uSunColour,
         uAmbientGradient: shared.uAmbientGradient,
@@ -144,6 +150,7 @@ export class ModelBatch {
     colours.needsUpdate = true;
     this.geometry.instanceCount = batch.count;
     this.material.uniforms.uTexture.value = texture;
+    this.material.uniforms.uNearest.value = nearestOf(batch);
     this.material.depthWrite = batch.depthWrite !== false;
     this.material.blending = batch.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
     return this.mesh;
@@ -167,12 +174,14 @@ in vec2 uv;
 in vec4 colour;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
+${NEAREST_GLSL}
 out vec2 vUv;
 out vec4 vColour;
 void main() {
   vUv = uv;
   vColour = colour;
-  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  vec4 view = viewMatrix * vec4(position, 1.0);
+  gl_Position = pushedBack(view, projectionMatrix * view);
 }
 `;
 
@@ -199,7 +208,7 @@ export class TrailBatch {
       glslVersion: THREE.GLSL3,
       vertexShader: TRAIL_VERTEX,
       fragmentShader: TRAIL_FRAGMENT,
-      uniforms: { uTexture: { value: null }, uAdditive: { value: 0 } },
+      uniforms: { uTexture: { value: null }, uAdditive: { value: 0 }, uNearest: { value: 0 } },
       transparent: true,
       depthTest: true,
       depthWrite: false,
@@ -221,6 +230,7 @@ export class TrailBatch {
     this.geometry.setIndex(batch.indices);
     this.material.uniforms.uTexture.value = batch.texture;
     this.material.uniforms.uAdditive.value = batch.additive ? 1 : 0;
+    this.material.uniforms.uNearest.value = nearestOf(batch);
     this.material.blending = batch.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
     return this.mesh;
   }

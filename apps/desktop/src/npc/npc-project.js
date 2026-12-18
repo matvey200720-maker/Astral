@@ -2,10 +2,12 @@
  * Описание правок NPC от окна (13.12.2026): что именно меняется у каждого педа, приведённое к безопасному виду. Чистый JS без
  * зависимостей: им пользуются и служба главного процесса (`npc-service.js`), и сборка в потоке (`npc-package.js`).
  *
- * Запрос окна: `{ models: { <id педа>: { colour?, opacity?, donor?, pin? } } }`
+ * Запрос окна: `{ models: { <id педа>: { colour?, opacity?, donor?, own?, pin? } } }` — любой пед игры (17.12.2026: каталог
+ * по файлам игры, `npc-catalog.js`; проверка «такой пед есть» — при сборке, в потоке чтения игры).
  *   colour  — `{ hex, strength, brightness }`: перекраска листов `uppr_*`/`lowr_*`;
  *   opacity — 0…1 (меньше 1 — прозрачность всех листов тела);
  *   donor   — id другой модели того же пака: её файлы ложатся под именами этой;
+ *   own     — `true`: вместо педа встаёт «Своя модель» (подготовленный `.glb`, лежит в главном процессе, `custom/custom-service.js`);
  *   pin     — закрепить вариацию (одна вещь и одна расцветка на часть тела);
  *   animation — словарь анимации игры (`amb@world_human_…@base.ycd`): пед играет её вместо своей стоячей.
  */
@@ -43,6 +45,16 @@ export function normalizeEntry(entry) {
       throw refusal("NPC_DONOR", "Недопустимое имя подставляемой модели.");
     normalized.donor = donor;
   }
+  if (entry?.own === true) {
+    if (normalized.donor)
+      throw refusal(
+        "NPC_OWN_DONOR",
+        "Вместо NPC встаёт либо своя модель, либо модель игры.",
+      );
+    normalized.own = true;
+    /* Своей модели «второй вещи» взять неоткуда: вид закрепляется всегда. */
+    normalized.pin = true;
+  }
   if (entry?.pin === true) normalized.pin = true;
   const animation = String(entry?.animation || "").toLowerCase();
   if (animation) {
@@ -57,16 +69,16 @@ export function normalizeEntry(entry) {
 export function normalizeProject(project) {
   const entries = {};
   for (const [id, entry] of Object.entries(project?.models || {})) {
-    const model = npcModelById(id);
-    if (!model)
+    const stem = String(id || "").toLowerCase();
+    if (!MODEL_ID.test(stem))
       throw refusal("NPC_UNKNOWN", `Такого педа нет в списке: ${id}.`);
     const normalized = normalizeEntry(entry);
-    if (normalized.animation && !model.idle)
+    if (normalized.animation && !npcModelById(stem)?.idle)
       throw refusal(
         "NPC_ANIMATION",
         "У этого педа нет анимации, которую можно заменить.",
       );
-    if (Object.keys(normalized).length) entries[model.id] = normalized;
+    if (Object.keys(normalized).length) entries[stem] = normalized;
   }
   return entries;
 }

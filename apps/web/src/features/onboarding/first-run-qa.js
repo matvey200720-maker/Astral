@@ -9,7 +9,7 @@ import {
  * Экраны первого входа без входа: только песочница и разработка (`?qa-first-run=<имя>` рядом с `?preview=before-registration&qa=isolated`).
  * В продуктовой сборке `import.meta.env.DEV` ложно, `readFirstRunQa()` отдаёт `null`, и экран живёт только настоящим входом.
  *
- * Имена: hello, cancel, wait, wait-link, wait-slow, done, search, found, missing, rejected, err-timeout, err-rejected, err-scope,
+ * Имена: hello, cancel, wait, wait-opening, wait-failed, wait-link, wait-slow, done, search, found, missing, rejected, err-timeout, err-rejected, err-scope,
  * err-beta, err-clock, err-refused. `games`: `qa` — подставная копия Steam, `none` — игры нет.
  */
 
@@ -19,7 +19,7 @@ const SASHA = {
   avatarUrl: "",
 };
 const BETA_TEXT =
-  "Код доступа не подошёл. Проверьте его на сайте или получите новый у бота Astral в Discord.";
+  "Доступ не подтвердился. Войдите через Discord на сайте Astral и скачайте Astral заново.";
 const REFUSED_TEXT = "Облако Astral не приняло вход. Попробуйте войти ещё раз.";
 
 const failure = (kind, text) => ({ step: "hello", failure: { kind, text } });
@@ -28,6 +28,8 @@ const screens = () => ({
   hello: { step: "hello" },
   cancel: { step: "hello", cancelled: true },
   wait: { step: "wait" },
+  "wait-opening": { step: "wait", browser: "opening" },
+  "wait-failed": { step: "wait", browser: "failed", link: true },
   "wait-link": { step: "wait", link: true },
   "wait-slow": { step: "wait", link: true, slow: true },
   done: { step: "done", user: SASHA },

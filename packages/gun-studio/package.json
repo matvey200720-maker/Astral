@@ -8,6 +8,8 @@
     ".": "./index.js",
     "./models": "./models.js",
     "./own-model": "./own-model.js",
+    "./glb-read": "./glb-read.js",
+    "./mesh-simplify": "./mesh-simplify.js",
     "./package.json": "./package.json",
     "./game-icons": "./game-icons.js"
   },

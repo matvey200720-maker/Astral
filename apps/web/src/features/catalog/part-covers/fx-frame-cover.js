@@ -950,12 +950,19 @@ function ruleSlot(base) {
 /**
  * Листы карточки ядра записями базы (`{ имя: { width, height, columns, rows, png } }`): лист, чьё имя есть у игры, ложится под её написанием имени. Их читает и кадр
  * «Эффектов (ядро)» (`fxCoreCover`), и живая петля попаданий с ядром автора (`live-loop/author-hit-base.js`).
+ * `merge.stockSheets` — листы, под которыми автор положил копию листа игры: картинки Rockstar в ките нет, она берётся из базы игрока, сетка кадров — автора.
  */
 export async function coreCardSheets(base, card) {
   const known = { ...(base.tracerScene?.sheets || {}), ...(base.impact?.sheets || {}) };
+  const keyOf = (name) => Object.keys(known).find((item) => item.toLowerCase() === String(name).toLowerCase());
   const sheets = {};
+  for (const [name, stock] of Object.entries(card.merge?.stockSheets || {})) {
+    const source = known[keyOf(stock)];
+    const grid = card.grids?.[name.toLowerCase()];
+    if (source) sheets[keyOf(name) || name] = { ...source, columns: grid?.columns || 1, rows: grid?.rows || 1 };
+  }
   for (const { name, bytes } of card.dds || []) {
-    const key = Object.keys(known).find((item) => item.toLowerCase() === name.toLowerCase());
+    const key = keyOf(name);
     sheets[key || name] = await sheetOfDds(bytes, known[key], card.grids?.[name.toLowerCase()]);
   }
   return sheets;

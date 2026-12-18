@@ -227,6 +227,11 @@ async function dropBody(response) {
   }
 }
 
+// Не успел ответить (а не пропал сразу: отказ, нет DNS) — медленный канал, чаще VPN.
+const SLOW_CODES = new Set(["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "ETIMEDOUT"]);
+const isSlowFailure = (error) =>
+  error?.name === "TimeoutError" || SLOW_CODES.has(error?.cause?.code) || SLOW_CODES.has(error?.code);
+
 // Значения по умолчанию подставляются только вместо undefined.
 const CLIENT_FALLBACKS = { now: Date.now, userAgent: "AstralBeta", headersTimeoutMs: 10000 };
 
@@ -368,7 +373,7 @@ class BetaApiClient {
     try {
       response = await this.send(`${API_PREFIX}launcher/${mode}`, request, { timeoutMs });
     } catch (error) {
-      return { kind: "transient", reason: "network", error };
+      return { kind: "transient", reason: "network", error, slow: isSlowFailure(error) };
     }
     if (response.status === 200) return this.#readLauncherSuccess(response);
     // Успех без тела ответа (201, 204, 206…) ключа не несёт: это не «доступ подтверждён», а непонятный ответ.

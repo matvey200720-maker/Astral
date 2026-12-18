@@ -102,7 +102,7 @@ export function claimInstallSeq(target, modId, replacedIds = []) {
   return seq;
 }
 
-const nameOf = (container) => container.slice(ROOT_PREFIX.length);
+export const nameOf = (container) => container.slice(ROOT_PREFIX.length);
 
 /**
  * Контейнеры слоя Astral в архиве и их ранг. Те же контейнеры, что у `ownedAstralContainers` (`registry-composers.js`): у записи

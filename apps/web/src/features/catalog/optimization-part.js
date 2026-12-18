@@ -11,7 +11,7 @@ const COVER_SLOT_OF = new Map(
 // Слои, которые видны на общем кадре карточки (у остальных слоёв без своего кадра показывать нечего).
 const VISIBLE_ON_CARD_SHOT = new Map([
   ["effects", ["decals"]],
-  ["vegetation", ["grass", "lawn-grass"]],
+  ["vegetation", ["grass", "lawn-hills"]],
 ]);
 
 const orNothing = (read) => {

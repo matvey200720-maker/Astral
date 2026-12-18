@@ -92,6 +92,11 @@
     font-size: var(--astral-text-small);
   }
 
+  /* Пустой ряд пометок (статус без текста) места не занимает: иначе галерея вставала на 12 px ниже, чем в каркасе (`ModOpeningFrame`), и картинка прыгала на входе (17.12.2026). */
+  .desktop-app .mod-wide .xw-notes:empty {
+    display: none;
+  }
+
   .desktop-app .mod-wide .xw-notes {
     display: flex;
     flex-wrap: wrap;
@@ -135,7 +140,9 @@
     border-radius: var(--astral-radius-lg);
   }
 
+  /* Ряд — опора слоя вида (`.xw-live` стоит в нём над своим слайдом и едет с рядом). */
   .desktop-app .mod-wide .xw-strip {
+    position: relative;
     display: flex;
     gap: 12px;
     transform: translateX(var(--xw-shift, 0px));
@@ -380,7 +387,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 0;
+    left: calc(0px - var(--xw-shift, 0px));
     width: 76%;
     overflow: hidden;
     border-radius: var(--astral-radius-lg);

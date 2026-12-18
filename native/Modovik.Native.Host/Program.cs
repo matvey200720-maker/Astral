@@ -114,6 +114,10 @@ internal static class Program
                 "combine-ped-drawable" => await CombinePedDrawableCommands.CombineAsync(
                     Required(options, "input"),
                     Required(options, "output")),
+                // «Своя модель» NPC: геометрия штатного педа заменена чужой моделью, скелет прежний (прототип 14.12.2026).
+                "build-ped-model" => await PedModelCommands.BuildAsync(
+                    Required(options, "input"),
+                    Required(options, "output")),
                 // Манифест контейнера: карты и их типы одним файлом (два мода в одном наборе).
                 "compile-manifest" => await ManifestCommands.CompileAsync(
                     Required(options, "input"),

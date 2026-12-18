@@ -128,7 +128,35 @@ export async function comboPartJob(payload) {
   return job(payload);
 }
 
+/*
+ * Указатель штатных текстур Astral ReShade (`astral-live-index.js`): разбор оглавлений игры и словарей ~1 с и 400 МБ —
+ * в потоке, а не в главном процессе. Принимает `{ gameRoot, keysDirectory }`, возвращает `{ text, info, found, total }`
+ * или `null`; построитель грузится только здесь, при первой задаче.
+ */
+export async function astralLiveIndexJob({ gameRoot, keysDirectory }) {
+  const { buildLiveIndexText } = await import("./astral-live-index.js");
+  return buildLiveIndexText({ gameRoot, keysDirectory });
+}
+
+/*
+ * Наборы «работы мастерской» Astral ReShade (`astral-live-works-job.js`): разбор словарей работ, сверка с указателем и
+ * запись картинок в `stage` — в потоке. Принимает `{ indexText, sources, stage, budget }`, возвращает
+ * `{ packs, skipped, unrelated }`; сборщик грузится только здесь, при первой задаче.
+ */
+export async function astralLiveWorksJob(payload) {
+  const { buildLiveWorks } = await import("./astral-live-works-job.js");
+  return buildLiveWorks(payload);
+}
+
+/* «Своя модель» NPC (`npc/custom/`): разбор .glb, подгонка под педа, упрощение и веса — в потоке, а не в главном процессе. */
+export async function npcCustomJob(payload) {
+  const { npcCustomPrepareJob: job } = await import("./npc/custom/job.js");
+  return job(payload);
+}
+
 export const HEAVY_JOBS = Object.freeze({
+  "astral-live-index": astralLiveIndexJob,
+  "astral-live-works": astralLiveWorksJob,
   "transfer-skin": transferSkinJob,
   "bake-texture-pixels": bakeTexturePixels,
   "encode-dds": encodeDdsJob,
@@ -141,4 +169,5 @@ export const HEAVY_JOBS = Object.freeze({
   "ypt-textures": yptTexturesJob,
   "combo-atlas": comboAtlasJob,
   "combo-part": comboPartJob,
+  "npc-custom-prepare": npcCustomJob,
 });

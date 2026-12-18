@@ -1217,6 +1217,7 @@ internal static class Program
             var yptForeignNameHashes = YptSlotReservations.SelfTestForeignNameHashes();
             var yptCloneInPlace = YptEffectClones.SelfTestSwap();
             var yptDanglingRefs = YptSlotReservations.SelfTestDanglingRefs();
+            var yptBehaviourTwins = YptBehaviourTwins.SelfTest();
             var lampYtypRetag = LampStudioCommands.SelfTestRetag();
             return new
             {
@@ -1238,6 +1239,7 @@ internal static class Program
                 yptForeignNameHashes,
                 yptCloneInPlace,
                 yptDanglingRefs,
+                yptBehaviourTwins,
                 lampYtypRetag,
             };
         }
@@ -1442,6 +1444,7 @@ internal static class Program
         WithResourceName(input, () => ypt.Load(bytes));
         if (!string.IsNullOrWhiteSpace(ypt.ErrorMessage) || ypt.PtfxList is null)
             throw new InvalidDataException(ypt.ErrorMessage ?? "YPT could not be decoded.");
+        YptBehaviourTwins.Join(ypt.PtfxList);
         return ypt;
     }
 

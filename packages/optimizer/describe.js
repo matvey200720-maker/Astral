@@ -11,6 +11,9 @@ const WORDS = {
     remove: "записи россыпи убираются целиком",
     step: "шаг россыпи увеличивается в {n} раза",
     range: "дальность россыпи сокращается до {n}% от исходной",
+    plants: "плотность растений группы «{group}» умножается на {n}",
+    plantsRemove: "растения группы «{group}» убираются (плотность 0)",
+    groups: { city: "город", wild: "за городом", slopes: "склоны", seabed: "дно" },
     scopes: {
       "interior-small-props": "мелкие предметы на полках в картах помещений",
       "interior-clutter": "коробки и ящики в картах помещений",
@@ -24,6 +27,9 @@ const WORDS = {
     remove: "scatter entries are removed entirely",
     step: "the scatter step is increased {n}×",
     range: "the scatter range is cut to {n}% of the original",
+    plants: "plant density of the \"{group}\" group is multiplied by {n}",
+    plantsRemove: "plants of the \"{group}\" group are removed (density 0)",
+    groups: { city: "city", wild: "outside the city", slopes: "slopes", seabed: "sea floor" },
     scopes: {
       "interior-small-props": "small shelf props in interior maps",
       "interior-clutter": "boxes and crates in interior maps",
@@ -53,6 +59,15 @@ const RECIPE_DESCRIBERS = {
       line(words, recipe.action[field]),
     ),
   }),
+  plants: (recipe, words) => {
+    const group = words.groups[recipe.group] ?? recipe.group;
+    const factor = recipe.action.density;
+    const line = factor === 0 ? words.plantsRemove : words.plants;
+    return {
+      file: OPTIMIZER_TARGETS.procedural.file,
+      lines: [line.replace("{group}", () => group).replace("{n}", () => String(factor))],
+    };
+  },
   game: (recipe, words) => ({
     file: words.game,
     lines: Object.entries(recipe.values).map(([key, value]) => `${key} → ${value}`),

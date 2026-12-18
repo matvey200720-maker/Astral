@@ -24,22 +24,26 @@ export function registerTreeLeavesIpc({
   runtimeGuard = legacyRuntimeGuard("деревьев", "Деревья"),
   /* Параметром — для теста. */
   baseCache = createTreeLeavesBaseCache(),
+  /* Запрет деревьев на папке клиента RAGE MP (17.12.2026): по вызову, в стартовый граф не входит; `readRage` и `env` подменяют тесты. */
+  rageGuard = (input) =>
+    import("./rage-trees-veg-guard.js").then((guard) =>
+      guard.assertTreesAllowed(input),
+    ),
 }) {
-  /* План и «Применить» плитки: пакет моделей и патч листопада (`tree-studio.js`). */
+  /* План и «Применить» плитки: пакет моделей и патч листопада (`tree-studio.js`). Деревья на папке RAGE MP отказывают до сборки и до записи (`rage-trees-veg-guard.js`); снятие (пустая работа) проходит. */
   handleIpc(IPC.WORKSHOP_PLAN_TREES, (event, input) =>
     trusted(event, async () => {
+      const value = safeInput(input);
+      await rageGuard(value);
       const storage = await installOptions();
-      return planTreeStudio(
-        safeInput(input),
-        nativeContext(),
-        storage.stateDir,
-      );
+      return planTreeStudio(value, nativeContext(), storage.stateDir);
     }),
   );
   handleIpc(IPC.WORKSHOP_APPLY_TREES, (event, input) =>
     trusted(event, async () => {
-      const storage = await installOptions();
       const value = safeInput(input);
+      await rageGuard(value);
+      const storage = await installOptions();
       /* Ход сборки ядер по пачкам помощника — в окно по номеру работы (тем же каналом, что ход плана перекраски): без него 120 наборов — минуты тишины. */
       const operationId = String(value?.operationId || "")
         .replace(/[^a-z0-9._-]/gi, "")

@@ -34,7 +34,15 @@ export const ADOPTED_HOST_OWNER = "@astral-adopted-host";
 
 const DLC_NAME = /^astral_[a-z0-9_]+$/;
 const CONTAINER_NAME = /^[a-z0-9][a-z0-9._-]{0,119}\.rpf$/;
-const RPF7_SIGNATURE = Buffer.from("RPF7", "latin1");
+/* Настоящий архив RPF7 начинается байтами 37 46 50 52 (магия 0x52504637, записанная младшим концом вперёд, `RPF7_MAGIC` в `@modovik/rpf7`). Прежний
+   разбор искал ASCII `RPF7` (52 50 46 37) — такого начала у настоящих хостов нет, и `ownHostState` называл мёртвым каждый настоящий хост: стенд 16.12.2026 на
+   копии игры с настоящими папками astral_audio, astral_clothing, astral_places, astral_trees потерял их строки в dlclist.xml. ASCII `RPF7` остаётся
+   принятым — так начинаются условные хосты в тестах (в сторону «не выключать работающее»). */
+const RPF7_SIGNATURES = [
+  Buffer.from([0x37, 0x46, 0x50, 0x52]),
+  Buffer.from("RPF7", "latin1"),
+];
+const RPF7_SIGNATURE_BYTES = 4;
 const lower = (value) =>
   String(value ?? "")
     .trim()
@@ -80,9 +88,13 @@ export async function ownHostState({
   let handle = null;
   try {
     handle = await fs.open(file, "r");
-    const head = Buffer.alloc(RPF7_SIGNATURE.length);
+    const head = Buffer.alloc(RPF7_SIGNATURE_BYTES);
     const { bytesRead } = await handle.read(head, 0, head.length, 0);
-    if (bytesRead < head.length || !head.equals(RPF7_SIGNATURE)) return "dead";
+    if (
+      bytesRead < head.length ||
+      !RPF7_SIGNATURES.some((signature) => head.equals(signature))
+    )
+      return "dead";
   } catch {
     /* файл не прочитался с головы (занят) — размер у него есть, решает он */
     if (!(size > 0)) return "dead";

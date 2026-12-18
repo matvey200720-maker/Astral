@@ -32,6 +32,8 @@
  * MAJESTIC. Папку графических модов клиент грузит, только если в лаунчере
  * включена «Поддержка графических модификаций» — Astral включает её сам и
  * при снятии возвращает как было.
+ *
+ * Поле проекта `astral` (Astral ReShade, альфа): `astral-reshade-install.js`.
  */
 
 import fs from "node:fs/promises";
@@ -354,7 +356,7 @@ async function restoreMajesticModSupport(entry, folder, env, tools) {
   return "restored";
 }
 
-async function readRecord(stateDir) {
+export async function readRecord(stateDir) {
   try {
     const record = JSON.parse(await fs.readFile(path.join(storeRoot(stateDir), RECORD_FILE), "utf8"));
     return record && typeof record === "object" && record.targets ? record : { targets: {} };
@@ -363,7 +365,7 @@ async function readRecord(stateDir) {
   }
 }
 
-async function writeRecord(stateDir, record) {
+export async function writeRecord(stateDir, record) {
   await fs.mkdir(storeRoot(stateDir), { recursive: true });
   const file = path.join(storeRoot(stateDir), RECORD_FILE);
   const staged = `${file}.${process.pid}.tmp`;
@@ -558,13 +560,13 @@ export function reshadeScreenshotFolder(env = process.env) {
  * (`installTarget`), поэтому «Без пресета» убирает пресеты, а выключенный
  * DLSS 5 — нейросеть, не трогая второе.
  */
-function plannedFiles(id, project, pack, cachePath, screenshotPath) {
+function plannedFiles(id, project, pack, cachePath, screenshotPath, astral = null) {
   if (project.dlss.enabled && !pack.dlss) throw new Error("В пакете нет DLSS 5 (renodx-dlss.addon64 и nvngx_dlssnr.dll) — выберите полный пакет.");
-  return [
+  const files = [
     { path: RESHADE_FILE_BY_TARGET[id], source: pack.reshade.file },
-    { path: "ReShade.ini", text: reshadeIni(project, { cachePath, screenshotPath }) },
+    { path: "ReShade.ini", text: reshadeIni(project, { cachePath, screenshotPath, style: astral?.style }) },
     { path: RESHADE_PRESET_FILE, text: RESHADE_EMPTY_PRESET },
-    ...(project.preset || project.reshade
+    ...(project.preset || project.reshade || project.astral === true
       ? [
           { path: RESHADE_SHADER_FILE, text: ASTRAL_FX },
           ...RESHADE_PRESET_IDS.map((presetId) => ({ path: reshadePresetFile(presetId), text: reshadePresetIni(presetId) })),
@@ -575,6 +577,7 @@ function plannedFiles(id, project, pack, cachePath, screenshotPath) {
                 { path: reshadePresetFile(project.preset), text: reshadePresetIni(project.preset) },
               ]
             : []),
+          ...(astral?.styles || []),
         ]
       : []),
     ...(project.dlss.enabled
@@ -584,6 +587,7 @@ function plannedFiles(id, project, pack, cachePath, screenshotPath) {
         ]
       : []),
   ];
+  return astral?.arrange?.(files) ?? files;
 }
 
 async function ensureGameClosed(tools) {
@@ -599,7 +603,7 @@ async function ensureGameClosed(tools) {
 }
 
 /* Чужой файл на нашем месте — в копию, один раз за установку. */
-async function backupForeign(stateDir, id, folder, relative, entry) {
+export async function backupForeign(stateDir, id, folder, relative, entry) {
   const full = path.join(folder, relative);
   if (!(await exists(full))) return null;
   const ours = (entry?.files || []).find((file) => file.path === relative);
@@ -613,7 +617,9 @@ async function backupForeign(stateDir, id, folder, relative, entry) {
   return { path: relative, backup };
 }
 
-async function installTarget(id, folder, project, pack, stateDir, entry) {
+async function installTarget(id, folder, requested, pack, stateDir, entry, astralPack = null) {
+  const astral = requested.astral === true ? (await import("./astral-reshade-install.js")).targetPlan(requested, entry, astralPack) : null;
+  const project = astral?.project || requested;
   /* Папки (у Majestic — `mods\graphics`) до нас не было — при снятии пустая уйдёт. */
   const createdFolder = entry ? Boolean(entry.createdFolder) : !(await exists(folder));
   await fs.mkdir(folder, { recursive: true });
@@ -621,7 +627,7 @@ async function installTarget(id, folder, project, pack, stateDir, entry) {
   const preexisting = entry?.preexisting || [];
   if (!entry) for (const name of RUNTIME_FILES) if (await exists(path.join(folder, name))) preexisting.push(name);
   const cachePath = path.join(os.tmpdir(), "ReShade");
-  const files = plannedFiles(id, project, pack, cachePath, reshadeScreenshotFolder());
+  const files = plannedFiles(id, project, pack, cachePath, reshadeScreenshotFolder(), astral);
   const backups = [...(entry?.backups || [])];
   const written = [];
   for (const file of files) {
@@ -639,6 +645,7 @@ async function installTarget(id, folder, project, pack, stateDir, entry) {
       written.push({ path: file.path, size: bytes.length, sha256: sha256(bytes) });
     }
   }
+  written.push(...(astral?.kept || []));
   /* Прежние свои файлы, которых в наборе больше нет (шейдер и шаблоны
      ReShade установок до ТЗ 05.10), уходят — с опустевшими папками. */
   for (const old of entry?.files || []) {
@@ -654,6 +661,7 @@ async function installTarget(id, folder, project, pack, stateDir, entry) {
     preexisting,
     createdFolder,
     project,
+    ...astral?.record,
     installedAt: new Date().toISOString(),
   };
 }
@@ -715,7 +723,7 @@ async function changeOverlayKey(input, stateDir, tools) {
   const results = [];
   for (const id of RESHADE_TARGET_IDS) {
     const entry = record.targets[id];
-    if (!entry) continue;
+    if (!entry || entry.project?.astral === true) continue; /* меню выключено */
     const folder = entry.folder || folders[id].folder;
     const file = path.join(folder, "ReShade.ini");
     const previous = await fs.readFile(file, "latin1").catch(() => null);
@@ -752,13 +760,16 @@ export async function applyReshade(input, stateDir, tools = {}) {
   const folders = reshadeTargetFolders({ gameRoot: input?.gameRoot || "", env });
   await ensureGameClosed(tools);
   const record = await readRecord(stateDir);
-  const enabled = !reshadeProjectIsEmpty(project);
+  /* Astral ReShade: без поля — из записи места; «пусто» по месту. */
+  const projectFor = (id) => (project.astral === undefined && record.targets[id]?.project?.astral === true ? { ...project, astral: true } : project);
+  const wantedHere = (id) => !reshadeProjectIsEmpty(projectFor(id));
+  const enabled = RESHADE_TARGET_IDS.some(wantedHere);
   /* ReShade `.asi` в корне игры грузит ASI-прокси: нет его — Astral ставит свою пару загрузчиков тихо, перед установкой (23.11.2026). */
-  if (enabled && tools.ensureGameLoader && folders.game.folder && (await targetAvailable("game", folders)) && !(await asiLoaderIn(folders.game.folder)))
+  if (enabled && tools.ensureGameLoader && wantedHere("game") && folders.game.folder && (await targetAvailable("game", folders)) && !(await asiLoaderIn(folders.game.folder)))
     await tools.ensureGameLoader(folders.game.folder);
   const places = enabled ? await reshadePlaces(folders) : [];
-  const wanted = places.filter((place) => place.ready).map((place) => place.id);
-  if (enabled && !wanted.length) throw new Error(`${project.dlss.enabled ? "DLSS 5" : "ReShade"} некуда ставить. ${places.map((place) => place.reason).join(" ")}`);
+  const wanted = places.filter((place) => place.ready && wantedHere(place.id)).map((place) => place.id);
+  if (enabled && !wanted.length) throw new Error(`${project.dlss.enabled ? "DLSS 5" : "ReShade"} некуда ставить. ${places.filter((place) => wantedHere(place.id)).map((place) => place.reason).join(" ")}`);
   /* Видеокарта RTX нужна только нейросети: пресетам ReShade хватает любой. */
   const compatibility = project.dlss.enabled ? dlss5Compatibility(await (tools.detectGpus || detectGpus)()) : null;
   if (compatibility?.block) throw new Error(compatibility.message);
@@ -770,6 +781,7 @@ export async function applyReshade(input, stateDir, tools = {}) {
     );
   /* Пакет из поставки — в хранилище Astral, с проверкой сумм. */
   const stored = wanted.length ? await unpackBundledPack(stateDir, { env, roles: project.dlss.enabled ? REQUIRED_ROLES.dlss : REQUIRED_ROLES.presets }) : null;
+  const astralPack = tools.astralFiles && wanted.some((id) => projectFor(id).astral === true) ? await (await import("./astral-reshade-install.js")).astralPack(input, tools, env) : null;
   const results = [];
   for (const id of RESHADE_TARGET_IDS) {
     const entry = record.targets[id];
@@ -779,7 +791,7 @@ export async function applyReshade(input, stateDir, tools = {}) {
         await writeMajesticModSupport(env, true).catch((error) => {
           throw new Error(`Настройки лаунчера Majestic не записались (${majesticPrefsFile(env)}): ${error.message}`);
         });
-      record.targets[id] = await installTarget(id, folders[id].folder, project, stored, stateDir, entry);
+      record.targets[id] = await installTarget(id, folders[id].folder, projectFor(id), stored, stateDir, entry, astralPack);
       /* «Как было» — с первой установки: переустановка его не меняет. */
       if (id === "majestic") record.targets[id].modSupport = { before: entry?.modSupport ? entry.modSupport.before : modSupport };
       results.push({ id, action: "installed", files: record.targets[id].files.length, folder: folders[id].folder, ...(id === "majestic" ? { modSupport: "on" } : {}) });
@@ -789,12 +801,12 @@ export async function applyReshade(input, stateDir, tools = {}) {
       const support = id === "majestic" ? await restoreMajesticModSupport(entry, folder, env, tools) : null;
       delete record.targets[id];
       results.push({ id, action: "removed", folder, ...(support ? { modSupport: support } : {}) });
-    } else if (enabled) {
+    } else if (enabled && wantedHere(id)) {
       results.push({ id, action: "skipped", reason: places.find((place) => place.id === id)?.reason || "" });
     }
     await writeRecord(stateDir, record);
   }
-  return { status: "done", project, summary: describeReshade(project), targets: results, warning: compatibility?.message || "" };
+  return { status: "done", project, summary: describeReshade(project), targets: results, warning: compatibility?.message || "", ...(astralPack ? { liveIndex: astralPack.liveStatus } : {}) };
 }
 
 /** Снять ReShade Astral из мест `targets` (все — без списка). */

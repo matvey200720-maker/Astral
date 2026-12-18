@@ -23,7 +23,7 @@
       var(--astral-void);
   }
 
-  /* Кадр стоит своей формой (скруглён по картинке), чёрных полей по бокам нет. */
+  /* Кадр стоит своей формой (скруглён по картинке), чёрных полей по бокам нет. Картинка, близкая к 16 : 9 (`data-frame="fill"`, `CardGallery` `markFrameFill`), — ниже. */
   .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image {
     inset: 0;
     width: auto;
@@ -32,6 +32,15 @@
     margin: auto;
     border-radius: var(--astral-radius-lg);
     object-fit: contain;
+  }
+
+  /*
+   * Картинка от 3 : 2 до 16 : 9 заполняет всю рамку кадра: у всех слайдов карточки один прямоугольник — тот же, что у живого вида 16 : 9 (17.12.2026, «рамка живого
+   * слайда другого размера, лента дёргается»). Срез по высоте не больше ~16 %. Картинка с подгонкой (`data-fit`) — своим путём.
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image[data-frame="fill"]:not([data-fit]) {
+    width: 100%;
+    object-fit: cover;
   }
 
   /* Ширина и высота кадра — те же, что у галереи без витрины (`card-gallery.css`: 76 % при 16 : 9, один кадр — во всю ширину): витрина кадр не уменьшает. */
@@ -52,10 +61,66 @@
     position: relative;
   }
 
+  /*
+   * Слой вида стоит в ряду (`.xw-strip`) над текущим слайдом: место по центру витрины минус сдвиг ряда (`--xw-shift`) — это и есть место слайда в ряду. Ряд
+   * едет `transform`, слой с ним: при листании живой вид въезжает вместе со своим слайдом, а не всплывает на месте раньше него (17.12.2026, «два кадра сразу»).
+   */
   .desktop-app .mod-wide .xw-gallery.is-stage .xw-live {
     right: auto;
-    left: calc((100% - var(--bs-w)) / 2);
+    left: calc((100% - var(--bs-w)) / 2 - var(--xw-shift, 0px));
     width: var(--bs-w);
+  }
+
+  /*
+   * Живая петля (трассер, попадания, килл-эффект) стоит ровно в прямоугольнике картинки кадра (17.12.2026, владелец: «двойной экран», «карточки разных размеров»): кадр
+   * игры 16 : 9 по высоте кадра — те же ширина, высота, скругление и место, что у картинки слайда и постера под видом. У одиночного кадра это 76 % ширины по центру:
+   * его высота — высота ленты из нескольких (`card-gallery.css`), а картинка в нём стоит целиком (`contain`). Строка выбора — в ряду под галереей (`.xw-bar-row`).
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-single .xw-live:is([data-view="tracer"], [data-view="hit"], [data-view="kill"]) {
+    --bs-w: 76%;
+  }
+
+  /*
+   * Слой вида петли прозрачен, пока на нём нет своей картинки: под ним стоит картинка кадра (плитка, постер петли), а не чёрная рамка (17.12.2026, «пролаг»).
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live:is([data-view="tracer"], [data-view="hit"], [data-view="kill"]) {
+    background: transparent;
+  }
+
+  /*
+   * Пока текущий кадр держит картинку плитки (`SlideView`, `held`: петля запущена сама, первый кадр ещё не нарисован), картинок вида над ней нет — ни заглушки
+   * (`.xw-live-still`), ни постера петли: на экране плитка, затем сразу живой вид — одна смена (17.12.2026, «мигание»). Подпись загрузки остаётся. Вид отказал —
+   * его фото (`[data-refused]`) встаёт поверх плитки.
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage:has(.xw-slide.is-current > .xw-slide-image[data-tile]) .xw-live:not(:has([data-refused])) :is(.xw-live-still, .pv-poster, .fx-frame-poster) {
+    visibility: hidden;
+  }
+
+  /*
+   * Серая плита ожидания у одиночного кадра — в прямоугольнике картинки (76 % по центру, 16 : 9), а не во всю ширину кадра: по бокам от картинки серого нет
+   * (17.12.2026, «каркас шире картинки»).
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-single .xw-slide > .ui-skeleton {
+    position: absolute;
+    inset: 0 auto 0 12%;
+    width: 76%;
+    height: 100%;
+    border-radius: var(--astral-radius-lg);
+  }
+
+  /* Картинка плитки на входе (`ModOpeningFrame`, `CardGallery` `tile`): растянута в прямоугольник кадра 16 : 9 — тот же, что у постера петли и живого вида. */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image[data-tile] {
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    background: center / cover no-repeat;
+  }
+
+  /* Ряд строки выбора петли (`CardGallery`, `useHeldRow`): у всей галереи с петлёй, пустой, пока вид не запущен, — высота карточки не меняется. */
+  .desktop-app .mod-wide .xw-bar-row {
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+    min-height: calc(var(--astral-control-h-xs) + 18px);
   }
 
   /* Что на кадре, говорит подпись под ним: метки на самом кадре убраны, счётчик остаётся только для чтения с экрана. */
@@ -248,6 +313,8 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     min-width: 0;
+    /* Две строки места всегда: высота ленты не зависит от длины имён, и каркас страницы держит её заранее (17.12.2026, «рост галереи»). */
+    min-height: 2.5em;
     overflow: hidden;
     line-height: 1.25;
   }

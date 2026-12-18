@@ -26,6 +26,7 @@
  */
 
 import { LOCAL_LIGHT_GLSL } from "./ptfx-lights.js";
+import { NEAREST_GLSL } from "./ptfx-nearest.js";
 
 export const SPRITE_VERTEX = /* glsl */ `
 precision highp float;
@@ -60,6 +61,7 @@ uniform vec3 uAmbientDirectionalAxis;
 /* particle_emissive_intensity_mult таймцикла. */
 uniform float uEmissiveMult;
 ${LOCAL_LIGHT_GLSL}
+${NEAREST_GLSL}
 
 out vec4 vUv;
 out vec4 vColour;
@@ -122,8 +124,8 @@ void main() {
 #else
   vec4 view = viewMatrix * vec4(biased, 1.0);
 #endif
-  vViewDepth = -view.z;
-  gl_Position = projectionMatrix * view;
+  vViewDepth = max(-view.z, uNearest);
+  gl_Position = pushedBack(view, projectionMatrix * view);
 }
 `;
 

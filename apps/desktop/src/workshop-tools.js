@@ -124,8 +124,21 @@ export async function readWorkshopToolsStatus({ stateDir } = {}) {
  */
 export async function provisionWorkshopTools(
   { stateDir } = {},
-  { provision = provisionArchiveSupport } = {},
+  {
+    provision = provisionArchiveSupport,
+    repair = (input) =>
+      import("./archive-keys-repair.js").then((module) =>
+        module.repairArchiveSupport(input),
+      ),
+  } = {},
 ) {
+  /* Файл набора, что на диске «не тот», поставка сама не заметит: она верит отпечатку, а закачка выдаёт скачанному файлу отпечаток по
+     сумме потока. Окно читает диск и видит «не тот» — кнопка отвечала «готово», набор не менялся (журнал игрока 17.12.2026).
+     Такие файлы убираются первыми, и поставка качает их заново. */
+  const stale = (await readWorkshopToolsStatus({ stateDir })).tools
+    .filter((tool) => tool.state === "stale")
+    .map((tool) => tool.name);
+  if (stale.length) await repair({ names: stale, stateDir });
   const provisioned = await provision({ stateDir });
   const status = await readWorkshopToolsStatus({ stateDir });
   return { ...status, cached: Boolean(provisioned?.cached) };

@@ -80,7 +80,8 @@ import { signFaces } from "./sign-faces.js";
 import { clearNames, defaultNameStyle, dropName, namesOf, nameOnFace, putName, restyleNames, useSignNames } from "./sign-names.js";
 import { isOutsideTarget, outsideKindOf, outsidePartLabel, outsideTargetLabel, placeLabel, pumpPartLabel } from "./shops-outside-text.js";
 import { categoryLabel, fill, interiorMenuOptions, interiorTitle, surfaceLabel } from "./shops-text.js";
-import { tr, useTr } from "../../../locales/ui.js";
+import { queueShelfOptimization } from "./shops-goods.js";
+import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 
 const DRAFT_KEY = "astral.shops.project.v1";
 const OUTSIDE_MODELS_WHERE = "у этого места";
@@ -277,6 +278,10 @@ export default function ShopsStudio({ onExit, onNotice }) {
     onSceneChange: onModelScene,
     blocked: shopModelScene(modelScene) ? "" : outsideMode ? tr("Сцены этого места нет в этой версии Astral — свои модели сюда не поставить.") : tr("Сцены этого помещения нет в этой версии Astral — свои модели сюда не поставить."),
     onNotice,
+    /* Логотип на стене: у плашки-картинки изнутри — ширина и высота отдельно (слово владельца 15.12.2026). */
+    stretchPlates: !outsideMode,
+    /* Своя модель на крутящейся подставке — изнутри, на полу помещения (слово владельца 15.12.2026). */
+    pedestal: !outsideMode,
   });
 
   const onTarget = useCallback(
@@ -320,6 +325,15 @@ export default function ShopsStudio({ onExit, onNotice }) {
   const onPreset = useCallback((preset) => replace((current) => applyShopsPreset(current, interiorId, preset.id), `${tr(label)}: ${tr(preset.label)}`), [replace, interiorId, label]);
   const onInteriorStandard = useCallback(() => editLook((look) => stockShopLook(look), `${label}: как в игре`), [editLook, label]);
   const onStandard = useCallback(() => replace((current) => applyShopsStandard(current), tr("Все помещения и места снаружи как в игре")), [replace]);
+  /* «Убрать товар» (15.12.2026): одно слово на всю работу; включив, ставим и пункт «Магазины» в «Оптимизации» — тот же список слоёв. */
+  const language = useUiLanguage();
+  const onNoGoods = useCallback(
+    (on) => {
+      commit((current) => ({ ...current, noGoods: on }), on ? tr("Товар убран с полок во всех помещениях") : tr("Товар на полках как в игре"));
+      if (on) void queueShelfOptimization({ language, label: tr("Магазины без товара"), onNotice });
+    },
+    [commit, language, onNotice],
+  );
   const onCopy = useCallback(
     (scope) => {
       const targets = scope === "all" ? SHOP_INTERIOR_LIST_IDS : shopInteriorsOf(interior?.category).map((item) => item.id);
@@ -598,6 +612,7 @@ export default function ShopsStudio({ onExit, onNotice }) {
             onInteriorStandard={onInteriorStandard}
             onStandard={onStandard}
             onLight={onLight}
+            onNoGoods={onNoGoods}
           />
         )
       }

@@ -50,7 +50,12 @@ function uptimeLine(record) {
   return `Проработал до ${record.event === "hang" ? "закрытия Windows" : "падения"}: ${uptimeText(record.uptimeSec)}${started}`;
 }
 
+/** Совет при известном вылете «Деревьев» и «Растительности» на RAGE MP: что убрать (17.12.2026). */
+const knownCrashNames = (record) => (record.knownCrash?.families || []).map(({ label }) => `«${label}»`).join(" и ");
+
 function suspectLine(record) {
+  /* Падение с подписью известного вылета и с этими работами в игре: они названы вместо «мод не определён» (`game-crash/rage-unverified.js`). */
+  if (record.knownCrash?.families?.length) return `вероятно, из-за ${knownCrashNames(record)} Astral: на GTA 5 RP с ними игра вылетает при загрузке (известный вылет, memmove в multiplayer.dll); совет — «Убрать из игры»`;
   const [first] = record.suspects || [];
   if (first) {
     const files = first.files.join(", ");
@@ -89,6 +94,7 @@ export function journalEntry(record) {
       exception: record.exception,
       offset: record.offset,
       reason: record.reason,
+      ...(record.knownCrash ? { knownCrash: record.knownCrash } : {}),
       wanted: record.wanted,
       suspects: record.suspects,
       foreign: record.foreign,
@@ -112,6 +118,7 @@ function detailLines(record) {
   ].filter(Boolean);
   const suspect = suspectLine(record);
   if (suspect) lines.push(`Мод: ${suspect}`);
+  if (record.knownCrash?.families?.length) lines.push(`Совет: в Astral → «Библиотека» нажмите «Убрать из игры» у работ ${knownCrashNames(record)} и запустите GTA 5 RP снова`);
   if (record.modsTotal) lines.push(`Модов Astral на момент падения: ${record.modsTotal}`);
   for (const mod of (record.mods || []).slice(0, DATA_MODS)) lines.push(`  • ${modLabel(mod)} ${mod.version} (${mod.modId}), с ${when(mod.installedAt)}`);
   if (record.index && record.index !== "ok") lines.push(`Записи установки: ${INDEX_NOTES[record.index] || record.index}`);
@@ -140,6 +147,7 @@ const SOURCE_LABELS = {
   "gta-crashlogs": "папка CrashLogs игры",
   "gta-crashcontext": "crashcontext.log игры (состояние при падении)",
   "astral-unverified": "наши паки, не проверенные на RAGE MP",
+  "astral-known-crash": "наши паки с известным вылетом на RAGE MP",
   "game-archives": "архивы игры, изменённые перед падением",
 };
 

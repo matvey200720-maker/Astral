@@ -12,17 +12,17 @@ export const zoneH3Login2410 = {
     "Der Browser hat die Anmeldung nicht innerhalb von 15 Minuten zurückgegeben. Klicken Sie auf „Anmelden“ und schließen Sie die Anmeldung auf der Website erneut ab.",
     "Przeglądarka nie zwróciła logowania w ciągu 15 minut. Naciśnij „Zaloguj” i dokończ logowanie na stronie jeszcze raz.",
   ],
-  "Для входа нужен код доступа: получите его у бота Astral в Discord и введите на сайте.": [
-    "Для входу потрібен код доступу: отримайте його в бота Astral у Discord і введіть на сайті.",
-    "Signing in needs an access code: get it from the Astral bot in Discord and enter it on the website.",
-    "Für die Anmeldung wird ein Zugangscode benötigt: Holen Sie ihn beim Astral-Bot in Discord und geben Sie ihn auf der Website ein.",
-    "Do logowania potrzebny jest kod dostępu: weź go od bota Astral na Discordzie i wpisz na stronie.",
+  "Для входа нужен доступ: войдите через Discord на сайте Astral и скачайте Astral оттуда.": [
+    "Для входу потрібен доступ: увійдіть через Discord на сайті Astral і завантажте Astral звідти.",
+    "Signing in needs access: sign in with Discord on the Astral website and download Astral from there.",
+    "Für die Anmeldung wird Zugang benötigt: Melden Sie sich auf der Astral-Website mit Discord an und laden Sie Astral dort herunter.",
+    "Do logowania potrzebny jest dostęp: zaloguj się przez Discord na stronie Astral i pobierz stamtąd Astral.",
   ],
-  "Код доступа не подошёл. Проверьте его на сайте или получите новый у бота Astral в Discord.": [
-    "Код доступу не підійшов. Перевірте його на сайті або отримайте новий у бота Astral у Discord.",
-    "The access code did not work. Check it on the website or get a new one from the Astral bot in Discord.",
-    "Der Zugangscode hat nicht funktioniert. Prüfen Sie ihn auf der Website oder holen Sie einen neuen beim Astral-Bot in Discord.",
-    "Kod dostępu nie zadziałał. Sprawdź go na stronie lub weź nowy od bota Astral na Discordzie.",
+  "Доступ не подтвердился. Войдите через Discord на сайте Astral и скачайте Astral заново.": [
+    "Доступ не підтвердився. Увійдіть через Discord на сайті Astral і завантажте Astral заново.",
+    "Access was not confirmed. Sign in with Discord on the Astral website and download Astral again.",
+    "Der Zugang wurde nicht bestätigt. Melden Sie sich auf der Astral-Website mit Discord an und laden Sie Astral erneut herunter.",
+    "Dostęp nie został potwierdzony. Zaloguj się przez Discord na stronie Astral i pobierz Astral ponownie.",
   ],
   "Для этого Discord нет аккаунта Astral. Нажмите «Продолжить с Discord» ещё раз — аккаунт создастся сам.": [
     "Для цього Discord немає акаунта Astral. Натисніть «Продовжити з Discord» ще раз — акаунт створиться сам.",

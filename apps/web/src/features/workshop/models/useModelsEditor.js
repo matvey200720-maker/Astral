@@ -18,6 +18,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   PLACE_MODEL_DEFAULTS,
   PLACE_MODEL_LIMIT,
+  PLACE_MODEL_LIMITS,
   nextPlaceModelId,
   normalizePlaceModel,
   placeModelFacing,
@@ -32,11 +33,25 @@ import {
   placeModelUnitMesh,
 } from "@modovik/climb-contract/recolor/place-models";
 import { convertedImageText } from "../hangar-editor/hangar-emblem.js";
+import { getWorkshopAsset } from "../../../components/desktop/workshop/workshop-assets.js";
 import { loadPlaceMesh, savePlaceModelSource } from "./model-assets.js";
+import { canStandOnPedestal, pedestalFile, pedestalPlan } from "./model-pedestal.js";
 
 const round = (value) => Math.round(value * 100) / 100 + 0;
 /* Зазор от стены и потолка — как у кадра (`place-models-layer.js`). */
 const GAP = 0.02;
+
+/**
+ * Стороны плашки-картинки в метрах `[ширина, высота]`: длинная сторона — `size`, короткая — по пропорции
+ * `width : height` (у плашки это пропорции, не пиксели; сетка — `placeModelUnitMesh`).
+ */
+export function plateSides(item) {
+  const long = Math.max(1, item.width || 1, item.height || 1);
+  return [((item.width || 1) / long) * item.size, ((item.height || 1) / long) * item.size];
+}
+
+/** Плашка-картинка, у которой можно менять ширину и высоту отдельно: неподвижная картинка без окна `crop`. */
+export const plateIsStretchable = (item) => Boolean(item && item.shape === "plate" && !item.animation && !item.crop);
 
 /* Единичная сетка модели для расчёта опоры (у «Объёма» без картинки — `null`: опора — полразмера). */
 async function unitOf(item) {
@@ -88,6 +103,10 @@ export function useModelsEditor({
   onListPick = null,
   blocked = "",
   onNotice = null,
+  /* Плашке-картинке можно менять ширину и высоту отдельно (логотип на стене): панель показывает их вместо «Размера». */
+  stretchPlates = false,
+  /* «На подставку»: модель на полу встаёт на цилиндр и крутится (интерьер, 16.12.2026). */
+  pedestal = false,
 }) {
   const items = useMemo(() => read(project) || [], [project, read]);
   const [selectedId, setSelectedId] = useState("");
@@ -225,6 +244,60 @@ export function useModelsEditor({
     [blocked, onNotice, placeNew, update],
   );
 
+  /* Подставка: ещё одна модель-цилиндр под этой, сама модель поднимается на её высоту и крутится — одним действием. */
+  const putOnPedestal = useCallback(
+    async (id) => {
+      const item = itemsRef.current.find((entry) => entry.id === id);
+      if (!item || blocked) return;
+      if (!canStandOnPedestal(item)) {
+        onNotice?.(
+          "Подставка встаёт под модель на полу: сначала нажмите «На пол» (картинке-плашке подставка не нужна).",
+          "info",
+        );
+        return;
+      }
+      if (itemsRef.current.length >= PLACE_MODEL_LIMIT) {
+        onNotice?.(
+          `Больше ${PLACE_MODEL_LIMIT} моделей на одно место не поставить — уберите лишние.`,
+          "info",
+        );
+        return;
+      }
+      setBusy(true);
+      try {
+        const plan = pedestalPlan(item, await unitOf(item));
+        if (!plan) return;
+        const saved = await savePlaceModelSource(pedestalFile());
+        const base = normalizePlaceModel({
+          ...PLACE_MODEL_DEFAULTS,
+          ...saved,
+          ...plan.pedestal,
+          shape: "cylinder",
+          id: nextPlaceModelId(itemsRef.current),
+        });
+        if (!base) return;
+        update(
+          (current) => [
+            ...current.map((entry) =>
+              entry.id === id
+                ? normalizePlaceModel({ ...entry, ...plan.item }) || entry
+                : entry,
+            ),
+            base,
+          ],
+          "Модель: на подставке",
+        );
+        itemsRef.current = [...itemsRef.current, { id: base.id }];
+        setSelectedId(id);
+      } catch (error) {
+        onNotice?.(String(error?.message || error), "error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [blocked, onNotice, update],
+  );
+
   const duplicate = useCallback(
     (id) => {
       const source = itemsRef.current.find((item) => item.id === id);
@@ -306,6 +379,45 @@ export function useModelsEditor({
       );
     },
     [patch],
+  );
+
+  /**
+   * Ширина и высота плашки отдельно, м (`sides`: `{ width?, height? }`): пропорции пишутся в `width`/`height` (сотнями
+   * сантиметров), длинная сторона — в `size`; середина плашки остаётся на месте.
+   */
+  const stretch = useCallback(
+    (id, sides) => {
+      const item = itemsRef.current.find((entry) => entry.id === id);
+      if (!plateIsStretchable(item)) return;
+      const [width, height] = plateSides(item);
+      const [low, high] = PLACE_MODEL_LIMITS.size;
+      const side = (value) => Math.round(Math.min(high, Math.max(low, Number(value))) * 100);
+      const widthCm = side(sides?.width ?? width);
+      const heightCm = side(sides?.height ?? height);
+      patch(
+        id,
+        { width: widthCm, height: heightCm, size: Math.max(widthCm, heightCm) / 100 },
+        "Модель: ширина и высота",
+      );
+    },
+    [patch],
+  );
+
+  /** Пропорции картинки как были: стороны — по её пикселям, длинная сторона остаётся прежней. */
+  const restoreAspect = useCallback(
+    async (id) => {
+      const item = itemsRef.current.find((entry) => entry.id === id);
+      if (!plateIsStretchable(item)) return;
+      try {
+        const bitmap = await createImageBitmap(await getWorkshopAsset(item.asset));
+        const [width, height] = [bitmap.width, bitmap.height];
+        bitmap.close?.();
+        patch(id, { width, height }, "Модель: пропорции картинки");
+      } catch {
+        onNotice?.("Картинку прочитать не удалось — загрузите её ещё раз.", "info");
+      }
+    },
+    [onNotice, patch],
   );
 
   /** Повернуть вокруг нормали поверхности (кнопки «−90°», «+90°», «Развернуть»). */
@@ -473,10 +585,15 @@ export function useModelsEditor({
     toggleHidden,
     patch,
     resize,
+    stretch,
+    restoreAspect,
+    stretchPlates,
     turn,
     transform,
     dropToFloor,
     bringHere,
+    /* Подставка включена только там, где её просят (интерьер): без неё у панели нет кнопки. */
+    pedestal: pedestal ? putOnPedestal : null,
     placing: Boolean(placing && active && selected),
     startPlacing,
     stopPlacing,

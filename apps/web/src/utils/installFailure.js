@@ -307,6 +307,13 @@ const WORDS = [
     "Не удалось получить набор ArchiveFix",
     "Это ключи и программа, которыми Astral открывает и правит архивы GTA V; он скачивает их сам. Проверьте интернет (нужен доступ к cdn.astral-mods.online), добавьте %LOCALAPPDATA%\\Astral в исключения антивируса и нажмите \u00abПовторить\u00bb — докачается только недостающее. Набор можно подготовить и вручную: Настройки → Инструменты правки → \u00abПодготовить набор\u00bb. В игру ничего не записано.",
   ],
+  /* Файл набора ArchiveFix не сошёлся с закреплённой суммой, и заново он не встал (`rpf-composer.js: withArchiveKeyRepair`; журнал игрока 17.12.2026:
+   * `gtav_ng_encrypt_luts.dat`, «RPF key checksum mismatch», хосты оружия и одежды не встали). Установка уже проверила файл с диска и качала его заново сама. */
+  [
+    "archive-keys-damaged",
+    "Справочник шифрования повреждён — Astral скачает его заново",
+    "Один из файлов набора ArchiveFix на диске не совпал с эталоном: Astral проверил его и качает заново сам. Подождите минуту и нажмите «Повторить». Не помогло — Настройки → Инструменты правки → «Подготовить набор» (нужен доступ к cdn.astral-mods.online). В игру ничего не записано.",
+  ],
   /* Архив, который собирает установка, вышел за предел формата RPF7 (`native/astral-engine/crates/rage-rpf/src/write.rs`: запись не может начинаться дальше блока 0x7fffff, ≈ 4 ГиБ;
    * имён файлов — не больше 64 КиБ). Журнал игрока 06.12.2026: update.rpf 3,83 ГБ с дорогами, растительностью, аренами и ганпаком, броня +413 МБ — 4,24 ГБ, следующая вещь
    * не встала. Движок отказывает раскладкой, до записи файла. */
@@ -567,6 +574,24 @@ const WORDS = [
     "Не найдена папка GTA V",
     "Откройте Настройки → GTA V → \u00abДобавить папку вручную\u00bb → \u00abВыбрать папку\u00bb и укажите папку, где лежит GTA5.exe. Затем нажмите \u00abПовторить\u00bb.",
   ],
+  /* Общий предохранитель записи (`legacy-runtime-guard.js`, 15.12.2026): папка не подтверждена или установка пропала. */
+  [
+    "game-unconfirmed",
+    "Astral не подтвердил установку GTA V",
+    "Откройте Настройки → GTA V → \u00abДобавить папку вручную\u00bb → \u00abВыбрать папку\u00bb и укажите папку, где лежит GTA5.exe. Затем нажмите \u00abПовторить\u00bb.",
+  ],
+  /* Редактор мастерской работает только в Legacy, а выбрана другая редакция (тот же предохранитель, 15.12.2026). */
+  [
+    "legacy-only",
+    "Это работает только в GTA V Legacy",
+    "Выбранная папка — другое издание игры (например, GTA V Enhanced). Откройте Настройки → GTA V, выберите папку GTA V Legacy и нажмите \u00abПовторить\u00bb.",
+  ],
+  /* Деревья и «Растительность» на папке клиента RAGE MP (17.12.2026, `apps/desktop/src/rage-trees-veg-guard.js`): отказ до записи, код в конце текста. */
+  [
+    "rage-mp-crash",
+    "На GTA 5 RP с этим игра вылетает при загрузке, чиним",
+    "«Деревья» и «Растительность» пока не ставятся в папку, на которую смотрит клиент RAGE MP: с ними игра падает при загрузке. В игру ничего не записано. Если они уже стоят, нажмите «Убрать из игры» у этой работы в «Библиотеке».",
+  ],
   [
     "other-edition",
     "Мод для другой версии GTA V",
@@ -609,6 +634,8 @@ const RULES = [
     "storage-full",
     /QuotaExceededError|exceeded the quota|storage quota has been exceeded|QUOTA_EXCEEDED_ERR|NS_ERROR_DOM_QUOTA_REACHED/i,
   ],
+  /* Отказ «Применить» деревьев или растительности на папке клиента RAGE MP (`rage-trees-veg-guard.js`): код стоит в тексте, через границу окон Electron доезжает только он. */
+  ["rage-mp-crash", /RAGE_MP_(?:TREES|VEGETATION)_CRASH/],
   ["operation-stalled", /ASTRAL_OPERATION_STALLED/],
   ["waiting-same-version", /\(waiting-same-version\)/],
   /* Отказы по сдвигу громкости звука (`direct-base-cleanup.js`, `pristine-shift.js`, 04.12.2026) — по метке в тексте движка. В тексте лежит и
@@ -705,6 +732,11 @@ const RULES = [
     /Windows заблокировал файл Astral|0x800711C7|0x800704EC|Application Control policy|Smart App Control/i,
   ],
   ["host-silent", /Native engine returned no JSON result/i],
+  [
+    "game-unconfirmed",
+    /Папка GTA V Legacy не подтверждена Astral|Установка GTA V больше не найдена/,
+  ],
+  ["legacy-only", /поддерживает только GTA V Legacy/],
   ["mods-shadow", /Игра читает mods\/update\/update\.rpf/i],
   ["effects-crashed", /Чтение эффектов игры обрывало Astral/],
   ["engine-crashed", /дважды обрывало движок Astral на файлах вашей игры/],
@@ -716,6 +748,10 @@ const RULES = [
   [
     "archive-tools",
     /набор ключей ArchiveFix|ArchiveFix\.exe не установлен|ArchiveFix: не удалось|ArchiveFix support|could not discover the RPF keys|RPF key set is incomplete/i,
+  ],
+  [
+    "archive-keys-damaged",
+    /RPF key checksum mismatch|Справочник шифрования повреждён|Файл набора ключей \S+ повреждён/i,
   ],
   [
     "catalog-closed",
@@ -1122,6 +1158,16 @@ function sampleFolder(folder) {
   return `${folder.replace(TRAILING_SEPARATORS, "")}${slash}Astral`;
 }
 
+/* Повреждённый файл набора ключей: у справочника шифрования (`gtav_ng_encrypt_luts.dat`) свои слова, у остальных файлов — общие с именем файла. */
+const KEY_FILE_NAMED = /(?:RPF key checksum mismatch:|Файл набора ключей)\s*(gtav_[\w.]+\.dat)/i;
+const KEY_FILE_DAMAGED_REASON = "Файл набора ключей {name} повреждён — Astral скачает его заново";
+
+function refineKeysDamaged({ text, reason, advice, code }) {
+  const name = KEY_FILE_NAMED.exec(text)?.[1] ?? "";
+  if (!name || name.toLowerCase() === "gtav_ng_encrypt_luts.dat") return { reason, advice };
+  return { reason: trIn(code, KEY_FILE_DAMAGED_REASON).replace("{name}", name), advice };
+}
+
 function refineDeniedFolder({ text, reason, advice }) {
   const found = QUOTED_FOLDER.exec(text);
   const folder = found ? found[1] : "";
@@ -1377,6 +1423,7 @@ function refineArchiveFull({ text, reason, advice, code }) {
 }
 
 const REFINERS = new Map([
+  ["archive-keys-damaged", refineKeysDamaged],
   ["archive-full", refineArchiveFull],
   ["game-file-missing", refineGameFolder],
   ["game-entry-present", refineEntryPresent],

@@ -660,6 +660,10 @@ func (s *Server) runStart(jkt string, q startRequest) answer {
 	switch no, known := codeRefusals[q.Code]; {
 	case q.Code == ValidCode:
 		return document(s.startReplyFor(s.begin(jkt, q)))
+	case q.Code == "" && s.OpenAccess:
+		// Старт без кода (17.12.2026): открытый сервер ждёт, пока человек привяжет установку на сайте (подтверждение —
+		// Confirm или AutoConfirmAfter, как у кода из имени файла).
+		return document(s.startReplyFor(s.begin(jkt, q)))
 	case known:
 		return no
 	}

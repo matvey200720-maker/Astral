@@ -2320,14 +2320,19 @@
 
 /* Горизонтальная лента: полоса прокрутки, стрелки, затемнение краёв */
 
+/* Полосы прокрутки у ленты нет (владелец, 17.12.2026: «серая полоска скрола … убрать»): листают колесом и тачпадом, стрелками по краям (`ScrollRail`) и с клавиатуры. */
 .ui-rail-track {
   scroll-behavior: smooth;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overflow-x: auto;
 
   @media (prefers-reduced-motion: reduce) {
     scroll-behavior: auto;
   }
+}
+
+.ui-rail-track::-webkit-scrollbar {
+  display: none;
 }
 
 .ui-rail-arrow {

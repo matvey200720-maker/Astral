@@ -329,24 +329,24 @@ export const zonePortLaunch1511 = {
     "Die Anmeldung ist unvollständig. Ein erneuter Versuch behebt das meist.",
     "Logowanie nie zostało ukończone. Zwykle naprawia to jedna ponowna próba.",
   ],
-  "Код доступа не подошёл": [
-    "Код доступу не підійшов",
-    "The access code didn’t work",
-    "Der Zugangscode hat nicht funktioniert",
-    "Kod dostępu nie zadziałał",
+  "Доступ не подтвердился": [
+    "Доступ не підтверджено",
+    "Access wasn’t confirmed",
+    "Der Zugang wurde nicht bestätigt",
+    "Dostęp nie został potwierdzony",
   ],
-  "получи новый у бота": [
-    "отримай новий у бота",
-    "get a new one from the bot",
-    "hol dir einen neuen beim Bot",
-    "weź nowy od bota",
+  "скачай Astral на сайте": [
+    "завантаж Astral на сайті",
+    "download Astral from the website",
+    "lade Astral von der Website herunter",
+    "pobierz Astral ze strony",
   ],
-  "Для входа нужен код доступа: его выдаёт бот Astral в Discord.":
+  "Войди через Discord на сайте Astral и скачай Astral оттуда.":
     [
-      "Для входу потрібен код доступу: його видає бот Astral у Discord.",
-      "Signing in needs an access code: the Astral bot in Discord hands it out.",
-      "Für die Anmeldung wird ein Zugangscode benötigt: Ihn gibt der Astral-Bot in Discord aus.",
-      "Do logowania potrzebny jest kod dostępu: wydaje go bot Astral na Discordzie.",
+      "Увійди через Discord на сайті Astral і завантаж Astral звідти.",
+      "Sign in with Discord on the Astral website and download Astral from there.",
+      "Melde dich auf der Astral-Website mit Discord an und lade Astral dort herunter.",
+      "Zaloguj się przez Discord na stronie Astral i pobierz stamtąd Astral.",
     ],
   "Часы сбиты": [
     "Годинник збито",

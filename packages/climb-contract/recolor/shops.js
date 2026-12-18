@@ -99,14 +99,41 @@ function normalizeSurface(surfaceId, input) {
   };
 }
 
-/** Облик одного помещения: поверхности и свет ламп (убранных и заменённых вещей больше нет). */
-export function normalizeShopLook(interiorId, input) {
+/**
+ * Что человек зовёт «товаром» (слова владельца 14.12 и 15.12.2026: «убирается абсолютно всё, что продаётся»): вещи с полок и
+ * прилавка и одежда на вешалках. Включённый пункт «Убрать товар» прячет эти группы сразу во всех помещениях (`project.noGoods`),
+ * но только там, где что-то продают: магазины, заправки, одежда, оружие, парикмахерские, тату, LS Customs, банки (список
+ * вкладки). Бутылки на барной стойке клуба, аптечные коробки в больнице и виски на столе квартиры — не товар полки: их не
+ * трогаем. Убранные по одной вещи и замены по-прежнему не ведутся.
+ */
+export const SHOP_GOODS_GROUPS = Object.freeze(["goods", "clothes"]);
+export const SHOP_GOODS_CATEGORIES = Object.freeze(["stores", "clothes", "guns", "barbers", "customs", "banks", "tattoo", "gas"]);
+/**
+ * Где товар ещё и запечён в модели полок (еда на стеллажах 24/7, одежда на стойках Binco, стволы Ammu-Nation): там «Убрать
+ * товар» ставит слои оптимизации «Магазины» (`@modovik/optimizer/shelf-strip.js` вычёркивает сетки с текстурой-товаром), а кадр
+ * прячет те же материалы. У парикмахерских, тату, LS Customs и банков запечённого товара слои не трогают — там только вещи.
+ */
+export const SHOP_SHELF_CATEGORIES = Object.freeze(["stores", "clothes", "guns", "gas"]);
+/** Включён ли «Убрать товар» и стоит ли убирать товар, запечённый в полках, у этого помещения. */
+export const shopShelfGoodsHidden = (input, interiorId) => {
+  const interior = shopInterior(interiorId);
+  return Boolean(interior) && SHOP_SHELF_CATEGORIES.includes(interior.category) && normalizeShopsProject(input).noGoods;
+};
+/** Группы товара помещения, что уходят при «Убрать товар» (у помещения вне списка категорий или без товара — пусто). */
+export function shopGoodsGroupsOf(interiorId) {
+  const interior = shopInterior(interiorId);
+  if (!interior || !SHOP_GOODS_CATEGORIES.includes(interior.category)) return [];
+  return SHOP_GOODS_GROUPS.filter((id) => (interior.items || []).some((item) => item.group === id));
+}
+
+/** Облик одного помещения: поверхности и свет ламп; `noGoods` — товар убран (группы `hidden`), своих убранных и заменённых вещей нет. */
+export function normalizeShopLook(interiorId, input, { noGoods = false } = {}) {
   const source = plain(input);
   return {
     surfaces: Object.fromEntries(SHOP_SURFACE_IDS.map((id) => [id, normalizeSurface(id, plain(source.surfaces)[id])])),
     /* Свет ламп помещения (ТЗ 17.10.2026): цвет и сила; «как в игре» — ничего не едет. */
     light: normalizeShopLight(source.light),
-    hidden: [],
+    hidden: noGoods ? shopGoodsGroupsOf(interiorId) : [],
     removed: [],
     swaps: {},
   };
@@ -118,12 +145,15 @@ export function normalizeShopsProject(input) {
 function normalizeShopsProjectRaw(input) {
   const source = plain(input);
   const interiors = plain(source.interiors);
+  /* «Убрать товар» — одно слово на всю работу (слово владельца 15.12.2026): «все сразу». */
+  const noGoods = source.noGoods === true;
   return {
     schema: SHOPS_PROJECT_SCHEMA,
     name: String(source.name ?? "")
       .trim()
       .slice(0, NAME_LIMIT),
-    interiors: Object.fromEntries(SHOP_INTERIOR_LIST_IDS.map((id) => [id, normalizeShopLook(id, interiors[id])])),
+    noGoods,
+    interiors: Object.fromEntries(SHOP_INTERIOR_LIST_IDS.map((id) => [id, normalizeShopLook(id, interiors[id], { noGoods })])),
     /* Снаружи: места (станции и фасады магазинов) и колонки заправок (`shops-outside.js`). */
     outside: normalizeShopsOutside(source.outside),
     /* Свои модели (ТЗ 11.10.2026, вечер, задача 1): изнутри и снаружи одним списком. */
@@ -158,7 +188,7 @@ export function parseShopsProject(text) {
 export const shopLookOf = (input, interiorId) => normalizeShopsProject(input).interiors[interiorId] || normalizeShopLook(interiorId, {});
 
 const surfaceIsStock = (surface) => surface.mode === "standard" && (surface.shine || "game") === "game";
-export const shopLookIsStock = (look) => SHOP_SURFACE_IDS.every((id) => surfaceIsStock(look.surfaces[id])) && shopLightIsStock(look.light);
+export const shopLookIsStock = (look) => SHOP_SURFACE_IDS.every((id) => surfaceIsStock(look.surfaces[id])) && shopLightIsStock(look.light) && !look.hidden?.length && !look.removed?.length;
 
 /** Все помещения как в игре: ставить нечего. */
 export function shopsProjectIsStock(input) {
@@ -220,7 +250,7 @@ export function stockShopLook(look) {
 /** «Стандарт» всей работы: все помещения как в игре. */
 export function applyShopsStandard(input) {
   const project = normalizeShopsProject(input);
-  return { ...project, interiors: Object.fromEntries(Object.entries(project.interiors).map(([id, look]) => [id, stockShopLook(look)])), outside: stockOutside(project.outside) };
+  return { ...project, noGoods: false, interiors: Object.fromEntries(Object.entries(project.interiors).map(([id, look]) => [id, stockShopLook(look)])), outside: stockOutside(project.outside) };
 }
 
 export const resetShopsProject = (input) => ({ ...createShopsProject(), name: normalizeShopsProject(input).name });

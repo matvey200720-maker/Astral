@@ -148,10 +148,13 @@
     opacity: 1;
   }
 
+  /* Дорожки сетки с нулевым минимумом: фото кадра (`height: 100%`) вписывается в место, а не вырастает по своей пропорции за его край (17.12.2026: постер стоял 1491 × 839 в кадре 1491 × 637, обрезанный сверху и снизу). */
   .desktop-app .pv-wait {
     position: absolute;
     inset: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     place-items: center;
     overflow: hidden;
     border-radius: var(--astral-radius-lg);
@@ -427,6 +430,40 @@
   /* Фото под загрузкой стоит так же, как фото в галерее (одиночный кадр — целиком, `card-gallery.css`): нажатие на кадр картинку не увеличивает и не сдвигает. */
   .desktop-app .pv-inline .pv-poster {
     object-fit: contain;
+  }
+
+  /*
+   * Живая петля в кадре страницы мода (17.12.2026, владелец: «двойной экран»): встаёт сама и стоит в том же прямоугольнике, что фото под ней (первый кадр того же ролика).
+   * Подмена — в один кадр, без проявления: две картинки разом не видны. Подпись загрузки показывается, только если ждать дольше трети секунды.
+   */
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"]) .pv-live {
+    transition: none;
+  }
+
+  /* Пока постер петли едет, сквозь вид видна картинка кадра под ним (плитка или постер карточки): ни серой плиты, ни чёрной рамки. */
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"]),
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"]) .pv-wait {
+    background: transparent;
+  }
+
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"]) .pv-skeleton {
+    visibility: hidden;
+  }
+
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"])[data-shown] .pv-wait {
+    visibility: hidden;
+    transition: none;
+  }
+
+  .desktop-app .pv-inline:is([data-kind="tracer"], [data-kind="hit"], [data-kind="kill"]) .pvl {
+    animation: pv-loop-load-late 300ms linear;
+  }
+
+  @keyframes pv-loop-load-late {
+    from,
+    to {
+      opacity: 0;
+    }
   }
 
   .desktop-app .pv-inline .pv-minimap {

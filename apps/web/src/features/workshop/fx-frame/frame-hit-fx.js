@@ -1,8 +1,8 @@
 /*
  * Эффект зоны автора в точке попадания на кадре игры (`docs/fx-scenes.md`, §6). Клон слоя тот же, что собирает установка
  * (`impact-clones.js`) и что играет 3D-сцена боя (`combat-impact-director.js`); отличие одно — тела в кадре как меша нет, есть
- * точка попадания `target.world`, и луч по нему не пускается: вход — у самой точки, выход — за ней по полёту пули. Глубина кадра
- * прячет то, что оказалось за телом, — выход со спины за ним и не виден, как в игре.
+ * точка попадания `target.world`, и луч по нему не пускается: вход — на поверхности тела, выход — за телом (`exit-surface.js`). Глубина кадра
+ * прячет то, что оказалось за телом: со стороны стрелка выход виден только по краям силуэта.
  *
  * Зона — `head` или `body` (кость сцены `target.bone`: `head` / `chest`).
  */
@@ -12,14 +12,23 @@ import { shotLod } from "../combat-stage/combat-schedule.js";
 import { REBIND_BUDGET_MS, ageInstance } from "../combat-stage/combat-shot-fx.js";
 import { EXIT_DEPTH } from "./frame-shot-plan.js";
 
-/* Вход чуть впереди точки (к стрелку), чтобы поверхность тела не съела первые частицы; выход — за телом по полёту пули. */
-const ENTRY_LIFT = 0.02;
+/*
+ * Вход впереди груди (к стрелку): игра ловит пулю телом столкновений, а оно толще модели. По кадрам захода 17.12.2026 капли рождаются примерно в 10 см
+ * перед майкой; 8 см — число, при котором сошлись оба автора: мазки GRAY WORLD видны (в 2 см их гасит мягкость), дымка SMOG KILLA почти не видна.
+ * Выход — за телом по полёту пули.
+ */
+const ENTRY_LIFT = 0.08;
 /* Сколько попаданий живёт разом: очередь рисует по попаданию на выстрел. */
 const MAX_HITS = 12;
 const HIT_LIMIT = 6;
 
 const along = (point, direction, k) => [point[0] + direction[0] * k, point[1] + direction[1] * k, point[2] + direction[2] * k];
-const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+/* Расстояние до точки вдоль взгляда камеры `{ position, right, up }`, м: взгляд — вверх × вправо. */
+function alongView({ position, right, up }, point) {
+  const look = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]];
+  return look.reduce((sum, value, axis) => sum + value * (point[axis] - position[axis]), 0);
+}
+const now = () =>(typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /**
  * @param {object} options
@@ -33,7 +42,7 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
   let counter = 0;
 
   /* Копии эффекта зоны (вход и выход) на текущем клоне; пусто — у зоны нет клона или слоёв с этой стороны. */
-  function spawnEffects({ origin, direction, zone, seed, exitDepth }) {
+  function spawnEffects({ origin, direction, zone, seed, entryDepth, exitDepth, behindBody }) {
     const model = clones.model;
     if (!model || !clones.playlist.includes(zone)) return [];
     const camera = cameraPosition();
@@ -43,16 +52,17 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
       const rule = model.effects.get(name);
       if (!rule) continue;
       const front = placement === "front";
-      const point = front ? along(origin, direction, ENTRY_LIFT) : along(origin, direction, -exitDepth);
+      const point = front ? along(origin, direction, ENTRY_LIFT - entryDepth) : along(origin, direction, -exitDepth);
       const distance = Math.hypot(camera.x - point[0], camera.y - point[1], camera.z - point[2]);
       const instance = new EffectInstance(model, name, {
         /* Игра ставит ось Z входного эффекта против полёта пули — наружу к стрелку, выходного — по полёту, из спины. */
         frame: effectFrame({ origin: point, z: front ? direction : direction.map((value) => -value), up: [0, 0, 1] }),
         seed: seed + (front ? 0 : 101),
         evolutions: { LOD: shotLod({ distance, lod: rule.lod }), angle: 0 },
+        speedByTarget: true,
       });
       counter += 1;
-      effects.push({ key: `hit${counter}:${zone}:${placement}`, instance, placement });
+      effects.push({ key: `hit${counter}:${zone}:${placement}`, instance, placement, wall: !front && behindBody ? point : null });
     }
     return effects;
   }
@@ -110,12 +120,12 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
       hits = [];
     },
     /**
-     * Попадание в зону: `origin` — точка на теле, `direction` — от тела к стрелку (против полёта пули), `exitDepth` — на сколько метров за точкой по полёту
-     * пули стартует выход (`EXIT_DEPTH`; у вида от лица жертвы — до поверхности спины, `frame-stage.js`). Возвращает `true`, если что-то запущено
-     * (у зоны есть клон).
+     * Попадание в зону: `origin` — точка попадания, `direction` — от тела к стрелку (против полёта пули), `entryDepth` и `exitDepth` — на сколько метров за точкой
+     * по полёту пули стартуют вход и выход, `behindBody` — держать весь выход за его точкой (все три — `exit-surface.js: exitPlace`). Возвращает `true`, если
+     * что-то запущено (у зоны есть клон).
      */
-    strike({ origin, direction, zone, seed, lag = 0, exitDepth = EXIT_DEPTH }) {
-      const spawn = { origin, direction, zone, seed, exitDepth };
+    strike({ origin, direction, zone, seed, lag = 0, entryDepth = 0, exitDepth = EXIT_DEPTH, behindBody = false }) {
+      const spawn = { origin, direction, zone, seed, entryDepth, exitDepth, behindBody };
       const effects = spawnEffects(spawn);
       if (!effects.length) return false;
       for (const item of effects) if (lag > 0) item.instance.step(lag);
@@ -139,9 +149,15 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
       const trails = [];
       for (const hit of hits)
         for (const item of hit.effects) {
-          batches.push(...spriteBatches(item.instance, camera, clones.lookup, item.key));
-          models.push(...modelBatches(item.instance, item.key));
-          trails.push(...trailBatches(item.instance, camera, clones.lookup, item.key));
+          const drawn = [spriteBatches(item.instance, camera, clones.lookup, item.key), modelBatches(item.instance, item.key), trailBatches(item.instance, camera, clones.lookup, item.key)];
+          /* Выход за телом: ни картинка, ни осколок, ни лента не ближе к камере, чем точка его старта (`ptfx-nearest.js`). */
+          if (item.wall) {
+            const nearest = alongView(camera, item.wall);
+            for (const batch of drawn.flat()) batch.nearest = nearest;
+          }
+          batches.push(...drawn[0]);
+          models.push(...drawn[1]);
+          trails.push(...drawn[2]);
         }
       return { batches, models, trails };
     },

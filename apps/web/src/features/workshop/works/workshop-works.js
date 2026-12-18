@@ -868,6 +868,7 @@ export function saveEditorWorkToWorks(
   }
   store.linked[linkKey] = work.id;
   commitStore(storage, store);
+  noteAstralWork("noteWorkSaved", work);
   return { work, created: !existing };
 }
 
@@ -1031,6 +1032,7 @@ export function renameEditorWork(
   work.name = text(name).trim().slice(0, 120);
   work.updatedAt = now();
   writeWorksStore(storage, store);
+  noteAstralWork("noteWorkRenamed", work);
   return work;
 }
 
@@ -1048,7 +1050,20 @@ export function deleteEditorWork(workId, storage = globalThis.localStorage) {
   pruneHiddenWorks(storage, store);
   writeWorksStore(storage, store);
   forgetWorkCover(`work:${workId}`);
+  noteAstralWork("noteWorkDeleted", workId);
   return true;
+}
+
+/*
+ * Наборы Astral ReShade (круг C10, только альфа): сохранённую, переименованную и удалённую работу главный процесс
+ * отражает в черновиках наборов. Без моста дополнения (все каналы, кроме альфы, и тесты) — ничего, даже загрузки
+ * модуля; сбой не мешает сохранению.
+ */
+function noteAstralWork(event, ...args) {
+  if (typeof globalThis.modovik?.astralReshade?.draft !== "function") return;
+  void import("./astral-drafts.js")
+    .then((module) => module[event](...args))
+    .catch(() => {});
 }
 
 /* Работу убрали — её обложка (снимок кадра при «Сохранить», `work-covers.js`) уходит вместе с ней. */

@@ -80,10 +80,10 @@ export const frZonePortLaunch1511 = {
   "начни вход заново": "recommencez la connexion",
   "Вход не завершён. Это поправляется одним повтором.":
     "La connexion est incomplète. Un nouvel essai suffit en général.",
-  "Код доступа не подошёл": "Le code d’accès n’a pas fonctionné",
-  "получи новый у бота": "obtenez-en un nouveau auprès du bot",
-  "Для входа нужен код доступа: его выдаёт бот Astral в Discord.":
-    "Un code d’accès est requis pour se connecter\u00a0: c’est le bot Astral sur Discord qui le délivre.",
+  "Доступ не подтвердился": "L’accès n’a pas été confirmé",
+  "скачай Astral на сайте": "téléchargez Astral sur le site",
+  "Войди через Discord на сайте Astral и скачай Astral оттуда.":
+    "Connectez-vous avec Discord sur le site d’Astral et téléchargez Astral depuis celui-ci.",
   "Часы сбиты": "L’horloge est déréglée",
   "поправь время в Windows": "corrigez l’heure dans Windows",
   "Из-за разницы во времени облако не приняло вход.":

@@ -344,6 +344,8 @@ export function registerInstallerIpc({
     const archiveSupport = await provisionOptional(() =>
       provisionArchiveSupport({ stateDir: storageOptions.stateDir }),
     );
+    /* Отказ поставки набора — строкой в журнал (журнал игрока 17.12.2026: набор не доехал, поставка промолчала, а хосты оружия и одежды потом упали на сумме файла). */
+    logPrepareRefusal({ label: "набор ключей ArchiveFix (скачивание)", result: archiveSupport });
     if (value.releaseStockHold) await releaseStockHold(holdTarget);
     const stockHold = await stockHoldOf(holdTarget);
     /* Вторая папка Rockstar собрана выше (`ensureCopyFor`) и цель уже на ней: окно узнаёт об этом только из `rockstarCopy` (`usePreparationFlow`), иначе оно остаётся на оригинале. */
@@ -1030,10 +1032,17 @@ export function registerInstallerIpc({
           },
         });
         if (overlaysUpdateRoute) engineOptions.overlaysUpdateRoute = overlaysUpdateRoute;
+        let roomManifests = items.map((item) => item.manifest);
         /* Размер модели в руках (библиотека v2): не штатный размер у пакета оружия — модели перешиваются, пакет ставится локальным пакетом ганпака (`catalog-model-scale.js`); 100 % — как раньше. */
         const modelScale = !many && !removing.length ? Number(common.modelScale) : 1;
         const updateRoom = await import("./update-room.js");
         const roomOf = () => updateRoom.catalogRoomOptions({ items, removing, game, stateDir: storageOptions.stateDir, signal: controller.signal, assertRuntimeSafety, onStage: (stage) => { if (stage.state === "start") sendProgress({ operationId, phase: "finalizing", percent: 99, cancellable: false }); } });
+        /* Место по раскладке переполнения: записи, что уехали в носитель, update.rpf не занимают (`roomManifests`, `overflow-route.js`). */
+        const plannedRoomOf = () => ({
+          ...roomOf(),
+          manifests: roomManifests,
+          wantedBytes: roomManifests.reduce((sum, manifest) => sum + updateRoom.updateWantedBytes(manifest), 0),
+        });
         /* Замена вокруг смены размера (`catalog-replacements.js`): своя копия того же мода с другим размером уходит этой же установкой — и в 100 %, и в пачке. */
         {
           const { catalogReplacements } = await import("./catalog-replacements.js");
@@ -1042,8 +1051,16 @@ export function registerInstallerIpc({
             const replaceModIds = catalogReplacements(item, standing, { installingId: item.manifest?.id });
             if (replaceModIds.length || item.replaceModIds?.length) items[index] = { ...item, replaceModIds };
           }
-          /* Место в update.rpf считается до загрузки (`update-room.js: assertRoomBeforeBuild`); раньше правки листов арены: отказ ничего не трогает. */
-          await tracedStep("место в update.rpf", () => updateRoom.assertRoomBeforeBuild(roomOf()));
+          /* Переполнение update.rpf (`overflow-route.js`): после замен — контейнеры слоя, которым не хватило места, уезжают в носители (`update2.rpf`, полосы),
+             а проверка места ниже считает уже по раскладке. */
+          roomManifests = await tracedStep("переполнение update.rpf", async () =>
+            (await import("./overflow-route.js")).applyCatalogOverflow({
+              items, game, stateDir: storageOptions.stateDir, removing, engineOptions, sendProgress, operationId,
+              note: (message) => appLog.record({ level: "warn", source: "install", message }),
+            }),
+          );
+          /* Место в update.rpf считается до загрузки (`update-room.js: assertRoomBeforeBuild`) по раскладке; раньше правки листов арены: отказ ничего не трогает. */
+          await tracedStep("место в update.rpf", () => updateRoom.assertRoomBeforeBuild(plannedRoomOf()));
           /* Правка листов мода арены уходит раньше, чем встанет новый слой мода (установка, обновление, переустановка той же версии): иначе слой мода ложился бы поверх правки, и она числилась бы стоящей, но не была видна. */
           const { uninstallArenaModOverlaysOf } = await import("./catalog-uninstall.js");
           const gone = await uninstallArenaModOverlaysOf({ modIds: [...items.map((item) => item.manifest?.id), ...removing], targetId: game.id, stateDir: storageOptions.stateDir, assertRuntimeSafety });
@@ -1051,7 +1068,7 @@ export function registerInstallerIpc({
         }
         /* Место в update.rpf (журнал игрока 06.12.2026, `update-room.js`): движок отказал «архив за пределом» до записи в игру — дороги и
            растительность уезжают в полосы, установка идёт ещё раз. Строка «Загрузок» на это время — «почти готово», без отмены (слой не рвётся). */
-        const catalogRoom = roomOf();
+        const catalogRoom = plannedRoomOf();
         result = await tracedStep("установка пакета", async () => updateRoom.withUpdateRoom(async () => {
           /* Размер у этого пакета не поменять — ниже ставится подписанный пакет в 100 %, а окно получает причину (`scaleSkipped`). */
           let scaleSkipped = null;

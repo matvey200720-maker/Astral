@@ -21,15 +21,30 @@ const group = (id, title, parts) =>
 
 /* Подписи групп — русские ключи словаря (`tr`), перевод — на месте отрисовки. */
 export const OBJECT_GROUPS = Object.freeze([
+  /* Мусор на асфальте — пять переключателей по видам, мелкий мусор и урны с мешками — слои (13.12.2026). */
   group("streets", "Улицы и мусор", [
-    tweak("street-litter"),
+    tweak("street-litter-paper"),
+    tweak("street-litter-bottles"),
+    tweak("street-litter-cigs"),
+    tweak("street-fallen-leaves"),
+    tweak("street-litter-rubble"),
     layer("litter-small"),
-    layer("litter-large"),
+    layer("litter-bins"),
+    layer("litter-bags"),
     layer("street-dirt"),
     tweak("street-debris-thinning"),
     tweak("street-sea-clutter"),
   ]),
-  group("shops", "Магазины", [layer("shelf-goods")]),
+  /* Магазины — по одному слою на магазин: прирост только внутри них, снаружи кадр тот же. */
+  group("shops", "Магазины", [
+    layer("shelf-store"),
+    layer("shelf-gas"),
+    layer("shelf-liquor"),
+    layer("shelf-binco"),
+    layer("shelf-suburban"),
+    layer("shelf-ponsonbys"),
+    layer("shelf-guns"),
+  ]),
   group("vehicles", "Транспорт", [
     layer("car-dirt"),
     layer("wheel-smoke"),
@@ -43,10 +58,14 @@ export const OBJECT_GROUPS = Object.freeze([
   ]),
   group("vegetation", "Растительность и трава", [
     layer("grass"),
-    layer("lawn-grass"),
-    tweak("vegetation-remove-small"),
-    tweak("vegetation-thinning"),
-    tweak("vegetation-distance"),
+    layer("lawn-city"),
+    layer("lawn-hills"),
+    layer("lawn-country"),
+    tweak("grass-city-thin"),
+    tweak("grass-city-remove"),
+    tweak("grass-wild-thin"),
+    tweak("bushes-slopes-thin"),
+    tweak("seaweed-remove"),
     tweak("grass-quality"),
   ]),
   group("distance", "Дальние объекты и огни", [

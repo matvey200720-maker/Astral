@@ -71,6 +71,8 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
   WORKSHOP_APPLY_SCREEN_HITS: "Эффекты попадания на экране",
   RESHADE_APPLY: "ReShade",
   RESHADE_REMOVE: "ReShade",
+  ASTRAL_RESHADE_APPLY: "Astral ReShade",
+  ASTRAL_RESHADE_REMOVE: "Astral ReShade",
   /* «Сбросить GTA до стандартной»: лишнее из папки игры — в карантин и обратно. */
   STOCK_RESET_APPLY: "Сброс GTA до стандартной",
   STOCK_QUARANTINE_RESTORE: "Сброс GTA до стандартной",

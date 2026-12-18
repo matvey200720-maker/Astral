@@ -5,4 +5,5 @@ const closedPart = () => {
 };
 export const DEMO_ANIMATION = closedPart;
 export const DEMO_LIST = closedPart;
+export const DEMO_OWN = closedPart;
 export const npcQaDemo = closedPart;

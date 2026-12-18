@@ -390,6 +390,7 @@ internal static class YptSlotReservations
             copy.Load(bytes);
             if (!string.IsNullOrWhiteSpace(copy.ErrorMessage))
                 throw new InvalidDataException($"YPT donor could not be copied: {copy.ErrorMessage}");
+            YptBehaviourTwins.Join(copy.PtfxList);
             return copy.PtfxList?.EffectRuleDictionary?.EffectRules?.data_items?.SingleOrDefault()
                 ?? throw new InvalidDataException($"YPT donor copy is empty: {donor.Name?.Value}");
         }
@@ -534,6 +535,7 @@ internal static class YptSlotReservations
     private const string DefectEmitter = "emitter";
     private const string DefectParticle = "particle";
     private const string DefectTexture = "texture";
+    private const string DefectBehaviour = "behaviour";
 
     /*
      * Давний изъян чужого ядра, не наш: ссылка правила уходит за словарь
@@ -592,9 +594,12 @@ internal static class YptSlotReservations
             }
         }
         foreach (var particle in list.ParticleRuleDictionary?.ParticleRules?.data_items ?? [])
+        {
             foreach (var variable in (particle.ShaderVars?.data_items ?? []).OfType<ParticleShaderVarTexture>())
                 if (variable.Texture is { } texture && !textures.Contains(texture))
                     Add(DefectTexture, particle.Name?.Value);
+            if (YptBehaviourTwins.Broken(particle)) Add(DefectBehaviour, particle.Name?.Value);
+        }
         return defects;
     }
 
@@ -659,6 +664,11 @@ internal static class YptSlotReservations
                     throw new InvalidDataException(
                         $"YPT particle rule {particle.Name?.Value} points at a texture outside the dictionary.");
             }
+            // С раздвоенным поведением игра падает на загрузке: такое ядро не записывается.
+            if (YptBehaviourTwins.Broken(particle) &&
+                !Tolerated(tolerated, remarks, DefectBehaviour, particle.Name?.Value))
+                throw new InvalidDataException(
+                    $"YPT particle rule {particle.Name?.Value} has a behaviour outside its own list.");
         }
         foreach (var slot in slots)
         {

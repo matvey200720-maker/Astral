@@ -33,8 +33,8 @@ function SlotPicture({ src, slotId, index }) {
  * (`work-covers.js`, ключи — `work-cover-keys.js`); пока их нет, запасной вид: лёгкая обложка работы или штатная картинка вида (`EditorCover`), у вида
  * без рисователя — снимок слота. Библиотека ставит те же части (`covers/slot-cover.jsx`).
  *
- * `work` — `{ workKind, slotId, section, state?, projectId?, updatedAt?, key?, coverKey?, coverKeys?, installed? }`: `coverKeys` — ключи уже известны
- * (работа из кода сборки); `index` — номер плитки для отложенной загрузки снимка.
+ * `work` — `{ workKind, slotId, section, state?, projectId?, updatedAt?, key?, coverKey?, coverKeys?, installed?, picture? }`: `coverKeys` — ключи уже известны
+ * (работа из кода сборки); `picture` — кадр покраски стоящей вещи (скин, одежда), он идёт перед значком; `index` — номер плитки для отложенной загрузки снимка.
  */
 export default function WorkCover({ work, index = 0 }) {
   const coverKeys = useMemo(
@@ -45,7 +45,7 @@ export default function WorkCover({ work, index = 0 }) {
   );
   const key = `${work.key || work.slotId}:${work.updatedAt || ""}`;
   if (work.workKind === "weapon" || work.workKind === "clothing")
-    return <WorkSnapshotCover key={key} coverKeys={coverKeys} fallback={<GunWorkCover state={work.state} kind={work.workKind} />} />;
+    return <WorkSnapshotCover key={key} coverKeys={coverKeys} fallback={<GunWorkCover state={work.state} kind={work.workKind} picture={work.picture} />} />;
   if (hasEditorCover(work.slotId))
     return (
       <WorkSnapshotCover

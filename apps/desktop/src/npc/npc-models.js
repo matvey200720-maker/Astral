@@ -63,6 +63,61 @@ export const NPC_MODELS = Object.freeze([
   }),
 ]);
 
+/**
+ * Сюжетные педы (`ig_`, `csb_`): пола в id нет, он известен только по персонажу. Остальные считаются мужскими. Список —
+ * женские; пол нужен подбору «моделей того же пола» и подгонке своей модели (кость таза и руки).
+ */
+export const STORY_FEMALE_IDS = Object.freeze(
+  new Set([
+    "csb_abigail",
+    "csb_anita",
+    "csb_bride",
+    "csb_denise_friend",
+    "csb_maude",
+    "csb_paige",
+    "csb_stripper_01",
+    "csb_stripper_02",
+    "csb_tonya",
+    "ig_abigail",
+    "ig_ashley",
+    "ig_beverly",
+    "ig_bride",
+    "ig_janet",
+    "ig_jewelass",
+    "ig_magenta",
+    "ig_marnie",
+    "ig_maryann",
+    "ig_maude",
+    "ig_michelle",
+    "ig_mrsphillips",
+    "ig_natalia",
+    "ig_paige",
+    "ig_talina",
+    "ig_tanisha",
+    "ig_tonya",
+  ]),
+);
+
+/** Общий вид id человека: любая часть до пола может быть (`a_m_y_`, `mp_f_`, `mp_g_m_`, `g_f_`). */
+const GENDER_IN_ID = /^(?:[a-z]_([mf])_|mp_([mf])_|mp_g_([mf])_|g_([mf])_)/;
+
+/**
+ * Пол педа по id: `male`, `female` или `null` (животные, служебные модели). У `ig_`/`csb_` пол — по списку женских
+ * персонажей `STORY_FEMALE_IDS`, остальные мужские.
+ */
+export function genderOfPed(id) {
+  const stem = lower(id);
+  if (/^(?:a_c_|slod_|hc_|cs_|player_)/.test(stem)) return null;
+  const match = GENDER_IN_ID.exec(stem);
+  if (match)
+    return (match[1] || match[2] || match[3] || match[4]) === "f"
+      ? "female"
+      : "male";
+  if (/^(?:ig_|csb_)/.test(stem))
+    return STORY_FEMALE_IDS.has(stem) ? "female" : "male";
+  return null;
+}
+
 export const NPC_FILE_EXTENSIONS = Object.freeze(["ydd", "yft", "ytd", "ymt"]);
 
 export const npcModelById = (id) =>

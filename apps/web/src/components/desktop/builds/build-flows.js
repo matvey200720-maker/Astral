@@ -17,18 +17,19 @@ import {
 } from "../../../features/builds/build-works-store.js";
 import { forgetBuildChoices } from "../../../features/builds/build-choices-store.js";
 import { visibleBuild } from "../../../features/builds/works-switch.js";
+import { picturesByStanding } from "../../../features/builds/work-lanes.js";
 import { forgetFromCode, rememberFromCode } from "../../../features/builds/code-history.js";
 import { appendEntry, installableIds, putFirst, withWorks, without } from "./build-lists.js";
-import { composeDraft, importNotice, readPortable, savedNotice } from "./build-draft.js";
+import { composeDraft, importNotice, pickedWorksOf, readPortable, savedNotice } from "./build-draft.js";
 
 // Действия страницы сборок: шаги с ожиданием. Состояние и обратные вызовы страницы
 // приходят параметрами (значения текущей отрисовки), своего состояния здесь нет.
 
 // Снимки картинок работ сборки: ложатся при создании и уходят вместе со сборкой (`build-own-covers.js`). Модуль тяжелее страницы, поэтому
 // грузится по требованию; сбой тут сборку не трогает.
-function keepCovers(works) {
+function keepCovers(works, standing) {
   void import("../../../features/builds/build-own-covers.js")
-    .then((own) => own.keepBuildWorkCovers(works))
+    .then((own) => own.keepBuildWorkCovers(works, standing))
     .catch(() => {});
 }
 
@@ -37,6 +38,11 @@ function dropCovers(removed, remaining) {
   void import("../../../features/builds/build-own-covers.js")
     .then((own) => own.forgetBuildWorkCovers(removed, remaining))
     .catch(() => {});
+}
+
+// Кадры стоящих работ, что не сняты с отметки: из них ложатся снимки сборки там, где снимка редактора нет.
+function standingPictures(workItems, skipped) {
+  return picturesByStanding((workItems || []).filter((item) => !skipped?.has(item.key)));
 }
 
 // Создание: черновик, ответ хозяина, запись в список, итог.
@@ -53,7 +59,7 @@ export async function createFlow(input, words, calls) {
     let stored = true;
     if (entry.works?.length) {
       stored = rememberBuildWorks(entry.id, entry.works);
-      keepCovers(entry.works);
+      keepCovers(entry.works, standingPictures(input.workItems, input.skippedWorks));
     }
     setProfiles(appendEntry(entry));
     finishCreation();
@@ -91,11 +97,13 @@ export async function importFlow(source, words, after) {
     else answer = await onImportProfile?.(fullCode, null);
     if (!answer) return;
 
-    const codeWorks = (read?.works?.length ? read.works : answer.works) || [];
+    /* Снятая с отметки работа кода не ввозится и в сборку не входит (17.12.2026). */
+    const codeWorks = pickedWorksOf((read?.works?.length ? read.works : answer.works) || [], codePicks.pickedWorkCodes);
     let report = null;
     if (codeWorks.length) report = await importBuildWorks(codeWorks);
     let entry = answer;
     if (codeWorks.length && !answer.works?.length) entry = withWorks(answer, codeWorks);
+    else if (answer.works?.length && codeWorks.length !== answer.works.length) entry = withWorks(answer, codeWorks);
     let stored = true;
     if (codeWorks.length) stored = rememberBuildWorks(entry.id, codeWorks);
 

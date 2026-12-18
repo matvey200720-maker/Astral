@@ -20,6 +20,7 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { SlidersHorizontal, Stack } from "../../../ui/icons.jsx";
 import { localizedText, OPTIMIZER_TWEAK_MAP } from "@modovik/optimizer";
 import { OPTIMIZATION_LAYER_MAP } from "@modovik/optimizer/layers.js";
+import { optimizationPartRisk } from "@modovik/optimizer/part-risk.js";
 import {
   optimizationCardParts,
   optimizationCardShotFiles,
@@ -36,6 +37,7 @@ import {
   workshopInstallsSnapshot,
 } from "../../../../features/workshop/install-queue/queue.js";
 import "./optimizer-focus.css";
+import OptimizerRiskMark, { isKeyboardFocus } from "./OptimizerRiskMark.jsx";
 import { fillCopy } from "./optimizer-copy.js";
 
 export function partText(part, locale) {
@@ -85,6 +87,33 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
   );
   const text = partText(part, locale);
   const Icon = part.kind === "tweak" ? SlidersHorizontal : Stack;
+  /* Убирает укрытие — у имени значок «!» с подсказкой о блокировке (`OptimizerRiskMark.jsx`). */
+  const [focused, setFocused] = useState(false);
+  const risk = optimizationPartRisk(part.id);
+  /* Значок идёт с последним словом имени одним куском: на второй строке один он не остаётся. */
+  const cut = text.title.lastIndexOf(" ") + 1;
+  const name = risk ? (
+    <>
+      {text.title.slice(0, cut)}
+      <span className="optimization-risk-tail">
+        {text.title.slice(cut)}
+        <OptimizerRiskMark
+          text={copy.riskCover}
+          label={copy.riskLabel}
+          focused={focused}
+          onDismiss={() => setFocused(false)}
+        />
+      </span>
+    </>
+  ) : (
+    text.title
+  );
+  const riskProps = risk
+    ? {
+        onFocus: (event) => setFocused(isKeyboardFocus(event.currentTarget)),
+        onBlur: () => setFocused(false),
+      }
+    : null;
   /* Слой, который делает и мод страницы, откуда пришли (`optimizer-focus.js`). */
   const tags = [
     fromMod && fillCopy(copy.fromMod, { name: fromMod }),
@@ -107,7 +136,7 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
       <PickTile
         mode="static"
         className="optimization-part-tile"
-        title={text.title}
+        title={name}
         meta={[on ? copy.on : copy.off, meta].filter(Boolean).join(" · ")}
         data-part={part.id}
         data-kind={part.kind}
@@ -131,8 +160,8 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
       ]
         .filter(Boolean)
         .join(" ")}
-      ariaLabel={`${on ? copy.disable : copy.enable}: ${title} — ${text.title}`}
-      title={text.title}
+      ariaLabel={`${on ? copy.disable : copy.enable}: ${title} — ${text.title}${risk ? `. ${copy.riskCover}` : ""}`}
+      title={name}
       meta={meta}
       note={phase === "failed" ? status.failure : null}
       badge={chip || null}
@@ -145,6 +174,7 @@ export function PartTile({ card, part, title, locale, copy, on, disabled, onTogg
       selected={on}
       disabled={disabled}
       onClick={() => onToggle(card, !on, [part])}
+      {...riskProps}
     />
   );
 }

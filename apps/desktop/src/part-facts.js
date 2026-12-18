@@ -298,7 +298,7 @@ export function grassRemovalFacts({ removed = false, maps = 0, empty = 0 } = {})
       facts: [`Карты травы мода (${maps}): в ${empty} — ни травинки, в ${maps - empty} трава осталась`],
       kept: maps - empty,
     };
-  return verdict && { kind: "grass", title: "Трава и кусты", layers: ["lawn-grass"], ...verdict };
+  return verdict && { kind: "grass", title: "Трава и кусты", layers: ["lawn-city", "lawn-hills", "lawn-country"], ...verdict };
 }
 
 // Карты читаются по очереди и без защиты; сосед зовётся всегда, даже с пустым списком.

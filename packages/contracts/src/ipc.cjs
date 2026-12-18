@@ -165,6 +165,7 @@ const IPC_CHANNELS = Object.freeze({
   NPC_READ: "modovik:npc-read",
   NPC_ANIMATION: "modovik:npc-animation",
   NPC_TRACK: "modovik:npc-track",
+  NPC_OWN: "modovik:npc-own-model",
   WORKSHOP_PLAN_NPC: "modovik:workshop-plan-npc",
   WORKSHOP_APPLY_NPC: "modovik:workshop-apply-npc",
   WORKSHOP_REMOVE_NPC: "modovik:workshop-remove-npc",
@@ -289,6 +290,12 @@ const IPC_CHANNELS = Object.freeze({
   RESHADE_READ: "modovik:reshade-read",
   RESHADE_APPLY: "modovik:reshade-apply",
   RESHADE_REMOVE: "modovik:reshade-remove",
+  ASTRAL_RESHADE_READ: "astral:astral-reshade-read",
+  ASTRAL_RESHADE_APPLY: "astral:astral-reshade-apply",
+  ASTRAL_RESHADE_REMOVE: "astral:astral-reshade-remove",
+  ASTRAL_RESHADE_SETTINGS_READ: "astral:astral-reshade-settings-read",
+  ASTRAL_RESHADE_SETTINGS_WRITE: "astral:astral-reshade-settings-write",
+  ASTRAL_RESHADE_DRAFT: "astral:astral-reshade-draft",
   /* «Сбросить GTA до стандартной» (Настройки → Игра, 03.11.2026): сверка с описью, карантин, проверка магазином. */
   STOCK_RESET_SCAN: "astral:stock-reset-scan",
   STOCK_RESET_PROGRESS: "astral:stock-reset-progress",
@@ -481,6 +488,8 @@ const IPC_CHANNELS = Object.freeze({
   CLOUD_LOGIN: "astral:cloud-login",
   CLOUD_LOGIN_CANCEL: "astral:cloud-login-cancel",
   CLOUD_LOGIN_LINK: "astral:cloud-login-link",
+  /* Что с браузером входа: "opening" | "opened" | "failed" (пусто — вход ничего не ждёт). */
+  CLOUD_LOGIN_BROWSER: "astral:cloud-login-browser",
   CLOUD_SESSION: "astral:cloud-session",
   CLOUD_CATALOG: "astral:cloud-catalog",
   /* Тот же ответ частями (perf-catalog-ui-0912): окно разбирает 13 000 модов по куску на кадр, а не одним ответом на ~620 мс. */
@@ -641,6 +650,7 @@ const noArgumentChannels = new Set([
   IPC_CHANNELS.PUBLISHER_LIST_INBOX,
   IPC_CHANNELS.CLOUD_LOGIN_CANCEL,
   IPC_CHANNELS.CLOUD_LOGIN_LINK,
+  IPC_CHANNELS.CLOUD_LOGIN_BROWSER,
   IPC_CHANNELS.CLOUD_SESSION,
   IPC_CHANNELS.CLOUD_NEWS,
   IPC_CHANNELS.CLOUD_SHOWCASE,
@@ -763,6 +773,7 @@ const boundedPayloadChannels = new Map([
   [IPC_CHANNELS.APP_ERRORS_REPORT, 32 * 1024],
   [IPC_CHANNELS.APP_LOG_WRITE, 32 * 1024],
   [IPC_CHANNELS.WORKSHOP_MAP_STAGE, 34 * 1024 * 1024],
+  [IPC_CHANNELS.ASTRAL_RESHADE_DRAFT, 2 * 1024 * 1024],
   /*
    * Скин оружия и одежды: развёртки PNG в base64 (`ytd-bake.js` принимает до
    * 16 текстур по 24 МБ). С общим лимитом в 1 МБ своя картинка покрупнее не

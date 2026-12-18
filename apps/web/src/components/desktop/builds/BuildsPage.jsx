@@ -23,6 +23,7 @@ import {
 import Button from "../../ui/Button.jsx";
 import { useUntickMissing } from "../../../features/builds/build-mods.js";
 import { useNewBuildPicks } from "../../../features/builds/use-new-build-picks.js";
+import { useNewWorkPicks } from "../../../features/builds/work-picks.js";
 import { buildWorksEnabled } from "../../../features/builds/works-switch.js";
 import { copyFlow, createFlow, deleteFlow, importFlow, installFlow, removeFlow } from "./build-flows.js";
 import { useCopiedBuildToast } from "../../../features/builds/use-copied-build-toast.js";
@@ -141,6 +142,8 @@ export default function BuildsPage(props) {
   const { installOrder, installedWorkCards } = workCardsInfo;
 
   const toast = useCopiedBuildToast();
+  /* Отметки у работ мастерской: снятая работа в сборку не идёт (`work-picks.js`). */
+  const workPicks = useNewWorkPicks(installedWorkCards);
   const picks = useNewBuildPicks({
     installed,
     modsById,
@@ -169,6 +172,7 @@ export default function BuildsPage(props) {
   const codePicks = useCodePicks({
     importCode: pastedCode.code,
     importMods,
+    importWorks,
     blockOf,
     cloud: cloudMode,
   });
@@ -253,6 +257,12 @@ export default function BuildsPage(props) {
     openBuild(saved);
   }
 
+  // Отметки нового черновика (моды и работы) возвращаются в «всё отмечено».
+  function resetPicks() {
+    picks.reset();
+    workPicks.reset();
+  }
+
   // Поля нового черновика очищаются перед началом создания.
   function clearDraft() {
     setName("");
@@ -263,12 +273,12 @@ export default function BuildsPage(props) {
   function finishCreation() {
     setCreating(false);
     setName("");
-    picks.reset();
+    resetPicks();
   }
 
   function startCreating() {
     clearDraft();
-    picks.reset();
+    resetPicks();
     remember("builds:create-mode", "save");
     setCreating(true);
   }
@@ -276,13 +286,13 @@ export default function BuildsPage(props) {
   /* «Ввести код друга»: та же страница «Новая сборка», сразу на вкладке «По коду». */
   function startPasting() {
     clearDraft();
-    picks.reset();
+    resetPicks();
     remember("builds:create-mode", "code");
     setCreating(true);
   }
 
   function createBuild() {
-    const input = { name, picks, installed, modsById, workItems: codableWorks };
+    const input = { name, picks, installed, modsById, workItems: codableWorks, skippedWorks: workPicks.skippedKeys };
     return createFlow(input, words, { onCreateProfile, setProfiles, finishCreation, nextName });
   }
 
@@ -306,7 +316,7 @@ export default function BuildsPage(props) {
   /* Чужой код из «билета» открытой сборки: то же окно создания на вкладке «По коду», код уже в поле. */
   function pasteCode(code) {
     clearDraft();
-    picks.reset();
+    resetPicks();
     remember("builds:create-mode", "code");
     setImportCode(code);
     setOpened(null);
@@ -342,7 +352,7 @@ export default function BuildsPage(props) {
 
   // Окно создания и карточка первой сборки получают одно и то же; закрыть умеет только окно.
   function createProps(onClose) {
-    const draft = { picks, installedWorkCards, name, importCode, nextName };
+    const draft = { picks, workPicks, installedWorkCards, name, importCode, nextName };
     const imports = { pastedCode, importMods, importWorks, codePicks, workItems };
     const acts = { onName: setName, onImportCode: setImportCode };
     acts.onCreate = createBuild;

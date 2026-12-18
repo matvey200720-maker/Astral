@@ -10,6 +10,7 @@ import {
   readWorkCover,
   writeWorkCover,
 } from "../workshop/works/work-covers.js";
+import { standingKey } from "./work-lanes.js";
 
 /*
  * Свои снимки работ сборки (04.12.2026, владелец: «сборка меняется сама»).
@@ -20,11 +21,13 @@ import {
  *
  * Снимка у работы не было (сохранена до 25.10.2026, окно без главного процесса) — копировать нечего, и работа в сборке показывается
  * запасным видом по самой записи. Хранилище — удобство, а не память: любой сбой тут молчит и сборку не трогает.
+ *
+ * У покраски одежды и скина снимка редактора в хранилище нет вовсе (17.12.2026): их картинка — кадр покраски, что установка записала при «Применить»
+ * (`standing`: `standingKey` → картинка, `picturesByStanding`). Он и ложится под ключ сборки, если снимка по ключам не нашлось, — вещь в сборке выглядит так, как
+ * в библиотеке, а не значком вида.
  */
 
-async function keepOne(entry) {
-  const own = buildWorkCoverKey(entry.code);
-  if (await readWorkCover(own)) return;
+async function keepFound(entry, own) {
   const { templates } = await readWorkCode(entry.code);
   const keys = await buildEntryCoverKeys(entry, {
     shape: templateShape(templates[0]),
@@ -34,17 +37,28 @@ async function keepOne(entry) {
     const url = await readWorkCover(key);
     if (url) {
       await writeWorkCover(own, url);
-      return;
+      return true;
     }
   }
+  return false;
+}
+
+async function keepOne(entry, standing) {
+  const own = buildWorkCoverKey(entry.code);
+  if (await readWorkCover(own)) return;
+  if (await keepFound(entry, own)) return;
+  const picture = standing.get(
+    standingKey(entry.workKind, entry.slotId, entry.name),
+  );
+  if (picture) await writeWorkCover(own, picture);
 }
 
 /** Сборка создана: снимки её работ ложатся под ключи сборки. Работы идут по одной — разбор кода и чтение снимков не должны толпиться. */
-export async function keepBuildWorkCovers(works) {
+export async function keepBuildWorkCovers(works, standing = new Map()) {
   for (const entry of Array.isArray(works) ? works : []) {
     if (!entry?.code) continue;
     try {
-      await keepOne(entry);
+      await keepOne(entry, standing);
     } catch {
       /* снимка не будет — у работы запасной вид */
     }

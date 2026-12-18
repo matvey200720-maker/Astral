@@ -18,6 +18,7 @@ import { sceneLighting } from "../../components/desktop/workshop/ptfx/ptfx-light
 import { createTextureBank } from "../../components/desktop/workshop/ptfx/ptfx-textures.js";
 import { threeCamera } from "@modovik/fx-scenes/camera.js";
 import { createShotFx, BULLET_SPEED } from "../workshop/combat-stage/combat-shot-fx.js";
+import { exitPlace } from "../workshop/fx-frame/exit-surface.js";
 import { createFrameHitFx } from "../workshop/fx-frame/frame-hit-fx.js";
 import { ZONE_OF_BONE, burstShot } from "../workshop/fx-frame/frame-shot-plan.js";
 import { hourOf } from "../workshop/fx-frame/frame-stage.js";
@@ -61,6 +62,8 @@ export function createLoopFxStage({ canvas, share = true, sprites = () => ({}), 
   let dirty = true;
   let deathCycle = -1;
   let coreMeshes = {};
+  /* Камера и глубина последнего кадра: по ним ставится выход пули (`exit-surface.js`). */
+  let seen = null;
   const cameras = new WeakMap();
 
   const onReady = () => {
@@ -94,7 +97,8 @@ export function createLoopFxStage({ canvas, share = true, sprites = () => ({}), 
     if (step.kind === "flash") fx.flash({ origin: step.origin, direction: step.direction, seed, lag });
     else if (step.kind === "tracer") fx.tracer({ from: step.from, direction: step.direction, reach: step.reach, fps: step.fps, seed, lag, speed: BULLET_SPEED, cover: true });
     else if (step.kind === "impact") fx.impact({ origin: step.origin, direction: step.direction, seed, delay: step.at, lag });
-    else if (step.kind === "hit") hits.strike({ origin: step.origin, direction: step.direction, zone: step.zone, seed, lag });
+    /* Выход пули одинаков у частиц автора из ядра и у слоёв мастерской: со стороны стрелка — за телом, от лица жертвы — у спины (`exitPlace`). */
+    else if (step.kind === "hit") hits.strike({ origin: step.origin, direction: step.direction, zone: step.zone, seed, lag, ...exitPlace(step, seen ?? {}) });
   }
 
   function launch(steps, at) {
@@ -165,6 +169,7 @@ export function createLoopFxStage({ canvas, share = true, sprites = () => ({}), 
         draw(_gl, f) {
           if (!loop || !DRAWN_MODES.includes(loop.mode)) return;
           if (f.seeked) reset();
+          if (f.depth) seen = { camera: f.camera, depth: f.depth, resolution: f.depth };
           const dt = f.seeked ? 0 : Math.min(f.dtMs / 1000, MAX_STEP);
           if (dt > 0) {
             fx.step(dt);

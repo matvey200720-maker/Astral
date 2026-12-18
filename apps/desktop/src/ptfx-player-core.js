@@ -335,11 +335,16 @@ export async function materializePlayerCoreEntry({
   /* Покраска мастерской поверх листов карточек (`ptfx-originals.js`) меняет байты сборки. */
   const originals = textureLayers.length ? await tools.originals(stateDir, gameRoot) : null;
   const paintState = originals?.describe(textureLayers.map((layer) => layer.merge.texture)) ?? [];
+  /* Листы штатного ядра для своих правил автора: без карточек под покраской (`installed` пуст) — нужен лист самой игры. */
+  const coreSheets = ownLayers.flatMap((layer) => (layer.merge.gameSheets || []).filter((sheet) => sheet.dictionary === "core").map((sheet) => sheet.stockTexture));
+  const clean = coreSheets.length ? await tools.originals(stateDir, gameRoot, { installed: new Set() }) : null;
+  const cleanState = clean?.describe(coreSheets) ?? [];
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify({
         format: PLAYER_CORE_FORMAT,
         ...(paintState.length ? { paint: paintState } : {}),
+        ...(cleanState.length ? { clean: cleanState } : {}),
         ...(ownLayers.length
           ? { own: ownLayers.map((layer) => ({ modId: layer.modId, sha256: layer.sha256, merge: layer.merge })) }
           : {}),
@@ -505,7 +510,7 @@ export async function materializePlayerCoreEntry({
       await fs.rename(donor, donorFile);
       /* Листы Rockstar, которые автор взял без правки, в доноре пустые: их пиксели — из игры самого игрока. */
       if (layer.merge.gameSheets?.length)
-        donorFile = await donorWithGameSheets({ layer, donorFile, work, tools, baseArchive, archiveTarget, edition, gameRoot });
+        donorFile = await donorWithGameSheets({ layer, donorFile, work, tools, clean, baseArchive, archiveTarget, edition, gameRoot });
       /* Перерисованные автором штатные листы: клон рисует лист автора из донора под своим именем, штатный лист игрока цел. */
       const swaps = await donorSwapSheets({ layer, donorFile, work, tools });
       patches.push(...swaps.patches);
@@ -682,16 +687,23 @@ export function ownSheetName(prefix, original) {
 }
 
 /*
- * Донор своих правил с листами игры игрока: листы Rockstar из словаря миссии (`scr_rcbarry2.ypt`), которые автор взял
- * без правки, в пакете пустые — раздавать их нельзя. Здесь они берутся из того же словаря в игре игрока и
- * вписываются в копию донора (раскладка та же: лист не правлен).
+ * Штатное ядро — источник листов `core` для всех трёх ядер: с ним сверял копии сборщик части, а в `ptfx_hi` и `ptfx_lo` те же листы бывают другого размера.
+ * После «Применить» мастерской основой бывает живой архив, и лист в нём перекрашен: тогда берётся чистый лист из хранилища мастерской (`ptfx-originals.js`).
  */
-async function donorWithGameSheets({ layer, donorFile, work, tools, baseArchive, archiveTarget, edition, gameRoot }) {
+const STOCK_CORE = Object.freeze({ entry: "x64/patch/data/effects/ptfx.rpf/core.ypt", label: "ядро эффектов игры" });
+
+/*
+ * Донор своих правил с листами игры игрока: листы Rockstar, которые автор взял без правки, — из словаря миссии (`scr_rcbarry2.ypt`) или из штатного ядра
+ * под своим именем (`leks11k_jets` = `ptfx_water_jets`) — в пакете пустые, раздавать их нельзя. Здесь они берутся из того же словаря в игре игрока и
+ * вписываются в копию донора под именем автора. Раскладка обычно та же (лист не правлен); у другой версии игры — подгоняется под место в доноре.
+ */
+async function donorWithGameSheets({ layer, donorFile, work, tools, clean, baseArchive, archiveTarget, edition, gameRoot }) {
   const patches = [];
   const dictionaries = new Map();
-  for (const { texture, dictionary } of layer.merge.gameSheets) {
+  const places = new Map(tools.textures(await fs.readFile(donorFile)).map((item) => [item.name.toLowerCase(), item]));
+  for (const { texture, dictionary, stockTexture = texture } of layer.merge.gameSheets) {
     if (!dictionaries.has(dictionary)) {
-      const file = findImpactDonorFile(dictionary);
+      const file = dictionary === "core" ? STOCK_CORE : findImpactDonorFile(dictionary);
       if (!file) throw new Error(`Неизвестный словарь игры ${dictionary} у карточки «${layer.modId}».`);
       const output = path.join(work, `${dictionary}.ypt`);
       let read = null;
@@ -710,13 +722,17 @@ async function donorWithGameSheets({ layer, donorFile, work, tools, baseArchive,
         );
       dictionaries.set(dictionary, new Map(tools.textures(await fs.readFile(read)).map((item) => [item.name.toLowerCase(), item])));
     }
-    const sheet = dictionaries.get(dictionary).get(String(texture).toLowerCase());
-    const dds = sheet ? yptTextureDds(sheet) : null;
+    let sheet = dictionaries.get(dictionary).get(String(stockTexture).toLowerCase());
+    if (sheet?.payload && clean && dictionary === "core") sheet = { ...sheet, payload: (await clean.baseFor(sheet)).payload };
+    let dds = sheet ? yptTextureDds(sheet) : null;
     if (!dds)
-      throw new Error(`В словаре ${dictionary} вашей игры нет листа ${texture} — своим частицам «${layer.modId}» его взять неоткуда.`);
+      throw new Error(`В словаре ${dictionary} вашей игры нет листа ${stockTexture} — своим частицам «${layer.modId}» его взять неоткуда.`);
+    const place = places.get(String(texture).toLowerCase());
+    if (place?.format && ["width", "height", "format", "levels"].some((key) => place[key] !== sheet[key]))
+      dds = Buffer.from(await tools.fit(dds, { width: place.width, height: place.height, format: place.format, mipLevels: place.levels }));
     const source = path.join(work, `${createHash("sha256").update(`${layer.modId}:${texture}`).digest("hex")}.dds`);
     await fs.writeFile(source, dds);
-    patches.push({ texture: sheet.name, source, sha256: createHash("sha256").update(dds).digest("hex") });
+    patches.push({ texture: place?.name || texture, source, sha256: createHash("sha256").update(dds).digest("hex") });
   }
   const output = donorFile.replace(/\.ypt$/i, ".game.ypt");
   await tools.patch({ input: donorFile, output, edition, gameRoot, patches });

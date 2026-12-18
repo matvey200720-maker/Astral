@@ -49,7 +49,7 @@ export function openedPropsOf(open, marks, extra, acts, words, lists) {
 
 // Окно создания и карточка первой сборки: одно и то же, закрыть умеет только окно.
 export function createPropsOf(onClose, draft, imports, acts, words, lists) {
-  const { picks, installedWorkCards, name, importCode, nextName } = draft;
+  const { picks, workPicks, installedWorkCards, name, importCode, nextName } = draft;
   const { pastedCode, importMods, importWorks, codePicks, workItems } = imports;
   const { onName, onImportCode, onCreate, onImport } = acts;
   const { copy, worksCopy, language } = words;
@@ -79,7 +79,9 @@ export function createPropsOf(onClose, draft, imports, acts, words, lists) {
     getModSize,
     language,
     selection: picks.selection,
+    workSelection: workPicks?.selection ?? null,
     codeSelection: codePicks.selection,
+    codeWorkSelection: codePicks.workSelection ?? null,
   };
 }
 

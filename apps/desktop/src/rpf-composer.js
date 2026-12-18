@@ -753,7 +753,10 @@ async function runRpfHelperNow(request) {
     keys,
     archiveFixExecutable,
   };
-  return composeHelperWithEngineFallback(() => runHelperChild(executable, payload, { signal, ceiling }), request);
+  /* Файл набора ключей не сошёлся («RPF key checksum mismatch», журнал игрока 17.12.2026): сверить с диска, скачать заново, запрос ещё раз
+     (`archive-keys-repair.js`, грузится по вызову: потолок исходников старта). */
+  const guarded = () => import("./archive-keys-repair.js").then((module) => module.withArchiveKeyRepair(() => runHelperChild(executable, payload, { signal, ceiling })));
+  return composeHelperWithEngineFallback(guarded, request);
 }
 
 /* Отказ проверки собранного архива помощником (`ValidateArchive`). */

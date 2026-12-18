@@ -8,10 +8,13 @@
     ".": "./index.js",
     "./glb": "./glb.js",
     "./material-pixels": "./material-pixels.js",
+    "./model-strip": "./model-strip.js",
     "./package.json": "./package.json",
     "./ped-alpha": "./ped-alpha.js",
     "./pose": "./pose.js",
     "./terrain-weights": "./terrain-weights.js",
+    "./texture-blank": "./texture-blank.js",
+    "./texture-clean": "./texture-clean.js",
     "./vehicle": "./vehicle.js"
   },
   "dependencies": {

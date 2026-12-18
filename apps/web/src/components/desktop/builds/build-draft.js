@@ -2,6 +2,7 @@ import { collectInstalledLibraryWorks } from "../../../features/builds/build-wor
 import { decodePortableBuild, encodePortableBuild } from "../../../features/builds/portable-code.js";
 import { buildWorksEnabled } from "../../../features/builds/works-switch.js";
 import { readWorkshopProjects } from "../workshop/workshop-project.js";
+import { laneOfItem } from "../../../features/builds/work-lanes.js";
 import { engineIdsOf } from "./build-lists.js";
 
 // Сборка черновика, разбор кода и уведомления страницы сборок: всё без состояния.
@@ -27,18 +28,35 @@ function tickedIds(picks) {
   });
 }
 
-// Черновик новой сборки из того, что стоит в игре; порядок ключей виден снаружи.
+const NO_KEYS = new Set();
+
+// Что из стоящих работ снято с отметки: что остаётся, дорожки, снятые целиком (по ним уходит и сохранённая копия работы), и пакеты движка снятых.
+// У вещей одной категории дорожка общая: пока хоть одна отмечена, дорожка не снята — сохранённая копия остаётся.
+function leftOut(workItems, skipped) {
+  const all = workItems || [];
+  const dropped = all.filter((item) => skipped.has(item.key));
+  const kept = all.filter((item) => !skipped.has(item.key));
+  const standing = new Set(kept.map(laneOfItem));
+  return {
+    items: kept,
+    lanes: new Set(dropped.map(laneOfItem).filter((lane) => lane && !standing.has(lane))),
+    engineIds: new Set(dropped.flatMap((item) => item.engineIds || [])),
+  };
+}
+
+// Черновик новой сборки из того, что стоит в игре; порядок ключей виден снаружи. `skippedWorks` — ключи стоящих работ, снятых с отметки.
 export async function composeDraft(input) {
-  const { name, defaultName, picks, installed, modsById, workItems } = input;
+  const { name, defaultName, picks, installed, modsById, workItems, skippedWorks = NO_KEYS } = input;
   const worksOn = buildWorksEnabled();
   const projects = projectsById();
-  const request = { workItems, projects };
+  const out = leftOut(workItems, skippedWorks);
+  const request = { workItems: out.items, projects, skipLanes: out.lanes };
   const works = await collectInstalledLibraryWorks(request);
   const draft = {
     id: `profile-${Date.now()}`,
     name: draftName(name, defaultName),
     modIds: tickedIds(picks),
-    ...(worksOn ? { engineIds: engineIdsOf(installed, modsById) } : null),
+    ...(worksOn ? { engineIds: engineIdsOf(installed, modsById).filter((id) => !out.engineIds.has(id)) } : null),
     ...(works.length ? { works } : null),
     updatedAt: new Date().toISOString(),
   };
@@ -69,9 +87,17 @@ export function importNotice({ copy, worksCopy, report, dropped, stored }) {
   return parts.filter(Boolean).join(" · ");
 }
 
-// Сборка из кода: к разобранному добавляются выбранные моды; не разобрался — null.
+// Работы кода, что остались с отметкой; `picked` нет — отмечать нечего, остаются все.
+export function pickedWorksOf(works, picked) {
+  if (!picked || !Array.isArray(works)) return works;
+  return works.filter((work) => picked.has(work.code));
+}
+
+// Сборка из кода: к разобранному добавляются выбранные моды и отмеченные работы; не разобрался — null.
 export function readPortable(fullCode, codePicks) {
   const decoded = decodePortableBuild(fullCode);
   if (!decoded) return null;
-  return { ...decoded, modIds: codePicks.pickedIds };
+  const { works, ...rest } = decoded;
+  const kept = pickedWorksOf(works, codePicks.pickedWorkCodes);
+  return { ...rest, ...(kept?.length ? { works: kept } : null), modIds: codePicks.pickedIds };
 }

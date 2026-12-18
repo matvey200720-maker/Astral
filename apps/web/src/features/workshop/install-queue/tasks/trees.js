@@ -18,6 +18,7 @@ import {
 } from "../../../../api.js";
 import { tr } from "../../../../locales/ui.js";
 import { rollBackInstall } from "../../../library/retire-previous.js";
+import { isRageMpCrashRefusal } from "../../../library/rage-crash-words.js";
 import {
   forgetInstallRecord,
   readInstallRecord,
@@ -76,6 +77,8 @@ export async function rebuildVegetationOverTrees({
     });
     return again?.result || {};
   } catch (error) {
+    /* Растительность стоит на папке клиента RAGE MP: там она не собирается заново (запрет), остаётся как есть, а строка «Библиотеки» предупреждает о ней (17.12.2026). */
+    if (isRageMpCrashRefusal(error)) return null;
     const reason = humanRouteMessage(error?.message || error);
     throw new Error(
       tr(

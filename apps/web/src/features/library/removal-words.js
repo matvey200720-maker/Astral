@@ -52,6 +52,7 @@ const WORDS = {
       "patch-missing": "файлы её сборки не найдены.",
       "other-archives": "она меняет не только update.rpf.",
       invalid: "её сборку не удалось проверить.",
+      "effects-old-build": "её собрала прежняя версия Astral поверх удаляемого, и без его следов её не вернуть.",
     },
   },
   uk: {
@@ -89,6 +90,7 @@ const WORDS = {
       "patch-missing": "файли її збірки не знайдено.",
       "other-archives": "вона змінює не лише update.rpf.",
       invalid: "її збірку не вдалося перевірити.",
+      "effects-old-build": "її зібрала попередня версія Astral поверх того, що видаляється, і без його слідів її не повернути.",
     },
   },
   en: {
@@ -126,6 +128,7 @@ const WORDS = {
       "patch-missing": "its build files are missing.",
       "other-archives": "it changes more than update.rpf.",
       invalid: "its build could not be checked.",
+      "effects-old-build": "an older version of Astral built it on top of what is being removed, so it cannot come back without traces of it.",
     },
   },
   de: {
@@ -163,6 +166,7 @@ const WORDS = {
       "patch-missing": "ihre Build-Dateien fehlen.",
       "other-archives": "sie ändert mehr als update.rpf.",
       invalid: "ihr Build ließ sich nicht prüfen.",
+      "effects-old-build": "eine ältere Astral-Version hat sie auf dem Entfernten aufgebaut, ohne dessen Spuren lässt sie sich nicht zurückholen.",
     },
   },
   pl: {
@@ -200,6 +204,7 @@ const WORDS = {
       "patch-missing": "nie znaleziono plików jej kompilacji.",
       "other-archives": "zmienia nie tylko update.rpf.",
       invalid: "nie udało się sprawdzić jej kompilacji.",
+      "effects-old-build": "zbudowała ją starsza wersja Astral na tym, co usuwasz, i nie da się jej przywrócić bez jego śladów.",
     },
   },
   fr: {
@@ -237,6 +242,7 @@ const WORDS = {
       "patch-missing": "les fichiers de son build sont introuvables.",
       "other-archives": "elle modifie plus que update.rpf.",
       invalid: "son build n’a pas pu être vérifié.",
+      "effects-old-build": "une ancienne version d’Astral l’a construite par-dessus l’élément retiré, elle ne peut pas revenir sans ses traces.",
     },
   },
 };

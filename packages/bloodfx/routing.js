@@ -534,6 +534,46 @@ export const bloodPlacesDiffering = (document, expected, places) => {
   return pickPlaces(ours, (cell) => differs.has(`${cell.kind}:${cell.key}:${cell.field ?? ""}`));
 };
 
+/*
+ * Записи, с которых `document` увёл клетки маршрутом (стенд стака S1, 16.12.2026): мастерская перевела клетки дробовика со 108/508 на свои 101/105,
+ * сами 108/508 не правила — и по разнице мест они оставались за редуксом, а после снятия работы клетки возвращались на них. Клетка в `expected` ведёт
+ * на X, в `document` — на другую запись Y: на X отнято то из `places`, что `document` правит на Y (те же поля, что работа взяла на себя); поля, которых
+ * работа на Y не касалась (подводные, если их не писала), остаются за слоем.
+ */
+export const bloodPlacesRerouted = (document, expected, places) => {
+  const moved = new Map();
+  for (const [table, data] of Object.entries(expected?.tables ?? {}))
+    for (const [bodyPart, row] of data?.rows ?? []) {
+      const ours = rowOfRoute(document, { table, bodyPart });
+      if (!ours) continue;
+      BLOOD_WEAPON_CLASSES.forEach((weaponClass, index) => {
+        const from = row.tokens[index + 1]?.text;
+        const to = ours.tokens[index + 1]?.text;
+        if (!from || !to || from === to) return;
+        if (!moved.has(from)) moved.set(from, new Set());
+        moved.get(from).add(to);
+      });
+    }
+  const effects = {};
+  for (const [from, targets] of moved)
+    for (const section of Object.keys(expected?.records ?? {})) {
+      const key = `${section}/${from}`;
+      const fields = listOf(places?.effects?.[key]);
+      if (!fields.length) continue;
+      const written = new Set();
+      for (const id of targets) {
+        const mine = rowOfRecord(document, { section, id });
+        if (!mine) continue;
+        const base = rowOfRecord(expected, { section, id });
+        for (const [field, columns] of Object.entries(FIELD_COLUMNS))
+          if (columns.some((column) => mine.tokens[column]?.text !== base?.tokens[column]?.text)) written.add(field);
+      }
+      const taken = fields.filter((field) => written.has(field));
+      if (taken.length) effects[key] = taken.sort(byLocale);
+    }
+  return { routes: [], effects };
+};
+
 /** Места `places`, где `document` целиком совпадает с `expected`. */
 export const bloodPlacesHeld = (document, expected, places) => {
   const differing = bloodPlacesDiffering(document, expected, places);

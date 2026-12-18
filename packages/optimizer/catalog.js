@@ -1,7 +1,11 @@
 // Каталог раздела «Оптимизация»: что приложение умеет выключить или упростить в GTA V Legacy.
-// Семь групп-карточек, 21 переключатель (вес нагрузки, «меняет ли вид», тексты на шести языках и
+// Семь групп-карточек, 27 переключателей (вес нагрузки, «меняет ли вид», тексты на шести языках и
 // «рецепт» правки), карты для поиска по id, суммарный вес и две небольшие функции.
 // Файлы игры модуль не трогает: рецепты читают и применяют соседи.
+
+import { OPTIMIZER_LEGACY_INSTALLED, OPTIMIZER_LEGACY_TWEAKS, PLANT_TWEAKS, STREET_LITTER_TWEAKS } from "./catalog-fine.js";
+
+export { OPTIMIZER_LEGACY_INSTALLED, OPTIMIZER_LEGACY_TWEAKS };
 
 const text = (ru, uk, en, de, pl, fr) => ({ ru, uk, en, de, pl, fr });
 const group = (id, title, summary) => ({ id, title, summary });
@@ -236,37 +240,7 @@ export const OPTIMIZER_GROUPS = Object.freeze([
 // ---------------------------------------------------------------- переключатели
 
 export const OPTIMIZER_TWEAKS = Object.freeze([
-  tweak(
-    "street-litter",
-    "streets",
-    4,
-    "look",
-    text(
-      "Мусор на асфальте",
-      "Сміття на асфальті",
-      "Litter on the asphalt",
-      "Müll auf dem Asphalt",
-      "Śmieci na asfalcie",
-      "Détritus sur le bitume",
-    ),
-    text(
-      "Газеты, обёртки, окурки и пакеты больше не рассыпаются по улицам",
-      "Газети, обгортки, недопалки й пакети більше не розсипаються вулицями",
-      "Newspapers, wrappers, cigarette butts and bags stop scattering",
-      "Zeitungen, Verpackungen, Zigarettenstummel und Tüten verteilen sich nicht mehr auf den Straßen",
-      "Gazety, opakowania, niedopałki i torby nie rozsypują się już po ulicach",
-      "Journaux, emballages, mégots et sacs ne jonchent plus les rues",
-    ),
-    text(
-      "Из таблицы россыпи убираются записи мусорных моделей. Урны, мешки и контейнеры, расставленные вручную, остаются на местах.",
-      "З таблиці розсипу прибираються записи сміттєвих моделей. Урни, мішки й контейнери, розставлені вручну, лишаються на місцях.",
-      "Litter models are dropped from the scatter table. Hand-placed bins, bags and containers stay where they are.",
-      "Die Müllmodelle werden aus der Streutabelle entfernt. Von Hand platzierte Tonnen, Säcke und Container bleiben an ihrem Platz.",
-      "Z tabeli rozsypu usuwane są wpisy modeli śmieci. Kosze, worki i kontenery ustawione ręcznie zostają na miejscu.",
-      "Les entrées des modèles de détritus sont retirées de la table de dispersion. Les poubelles, sacs et conteneurs placés à la main restent en place.",
-    ),
-    procedural("litter", { remove: true }),
-  ),
+  ...STREET_LITTER_TWEAKS,
   tweak(
     "street-debris-thinning",
     "streets",
@@ -544,99 +518,7 @@ export const OPTIMIZER_TWEAKS = Object.freeze([
       ["pedlight.volumeIntensity", 0, 0.3],
     ]),
   ),
-  tweak(
-    "vegetation-thinning",
-    "vegetation",
-    4,
-    "none",
-    text(
-      "Кусты и трава реже",
-      "Кущі й трава рідше",
-      "Thinner bushes and grass",
-      "Weniger Büsche und Gras",
-      "Mniej krzewów i trawy",
-      "Buissons et herbe plus clairsemés",
-    ),
-    text(
-      "Мелкая зелень рассыпается вдвое реже, вид поля сохраняется",
-      "Дрібна зелень розсипається вдвічі рідше, вигляд поля зберігається",
-      "Small greenery scatters half as often; the field still reads as a field",
-      "Kleines Grün wird nur halb so oft gestreut, das Feld sieht weiter wie ein Feld aus",
-      "Drobna zieleń rozsypuje się o połowę rzadziej, pole nadal wygląda jak pole",
-      "La petite verdure est dispersée deux fois moins, l’aspect du champ est conservé",
-    ),
-    text(
-      "Увеличивается шаг россыпи кустов, папоротников и травяных пучков. Самая выгодная правка растительности: нагрузка падает, а голой земли не появляется.",
-      "Збільшується крок розсипу кущів, папороті й трав'яних пучків. Найвигідніша правка рослинності: навантаження падає, а голої землі не з'являється.",
-      "The scatter step for bushes, ferns and grass tufts is increased. The best-value vegetation change: the load drops without bare ground appearing.",
-      "Der Streuabstand von Büschen, Farnen und Grasbüscheln wird vergrößert. Die lohnendste Vegetationsänderung: Die Last sinkt, ohne dass kahler Boden entsteht.",
-      "Zwiększa się krok rozsypu krzewów, paproci i kępek trawy. Najkorzystniejsza zmiana roślinności: obciążenie spada, a gołej ziemi nie przybywa.",
-      "Le pas de dispersion des buissons, fougères et touffes d’herbe est augmenté. La modification de végétation la plus rentable\u00a0: la charge baisse sans que de la terre nue apparaisse.",
-    ),
-    procedural("plants", { spacing: 2 }),
-  ),
-  tweak(
-    "vegetation-distance",
-    "vegetation",
-    3,
-    "look",
-    text(
-      "Зелень рисуется ближе",
-      "Зелень малюється ближче",
-      "Greenery draws closer",
-      "Grün wird näher gezeichnet",
-      "Zieleń rysowana jest bliżej",
-      "Verdure affichée moins loin",
-    ),
-    text(
-      "Мелкие растения перестают рисоваться вдали",
-      "Дрібні рослини перестають малюватися вдалині",
-      "Small plants stop being drawn in the distance",
-      "Kleine Pflanzen werden in der Ferne nicht mehr gezeichnet",
-      "Drobne rośliny przestają być rysowane w oddali",
-      "Les petites plantes ne sont plus dessinées au loin",
-    ),
-    text(
-      "Дальность россыпи мелких растений сокращается почти вдвое. Заметно на открытых холмах Бухты Палето и в пустыне.",
-      "Дальність розсипу дрібних рослин скорочується майже вдвічі. Помітно на відкритих пагорбах затоки Палето й у пустелі.",
-      "The scatter range for small plants is nearly halved. Noticeable on the open hills of Paleto Bay and in the desert.",
-      "Die Streureichweite kleiner Pflanzen wird fast halbiert. Auffällig auf den offenen Hügeln der Paleto Bay und in der Wüste.",
-      "Zasięg rozsypu drobnych roślin skraca się prawie o połowę. Widać to na otwartych wzgórzach Zatoki Paleto i na pustyni.",
-      "La distance de dispersion des petites plantes est presque réduite de moitié. Visible sur les collines ouvertes de Paleto Bay et dans le désert.",
-    ),
-    procedural("plants", { maxDistance: 0.55 }),
-  ),
-  tweak(
-    "vegetation-remove-small",
-    "vegetation",
-    6,
-    "look",
-    text(
-      "Убрать мелкую зелень",
-      "Прибрати дрібну зелень",
-      "Remove small greenery",
-      "Kleines Grün entfernen",
-      "Usuń drobną zieleń",
-      "Supprimer la petite verdure",
-    ),
-    text(
-      "Пучки травы, папоротники и мелкие кусты исчезают совсем",
-      "Пучки трави, папороті й дрібні кущі зникають зовсім",
-      "Grass tufts, ferns and small bushes disappear entirely",
-      "Grasbüschel, Farne und kleine Büsche verschwinden ganz",
-      "Kępki trawy, paprocie i małe krzewy znikają całkowicie",
-      "Les touffes d’herbe, fougères et petits buissons disparaissent complètement",
-    ),
-    text(
-      "Записи мелких растений убираются из таблицы россыпи. Деревья и крупные кусты остаются — исчезает подлесок. Правка сильная и заметная: земля станет голее.",
-      "Записи дрібних рослин прибираються з таблиці розсипу. Дерева й великі кущі лишаються — зникає підлісок. Правка сильна й помітна: земля стане голішою.",
-      "Small plant entries are dropped from the scatter table. Trees and large bushes stay; the undergrowth goes. A strong and visible change: the ground gets barer.",
-      "Die Einträge kleiner Pflanzen werden aus der Streutabelle entfernt. Bäume und große Büsche bleiben – das Unterholz verschwindet. Eine starke, sichtbare Änderung: Der Boden wird kahler.",
-      "Wpisy drobnych roślin są usuwane z tabeli rozsypu. Drzewa i duże krzewy zostają — znika podszycie. To silna i widoczna zmiana: ziemia będzie bardziej goła.",
-      "Les entrées des petites plantes sont retirées de la table de dispersion. Les arbres et les gros buissons restent — c’est le sous-bois qui disparaît. Modification marquée et bien visible\u00a0: le sol sera plus nu.",
-    ),
-    procedural("plants", { remove: true }),
-  ),
+  ...PLANT_TWEAKS,
   tweak(
     "grass-quality",
     "vegetation",
@@ -944,6 +826,19 @@ export const OPTIMIZER_TWEAKS = Object.freeze([
       ["puddles.ripples.dropfactor", 0.3, 0.8],
     ]),
   ),
+]);
+
+/*
+ * Правки россыпи прежних версий. Пунктов под них в каталоге больше нет (их заменили
+ * мусор по видам и трава по группам), а файл игры после них остаётся прежним: чтобы
+ * возврат узнал в нём свои правки, а не отказал «россыпь менял кто-то ещё», каталог
+ * помнит, что они убирали. В профиль и в список эти правила не попадают.
+ */
+export const OPTIMIZER_LEGACY_SCATTER_RULES = Object.freeze([
+  Object.freeze({ id: "street-litter", recipe: procedural("litter", { remove: true }) }),
+  Object.freeze({ id: "vegetation-thinning", recipe: procedural("plants", { spacing: 2 }) }),
+  Object.freeze({ id: "vegetation-distance", recipe: procedural("plants", { maxDistance: 0.55 }) }),
+  Object.freeze({ id: "vegetation-remove-small", recipe: procedural("plants", { remove: true }) }),
 ]);
 
 // Карты — обычные объекты с прототипом: имена вроде «constructor» через них «находятся», на этом держатся соседи.

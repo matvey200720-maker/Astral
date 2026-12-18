@@ -60,12 +60,18 @@ const localFirstRunQaMode = process.argv.includes(
 );
 /* Реклама — только явно: главный процесс с ASTRAL_ADS_ENABLED=1 (Т-165). */
 const adsEnabled = process.argv.includes("--astral-ads=1");
+/* «Интерьеры магазинов» (мастерская) открывает главный процесс только на канале alpha (`shops-tab-flag.js`). */
+const shopsTabEnabled = process.argv.includes("--astral-shops-tab=1");
 /* «Интерьеры серверов» открывает главный процесс на alpha, release и dev (`server-interiors-flag.js`). */
 const serverInteriorsOn = process.argv.includes("--astral-server-interiors=1");
 /* Новый вид мастерской «Вариант 1» открывает главный процесс на alpha, beta и release (`workshop-v1-flag.js`). */
 const workshopV1On = process.argv.includes("--astral-workshop-v1=1");
 /* Редактор «NPC» открывает главный процесс на alpha, beta, release и dev (`npc/npc-flag.js`). */
 const npcOn = process.argv.includes("--astral-npc=1");
+/* «Astral ReShade» (вкладка и панель в игре) открывает главный процесс только на alpha (`astral-reshade-flag.js`). */
+const astralReshadeOn = process.argv.includes("--astral-reshade-panel=1");
+/* «Своя модель» NPC — отдельное слово главного процесса (`npc/npc-flag.js`): пока только разработка. */
+const npcOwnOn = npcOn && process.argv.includes("--astral-npc-own=1");
 let queuedDeepLink = "";
 const deepLinkListeners = new Set();
 
@@ -199,7 +205,21 @@ contextBridge.exposeInMainWorld("modovik", {
   adsEnabled,
   serverInteriors: { enabled: serverInteriorsOn },
   workshopV1: { enabled: workshopV1On },
-  npc: { enabled: npcOn },
+  npc: { enabled: npcOn, own: npcOwnOn },
+  astralReshade: {
+    enabled: astralReshadeOn,
+    ...(astralReshadeOn
+      ? {
+          read: (input) => invoke(IPC.ASTRAL_RESHADE_READ, input),
+          connect: (input) => invoke(IPC.ASTRAL_RESHADE_APPLY, input),
+          disconnect: (input) => invoke(IPC.ASTRAL_RESHADE_REMOVE, input),
+          readSettings: () => invoke(IPC.ASTRAL_RESHADE_SETTINGS_READ),
+          writeSettings: (input) =>
+            invoke(IPC.ASTRAL_RESHADE_SETTINGS_WRITE, input),
+          draft: (input) => invoke(IPC.ASTRAL_RESHADE_DRAFT, input),
+        }
+      : {}),
+  },
   demoContext: demoMode
     ? {
         account: {
@@ -229,6 +249,8 @@ contextBridge.exposeInMainWorld("modovik", {
   /* Отменить вход, который ждёт браузер (кнопка «Отменить вход» в окне). */
   cancelLoginCloud: () => invoke(IPC.CLOUD_LOGIN_CANCEL),
   getCloudLoginLink: () => invoke(IPC.CLOUD_LOGIN_LINK),
+  /* Открылся ли браузер входа: "opening" | "opened" | "failed". */
+  getCloudLoginBrowser: () => invoke(IPC.CLOUD_LOGIN_BROWSER),
   getCloudSession: () => invoke(IPC.CLOUD_SESSION),
   /* `known` — `revision` каталога, который у окна уже есть: ответ может прийти разницей к нему (catalog-0812). */
   getCloudCatalog: (known) => (Number.isSafeInteger(known) && known >= 0 ? invoke(IPC.CLOUD_CATALOG, known) : invoke(IPC.CLOUD_CATALOG)),
@@ -287,7 +309,7 @@ contextBridge.exposeInMainWorld("modovik", {
     return () => ipcRenderer.removeListener(IPC.GAME_CRASH_EVENT, wrapped);
   },
   getAppInfo: () => invoke(IPC.APP_INFO),
-  getRageMpStatus: () => invoke(IPC.RAGE_MP_STATUS),
+  getRageMpStatus: (input) => invoke(IPC.RAGE_MP_STATUS, input),
   /* «Где играю» (настройки → GTA V): выбор GTA 5 RP / Majestic / только сюжет и режим RP (`rp-place.js`). */
   getRpPlace: () => invoke(IPC.RP_PLACE_STATE),
   setRpPlace: (place) => invoke(IPC.RP_PLACE_SET, { place: String(place) }),
@@ -489,6 +511,7 @@ contextBridge.exposeInMainWorld("modovik", {
         readNpc: (input) => invoke(IPC.NPC_READ, input),
         readNpcAnimation: (input) => invoke(IPC.NPC_ANIMATION, input),
         readNpcTrack: (input) => invoke(IPC.NPC_TRACK, input),
+        ...(npcOwnOn ? { ownNpcModel: (input) => invoke(IPC.NPC_OWN, input) } : {}),
         planNpc: (input) => invoke(IPC.WORKSHOP_PLAN_NPC, input),
         applyNpc: (input) => invoke(IPC.WORKSHOP_APPLY_NPC, input),
         removeNpc: (input) => invoke(IPC.WORKSHOP_REMOVE_NPC, input),
@@ -541,6 +564,8 @@ contextBridge.exposeInMainWorld("modovik", {
       return Promise.reject(new Error("Неизвестный набор перекраски."));
     return invoke(channel, input);
   },
+  /* Вкладка «Интерьеры магазинов»: мост только говорит окну, что она включена (`shops-tab-flag.js`). */
+  shopsTabEnabled,
   /* Слои оптимизации: трава, мусор, полки, частицы, следы, таймцикл. */
   planOptimizationLayer: (input) =>
     invoke(IPC.WORKSHOP_PLAN_OPTIMIZATION_LAYER, input),

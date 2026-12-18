@@ -655,8 +655,8 @@ async function skinPlan({ kind, template, create }) {
 // ===== оптимизация ===========================================================================
 
 async function optimizationPlan({ template }) {
-  const requested = Array.isArray(template.state?.layers) ? template.state.layers : [];
-  demand(requested.length > 0, WHY.noLayers);
+  const stored = Array.isArray(template.state?.layers) ? template.state.layers : [];
+  demand(stored.length > 0, WHY.noLayers);
 
   const [layerIds, levelInfo, syncApi, queueApi] = await Promise.all([
     import("@modovik/optimizer/layer-ids.js"),
@@ -672,13 +672,16 @@ async function optimizationPlan({ template }) {
     listing && typeof listing[Symbol.iterator] === "function" ? [...listing] : Object.values(listing ?? {});
   const skipped = new Set(valuesOf(levelInfo.TEXTURE_LEVEL_LAYERS));
   const allowed = new Set(valuesOf(layerIds.OPTIMIZATION_LAYER_IDS).filter((id) => !skipped.has(id)));
-  const strangers = requested.filter((layer) => !allowed.has(layer));
+  /* Работа, сохранённая до разреза слоёв (13.12.2026), называет прежний цельный слой — он читается как все его части. */
+  const known = new Set([...allowed, ...valuesOf(layerIds.OPTIMIZATION_LEGACY_LAYER_IDS)]);
+  const strangers = stored.filter((layer) => !known.has(layer));
   demand(
     strangers.length === 0,
     tr("в этой версии Astral нет слоёв оптимизации: {0}").replace("{0}", () => strangers.join(", ")),
   );
 
-  const signature = requested.join(",");
+  const requested = layerIds.expandOptimizationLayers(stored);
+  const signature = stored.join(",");
   const storageKey = `astral.optimization.work.${workSignature(signature)}`;
   const word = tr("Оптимизация");
   const title = template.name || word;

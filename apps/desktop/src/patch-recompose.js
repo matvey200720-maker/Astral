@@ -59,6 +59,7 @@ export const PATCH_RECOMPOSER_OWNERS = Object.freeze({
   "group-markers": () => import("./group-markers-customizer.js"),
   "kill-effect": () => import("./kill-effect-customizer.js"),
   "lamp-studio": () => import("./lamp-studio.js"),
+  "ptfx-effects": () => import("./ptfx-customizer.js"),
   reticle: () => import("./reticle-customizer.js"),
   "screen-hits": () => import("./screen-hits-customizer.js"),
   "sky-author": () => import("./timecycle-customizer.js"),
@@ -115,5 +116,5 @@ export async function recomposePatch(
     tools,
   });
   if (!result?.patch) return null;
-  return { patch: result.patch, kind: sidecar.kind };
+  return { patch: result.patch, kind: sidecar.kind, ...(result.details ? { details: result.details } : {}) };
 }

@@ -34,7 +34,19 @@ import { TEXTURE_LEVEL_LAYERS } from "./texture-levels.js";
 
 const PARTS = Object.freeze({
   streets: {
-    layers: ["litter-small", "litter-large", "street-dirt", "shelf-goods"],
+    layers: [
+      "litter-small",
+      "litter-bins",
+      "litter-bags",
+      "street-dirt",
+      "shelf-store",
+      "shelf-gas",
+      "shelf-liquor",
+      "shelf-binco",
+      "shelf-suburban",
+      "shelf-ponsonbys",
+      "shelf-guns",
+    ],
     fps: "more",
     shot: {
       ru: "Улица в Строберри днём: мусорный бак у забора и сор у бордюра",
@@ -55,7 +67,7 @@ const PARTS = Object.freeze({
           fr: "Un campement sous le viaduc près du «\u00a0Vanilla Unicorn\u00a0»\u00a0: journaux, papiers et petits déchets par terre",
         },
       },
-      "litter-large": {
+      "litter-bags": {
         shot: {
           ru: "Двор в Ранчо днём: мешки с мусором и картон у забора",
           uk: "Двір у Ранчо вдень: мішки зі сміттям і картон біля паркану",
@@ -75,7 +87,7 @@ const PARTS = Object.freeze({
           fr: "Une rue de Strawberry de jour\u00a0: canettes et papiers le long du trottoir",
         },
       },
-      "shelf-goods": {
+      "shelf-store": {
         shot: {
           ru: "Магазин 24/7 на бульваре Иннусенс: полки с продуктами и напитками",
           uk: "Крамниця 24/7 на бульварі Іносенс: полиці з продуктами й напоями",
@@ -112,7 +124,7 @@ const PARTS = Object.freeze({
     },
   },
   vegetation: {
-    layers: ["grass", "lawn-grass"],
+    layers: ["grass", "lawn-city", "lawn-hills", "lawn-country"],
     fps: "more",
     shot: {
       ru: "Склон под знаком Vinewood днём: трава, кусты и деревья",

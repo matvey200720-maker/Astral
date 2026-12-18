@@ -35,7 +35,8 @@ const WEAPONS_DLC = "update/x64/dlcpacks/astral_weapons/dlc.rpf";
 const CLOTHING_DLC = "update/x64/dlcpacks/astral_clothing/dlc.rpf";
 const BLOOD_ENTRY = "common/data/effects/bloodfx.dat";
 const CLIP_ENTRY = "common/data/effects/ptxclipregions.dat";
-const SHEET_DICTIONARY = "scr_rcbarry2";
+const SHEET_DICTIONARIES = ["scr_rcbarry2", "core"];
+const SHEET_KEYS = ["texture", "dictionary", "stockTexture"];
 const MAX_ID_LENGTH = 96;
 const MAX_TATTOOS = 64;
 
@@ -171,15 +172,27 @@ function readTimecycleNames(list) {
   return names;
 }
 
+/*
+ * Листы игры, пустые в доноре: `texture` — лист донора, `stockTexture` — имя того же листа в словаре игры, если автор переименовал копию.
+ * Словарю `core` имя нужно всегда: лист ядра под своим именем клон и так берёт у игрока. Правило то же, что в `install-engine/manifest.js`.
+ */
 function readGameSheets(sheets) {
   if (!Array.isArray(sheets) || sheets.length > 32) return null;
+  const isName = (value) => /^[A-Za-z0-9_]{1,40}$/.test(value);
   const result = [];
   for (const sheet of sheets) {
     if (!isPlainObject(sheet)) return null;
-    if (Object.keys(sheet).some((key) => key !== "texture" && key !== "dictionary")) return null;
+    if (Object.keys(sheet).some((key) => !SHEET_KEYS.includes(key))) return null;
     const texture = String(sheet.texture || "");
-    if (!/^[A-Za-z0-9_]{1,40}$/.test(texture) || sheet.dictionary !== SHEET_DICTIONARY) return null;
-    result.push({ texture, dictionary: sheet.dictionary });
+    if (!isName(texture) || !SHEET_DICTIONARIES.includes(sheet.dictionary)) return null;
+    const { dictionary, stockTexture } = sheet;
+    if (stockTexture === undefined) {
+      if (dictionary === "core") return null;
+      result.push({ texture, dictionary });
+      continue;
+    }
+    if (typeof stockTexture !== "string" || !isName(stockTexture) || stockTexture.toLowerCase() === texture.toLowerCase()) return null;
+    result.push({ texture, dictionary, stockTexture });
   }
   return result;
 }

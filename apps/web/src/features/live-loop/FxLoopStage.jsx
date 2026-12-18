@@ -7,19 +7,20 @@
  * Пока ролик грузится (открытие, смена расстояния, ракурса или зоны), поверх холста стоит постер этой записи — первый кадр того же ролика, а не пустой холст.
  */
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { IMPACT_ZONES, placementLayers } from "@modovik/ptfx-studio";
 import { tracerShape } from "@modovik/tracer-contract";
-import { ArrowCounterClockwise } from "../../components/ui/icons.jsx";
-import Button from "../../components/ui/Button.jsx";
-import SegmentedControl from "../../components/ui/SegmentedControl.jsx";
-import { StageBar, StageNote } from "../../components/ui/StageOverlay.jsx";
+import { StageNote } from "../../components/ui/StageOverlay.jsx";
 import { useEffectsCopy } from "../../components/desktop/workshop/effects-lang.js";
 import { impactZoneSprites } from "../../components/desktop/workshop/impact-sim.js";
+import { cloneName } from "../../components/desktop/workshop/ptfx/impact-clones.js";
 import { tracerPreviewCanvas, tracerTextureKey } from "../../components/desktop/workshop/effects-preview.js";
 import { tr, useTr } from "../../locales/ui.js";
+import FxLoopBar from "./FxLoopBar.jsx";
+import { FxBarSlot } from "./fx-bar-slot.js";
 import FxSceneWait from "../workshop/fx-frame/FxSceneWait.jsx";
 import { StageLoaderSkin } from "../workshop/stage-loader/stage-loader-skin.js";
-import { FRAME_DISTANCE_OPTIONS, FRAME_VIEW_OPTIONS, FRAME_WEAPON_OPTIONS, choiceOptions } from "../workshop/fx-frame/frame-choices.js";
+import { FRAME_DISTANCE_OPTIONS, FRAME_VIEW_OPTIONS, FRAME_WEAPON_OPTIONS } from "../workshop/fx-frame/frame-choices.js";
 import { useFrameBox } from "../workshop/fx-frame/useFrameBox.js";
 import { burstLoop } from "./loop-burst.js";
 import { createLoopFxStage } from "./loop-fx-layer.js";
@@ -28,6 +29,7 @@ import { screenPixelRatio, sharperPlate } from "./plate-size.js";
 import { preloadModePosters, warmNeighbours } from "./loop-poster.js";
 import { loopPosterUrl, loopSource } from "./loop-source.js";
 
+
 const ZONE_OPTIONS = Object.freeze([
   { value: "body", label: "В тело" },
   { value: "head", label: "В голову" },
@@ -35,6 +37,33 @@ const ZONE_OPTIONS = Object.freeze([
 const EFFECT_LAYER = "fx";
 
 /* Рисовальщик плиты, который отмечает первый настоящий кадр записи на холсте (`end` проигрыватель зовёт после всех слоёв): тогда постер снимается. */
+/** Копия кадра уходящей петли в слой удержания: он виден, пока новая петля не нарисовала свой кадр. `true` — кадр удержан. */
+export function holdFrame(hold, canvas) {
+  if (!hold || !canvas || !canvas.width || !canvas.height) return false;
+  const context = hold.getContext?.("2d");
+  if (!context) return false;
+  if (hold.width !== canvas.width) hold.width = canvas.width;
+  if (hold.height !== canvas.height) hold.height = canvas.height;
+  try {
+    context.drawImage(canvas, 0, 0);
+  } catch {
+    return false;
+  }
+  hold.dataset.hold = "on";
+  return true;
+}
+
+/** Новая петля на экране: удержанный кадр растворяется (`effects-studio.css`, `.fx-frame-hold`). */
+export function releaseHold(hold) {
+  if (hold?.dataset.hold === "on") hold.dataset.hold = "fade";
+}
+
+/** Варианты группы строки: все, что бывают (`all`), а недоступные сейчас (`now`) — неактивные; меньше двух — группы нет. */
+export function steadyOptions(options, all, now, translate) {
+  const present = options.filter((item) => all.includes(item.value));
+  return present.length > 1 ? present.map((item) => ({ ...item, label: translate(item.label), disabled: !now.includes(item.value) || undefined })) : [];
+}
+
 function markingFirstFrame(plate, onFirst) {
   let done = false;
   return {
@@ -121,18 +150,30 @@ function FxLoopStage({
   const [failures, setFailures] = useState([]);
   /* Запись, чей кадр уже нарисован на холсте: пока это не выбранная — поверх стоит её постер. */
   const [drawn, setDrawn] = useState("");
+  /*
+   * Смена петли кнопками строки (оружие, вблизи/вдали, ракурс; владелец 17.12.2026: «камера очень прыгает, как пролаг»): постер новой записи — снимок другого
+   * мгновения и другой камеры, а не её первый кадр, и на смене кадр прыгал дважды (старая петля → постер → новая петля). Постер стоит до самого первого кадра и
+   * на смене, если удержать нечего; иначе держится последний кадр прежней петли (`holdRef`: копия холста), пока новая не нарисовала свой, и уходит коротким растворением.
+   */
+  const holdRef = useRef(null);
+  const [holding, setHolding] = useState(false);
   /* Записи остальных вкладок оружия: греются заранее вместе с соседними вариантами. */
   const tabsRef = useRef([]);
   tabsRef.current = loop.neighbours || [];
   const aspect = 16 / 9;
   const live = state.status === "ready";
-  const { boxRef, size } = useFrameBox({ ready: Boolean(entry), aspect, fit: fill ? "cover" : "contain" });
+  /* Хозяин дал место строки выбора вне кадра (страница мода): картинка занимает рамку целиком, строка уходит туда. Рамка там уже 16 : 9 — кадр покрывает её, а не вписывается
+     в целые пиксели на пиксель уже картинки слайда. */
+  const barSlot = useContext(FxBarSlot);
+  const { boxRef, size } = useFrameBox({ ready: Boolean(entry), aspect, fit: fill || (controls && barSlot) ? "cover" : "contain" });
 
   /* Петля и проигрыватель живут, пока выбрана запись манифеста; другая запись — всё заново, хозяин при этом держит `fallback` или прежний кадр. */
   useEffect(() => {
     if (!entry || !canvasRef.current) return undefined;
     let alive = true;
     setState({ status: "loading", done: 0, total: 0, stalled: false });
+    const leaving = canvasRef.current;
+    const holdLayer = holdRef.current;
     setDrawn("");
     if (plateSize === "full") void preloadModePosters(entry.mode, loops);
     const stage = createStage({
@@ -185,11 +226,24 @@ function FxLoopStage({
         if (window.__astralLoopStage === stage) window.__astralLoopStage = null;
         if (window.__astralLoopPlayer === player) window.__astralLoopPlayer = null;
       }
+      /*
+       * Последний кадр уходящей петли — в слой удержания, до первого кадра следующей. У холста свой WebGL без `preserveDrawingBuffer`: вне задачи кадра он
+       * читается пустым, поэтому кадр рисуется заново (`drawNow`) и копируется в той же задаче. Петля не нарисовала ничего — копировать нечего.
+       */
+      if (player?.drawNow?.() && holdFrame(holdLayer, leaving)) setHolding(true);
       player?.dispose();
       stage.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- запись, размер плиты и общий контекст; остальное доходит до живой сцены отдельными эффектами
   }, [entry?.id, entry?.path, plateSize, share, createStage, createPlayer]);
+
+  /* Новая петля нарисовала свой кадр (или не открылась — держать прежний кадр над отказом незачем): удержанный кадр растворяется. */
+  const failedOpen = Boolean(entry && opened.id === entry.id && opened.error);
+  useEffect(() => {
+    if (!entry || (drawn !== entry.id && !failedOpen)) return;
+    setHolding(false);
+    releaseHold(holdRef.current);
+  }, [drawn, entry, failedOpen]);
 
   const ready = opened.id === entry?.id && Boolean(opened.loop);
   const failed = opened.id === entry?.id && Boolean(opened.error);
@@ -264,51 +318,102 @@ function FxLoopStage({
   if (failed) return fallback;
   const waiting = !ready || !live;
   const undrawn = drawn !== entry.id;
-  const poster = undrawn ? loopPosterUrl(entry) : "";
-  const weaponOptions = choiceOptions(FRAME_WEAPON_OPTIONS, loop.choices.weapons || [], tr);
-  const viewOptions = choiceOptions(FRAME_VIEW_OPTIONS, loop.choices.views, tr);
-  const distanceOptions = choiceOptions(FRAME_DISTANCE_OPTIONS, loop.choices.distances, tr);
+  /*
+   * Постер новой записи не встаёт и на первой отрисовке после смены: там `drawn` ещё id прежней петли (её кадр на холсте), а `holding` поднимется только в
+   * уборке эффекта, на кадр позже. Без этого условия постер успевал загрузиться и стоял над старым кадром ~100 мс (окно владельца 17.12, GRAY WORLD: три прыжка).
+   */
+  const leavingDrawn = Boolean(drawn) && drawn !== entry.id;
+  /* На смене держится прежний кадр (или вот-вот встанет): ни постера записи, ни загрузки хозяина с её снимком поверх него. */
+  const keepsOld = holding || leavingDrawn;
+  const poster = undrawn && !keepsOld ? loopPosterUrl(entry) : "";
+  const weaponOptions = steadyOptions(FRAME_WEAPON_OPTIONS, loop.choices.allWeapons || loop.choices.weapons || [], loop.choices.weapons || [], tr);
+  const viewOptions = steadyOptions(FRAME_VIEW_OPTIONS, loop.choices.allViews || loop.choices.views, loop.choices.views, tr);
+  /* Ракурсы и расстояния — все, что бывают у стволов мода, а не у текущей записи: у пистолета или вида от лица жертвы их меньше, и строка теряла группу и прыгала. Чего нет сейчас — недоступно, место то же. */
+  const distanceOptions = steadyOptions(FRAME_DISTANCE_OPTIONS, loop.choices.allDistances || loop.choices.distances, loop.choices.distances, tr);
   const synthetic = ready && opened.loop?.stand === "synthetic";
-  const noExit = mode === "hit" && loop.view === "victim" && Boolean(zones) && playlist.includes(zone) && !placementLayers(zones[zone], "back").length;
-  return (
-    <div className={frameClass} ref={boxRef} data-fx-loop="" data-fx-weapon={loop.weapon || undefined} data-fx-view={loop.view || undefined} data-fx-distance={loop.distance || undefined} data-fx-fill={fill ? "" : undefined}>
-      <div className="fx-frame-box" data-fx-undrawn={undrawn ? "" : undefined} style={{ width: size.width || undefined, height: size.height || undefined }}>
-        <canvas ref={canvasRef} className="fx-frame-canvas" role="img" aria-label={tr("Выстрел поверх кадра игры: вспышка, след и попадание. Правила — из вашей игры.")} />
-        {poster ? <img className="fx-frame-poster" src={poster} alt="" draggable="false" decoding="sync" data-fx-poster="" /> : null}
-        {/* Экранные слои хозяина (килл-эффект, следы урона) — поверх кадра, в той же рамке. */}
-        {children}
+  /* Правило автора из кита на выходе пули играет клоном базы (`author-hit-base.js`), слоёв у зоны при этом нет. */
+  const ownExit = Boolean(base?.impact?.model?.core?.effects?.[cloneName(zone, "back")]);
+  const noExit = mode === "hit" && loop.view === "victim" && Boolean(zones) && playlist.includes(zone) && !ownExit && !placementLayers(zones[zone], "back").length;
+  const zoneOptions = ZONE_OPTIONS.map((item) => ({ ...item, label: tr(item.label) }));
+  const groups = [
+    weaponOptions.length > 0 && onWeapon && { id: "weapon", label: tr("Оружие в кадре"), options: weaponOptions, value: loop.weapon, onChange: onWeapon },
+    mode === "hit" && onZone && { id: "zone", label: tr("Куда попадает пуля"), options: zoneOptions, value: zone, onChange: onZone },
+    distanceOptions.length > 0 && onDistance && { id: "distance", label: tr("Расстояние до цели"), options: distanceOptions, value: loop.distance, onChange: onDistance },
+    viewOptions.length > 0 && onView && { id: "view", label: tr("Ракурс кадра"), options: viewOptions, value: loop.view, onChange: onView },
+  ].filter(Boolean);
+  const frameBox = (
+    <div className="fx-frame-box" data-fx-undrawn={undrawn ? "" : undefined} style={{ width: size.width || undefined, height: size.height || undefined }}>
+      <canvas ref={canvasRef} className="fx-frame-canvas" role="img" aria-label={tr("Выстрел поверх кадра игры: вспышка, след и попадание. Правила — из вашей игры.")} />
+      {poster ? <img className="fx-frame-poster" src={poster} alt="" draggable="false" decoding="sync" data-fx-poster="" /> : null}
+      {/* Удержанный кадр — над постером: если оба есть, виден прежний кадр, а не снимок новой записи. */}
+      <canvas ref={holdRef} className="fx-frame-hold" aria-hidden="true" />
+      {/* Экранные слои хозяина (килл-эффект, следы урона) — поверх кадра, в той же рамке. */}
+      {children}
+    </div>
+  );
+  /* С постером кадр уже на месте: непрозрачная заставка закрыла бы его, остаётся только подпись поверх. */
+  /*
+   * Загрузка хозяина (`StageLoaderSkin`: снимок записи карточки и строка снизу) — только на первом входе. На смене кнопками строки она вставала над удержанным
+   * кадром на один кадр (~160 мс после клика, общий снимок карточки — винтовка вблизи, облака): тот самый «ближе, с облаками» из записи владельца 17.12.
+   */
+  const wait =
+    !waiting || plateSize === "card" || keepsOld ? null : Skin ? (
+      <Skin progress={state.total > 0 ? { done: state.done, total: state.total } : null} />
+    ) : poster ? (
+      <span className="fx-poster-wait" role="status">{tr("Загружаем живой кадр игры…")}</span>
+    ) : (
+      <FxSceneWait title="Загружаем живой кадр игры…" progress={{ known: state.total > 0, done: state.done, total: state.total }} />
+    );
+  const marks = { "data-fx-loop": "", "data-fx-weapon": loop.weapon || undefined, "data-fx-view": loop.view || undefined, "data-fx-distance": loop.distance || undefined, "data-fx-fill": fill ? "" : undefined };
+  /* Без органов (карточка, обложка, кадр килла в бою) — кадр как был: рамка, картинка в ней. */
+  if (!controls)
+    return (
+      <div className={frameClass} ref={boxRef} {...marks}>
+        {frameBox}
+        {wait}
       </div>
-      {/* С постером кадр уже на месте: непрозрачная заставка закрыла бы его, остаётся только подпись поверх. */}
-      {!waiting || plateSize === "card" ? null : Skin ? (
-        <Skin progress={state.total > 0 ? { done: state.done, total: state.total } : null} />
-      ) : poster ? (
-        <span className="fx-poster-wait" role="status">{tr("Загружаем живой кадр игры…")}</span>
-      ) : (
-        <FxSceneWait title="Загружаем живой кадр игры…" progress={{ known: state.total > 0, done: state.done, total: state.total }} />
-      )}
-      {controls ? (
-        <>
-          <StageBar label={tr("Параметры кадра")}>
-            {barExtra}
-            {weaponOptions.length > 0 && onWeapon && <SegmentedControl size="sm" label={tr("Оружие в кадре")} options={weaponOptions} value={loop.weapon} onChange={onWeapon} />}
-            {mode === "hit" && onZone && (
-              <SegmentedControl size="sm" label={tr("Куда попадает пуля")} options={ZONE_OPTIONS.map((item) => ({ ...item, label: tr(item.label) }))} value={zone} onChange={onZone} />
-            )}
-            {distanceOptions.length > 0 && onDistance && <SegmentedControl size="sm" label={tr("Расстояние до цели")} options={distanceOptions} value={loop.distance} onChange={onDistance} />}
-            {viewOptions.length > 0 && onView && <SegmentedControl size="sm" label={tr("Ракурс кадра")} options={viewOptions} value={loop.view} onChange={onView} />}
-            <Button variant="ghost" size="sm" icon={<ArrowCounterClockwise />} aria-label={tr("Повторить выстрел")} title={tr("Повторить выстрел")} onClick={again} />
-          </StageBar>
-          <StageNote>{tr("Живая запись из игры: эффект рисует Astral поверх, правки видны сразу.")}</StageNote>
-          {synthetic ? <StageNote>{tr("Нарисованная петля Astral — не запись из GTA V")}</StageNote> : null}
-          {noExit ? (
-            <StageNote tone="warning">
-              {tr("У этой зоны нет слоёв со стороной «Сзади»: с этого ракурса эффекта не видно — добавьте такой слой или вернитесь к виду от третьего лица.")}
-            </StageNote>
-          ) : null}
-          {hasRules ? null : <StageNote tone="warning">{tr("Правила эффектов из вашей игры ещё не прочитаны — поверх кадра пока ничего не рисуется.")}</StageNote>}
-          {failures.length ? <StageNote tone="warning">{copy.notBuilt(failures[0])}</StageNote> : null}
-        </>
+    );
+  const bar = <FxLoopBar groups={groups} label={tr("Параметры кадра")} onAgain={again} extra={barExtra} />;
+  const notes = (
+    <>
+      <StageNote>{tr("Живая запись из игры: эффект рисует Astral поверх, правки видны сразу.")}</StageNote>
+      {synthetic ? <StageNote>{tr("Нарисованная петля Astral — не запись из GTA V")}</StageNote> : null}
+      {noExit ? (
+        <StageNote tone="warning">
+          {tr("У этой зоны нет слоёв со стороной «Сзади»: с этого ракурса эффекта не видно — добавьте такой слой или вернитесь к виду от третьего лица.")}
+        </StageNote>
       ) : null}
+      {hasRules ? null : <StageNote tone="warning">{tr("Правила эффектов из вашей игры ещё не прочитаны — поверх кадра пока ничего не рисуется.")}</StageNote>}
+      {failures.length ? <StageNote tone="warning">{copy.notBuilt(failures[0])}</StageNote> : null}
+    </>
+  );
+  /*
+   * Место строки вне кадра (страница мода, 17.12.2026): рамка та же, что без органов, — картинка во весь прямоугольник кадра, как у соседних слайдов и у постера под
+   * ней; строка выбора — в ряду под галереей (`FxBarSlot`).
+   */
+  if (barSlot)
+    return (
+      <div className={frameClass} ref={boxRef} {...marks} data-fx-bar-out="">
+        {frameBox}
+        {wait}
+        {createPortal(bar, barSlot)}
+        {notes}
+      </div>
+    );
+  /*
+   * С органами панель выбора стоит строкой под картинкой, а не на ней (владелец 17.12.2026, вид A: «строка под кадром, кадр чистый»). Рамка хозяина (`frameClass`) та же и
+   * держит прежнее место; внутри — колонка: место картинки (его мерит `useFrameBox`) и строка `FxLoopBar` под ним.
+   */
+  return (
+    <div className={frameClass} {...marks} data-fx-under="">
+      <div className="fx-frame-column">
+        <div className="fx-frame-area" ref={boxRef}>
+          {frameBox}
+          {wait}
+        </div>
+        {bar}
+      </div>
+      {notes}
     </div>
   );
 }

@@ -117,6 +117,9 @@ const idcArrow, monitorDefaultToNearest = 0x7F00, 0x2
 
 const waInactive, iconSmall, iconBig = 0, 0, 1
 
+// Команда WM_SIZE (wParam): окно свёрнуто или снова развёрнуто.
+const sizeRestored, sizeMinimized, sizeMaximized = 0, 1, 2
+
 // Атрибуты DWM и их значения.
 const dwmwaNCRenderingPolicy, dwmwaUseImmersiveDarkMode = 2, 0x14
 

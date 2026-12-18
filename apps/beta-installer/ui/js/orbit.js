@@ -1,4 +1,4 @@
-import { motionOff } from "./motion.js";
+import { motionOff, paced } from "./motion.js";
 import { h, icon, svgNode } from "./dom.js";
 
 // «Орбита»: звезда Astral в кольце хода (макет обновления 16.11.2026, вариант А1: белая дуга по тёмной дорожке, звезда по центру). Ход дуги —
@@ -13,6 +13,9 @@ const TAU = Math.PI * 2;
 const PERIMETER = TAU * RADIUS;
 const [SHUT_GAP, RESERVE_MS] = [0.5, 1200];
 const [RUN_SPEED, SUBSTEP, MAX_DT, BEGIN_REST, SPAN_REST] = [300, 1 / 240, 0.05, 0.05, 0.065];
+// Дуга красится 30 раз в секунду, а не на каждый показ монитора (у людей 60–144 Гц): ход медленный, глаз разницы не видит, а видеопроцессу
+// это втрое-вчетверо меньше кадров (скачивание шлёт событие каждые 200 мс, пружина не успевает улечься и ходит всё время).
+const FRAME_MS = 1000 / 30;
 const BADGES = new Map([["done", "check"], ["error", "alert"]]);
 const GLIDING = new Set(["progress", "done", "error"]);
 
@@ -100,7 +103,7 @@ export const createOrbit = (options = {}) => {
   function wantFrame() {
     if (st.waiting) return;
     st.waiting = true;
-    requestAnimationFrame(tick);
+    paced(FRAME_MS, tick);
   }
 
   // Если окно свёрнуто или панель скрыта, кадров нет и пружина стоит, а галочка обязана появиться:

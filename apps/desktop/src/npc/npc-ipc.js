@@ -10,7 +10,9 @@ import { legacyRuntimeGuard } from "../legacy-runtime-guard.js";
 import { createGameReader } from "../game-read-host.js";
 import { createNpcService, gameBuildOf } from "./npc-service.js";
 import { mergeInstalled, readInstalled } from "./npc-state.js";
-import { npcAllowed } from "./npc-flag.js";
+import { npcAllowed, npcOwnAllowed } from "./npc-flag.js";
+import { createOwnModelService } from "./custom/custom-service.js";
+import { onHibernate } from "../hibernation-hooks.js";
 
 const DENIED = Object.freeze({
   ok: false,
@@ -26,6 +28,12 @@ export function registerNpcIpc({
   nativeContext,
   operations = null,
   runtimeGuard = legacyRuntimeGuard("NPC", "NPC"),
+  dialog = null,
+  /* Тяжёлая работа «Своей модели» — поток пула; проверки подставляют свой запуск. */
+  ownRun = (name, payload, options) =>
+    import("../heavy-work.js").then(({ heavyWork }) =>
+      heavyWork.run(name, payload, options),
+    ),
 }) {
   const reads = (name) =>
     createGameReader(
@@ -38,6 +46,7 @@ export function registerNpcIpc({
   const probe = reads("probeNpc");
   const animation = reads("readNpcAnimation");
   const track = reads("readNpcTrack");
+  const frame = reads("readNpcFrame");
   const build = createGameReader(
     new URL("./npc-package.js", import.meta.url).href,
     "buildNpcPackage",
@@ -48,42 +57,65 @@ export function registerNpcIpc({
       if (!npcAllowed()) return DENIED;
       return handler(safeInput(input));
     });
+  /* Электрон передаёт окну только текст ошибки, а `code` теряет. Код отказа едет началом текста
+     (`NPC_MISSING: …`): слова по нему пишет окно на языке человека — для чтения `npc-editor/npc-read-text.js`, для
+     плана, «Применить» и «Убрать из игры» `npc-editor/npc-install-text.js` (15.12.2026). Русский текст главного
+     процесса до человека не доходит. */
+  const withRefusalCode = (handler) => async (input) => {
+    try {
+      return await handler(input);
+    } catch (error) {
+      const code = String(error?.code || "");
+      if (!/^NPC_[A-Z_]+$/.test(code)) throw error;
+      throw Object.assign(new Error(`${code}: ${error?.message ?? ""}`), {
+        code,
+      });
+    }
+  };
 
   handleIpc(
     IPC.NPC_LIST,
-    guarded(async (input) => {
-      const { stateDir } = await installOptions();
-      const answer = await list(input, stateDir);
-      const gameRoot = String(input?.gameRoot || "");
-      return mergeInstalled(
-        answer,
-        await readInstalled(stateDir, gameRoot),
-        await gameBuildOf(gameRoot),
-      );
-    }),
+    guarded(
+      withRefusalCode(async (input) => {
+        const { stateDir } = await installOptions();
+        const answer = await list(input, stateDir);
+        const gameRoot = String(input?.gameRoot || "");
+        return mergeInstalled(
+          answer,
+          await readInstalled(stateDir, gameRoot),
+          await gameBuildOf(gameRoot),
+        );
+      }),
+    ),
   );
   handleIpc(
     IPC.NPC_READ,
-    guarded(async (input) => {
-      const { stateDir } = await installOptions();
-      return read(input, stateDir);
-    }),
+    guarded(
+      withRefusalCode(async (input) => {
+        const { stateDir } = await installOptions();
+        return read(input, stateDir);
+      }),
+    ),
   );
 
   handleIpc(
     IPC.NPC_ANIMATION,
-    guarded(async (input) => {
-      const { stateDir } = await installOptions();
-      return animation(input, stateDir);
-    }),
+    guarded(
+      withRefusalCode(async (input) => {
+        const { stateDir } = await installOptions();
+        return animation(input, stateDir);
+      }),
+    ),
   );
 
   handleIpc(
     IPC.NPC_TRACK,
-    guarded(async (input) => {
-      const { stateDir } = await installOptions();
-      return track(input, stateDir);
-    }),
+    guarded(
+      withRefusalCode(async (input) => {
+        const { stateDir } = await installOptions();
+        return track(input, stateDir);
+      }),
+    ),
   );
 
   let servicePromise;
@@ -92,12 +124,33 @@ export function registerNpcIpc({
       servicePromise = installOptions().then(({ stateDir }) =>
         createNpcService({
           stateDir,
-          build: (request) => build(request, stateDir),
+          build: async (request) =>
+            build(await withOwnModels(request), stateDir),
           /* Запись заплаток идёт десятки секунд: без вестей кнопка молчит, и окно закрывают посреди записи. */
           onProgress: (status) => operations?.report(status),
         }),
       );
     return servicePromise;
+  };
+  /* «Своя модель» (17.12.2026): подготовленные части и лист цвета лежат только в памяти этого процесса — к сборке в потоке
+     чтения игры они едут вместе с запросом. Не подготовлено (окно перезапускали, память освободили) — отказ с кодом. */
+  const withOwnModels = async (request) => {
+    const asked = Object.entries(request?.project?.models || {})
+      .filter(([, entry]) => entry?.own === true)
+      .map(([id]) => id);
+    if (!asked.length) return request;
+    const ready = await ownService();
+    const own = {};
+    for (const id of asked) {
+      const payload = ready.payload(id, request.gameRoot);
+      if (!payload)
+        throw Object.assign(
+          new Error("Своя модель не подготовлена: выберите файл заново."),
+          { code: "NPC_OWN_NONE" },
+        );
+      own[id] = payload;
+    }
+    return { ...request, own };
   };
   const targetSizes = async (gameRoot, targets) => {
     const { stateDir } = await installOptions();
@@ -106,23 +159,74 @@ export function registerNpcIpc({
 
   handleIpc(
     IPC.WORKSHOP_PLAN_NPC,
-    guarded(async (input) => (await service()).plan(input)),
+    guarded(withRefusalCode(async (input) => (await service()).plan(input))),
   );
   handleIpc(
     IPC.WORKSHOP_APPLY_NPC,
-    guarded(async (input) =>
-      (await service()).apply(input, {
-        assertRuntimeSafety: runtimeGuard.assertRuntimeSafety,
-      }),
+    guarded(
+      withRefusalCode(async (input) =>
+        (await service()).apply(input, {
+          assertRuntimeSafety: runtimeGuard.assertRuntimeSafety,
+        }),
+      ),
     ),
   );
   handleIpc(
     IPC.WORKSHOP_REMOVE_NPC,
-    guarded(async (input) =>
-      (await service()).remove(input, {
-        assertRuntimeSafety: runtimeGuard.assertRuntimeSafety,
-        probe: targetSizes,
-      }),
+    guarded(
+      withRefusalCode(async (input) =>
+        (await service()).remove(input, {
+          assertRuntimeSafety: runtimeGuard.assertRuntimeSafety,
+          probe: targetSizes,
+        }),
+      ),
     ),
+  );
+
+  /* «Своя модель» (14.12.2026): одна заявка с действием — выбрать файл, поменять рост, отменить, забыть, спросить
+     состояние. Файл и готовая модель живут только в памяти главного процесса; окну уходят числа и контур. */
+  let ownPromise;
+  const ownService = () => {
+    if (!ownPromise)
+      ownPromise = installOptions().then(({ stateDir }) => {
+        const service = createOwnModelService({
+          run: ownRun,
+          readFrame: (id, gameRoot) => frame({ id, gameRoot }, stateDir),
+          pickFile: async () => {
+            if (!dialog) return null;
+            const answer = await dialog.showOpenDialog({
+              properties: ["openFile"],
+              filters: [{ name: "GLB", extensions: ["glb"] }],
+            });
+            return answer.canceled || !answer.filePaths?.[0]
+              ? null
+              : answer.filePaths[0];
+          },
+        });
+        onHibernate("npc-own-model", { sleep: () => service.dispose() });
+        return service;
+      });
+    return ownPromise;
+  };
+  handleIpc(IPC.NPC_OWN, (event, input) =>
+    trusted(event, async () => {
+      if (!npcAllowed() || !npcOwnAllowed()) return DENIED;
+      const value = safeInput(input) || {};
+      const service = await ownService();
+      switch (String(value.action)) {
+        case "choose":
+          return service.choose(value);
+        case "height":
+          return service.height(value);
+        case "cancel":
+          return service.cancel();
+        case "clear":
+          return service.clear(value);
+        case "state":
+          return service.state(value);
+        default:
+          return { ok: false, code: "NPC_OWN_ERROR" };
+      }
+    }),
   );
 }

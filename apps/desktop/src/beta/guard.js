@@ -42,6 +42,10 @@ export { BETA_PRODUCT_NAME };
 export const BETA_RECHECK_MS = 21600000;
 
 const SERVER_HEADERS_TIMEOUT_MS = 7000;
+// Без кэша ответить некому, кроме сервера: ждём дольше, с каждым «Повторить» ещё (тикет 0114: за VPN ~30 с). С кэшем — как было.
+const NO_CACHE_HEADERS_TIMEOUTS_MS = [20000, 30000, 60000];
+// Ждём сервер дольше этого — окно «проверяем доступ» (`slow-link.js`): до окна лаунчера на экране пусто.
+const SLOW_NOTICE_MS = 4000;
 const LICENSE_REREAD_PAUSES = [700, 1400];
 // Файл есть, а подпись не сходится: его могла дописывать установка или трогать антивирус, поэтому ещё два чтения (всего ~9 с).
 const LICENSE_INVALID_EXTRA_PAUSES = [2800, 4200];
@@ -134,6 +138,7 @@ export function createBetaGuard(overrides = {}) {
   const checkPakKey = option("checkPakKey", () => pakOpensWith);
   const openUrl = option("openUrl", () => openLink);
   const movePollMs = option("movePollMs", () => MOVE_POLL_MS);
+  const slowNoticeMs = option("slowNoticeMs", () => SLOW_NOTICE_MS);
 
   let buildConfig = null;
   let state = null;
@@ -181,15 +186,35 @@ export function createBetaGuard(overrides = {}) {
     return spec;
   }
 
-  function retryDialog(reason) {
+  // `slow`: сервер не успел ответить (а не пропал) — в окне «нужен интернет» строка про медленный ответ и VPN.
+  async function retryDialog(reason, slow = false) {
     const [titleKey, bodyKey] = RETRY_TEXT[reason];
-    return dialogSpec(
+    const spec = dialogSpec(
       "warning",
       dialogText(titleKey),
       dialogText(bodyKey),
       [betaText(session.lang, "retry"), betaText(session.lang, "quit")],
       1,
     );
+    if (slow && reason === "network") spec.detail = (await import("./slow-link.js")).slowDetail(session.lang);
+    return spec;
+  }
+
+  // Запрос затянулся — окно «проверяем доступ» (`slow-link.js`, по вызову); итог запроса закрывает его.
+  async function whileSlow(work) {
+    const closer = new AbortController();
+    const timer = setTimeout(() => {
+      import("./slow-link.js")
+        .then((module) => module.showCheckingNotice({ language: session.lang, signal: closer.signal, showDialog, quit: () => session.electron.app.exit(0) }))
+        .catch(() => {});
+    }, slowNoticeMs);
+    timer.unref?.();
+    try {
+      return await work();
+    } finally {
+      clearTimeout(timer);
+      closer.abort();
+    }
   }
 
   // Окно-ошибка: причина в журнал, окно, выход. Результат вызывающему — { ok: false, reason }.
@@ -250,7 +275,7 @@ export function createBetaGuard(overrides = {}) {
     return createVault({ file, safeStorage: session.electron.safeStorage, fsImpl: fs });
   }
 
-  function apiFor(origin, deviceKey, version) {
+  function apiFor(origin, deviceKey, version, headersTimeoutMs = SERVER_HEADERS_TIMEOUT_MS) {
     const userAgent = `AstralBeta/${version || "0"}`;
     return createApi({
       origin,
@@ -258,7 +283,7 @@ export function createBetaGuard(overrides = {}) {
       fetchImpl,
       now,
       userAgent,
-      headersTimeoutMs: SERVER_HEADERS_TIMEOUT_MS,
+      headersTimeoutMs,
       // Тем же ключом, что и лицензия, сервер подписывает отзыв доступа: без его подписи отзыв не принимается.
       verdictKey: buildConfig?.licensePublicKey,
     });
@@ -338,22 +363,35 @@ export function createBetaGuard(overrides = {}) {
       });
       if (choice !== 0) return "no";
       log("info", "перенос доступа: открываю сайт");
+      /* Браузер не открылся: ждём перенос, но адрес лежит в окне, его можно скопировать (`move-manual.js`). */
+      let manualAddress = null;
       try {
         await openUrl(session.electron.shell, address);
       } catch (error) {
+        manualAddress = address;
         log("warn", "перенос доступа: сайт не открылся", textOf(error));
       }
-      return (await waitForMove(ctx)) ? "moved" : "no";
+      return (await waitForMove(ctx, manualAddress)) ? "moved" : "no";
     } finally {
       moving = false;
     }
   }
 
-  async function waitForMove(ctx) {
+  async function waitForMove(ctx, manualAddress = null) {
     const wait = moveWaitText(session.lang);
     const closer = new AbortController();
     let cancelled = false;
-    const shown = showDialog({
+    const withAddress = async () =>
+      (await import("./move-manual.js")).showMoveWaitWithAddress({
+        wait,
+        language: session.lang,
+        address: manualAddress,
+        signal: closer.signal,
+        showDialog,
+        copy: (text) => session.electron.clipboard?.writeText(text),
+        copyFailed: (error) => log("warn", "перенос доступа: адрес не скопировался", textOf(error)),
+      });
+    const shown = (manualAddress ? withAddress() : showDialog({
       type: "info",
       title: wait.title,
       message: wait.message,
@@ -362,7 +400,7 @@ export function createBetaGuard(overrides = {}) {
       cancelId: 0,
       noLink: true,
       signal: closer.signal,
-    }).then(() => {
+    })).then(() => {
       cancelled = true;
     });
     const api = apiFor(ctx.apiOrigin, ctx.deviceKey, ctx.appVersion);
@@ -629,10 +667,12 @@ export function createBetaGuard(overrides = {}) {
     if (cacheRead.status === "undecryptable") log("warn", "кэш ключа не расшифровался, берём ответ сервера");
     const cache = cacheRead.status === "found" && cacheValid(cacheRead.value, ctx) ? cacheRead.value : null;
 
-    const api = apiFor(ctx.apiOrigin, ctx.deviceKey, ctx.appVersion);
+    const ladder = NO_CACHE_HEADERS_TIMEOUTS_MS;
+    const waitMs = cache ? SERVER_HEADERS_TIMEOUT_MS : ladder[Math.min(ctx.retries ?? 0, 2)];
+    const api = apiFor(ctx.apiOrigin, ctx.deviceKey, ctx.appVersion, waitMs);
     const body = launcherBody(ctx);
     if (bindSecret) body.bind_secret = bindSecret;
-    const verdict = await api.launcher(bindSecret ? "bind" : "unlock", body);
+    const verdict = await whileSlow(() => api.launcher(bindSecret ? "bind" : "unlock", body));
 
     if (verdict.kind === "revoked" && verdict.reason === "server_bind_conflict" && device.fresh) {
       // Привязка уже сделана другим ключом, а своего у нас нет (потерян после привязки, секрет остался в папке): ключ, который мы
@@ -646,7 +686,7 @@ export function createBetaGuard(overrides = {}) {
     if (verdict.kind === "transient") {
       logTransient(verdict);
       if (cache) return { cache, verdict };
-      return { retry: retryReasonOf(verdict) };
+      return { retry: retryReasonOf(verdict), slow: verdict.slow };
     }
 
     // kind === "ok"
@@ -758,11 +798,12 @@ export function createBetaGuard(overrides = {}) {
       }
       if (outcome.stop) return blockAndExit(outcome.stop, ctx, outcome.detail ?? "");
 
-      const choice = await showDialog(retryDialog(outcome.retry));
+      const choice = await showDialog(await retryDialog(outcome.retry, outcome.slow));
       if (choice !== 0) {
         session.electron.app.exit(0);
         return { ok: false, reason: "quit" };
       }
+      ctx.retries = (ctx.retries ?? 0) + 1;
     }
   }
 
@@ -844,7 +885,7 @@ export function createBetaGuard(overrides = {}) {
         logTransient(verdict);
         // пока ждали ответа, доступ мог закрыть подписанный отзыв на запросе обновителя: состояния уже нет
         if (!state || now() < state.expiresAt) return;
-        const choice = await showDialog(retryDialog(retryReasonOf(verdict)));
+        const choice = await showDialog(await retryDialog(retryReasonOf(verdict), verdict.slow));
         if (choice !== 0) {
           session.electron.app.exit(0);
           return;

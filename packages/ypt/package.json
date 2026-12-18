@@ -9,6 +9,7 @@
     "./resource-core": "./resource-core.js",
     "./resource": "./resource.js",
     "./drawable": "./drawable.js",
+    "./behaviours": "./behaviours.js",
     "./package.json": "./package.json"
   },
   "dependencies": {

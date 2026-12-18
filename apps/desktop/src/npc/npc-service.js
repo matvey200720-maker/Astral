@@ -100,6 +100,24 @@ export function ownerOf(output, record) {
   return record && record.bytes === output.presentBytes ? "ours" : "foreign";
 }
 
+/** Педы, чьи правки лежат в заплатке: у общей заплатки архива (`ids`) их несколько, у прежней записи — один (`id`). */
+export const idsOf = (output) =>
+  Array.isArray(output.ids) && output.ids.length ? output.ids : [output.id];
+
+/**
+ * Чья заплатка по цели вывода. Одна цель — один вложенный архив на многих педов (17.12.2026), поэтому «наша» — если запись
+ * ЛЮБОГО педа с этой целью совпала по размеру с тем, что лежит в `update.rpf`: так заплатка не становится «чужой»,
+ * когда из неё вынули одного педа и добавили другого.
+ */
+export function ownerOfTarget(output, records) {
+  if (!output.present) return "none";
+  const ours = Object.values(records).some(
+    (record) =>
+      record?.target === output.target && record.bytes === output.presentBytes,
+  );
+  return ours ? "ours" : "foreign";
+}
+
 export function createNpcService({
   stateDir,
   build,
@@ -133,7 +151,7 @@ export function createNpcService({
       : { buildId: "", root: "", outputs: [] };
     const outputs = built.outputs;
     for (const output of outputs) {
-      if (ownerOf(output, records[output.id]) === "foreign") {
+      if (ownerOfTarget(output, records) === "foreign") {
         await fs
           .rm(built.root, { recursive: true, force: true })
           .catch(() => {});
@@ -143,11 +161,13 @@ export function createNpcService({
         );
       }
     }
-    const ids = new Set(outputs.map((output) => output.id));
+    const ids = new Set(outputs.flatMap(idsOf));
     const removes = Object.keys(records).filter((id) => !ids.has(id));
     const unchanged =
       !removes.length &&
-      outputs.every((output) => records[output.id]?.sha256 === output.sha256);
+      outputs.every((output) =>
+        idsOf(output).every((id) => records[id]?.sha256 === output.sha256),
+      );
     prune();
     const planId = randomUUID();
     plans.set(planId, {
@@ -163,9 +183,10 @@ export function createNpcService({
       status: unchanged ? "unchanged" : "install",
       files: outputs.map((output) => ({
         id: output.id,
+        ids: idsOf(output),
         target: output.target,
         bytes: output.bytes,
-        replaces: ownerOf(output, records[output.id]) === "ours",
+        replaces: ownerOfTarget(output, records) === "ours",
         edits: output.edits,
       })),
       removes,
@@ -234,9 +255,15 @@ export function createNpcService({
     await fs.mkdir(work, { recursive: true });
     try {
       onProgress?.({ step: "write" });
-      const removalTargets = planned.removes
-        .map((id) => records[id]?.target)
-        .filter(Boolean);
+      /* Цель, которую пишет этот же «Применить», не снимается: её заплатка уже несёт нужные правки. */
+      const written = new Set(
+        planned.built.outputs.map((output) => output.target.toLowerCase()),
+      );
+      const removalTargets = [
+        ...new Set(
+          planned.removes.map((id) => records[id]?.target).filter(Boolean),
+        ),
+      ].filter((target) => !written.has(String(target).toLowerCase()));
       const installed = await installOverlays({
         native: (name, args) => tools.native(name, args, {}),
         work,
@@ -250,7 +277,7 @@ export function createNpcService({
         })),
         existingTargets: new Set(
           planned.built.outputs
-            .filter((output) => ownerOf(output, records[output.id]) === "ours")
+            .filter((output) => ownerOfTarget(output, records) === "ours")
             .map((output) => output.target.toLowerCase()),
         ),
         removals: removalTargets,
@@ -261,20 +288,22 @@ export function createNpcService({
       for (const id of planned.removes) delete next[id];
       const at = new Date(clock()).toISOString();
       for (const output of planned.built.outputs)
-        next[output.id] = {
-          target: output.target,
-          bytes: output.bytes,
-          sha256: output.sha256,
-          options: output.options ?? planned.options?.[output.id] ?? null,
-          restorePointId: point,
-          build: planned.gameBuild,
-          installedAt: at,
-        };
+        for (const id of idsOf(output))
+          next[id] = {
+            target: output.target,
+            bytes: output.bytes,
+            sha256: output.sha256,
+            options: output.options ?? planned.options?.[id] ?? null,
+            restorePointId: point,
+            build: planned.gameBuild,
+            installedAt: at,
+          };
       await writeInstalled(stateDir, gameRoot, next);
       return {
         status: "installed",
         files: planned.built.outputs.map((output) => ({
           id: output.id,
+          ids: idsOf(output),
           bytes: output.bytes,
         })),
         removed: planned.removes,
@@ -301,7 +330,13 @@ export function createNpcService({
     const asked = Array.isArray(input?.ids)
       ? input.ids.map(String)
       : Object.keys(records);
-    const ids = asked.filter((id) => records[id]);
+    /* Заплатка — целый архив на всех его педов: убрать одного значит убрать заплатку, а с ней и правки остальных. */
+    const targets = new Set(
+      asked.filter((id) => records[id]).map((id) => records[id].target),
+    );
+    const ids = Object.keys(records).filter((id) =>
+      targets.has(records[id].target),
+    );
     if (!ids.length) return { status: "unchanged", removed: [], gameRoot };
     /* Что лежит по целям сейчас: наша заплатка удаляется, чужую и отсутствующую запись не трогаем. */
     const sizes =
@@ -329,7 +364,7 @@ export function createNpcService({
           work,
           gameRoot,
           keysDirectory: support.directory,
-          removals: toDelete.map((id) => records[id].target),
+          removals: [...new Set(toDelete.map((id) => records[id].target))],
           title: "Astral NPC: убрать",
         });
         point = answer?.id || answer?.restorePointId || null;

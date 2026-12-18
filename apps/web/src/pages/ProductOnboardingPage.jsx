@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cancelLoginAccount, loginAccount, loginAccountLink } from "../api.js";
+import {
+  cancelLoginAccount,
+  loginAccount,
+  loginAccountBrowser,
+  loginAccountLink,
+} from "../api.js";
 import { copyText } from "../clipboard.js";
 import { openLink } from "../components/desktop/settings/open-link.js";
 import { useDocumentHolds } from "../components/ui/useHolds.js";
@@ -26,9 +31,11 @@ import "../features/onboarding/first-run.css";
 const AFTER_LOGIN_SCAN_MS = 8000;
 /* «Готово» видно не меньше этого, даже если игра нашлась сразу: человек успевает увидеть своё имя. */
 const DONE_MIN_MS = 1800;
-/* Через сколько после «Продолжить» показать ссылку входа и как часто спрашивать, ждёт ли вход ещё. */
+/* Через сколько после «Продолжить» показать ссылку входа (раньше — только если браузер не открылся) и как часто спрашивать
+   главный процесс, что с браузером и ждёт ли вход ещё. */
 const LOGIN_LINK_DELAY_MS = 5000;
-const LOGIN_LINK_POLL_MS = 2000;
+const LOGIN_STATE_FIRST_MS = 600;
+const LOGIN_STATE_POLL_MS = 1000;
 /* Через сколько ожидания подсказать про discord.com в браузере. */
 const LOGIN_SLOW_MS = 20000;
 /* Панель уходит вверх, потом окно открывается Главной (макет `first-run-transition`): сколько она уходит. */
@@ -88,6 +95,8 @@ export default function ProductOnboarding({
     qa?.link ? "https://astral-mods.online/oauth2/authorize?qa=1" : "",
   );
   const [linkCopied, setLinkCopied] = useState(false);
+  /* Что с браузером входа, по слову главного процесса: "opening" | "opened" | "failed"; пусто — не знаем. */
+  const [browser, setBrowser] = useState(qa?.browser ?? "");
   const [slow, setSlow] = useState(Boolean(qa?.slow));
   /* Отказ выбранной вручную папки — флажком, а не готовой строкой: слова переводит шаг игры в момент показа. */
   const [folderRejected, setFolderRejected] = useState(Boolean(qa?.rejected));
@@ -133,21 +142,27 @@ export default function ProductOnboarding({
     else scan.catch(() => {});
   }, [qa, gameOnly, startGameScan]);
 
-  /* Пока вход ждёт браузер: ссылка входа (через несколько секунд) и подсказка про discord.com (если Discord отвечает долго). */
+  /* Пока вход ждёт браузер: что с браузером (открылся ли — шаг «Открыли браузер» ставится только по слову главного процесса),
+     ссылка входа (через несколько секунд или сразу, если браузер не открылся) и подсказка про discord.com (если Discord отвечает долго). */
   useEffect(() => {
     if (step !== "wait" || qa) return undefined;
     let alive = true;
     let timer = null;
+    const startedAt = Date.now();
     const ask = () => {
-      void loginAccountLink()
-        .catch(() => "")
-        .then((link) => {
-          if (!alive) return;
-          setLoginLink(link);
-          timer = setTimeout(ask, LOGIN_LINK_POLL_MS);
-        });
+      void Promise.all([
+        loginAccountBrowser().catch(() => ""),
+        loginAccountLink().catch(() => ""),
+      ]).then(([state, link]) => {
+        if (!alive) return;
+        setBrowser(state);
+        const due =
+          state === "failed" || Date.now() - startedAt >= LOGIN_LINK_DELAY_MS;
+        setLoginLink(due ? link : "");
+        timer = setTimeout(ask, LOGIN_STATE_POLL_MS);
+      });
     };
-    timer = setTimeout(ask, LOGIN_LINK_DELAY_MS);
+    timer = setTimeout(ask, LOGIN_STATE_FIRST_MS);
     const slowTimer = setTimeout(() => alive && setSlow(true), LOGIN_SLOW_MS);
     return () => {
       alive = false;
@@ -155,6 +170,7 @@ export default function ProductOnboarding({
       clearTimeout(slowTimer);
       setLoginLink("");
       setLinkCopied(false);
+      setBrowser("");
       setSlow(false);
     };
   }, [step, qa]);
@@ -163,6 +179,9 @@ export default function ProductOnboarding({
     setBusy(true);
     setFailure(null);
     setCancelled(false);
+    /* Пока главный процесс не ответил, браузер «открываем»: галочка «Открыли» — только по его слову (17.12.2026).
+       Главный процесс старее окна не ответит — первый же опрос вернёт «не знаем», и экран станет как раньше. */
+    setBrowser("opening");
     setStep("wait");
     try {
       const result = await loginAccount();
@@ -271,6 +290,7 @@ export default function ProductOnboarding({
             link={loginLink}
             copied={linkCopied}
             slow={slow}
+            browser={browser}
             onCancel={() => void cancelLoginAccount().catch(() => {})}
             onReopen={() => openLink(loginLink)}
             onCopy={() => void copyText(loginLink).then(setLinkCopied)}

@@ -145,57 +145,6 @@ body {
   }
 }
 
-/* Экраны беты (код, подтверждение, скачивание, установка, «Готово», ошибка, удаление): кадр игры «Рассвет над городом» за всем окном, как на первом
-   входе в приложение (16.11.2026, слово владельца). Тот же кадр (img/sky-dawn.webp, 1440 px, 48 КБ вместо 104), то же затемнение;
-   под кольцом и заголовком затемнение гуще: белый текст читается на любом месте кадра. Окно обновления (макет А1) остаётся чёрным. */
-.installer:not([data-mode="update"]) .installer-sky {
-  background: url("img/sky-dawn.webp") 24% 48% / cover var(--ux-black);
-
-  &::before {
-    background:
-      radial-gradient(520px 400px at 22% 54%, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0) 80%),
-      linear-gradient(180deg, rgba(0, 0, 0, 0.74), rgba(0, 0, 0, 0.4) 34%, rgba(0, 0, 0, 0.52) 68%, rgb(0, 0, 0) 100%);
-  }
-
-  &::after {
-    display: none;
-  }
-}
-
-/* Подпись кадра слева внизу: плашка «Кадр из игры» и название кадра. */
-.installer-cap {
-  align-items: center;
-  bottom: 44px;
-  color: var(--ux-text-quiet);
-  display: flex;
-  font-size: var(--ux-size-s);
-  gap: 10px;
-  left: 21px;
-  margin: 0;
-  pointer-events: none;
-  position: absolute;
-  z-index: 15;
-
-  & > b {
-    background-color: rgba(0, 0, 0, 0.45);
-    border-radius: var(--astral-radius-xs);
-    box-shadow: inset 0 0 0 1px var(--ux-white-12);
-    color: #d6d6da;
-    display: inline-grid;
-    font-size: var(--ux-size-xs);
-    font-weight: 600;
-    height: 22px;
-    letter-spacing: 0.04em;
-    padding-inline: 8px;
-    place-items: center;
-    text-transform: uppercase;
-  }
-}
-
-.installer[data-mode="update"] .installer-cap {
-  display: none;
-}
-
 /* · Верхняя полоса */
 
 .installer-top {
@@ -845,6 +794,18 @@ body {
   font-size: var(--ux-size-xs);
 }
 
+/* · Ярлыки на первом экране: одна компактная строка */
+
+.welcome-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 24px;
+
+  & .check {
+    min-height: 28px;
+  }
+}
+
 .kv dt,
 .ready-folder-label {
   color: var(--ux-text-dim);
@@ -1198,6 +1159,16 @@ body {
 .kv dd {
   min-width: 0;
   text-align: right;
+}
+
+/* Длинная папка не раздвигает карточку: строка обрезается многоточием, полный путь — в подсказке (17.12.2026, на экране ошибки
+   путь песочницы выталкивал карточку и текст за край панели). */
+.kv {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kv .path {
+  display: block;
 }
 
 .error-support {

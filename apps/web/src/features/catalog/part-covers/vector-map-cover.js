@@ -142,6 +142,13 @@ function innerWater(decoded, landPixels, full, bounds, rect) {
   );
   if (!water) return null;
   const waterContext = water.getContext("2d");
+  /* Слои глубины лежат встык, без нижнего: сглаженный край двух соседей прозрачен, и в озере шли тёмные кольца (NICK V4, 16.12.2026). В игре вода сплошная.
+     Цвет шва — уже смесь соседей, недостаёт только непрозрачности. Полупрозрачную воду автора не трогаем. */
+  if (underlay.groups.every((group) => !(group.alpha < 1))) {
+    const pixels = waterContext.getImageData(0, 0, rect.width, rect.height);
+    for (let at = 3; at < pixels.data.length; at += 4) if (pixels.data[at]) pixels.data[at] = 255;
+    waterContext.putImageData(pixels, 0, 0);
+  }
   waterContext.globalCompositeOperation = "destination-in";
   waterContext.drawImage(stencil, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, rect.width, rect.height);
   waterContext.globalCompositeOperation = "source-over";

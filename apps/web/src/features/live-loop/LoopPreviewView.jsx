@@ -14,6 +14,8 @@ import { useFxLoop } from "./useFxLoop.js";
  * Пока манифест читается, вид молчит (на месте фото и загрузчик окна): пустых плашек нет.
  */
 
+const ZONE_BONES = Object.freeze(Object.values(BONE_OF_ZONE));
+
 function Gone({ onFail, words }) {
   useEffect(() => {
     onFail?.(words);
@@ -35,6 +37,8 @@ export default function LoopPreviewView({ data, onReady, onFail }) {
   const loop = useFxLoop({
     mode,
     bone: mode === "hit" ? BONE_OF_ZONE[zone] || "chest" : undefined,
+    /* Оси строки выбора — по записям всех зон: состав кнопок не меняется от «В тело» / «В голову». */
+    axisBones: mode === "hit" ? ZONE_BONES : null,
     weaponGroups: data.weaponGroups,
     weapon: rememberedWeapon || undefined,
     view: rememberedView || undefined,

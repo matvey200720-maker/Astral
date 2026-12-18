@@ -11,6 +11,7 @@ import { dataLangOf } from "../../data-lang.js";
 import { reduxOfPart } from "../ModReduxPlate.jsx";
 import CardSound from "../../CardSound.jsx";
 import { cardSoundOf } from "../../../../../features/catalog/card-sound.js";
+import { variantPairName } from "../../../../../catalog-utils.js";
 
 /*
  * Разделитель и лента «Подборка модов» под названием (21.11.2026). Разделитель — сплошная линия посередине, по краям и у надписи она затухает острыми хвостами и надписи не касается.
@@ -81,6 +82,8 @@ function FeedArt({ mod, sound }) {
 
 function FeedCard({ mod, view, onSelect }) {
   const sound = cardSoundOf(mod, view.rails?.allMods ?? []);
+  /* Имя пары вариантов — как на плитке каталога и в заголовке карточки (`variantPairName`, 16.12.2026): подпись варианта только на переключателе. */
+  const name = variantPairName(mod, view.rails?.allMods ?? []);
   const projects = cardProjectsOf(mod)
     .map((project) => project.label)
     .join(" · ");
@@ -95,8 +98,8 @@ function FeedCard({ mod, view, onSelect }) {
       disabled={!onSelect}
     >
       <FeedArt mod={mod} sound={sound} />
-      <b lang={dataLangOf(mod.name)}>
-        <ModName name={mod.name} />
+      <b lang={dataLangOf(name)}>
+        <ModName name={name} />
       </b>
       {sub && <small>{sub}</small>}
     </button>

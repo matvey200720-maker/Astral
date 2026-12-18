@@ -28,8 +28,28 @@
 
 export const HIDDEN_WORKSHOP_EDITORS = Object.freeze(["project-interiors", "shops", "majestic-interiors", "target-hp"]);
 
-export const isWorkshopEditorHidden = (id) =>
-  HIDDEN_WORKSHOP_EDITORS.includes(String(id || ""));
+/*
+ * Спрятанные редакторы, которые на канале alpha открыты (слово владельца 15.12.2026: «Интерьеры магазинов» —
+ * только альфа): главный процесс на этом канале ставит мосту окна признак (`window.modovik.<признак>`,
+ * `apps/desktop/src/shops-tab-flag.js`). Без моста (сайт, песочница, beta, release) редактор спрятан, как и был.
+ * В разработке и сборке замера окно в браузере открывает его адресом `?qa-shops-tab=1`.
+ */
+const OPENED_BY_BRIDGE = Object.freeze({ shops: { flag: "shopsTabEnabled", address: "qa-shops-tab" } });
+
+function openedForThisWindow(id) {
+  const rule = OPENED_BY_BRIDGE[id];
+  if (!rule) return false;
+  const bridge = globalThis.window?.modovik;
+  if (bridge) return bridge[rule.flag] === true;
+  const env = import.meta.env;
+  if (!(env?.DEV || env?.MODE === "perf")) return false;
+  return new URLSearchParams(globalThis.window?.location?.search || "").get(rule.address) === "1";
+}
+
+export const isWorkshopEditorHidden = (id) => {
+  const key = String(id || "");
+  return HIDDEN_WORKSHOP_EDITORS.includes(key) && !openedForThisWindow(key);
+};
 
 /* Спрятанные насовсем: редактор не открывается ниоткуда, его работы не показываются в «Моих работах», а коды работ не принимаются. Вернуть — убрать id отсюда и из списка выше. */
 export const CLOSED_WORKSHOP_EDITORS = Object.freeze(["target-hp"]);

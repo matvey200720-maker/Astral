@@ -1,38 +1,23 @@
 /*
- * Правки редактора «NPC» (13.12.2026): каталог педов проверки, границы ползунков, нормальная форма облика и работа в хранилище окна.
+ * Правки редактора «NPC» (13.12.2026): границы ползунков, нормальная форма облика и работа человека.
  *
- * Правка лежит в `astral.npc.project.v1`. Хранится не только включённое: выключенная перекраска помнит цвет, а выключенная подмена
- * модели — донора, чтобы переключатель не стирал настройки. В игру уезжает только включённое (`installProject`): договор с главным
- * процессом — `apps/desktop/src/npc/npc-project.js` (`{ models: { <id>: { colour?, opacity?, donor?, pin?, animation? } } }`).
+ * Править можно любого человека-NPC игры (17.12.2026, решение владельца): список педов приходит из файлов игры
+ * (`npc-data.js: useNpcList`), а здесь — только правки по id.
+ *
+ * Правка лежит в `astral.npc.project.v1`. Хранится не только включённое: выключенная перекраска помнит цвет, а выключенная
+ * модель — донора, чтобы переключатель не стирал настройки. В игру уезжает только включённое (`installProject`): договор с
+ * главным процессом — `apps/desktop/src/npc/npc-project.js`
+ * (`{ models: { <id>: { colour?, opacity?, donor?, own?, pin?, animation? } } }`).
+ *
+ * «Своя модель» (`own`) в работе не хранится между запусками: файл и готовая модель живут только в памяти главного процесса,
+ * поэтому после перезапуска окна человек выбирает файл заново (`restoreNpcDraft` сбрасывает её).
  */
 
-/** Педы проверки: те, у кого заплатка проверена в игре (12.12.2026). Подпись — русская строка, переводится при показе. */
-export const NPC_MODELS = Object.freeze([
-  Object.freeze({ id: "s_m_y_valet_01", name: "Парковщик", gender: "male" }),
-  Object.freeze({ id: "s_f_y_cop_01", name: "Полицейская", gender: "female" }),
-]);
+/** Пед, с которого открывается редактор, пока человек не выбрал другого: парковщик (у него проверена и анимация). */
+export const NPC_DEFAULT_ID = "s_m_y_valet_01";
 
-export const NPC_DEFAULT_ID = NPC_MODELS[0].id;
-
-export const npcModelOf = (id) =>
-  NPC_MODELS.find((model) => model.id === id) || null;
-
-/* Известные модели-доноры: остальные показываются своим игровым именем. Русские подписи — ключи словаря окна. */
-const DONOR_NAMES = Object.freeze({
-  s_m_y_clown_01: "Клоун",
-  s_m_y_mime: "Мим",
-  s_m_y_fireman_01: "Пожарный",
-  s_m_m_doctor_01: "Врач",
-  s_m_m_scientist_01: "Учёный",
-  s_m_m_bouncer_01: "Охранник клуба",
-  s_m_y_prismuscl_01: "Заключённый",
-  s_m_m_snowcop_01: "Полицейский в зимней форме",
-  s_m_y_hwaycop_01: "Дорожный полицейский",
-  s_m_m_lifeinvad_01: "Сотрудник Life Invader",
-});
-
-/** Русская подпись донора или `""` (тогда показывается игровое имя). */
-export const donorName = (id) => DONOR_NAMES[id] || "";
+/** Вид id педа игры (как в главном процессе: `npc-project.js`). */
+export const NPC_ID = /^[a-z0-9_]{3,48}$/;
 
 /** Границы настроек в процентах (как у ползунков). */
 export const NPC_LIMITS = Object.freeze({
@@ -56,6 +41,9 @@ export function normalizeNpcLook(raw) {
   const opacity = raw?.opacity || {};
   const model = raw?.model || {};
   const animation = raw?.animation || {};
+  const own = raw?.own || {};
+  /* Модель игры и своя модель — одно место: вместо NPC встаёт либо одна, либо другая. */
+  const donorOn = model.on === true && NPC_ID.test(model.donor || "");
   return {
     colour: {
       on: colour.on === true,
@@ -82,10 +70,11 @@ export function normalizeNpcLook(raw) {
       ),
     },
     model: {
-      on: model.on === true && /^[a-z0-9_]{3,48}$/.test(model.donor || ""),
-      donor: /^[a-z0-9_]{3,48}$/.test(model.donor || "") ? model.donor : "",
+      on: donorOn && own.on !== true,
+      donor: NPC_ID.test(model.donor || "") ? model.donor : "",
       pin: model.pin !== false,
     },
+    own: { on: own.on === true },
     animation: {
       on: animation.on === true && ANIMATION_NAME.test(animation.source || ""),
       source: ANIMATION_NAME.test(animation.source || "")
@@ -101,16 +90,28 @@ export const lookInDraft = (draft, id) => normalizeNpcLook(draft?.npcs?.[id]);
 /** Пустая работа: ничего не настроено. */
 export const createNpcDraft = () => ({ npcs: {} });
 
-/** Новая работа с правкой одной части облика (`colour`, `opacity`, `model`, `animation`). */
+/**
+ * Новая работа с правкой одной части облика (`colour`, `opacity`, `model`, `own`, `animation`) или переключателем модели
+ * (`mode`: `game`, `donor`, `own`). Включить модель игры — значит выключить свою и наоборот.
+ */
 export function withLookChange(draft, id, section, values) {
   const look = lookInDraft(draft, id);
+  /* «mode» — переключатель «Как в игре / Из игры / Своя модель» одним действием: одна запись в истории, а не две. */
+  const next =
+    section === "mode"
+      ? {
+          ...look,
+          model: { ...look.model, on: values.mode === "donor" },
+          own: { on: values.mode === "own" },
+        }
+      : { ...look, [section]: { ...look[section], ...values } };
+  if (section === "model" && values.on === true) next.own = { on: false };
+  if (section === "own" && values.on === true)
+    next.model = { ...next.model, on: false };
   return {
     npcs: {
       ...(draft?.npcs || {}),
-      [id]: normalizeNpcLook({
-        ...look,
-        [section]: { ...look[section], ...values },
-      }),
+      [id]: normalizeNpcLook(next),
     },
   };
 }
@@ -124,13 +125,18 @@ export function withoutLook(draft, id) {
 
 /** Есть ли у педа хоть одна включённая часть. */
 export const lookIsActive = (look) =>
-  look.colour.on || look.opacity.on || look.model.on || look.animation.on;
+  look.colour.on ||
+  look.opacity.on ||
+  look.model.on ||
+  look.own.on ||
+  look.animation.on;
 
-/** Что включено на самом деле: договор установки (только известные педы и только включённое). */
+/** Что включено на самом деле: договор установки (только включённое, у каждого педа из работы). */
 export function installProject(draft) {
   const models = {};
-  for (const model of NPC_MODELS) {
-    const look = lookInDraft(draft, model.id);
+  for (const id of Object.keys(draft?.npcs || {}).sort()) {
+    if (!NPC_ID.test(id)) continue;
+    const look = lookInDraft(draft, id);
     const entry = {};
     if (look.colour.on)
       entry.colour = {
@@ -143,8 +149,12 @@ export function installProject(draft) {
       entry.donor = look.model.donor;
       if (look.model.pin) entry.pin = true;
     }
+    if (look.own.on) {
+      entry.own = true;
+      entry.pin = true;
+    }
     if (look.animation.on) entry.animation = look.animation.source;
-    if (Object.keys(entry).length) models[model.id] = entry;
+    if (Object.keys(entry).length) models[id] = entry;
   }
   return { models };
 }
@@ -168,9 +178,9 @@ export function restoreNpcDraft(storage = globalThis.localStorage) {
       !Array.isArray(stored.npcs)
     ) {
       const npcs = {};
-      for (const model of NPC_MODELS)
-        if (stored.npcs[model.id])
-          npcs[model.id] = normalizeNpcLook(stored.npcs[model.id]);
+      for (const [id, raw] of Object.entries(stored.npcs))
+        if (NPC_ID.test(id) && raw && typeof raw === "object")
+          npcs[id] = normalizeNpcLook({ ...raw, own: { on: false } });
       return { npcs };
     }
   } catch {

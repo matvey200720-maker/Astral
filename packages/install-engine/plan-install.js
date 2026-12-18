@@ -537,6 +537,8 @@ export async function installPackageBatch({
   clothingUpdateRoute = null,
   /* Наложения тела (тату, бороды) через контейнер в update.rpf (`overlays-update-install.js`): `{ note(строка) }` приложения; без него — прежний путь, картинки в пакет `astral_clothing`. */
   overlaysUpdateRoute = null,
+  /* Раскладка переполнения update.rpf (`overflow-update-install.js`). */
+  overflowRoute = null,
   /* Моды, которые уходят в той же транзакции, даже если с пакетами нет общих файлов и слотов (смена варианта сборки: «поставить A, снять B»).
      Общее с новым вариантом в список не кладут — оно остаётся как есть. Ненайденный id молча пропускается: снимать нечего. */
   removeModIds = [],
@@ -569,7 +571,10 @@ export async function installPackageBatch({
     const clothingTranslated = translateCheckedClothing({ checked: weaponsTranslated.checked, route: clothingUpdateRoute, already: weaponsTranslated.fullyTranslated });
     /* Наложения тела (за `ASTRAL_OVERLAYS_VIA_UPDATE`): после одежды; плоские имена картинок, дозаписи не требует. */
     const overlaysTranslated = translateCheckedOverlays({ checked: clothingTranslated.checked, route: overlaysUpdateRoute, already: new Set([...weaponsTranslated.fullyTranslated, ...clothingTranslated.fullyTranslated]) });
-    const checked = overlaysTranslated.checked;
+    /* Переполнение update.rpf: перевод по раскладке, модуль по вызову. */
+    const checked = overflowRoute?.moves?.length
+      ? (await import("./overflow-update-install.js")).translateCheckedOverflow({ checked: overlaysTranslated.checked, route: overflowRoute }).checked
+      : overlaysTranslated.checked;
     refuseHeroWithoutContainer(checked);
     const fullyTranslated = overlaysTranslated.fullyTranslated;
     if (checked.length > 1 && checked.some(({ parsed }) => parsed.adapter !== "rpf-entry"))

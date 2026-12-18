@@ -14,6 +14,8 @@
  * открывает редактор по тому же слоту (`useWorkshopEditors.jsx: resolveEditor`): деревья — «Растительность», иконки — большая карта, интерьеры серверов — полка первого готового проекта.
  */
 
+import { isWorkshopEditorHidden } from "../workshop/hidden-editors.js";
+
 export const LIBRARY_WORK_SLOTS = Object.freeze([
   Object.freeze({
     id: "trees",
@@ -180,3 +182,8 @@ export const LIBRARY_NO_EDITOR_SLOT_IDS = Object.freeze([
   "majestic-interiors",
   "target-hp",
 ]);
+
+/* У строки «Библиотеки» нет кнопки редактора: редактор спрятан. «Интерьеры магазинов» на канале alpha открыты (`hidden-editors.js`) — у них кнопка есть. */
+export const libraryRowHasNoEditor = (slotId) =>
+  LIBRARY_NO_EDITOR_SLOT_IDS.includes(slotId) &&
+  !(slotId === "shops" && !isWorkshopEditorHidden("shops"));

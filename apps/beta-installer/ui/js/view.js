@@ -9,6 +9,8 @@ import { renderDialog } from "./screens/dialogs.js";
 import { mountConfirm, mountReady } from "./screens/confirm.js";
 import { mountBranch } from "./screens/branch.js";
 import { heroModel } from "./hero.js";
+import { motionOff } from "./motion.js";
+import { createFx } from "./fx.js";
 import { createOrbit } from "./orbit.js";
 import { clear, h, icon, svgNode } from "./dom.js";
 import { LANGUAGES, createTranslator, localeOf } from "./i18n/index.js";
@@ -53,7 +55,7 @@ export const withOpenWords = (t, open) => {
   };
 };
 
-const SLOTS = "#top #hero-title #hero-sub #hero-foot #orbit-slot #panel #dialogs #lang-button #lang-code #lang-menu-slot #hero-note #brand-chip #cap-badge #cap-name".split(" ");
+const SLOTS = "#top #hero-title #hero-sub #hero-foot #orbit-slot #panel #dialogs #lang-button #lang-code #lang-menu-slot #hero-note #brand-chip".split(" ");
 
 // Чип ветки в шапке (макет обновления 16.11.2026: «Alpha»): ветка, которую обновляют или ставят; пока неизвестна — Beta.
 const CHANNELS = new Set(["alpha", "beta", "release"]);
@@ -110,7 +112,7 @@ function languageMenu(state, t, actions) {
 }
 
 export const createView = ({ root, store, actions }) => {
-  const [topBar, titleNode, subNode, footNode, orbitSlot, panel, layer, langButton, langCode, menuSlot, noteNode, chipNode, badgeNode, frameNameNode] = Array.from(
+  const [topBar, titleNode, subNode, footNode, orbitSlot, panel, layer, langButton, langCode, menuSlot, noteNode, chipNode] = Array.from(
     SLOTS,
     (selector) => root.querySelector(selector),
   );
@@ -130,6 +132,9 @@ export const createView = ({ root, store, actions }) => {
   };
   const orbit = createOrbit({ onClosed });
   orbitSlot.appendChild(orbit.el);
+
+  // Живой фон «Орбиты»: холст под панелью, на нём орбиты вокруг кольца хода (fx.js).
+  const fx = createFx({ root, orbitEl: orbit.el });
   captions.forEach(([node, , , code, d, rendering]) => node.append(...captionMark(code, d, rendering)));
   langButton.append(icon("chevron"));
 
@@ -171,9 +176,6 @@ export const createView = ({ root, store, actions }) => {
     const { key, ring } = heroModel(state);
     const waits = ring.kind === "done" && drawn && !ringShut && (key !== heroKey || held !== null);
     footNode.textContent = state.init?.version ? t("common.installer", { version: state.init.version }) : "";
-    // Подпись кадра игры за левой половиной: честное происхождение фона, как на первом входе в приложении.
-    badgeNode.textContent = t("frame.badge");
-    frameNameNode.textContent = t("frame.name");
     // Справа внизу в окне обновления: Astral запустится сам (при откате человек сам нажимает «Закрыть», подсказка не нужна).
     noteNode.textContent = state.mode === "update" && ["update", "updateDone"].includes(key) ? t("update.opens") : "";
     const [title, sub] = ["title", "sub"].map((part) => t(`hero.${key}.${part}`));
@@ -182,6 +184,19 @@ export const createView = ({ root, store, actions }) => {
     heroKey = key;
     drawn = true;
     orbit.update(ring);
+    fx?.update({ ring, screen: state.screen });
+  };
+
+  // Уходящий экран не исчезает рывком, а тает поверх нового («перетекание», 17.12.2026). Это копия разметки без обработчиков: она под inert
+  // и только гаснет, потом снимается. При ?motion=off и в окне обновления (там у панели нет коробки) копии нет.
+  const fadeOut = (leaving) => {
+    if (!leaving || motionOff() || root.dataset.mode === "update") return;
+    const ghost = leaving.cloneNode(true);
+    ghost.classList.add("screen-ghost");
+    ghost.setAttribute("inert", "");
+    ghost.setAttribute("aria-hidden", "true");
+    panel.append(ghost);
+    window.setTimeout(() => ghost.remove(), 520);
   };
 
   // Панель: экран монтируется один раз на пару «экран + язык», дальше только update.
@@ -194,11 +209,13 @@ export const createView = ({ root, store, actions }) => {
       return;
     }
     const mountScreen = SCREEN_MOUNTERS[state.screen];
+    const leaving = panel.firstElementChild;
     mounted?.destroy?.();
     clear(panel);
     mounted = mountScreen ? mountScreen({ actions, locale, state, t }) : null;
     if (!mounted) return;
     panel.append(mounted.el);
+    fadeOut(leaving);
     if (!state.dialog) mounted.focus?.();
   };
 

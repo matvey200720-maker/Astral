@@ -13,6 +13,7 @@ import {
 } from "../../../features/builds/install-summary.js";
 import { useWorkVerdicts } from "../../../features/builds/use-work-verdicts.js";
 import { worksConflictingWithMod } from "../../../features/builds/work-verdicts.js";
+import { pickKeyOf } from "../../../features/builds/work-picks.js";
 import { workshopCopyFor } from "../../../workshop-copy.js";
 import Button from "../../ui/Button.jsx";
 import { Warning } from "../../ui/icons.jsx";
@@ -58,6 +59,8 @@ export function usePreviewModel({
   workItems = [],
   /* `{ enabledIds, onToggle, onSetAll }` — моды библиотеки с отметками; без него плитки только показываются. */
   selection = null,
+  /* `{ enabledKeys, onToggle, onSetAll }` — то же у работ мастерской (`work-picks.js`, 17.12.2026); без него работы только показываются. */
+  workSelection = null,
   language,
   copy,
 }) {
@@ -88,6 +91,9 @@ export function usePreviewModel({
     extraConflicts: (mod) => worksConflictingWithMod(mod, workItems),
   };
   const code = mode === "code";
+  /* Работа с отметкой входит, пока отмечена; без отметок (`workSelection` нет) — все. */
+  const workOn = (work) => !workSelection || workSelection.enabledKeys.has(pickKeyOf(work));
+  const pickedWorks = works.filter(workOn);
   /* Работы кода сверяются с тем, что стоит; работы библиотеки и так стоят — отвечать за них нечем. */
   const codeWorks = code ? works : [];
   const verdicts = useWorkVerdicts(codeWorks, {
@@ -97,13 +103,13 @@ export function usePreviewModel({
   });
   const summary = buildContentsSummary(buildInstallSummary(input), {
     modCount: mods.length,
-    works: codeWorks,
+    works: codeWorks.filter(workOn),
     verdicts,
   });
   const replaced = replacedByBuild(input);
   const replacedMods = mods.filter((mod) => replaced.has(mod.id));
   const replacingWorks = codeWorks.filter(
-    (entry) => verdicts.get(entry.code)?.kind === "replacing",
+    (entry) => workOn(entry) && verdicts.get(entry.code)?.kind === "replacing",
   );
   /* Цифры «встанут / заменят / уже в игре» — у кода всегда, у библиотеки, когда в ней есть то, что не стоит. */
   const comparing =
@@ -170,12 +176,15 @@ export function usePreviewModel({
   };
   const workEntry = (work) => {
     const verdict = code ? verdicts.get(work.code) : null;
-    const yours = verdict?.kind === "replacing" ? verdict.yours : null;
+    const on = workOn(work);
+    /* Снятая работа никого не заменит: «!» и «встанет вместо вашего» — только у отмеченной. */
+    const yours = on && verdict?.kind === "replacing" ? verdict.yours : null;
     const kind = workKinds[work.workKind] || null;
+    const title = work.name || "";
     return {
       key: `work:${work.code || work.key}`,
       className: `builds-work-tile${yours?.length ? " is-replacing" : ""}`,
-      title: work.name || "",
+      title,
       kicker: kind,
       sub: kind,
       meta: verdict?.kind === "already" ? copy.inGameTag : null,
@@ -184,6 +193,13 @@ export function usePreviewModel({
         : verdict?.kind === "stays"
           ? copy.ownEditorNote
           : null,
+      check: workSelection
+        ? {
+            checked: on,
+            label: `${copy.willSave}: ${title}`,
+            onChange: () => workSelection.onToggle(pickKeyOf(work)),
+          }
+        : null,
       face: {
         media: code ? <BuildWorkCover entry={work} /> : <MyModPicture item={work} />,
       },
@@ -196,6 +212,8 @@ export function usePreviewModel({
     mode,
     mods,
     works,
+    pickedWorks,
+    workSelecting: Boolean(workSelection),
     selecting,
     enabledIds,
     installable,

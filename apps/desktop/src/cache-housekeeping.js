@@ -12,7 +12,7 @@ import {
   invalidateOperation,
   writesStore,
 } from "@modovik/install-engine/operation-scope.js";
-import { OPTIMIZATION_LAYER_IDS } from "@modovik/optimizer/layer-ids.js";
+import { OPTIMIZATION_LAYER_IDS, OPTIMIZATION_LEGACY_LAYER_IDS } from "@modovik/optimizer/layer-ids.js";
 import {
   archiveFingerprint,
   engineUpdateBase,
@@ -144,7 +144,7 @@ const WORK_DIRECTORIES = Object.freeze([
   /* Копии архивов паков под деревьями (`tree-dlcpatch.js`): движок кладёт их в своё хранилище, здесь они лежат только чтобы повторное «Применить» не собирало их заново. */
   { family: "tree-dlcpatch-cache", pattern: /^[a-f0-9]{32}$/ },
   { family: path.join("sky-rainbow", "packages"), pattern: /^[a-f0-9]{64}$/ },
-  ...OPTIMIZATION_LAYER_IDS.map((layer) => ({
+  ...[...OPTIMIZATION_LAYER_IDS, ...OPTIMIZATION_LEGACY_LAYER_IDS].map((layer) => ({
     family: path.join("optimization", layer, "packages"),
     pattern: /^[a-f0-9]{16}$/,
   })),

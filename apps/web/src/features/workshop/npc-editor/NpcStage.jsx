@@ -7,6 +7,7 @@ import { useStageBusy } from "../../../components/ui/stage-busy.js";
 import { markWheel } from "../../../components/ui/wheel-mark.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { createNpcScene } from "./npc-scene.js";
+import { npcReadFailureText } from "./npc-read-text.js";
 
 /*
  * Кадр редактора «NPC» (13.12.2026): тело педа из файлов игры игрока, с перекраской и прозрачностью, как они лягут в игру. Мышь:
@@ -218,7 +219,7 @@ export default function NpcStage({ look, model, track = null, onReady }) {
       {model.status === "error" && (
         <p className="npc-stage-note is-error" role="alert">
           {tr("NPC не прочитался")}
-          <small>{model.reason}</small>
+          <small>{npcReadFailureText({ code: model.reason })}</small>
         </p>
       )}
       {sceneWanted && unavailable && (

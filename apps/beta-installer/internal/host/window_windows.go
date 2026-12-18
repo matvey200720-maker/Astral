@@ -918,7 +918,18 @@ var messageTable = map[uint32]messageHandler{
 	// Фон рисует Chromium.
 	wmEraseBkgnd: func(*Window, uintptr, uintptr, uintptr) uintptr { return 1 },
 
-	wmSize: handled(func(w *Window, _, _, _ uintptr) { w.browser((*edge.Chromium).Resize) }),
+	// Свёрнутое окно WebView2 само не считает скрытым: ему велят не рисовать (так сказано в описании
+	// IsVisible), и страница получает visibilitychange, останавливает фон и анимации. Развёрнули —
+	// показываем обратно.
+	wmSize: handled(func(w *Window, _, wp, _ uintptr) {
+		switch wp {
+		case sizeMinimized:
+			w.browser(func(c *edge.Chromium) { _ = c.Hide() })
+		case sizeRestored, sizeMaximized:
+			w.browser(func(c *edge.Chromium) { _ = c.Show() })
+		}
+		w.browser((*edge.Chromium).Resize)
+	}),
 
 	wmMove:   follow,
 	wmMoving: follow,

@@ -22,6 +22,7 @@ import {
   rememberInstallRecord,
 } from "../../useInstallRecord.js";
 import { locateLegacyTarget } from "../game-root.js";
+import { isRageMpCrashRefusal } from "../../../library/rage-crash-words.js";
 import { arenaModRefusalOf } from "../../arena-editor/arena-mod-refusal.js";
 import { tr } from "../../../../locales/ui.js";
 import { humanRouteMessage, viaUpdateRefusalText } from "./rp-update-notes.js";
@@ -376,7 +377,14 @@ export async function refreshAfterRemoval(result, report = null) {
   const { recolorProject } = await import("@modovik/climb-contract/recolor/projects");
   const contract = recolorProject("vegetation");
   const project = contract.normalize(contract.parse(saved.installedState));
-  const again = await installRecolor({ set: "vegetation", project, state: contract.serialize(project), report });
+  let again;
+  try {
+    again = await installRecolor({ set: "vegetation", project, state: contract.serialize(project), report });
+  } catch (error) {
+    /* Растительность стоит на папке клиента RAGE MP: заново она там не собирается (запрет), остаётся как есть (17.12.2026). */
+    if (isRageMpCrashRefusal(error)) return textures ? { textures, vegetation: null } : null;
+    throw error;
+  }
   return { textures, vegetation: again.result };
 }
 
@@ -403,6 +411,8 @@ export async function refreshVegetation(set, result, report) {
     const again = await installRecolor({ set: "vegetation", project, state: contract.serialize(project), report });
     return again.result;
   } catch (error) {
+    /* Растительность на папке клиента RAGE MP не собирается заново (запрет, 17.12.2026): остаётся как есть. */
+    if (isRageMpCrashRefusal(error)) return null;
     throw new Error(
       `Набор встал, но «Растительность» не собралась заново поверх него: ${humanRouteMessage(error?.message || error)} Примените растительность ещё раз.`,
     );

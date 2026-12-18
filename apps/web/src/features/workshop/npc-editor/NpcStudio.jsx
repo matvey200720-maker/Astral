@@ -1,15 +1,16 @@
 /*
- * «NPC» (13.12.2026, только Astral Alpha и dev) — прохожие и служащие сюжетной GTA V: парковщик и полицейская. Слева слои (цвет,
+ * «NPC» (13.12.2026) — люди сюжетной GTA V: с 17.12.2026 любой NPC из файлов вашей игры (список с поиском). Слева слои (цвет,
  * прозрачность, модель игры), в центре — модель NPC ровно из ваших файлов игры, как она ляжет в игру.
  *
  *   • «Цвет» — перекраска одежды с сохранением светотени;
  *   • «Прозрачность» — NPC виден сквозь себя;
- *   • «Модель игры» — вместо NPC встаёт другая модель того же пола; вид закреплён (клоун не меняется при каждом появлении);
+ *   • «Модель игры» — «Как в игре», «Из игры» (другая модель того же пола; вид закреплён, клоун не меняется при каждом
+ *     появлении) или «Своя модель» (ваш .glb, подогнанный под скелет NPC);
  *   • «Анимация» — другая анимация игры вместо стоячей (список «кто ещё это играет» — в окне до записи).
  *
  * Всё едет в игру заплаткой `update.rpf` (целый вложенный архив пака NPC, без скриптов и без чужих файлов). Перед записью Astral
  * сверяет сборку игры, закрытую игру и свободное место; снимается кнопкой «Убрать из игры» (удаляет ровно нашу заплатку).
- * Надписей над NPC и своей модели нет: игра не грузит метку над педом, а своя модель ждёт отдельного разбора.
+ * Надписей над NPC нет: игра не грузит метку над педом.
  */
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -25,7 +26,7 @@ import {
   hasDesktopBridge,
   npcSupported,
 } from "../../../api.js";
-import { tr, useTr } from "../../../locales/ui.js";
+import { tr, useTr, useUiLanguage } from "../../../locales/ui.js";
 import { humanFailure } from "../../../utils/installFailure.js";
 import { useGameRoot } from "../animals-editor/animals-data.js";
 import {
@@ -42,6 +43,7 @@ import {
 } from "../install-queue/tasks/npc.js";
 import NpcLayersV1 from "./NpcLayersV1.jsx";
 import NpcStage from "./NpcStage.jsx";
+import { ownModelEnabled, useOwnModel } from "./own-model.js";
 import {
   useNpcAnimation,
   useNpcList,
@@ -50,19 +52,18 @@ import {
 } from "./npc-data.js";
 import {
   NPC_DEFAULT_ID,
-  NPC_MODELS,
   createNpcDraft,
   draftIsEmpty,
   draftSignature,
   installProject,
   lookInDraft,
   lookIsActive,
-  npcModelOf,
   restoreNpcDraft,
   saveNpcDraft,
   withLookChange,
   withoutLook,
 } from "./npc-look.js";
+import { pedLabel, pedLabels } from "./npc-names.js";
 
 const EDITOR = "npc";
 const GUIDE = Object.freeze([
@@ -83,6 +84,7 @@ function summaryOf(draft) {
   if (count("opacity"))
     parts.push(`${tr("прозрачность")}: ${count("opacity")}`);
   if (count("donor")) parts.push(`${tr("модель")}: ${count("donor")}`);
+  if (count("own")) parts.push(`${tr("своя модель")}: ${count("own")}`);
   if (count("animation"))
     parts.push(`${tr("анимация")}: ${count("animation")}`);
   return `${tr("NPC")}: ${ids.length} · ${parts.join(" · ")}`;
@@ -107,8 +109,49 @@ export default function NpcStudio({ onExit, onNotice }) {
   const draft = history.state;
   const [gameRoot, setGameRoot] = useGameRoot();
   const list = useNpcList(gameRoot);
-  const npc = npcModelOf(currentId) || NPC_MODELS[0];
-  const entry = list.byId[npc.id] || null;
+  const language = useUiLanguage();
+  /* Выбранного NPC нет в играх (ушёл с обновлением или выбран в другой игре) — открывается парковщик, а если и его нет — первый. */
+  const entry =
+    list.byId[currentId] || list.byId[NPC_DEFAULT_ID] || list.models[0] || null;
+  const npc = entry || { id: currentId || NPC_DEFAULT_ID, gender: null };
+  /* Имена на языке окна; двойники различаются возрастом и номером (`npc-names.js`). */
+  const labels = useMemo(
+    () => pedLabels(list.models, language),
+    [list.models, language],
+  );
+  const nameOf = useCallback(
+    (id) =>
+      labels.get(id) || pedLabel(id, list.byId[id]?.gender || null, language),
+    [labels, list.byId, language],
+  );
+  const npcName = nameOf(npc.id);
+  /* Список «Какой NPC»: по алфавиту имён на языке окна, а при одинаковых — по id. */
+  const npcItems = useMemo(
+    () =>
+      list.models
+        .map((item) => ({ id: item.id, label: labels.get(item.id) || item.id }))
+        .sort(
+          (left, right) =>
+            left.label.localeCompare(right.label, language) ||
+            (left.id < right.id ? -1 : 1),
+        ),
+    [list.models, labels, language],
+  );
+  /* «Из игры»: те же архив и пол — одна заплатка на обоих, игра примет их файлы (`npc-reads.js: donorsOf`). */
+  const donorItems = useMemo(
+    () =>
+      entry?.gender
+        ? npcItems.filter((item) => {
+            const other = list.byId[item.id];
+            return (
+              item.id !== npc.id &&
+              other?.gender === entry.gender &&
+              other.archive === entry.archive
+            );
+          })
+        : [],
+    [npcItems, list.byId, entry, npc.id],
+  );
   const look = useMemo(() => lookInDraft(draft, npc.id), [draft, npc.id]);
   const donor = look.model.on ? look.model.donor : "";
   const model = useNpcModel(
@@ -140,6 +183,19 @@ export default function NpcStudio({ onExit, onNotice }) {
       ),
     [history, npc.id],
   );
+
+  /* «Своя модель»: файл и готовая модель — в главном процессе, здесь только числа и контур. Файл выбран и подогнан — модель
+     сразу встаёт на место NPC (id берётся тот, для кого выбирали: человек мог успеть открыть другого). */
+  const own = useOwnModel({
+    npcId: npc.id,
+    gameRoot,
+    enabled: ownModelEnabled(),
+    onReady: (id) =>
+      history.commit(
+        (current) => withLookChange(current, id, "mode", { mode: "own" }),
+        tr("NPC: своя модель"),
+      ),
+  });
 
   /* --- Черновик --- */
 
@@ -179,15 +235,9 @@ export default function NpcStudio({ onExit, onNotice }) {
   const empty = draftIsEmpty(draft);
   const installedEntries = useMemo(
     () => [
-      ...NPC_MODELS.flatMap((item) =>
-        list.byId[item.id]?.installed
-          ? [
-              {
-                id: item.id,
-                name: item.name,
-                installed: list.byId[item.id].installed,
-              },
-            ]
+      ...list.models.flatMap((item) =>
+        item.installed
+          ? [{ id: item.id, name: nameOf(item.id), installed: item.installed }]
           : [],
       ),
       /* Общий архив анимаций — одна запись на всех NPC. */
@@ -201,7 +251,7 @@ export default function NpcStudio({ onExit, onNotice }) {
           ]
         : []),
     ],
-    [list.byId, list.clips],
+    [list.models, list.clips, nameOf],
   );
   /* Нечего ставить, но что-то стоит: «Применить» уберёт заплатки (желаемое состояние — пустой проект). */
   const nothingToDo = empty && installedEntries.length === 0;
@@ -259,7 +309,7 @@ export default function NpcStudio({ onExit, onNotice }) {
 
   const resetNpc = () => {
     history.commit((current) => withoutLook(current, npc.id), null);
-    onNotice?.(tr("{0}: как в игре").replace("{0}", tr(npc.name)));
+    onNotice?.(tr("{0}: как в игре").replace("{0}", npcName));
   };
   const resetAll = () => {
     history.commit(() => createNpcDraft(), null);
@@ -270,7 +320,7 @@ export default function NpcStudio({ onExit, onNotice }) {
     lookIsActive(item),
   ).length;
   const edited = lookIsActive(look);
-  const status = `${tr(npc.name)} · ${summaryOf(draft)}`;
+  const status = `${npcName} · ${summaryOf(draft)}`;
   const applyTitle = !supported
     ? tr("NPC ставятся только в Astral Desktop")
     : !gameRoot
@@ -353,6 +403,9 @@ export default function NpcStudio({ onExit, onNotice }) {
       inspector={
         <NpcLayersV1
           npc={npc}
+          npcName={npcName}
+          npcItems={npcItems}
+          donorItems={donorItems}
           look={look}
           entry={entry}
           installedEntries={installedEntries}
@@ -367,6 +420,7 @@ export default function NpcStudio({ onExit, onNotice }) {
           variation={model.model?.variation || null}
           donorsReady={list.status === "ready"}
           animationInfo={animationInfo}
+          own={own}
         />
       }
       dock={null}

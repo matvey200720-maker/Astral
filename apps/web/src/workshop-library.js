@@ -382,6 +382,8 @@ function collectInstallUnits(storage) {
       origin: { type: "key", key },
       /* Режим RP: что легло контейнером и что нет — кодами (`install-queue/tasks/rp-words.js`); слова «Библиотеки» собирает окно. Режим выключен — поля нет, юнит прежний. */
       ...(record.rp && typeof record.rp === "object" ? { rp: record.rp } : {}),
+      /* Папка игры, куда встала работа (17.12.2026): по ней «Библиотека» узнаёт, что деревья и растительность стоят на папке клиента RAGE MP (`library/useRpWords.js`). Записи без неё — как прежде. */
+      ...(typeof record.gameRoot === "string" && record.gameRoot.trim() ? { gameRoot: record.gameRoot.trim() } : {}),
     };
     /* Запись без точки восстановления (или без modId у арены) — не установка:
        ровно так её отбрасывает и сам редактор. */
@@ -616,7 +618,16 @@ function remapRecord(record, oldId, target) {
     ...(record.installId === oldId ? { installId: target.restorePointId } : {}),
     ...(record.id === oldId ? { id: target.restorePointId } : {}),
     ...(target.patch ? { patch: target.patch } : {}),
+    /* Пересобранная при удалении работа эффектов (`patch-recompose.js`): журналы новой сборки, по ним следующее «Применить» снимает её правку. */
+    ...journalsOf(record, target),
   };
+}
+
+function journalsOf(record, target) {
+  const next = {};
+  for (const key of ["bloodJournal", "tracerJournal"])
+    if (Object.hasOwn(target, key) && (Object.hasOwn(record, key) || target[key])) next[key] = target[key] || undefined;
+  return next;
 }
 
 /**

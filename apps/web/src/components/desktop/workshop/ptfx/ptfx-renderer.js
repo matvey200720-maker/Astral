@@ -29,6 +29,8 @@ import {
 import { bodyThickness, silhouetteDistance } from "./ptfx-backdrop.js";
 import { buildModelGeometry, ModelBatch, TrailBatch } from "./ptfx-models.js";
 import { createLocalLights, localLightUniforms, writeLocalLights } from "./ptfx-lights.js";
+import { nearestOf } from "./ptfx-nearest.js";
+import { PLATE_DEPTH_FRAGMENT } from "./plate-depth.js";
 
 /* Атрибуты экземпляра спрайта: имя → число компонент. */
 export const SPRITE_ATTRIBUTES = Object.freeze({
@@ -214,6 +216,7 @@ export class SpriteBatch {
           uSoftShadowMult: { value: 0 },
           uSoftShadowOffset: { value: 0 },
           uAlphaCutoff: { value: new THREE.Vector3(0, 1, 1) },
+          uNearest: { value: 0 },
           uExposureScale: shared.uExposureScale,
           uFogColour: shared.uFogColour,
           uFogParams: shared.uFogParams,
@@ -244,6 +247,7 @@ export class SpriteBatch {
     uniforms.uTexture.value = batch.texture;
     uniforms.uSoftShadowMult.value = batch.softShadowMult ?? 0;
     uniforms.uSoftShadowOffset.value = batch.softShadowOffset ?? 0;
+    uniforms.uNearest.value = nearestOf(batch);
     const cutoff = batch.alphaCutoff || [0, 1, 1];
     uniforms.uAlphaCutoff.value.set(cutoff[0], cutoff[1], cutoff[2]);
     uniforms.uSceneDepth.value = shared.depthTexture;
@@ -514,6 +518,32 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
   const trailBatches = new Map();
 
   let depthTexture = null;
+  /*
+   * Глубина живой записи в размере холста (`plate-depth.js`): карта петли мелкая, и край предмета уточняется по цвету кадра. Цель и материал заводятся
+   * с первой плитой — остальным сценам они не нужны. `plateDepthStale` — кадр или холст сменился, проход ещё не сделан.
+   */
+  let plateDepth = null;
+  let plateDepthStale = false;
+  /* Видеокарта без рисования в R32F оставляет карту как есть: край будет ступеньками, но кадр покажется. */
+  const finePlateDepth = () => {
+    if (!plateDepth && renderer.extensions.has("EXT_color_buffer_float"))
+      plateDepth = {
+        target: new THREE.WebGLRenderTarget(hdrTarget.width, hdrTarget.height, {
+          type: THREE.FloatType,
+          format: THREE.RedFormat,
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          depthBuffer: false,
+          stencilBuffer: false,
+        }),
+        material: postMaterial(PLATE_DEPTH_FRAGMENT, {
+          uPhoto: backdropMaterial.uniforms.uPhoto,
+          uPhotoRect: backdropMaterial.uniforms.uPhotoRect,
+          uDepth: { value: null },
+        }),
+      };
+    return plateDepth;
+  };
   /* Неподвижные сетки сцены (украшения столба в кадре фонарей): рисуются
      после сцены шейдером и до частиц, с её глубиной. */
   let sceneObjects = [];
@@ -645,6 +675,8 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     const h = Math.round(state.height * pixelRatio);
     hdrTarget.setSize(w, h);
     viewDepthTarget.setSize(w, h);
+    plateDepth?.target.setSize(w, h);
+    plateDepthStale = true;
     bloomLevels.forEach((level, index) => {
       const shift = 2 + index;
       level.a.setSize(Math.max(1, w >> shift), Math.max(1, h >> shift));
@@ -832,10 +864,13 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
       }
       for (let y = 0; y < height; y += 1) plateRows.set(data.subarray((height - 1 - y) * width, (height - y) * width), y * width);
       depthTexture.needsUpdate = true;
-      shared.depthTexture = depthTexture;
-      backdropMaterial.uniforms.uDepth.value = depthTexture;
+      const fine = finePlateDepth();
+      if (fine) fine.material.uniforms.uDepth.value = depthTexture;
+      shared.depthTexture = fine ? fine.target.texture : depthTexture;
+      backdropMaterial.uniforms.uDepth.value = shared.depthTexture;
       backdropMaterial.uniforms.uHasDepth.value = 1;
     }
+    plateDepthStale = true;
     state.backdrop = null;
     state.frame = { camera: frameCamera, aspect: image.width && image.height ? image.width / image.height : state.frame?.aspect || 16 / 9 };
     if (plateCamera !== frameCamera) {
@@ -970,7 +1005,7 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     shadowsDirty = Boolean(world?.shadows);
-    shared.depthTexture = !world ? depthTexture : world.softDepth && world.softDepth !== "pass" ? viewDepthTarget.texture : null;
+    shared.depthTexture = !world ? backdropMaterial.uniforms.uDepth.value : world.softDepth && world.softDepth !== "pass" ? viewDepthTarget.texture : null;
   }
 
   /*
@@ -978,6 +1013,13 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
    * лист по имени текстуры (для частей моделей), `trails` — ленты.
    */
   function render(list = [], models = [], lookup = null, trails = []) {
+    /* Живая запись: глубина в размере холста — до фона, он и частицы читают уже её. Раз на кадр записи, а не на каждую отрисовку. */
+    if (plateDepthStale && plateDepth && backdropMaterial.uniforms.uDepth.value === plateDepth.target.texture) {
+      plateDepthStale = false;
+      postMesh.material = plateDepth.material;
+      renderer.setRenderTarget(plateDepth.target);
+      renderer.render(postScene, postCamera);
+    }
     /* Фон: цвет и глубина рельефа — в HDR-цель. */
     backdropMaterial.uniforms.uExposure.value = state.exposure;
     renderer.setRenderTarget(hdrTarget);
@@ -1126,6 +1168,8 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     hdrTarget.dispose();
     viewDepthTarget.dispose();
     viewDepthMaterial.dispose();
+    plateDepth?.target.dispose();
+    plateDepth?.material.dispose();
     for (const level of bloomLevels) {
       level.a.dispose();
       level.b.dispose();

@@ -27,13 +27,25 @@ export function npcEnabled({
   return CHANNELS_ON.has(channel);
 }
 
+/**
+ * «Своя модель» (14.12.2026): GLB игрока подгоняется под штатного педа и ставится в игру заплаткой. С 17.12.2026 (слово
+ * владельца) — часть редактора NPC и включена на тех же каналах, что он: отдельного выключателя (`ASTRAL_NPC_OWN`) нет. Мост
+ * окна по-прежнему открывается отдельным аргументом, чтобы окно без редактора не получало каналов «Своей модели».
+ */
+export const NPC_OWN_ARGUMENT = "--astral-npc-own=1";
+
+export const npcOwnEnabled = (options) => npcEnabled(options);
+
 let decided = false;
 
 /** Аргументы окна этого запуска; заодно запоминает решение для главного процесса. */
 export function npcArguments(options) {
   decided = npcEnabled(options);
-  return decided ? [NPC_ARGUMENT] : [];
+  return decided ? [NPC_ARGUMENT, NPC_OWN_ARGUMENT] : [];
 }
 
 /** Что решил `npcArguments`; до окна — выключено. */
 export const npcAllowed = () => decided;
+
+/** «Своя модель» этого запуска — вместе с редактором; до окна — выключено. */
+export const npcOwnAllowed = () => decided;

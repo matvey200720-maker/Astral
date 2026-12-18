@@ -7,6 +7,9 @@ export { serverInteriorsArguments } from "./server-interiors-flag.js";
 export { npcArguments } from "./npc/npc-flag.js";
 /* Новый вид мастерской «Вариант 1» — alpha, beta и release (`workshop-v1-flag.js`). */
 export { workshopV1Arguments } from "./workshop-v1-flag.js";
+export { astralReshadeArguments } from "./astral-reshade-flag.js";
+/* «Интерьеры магазинов» (мастерская) — только alpha (`shops-tab-flag.js`). */
+export { shopsTabArguments } from "./shops-tab-flag.js";
 
 const OVERLAY_CLEAR = "rgba(0, 0, 0, 0)";
 const OVERLAY_HEIGHT = 40;

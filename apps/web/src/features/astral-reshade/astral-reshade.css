@@ -1,0 +1,384 @@
+/*
+  «Astral ReShade» (15.12.2026, только альфа): две колонки — слева подключение, клавиша панели и разделы V1, справа кадры из
+  игры прежней вкладки (`ReshadeGallery`, их правила — `reshade-page.css`). Лист ленивый (`AstralReshadePage.jsx` едет в куске
+  по `import()`), поэтому всё лежит в одном слое. Только токены: кегли, радиусы и длительности — из словаря.
+*/
+@layer overrides {
+  .desktop-app .astral-reshade-layout {
+    display: grid;
+    grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
+    align-items: start;
+    gap: 28px;
+  }
+
+  .desktop-app .astral-reshade-side {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+  }
+
+  /* Кадры стоят на месте, пока колонка слева прокручивается; высота блока кадров — окно без полей. */
+  .desktop-app .astral-reshade-stage {
+    --reshade-block: max(480px, calc(100vh - 140px));
+    position: sticky;
+    top: 0;
+    min-width: 0;
+  }
+
+  /* ---------- подключение ---------- */
+  .desktop-app .astral-status {
+    display: grid;
+    gap: 14px;
+    padding: 18px 20px;
+    border: 1px solid var(--astral-line);
+    border-radius: var(--astral-radius-lg);
+    background: var(--astral-surface);
+  }
+
+  .desktop-app .astral-status-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .desktop-app .astral-status-head h1 {
+    margin: 0;
+    font-size: var(--astral-text-title);
+    font-weight: 600;
+  }
+
+  .desktop-app .astral-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border: 1px solid var(--astral-line);
+    border-radius: 999px;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .astral-state.is-on {
+    border-color: color-mix(in srgb, var(--astral-positive) 45%, transparent);
+    color: var(--astral-positive);
+  }
+
+  .desktop-app .astral-places {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .desktop-app .astral-place {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 0;
+    border-top: 1px solid var(--astral-line);
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .astral-place small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+    text-align: right;
+  }
+
+  .desktop-app .astral-place.is-on small {
+    color: var(--astral-positive);
+  }
+
+  .desktop-app .astral-place small.is-warning {
+    color: var(--astral-warning);
+  }
+
+  .desktop-app .astral-key-line {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .desktop-app .astral-key-label {
+    padding-top: 7px;
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .astral-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .desktop-app .astral-hint,
+  .desktop-app .astral-note {
+    margin: 0;
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+    line-height: 1.45;
+  }
+
+  .desktop-app .astral-note {
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .astral-hint.is-warning,
+  .desktop-app .astral-note.is-warning {
+    color: var(--astral-warning);
+  }
+
+  .desktop-app .astral-note.is-error,
+  .desktop-app .astral-keys-note.is-error {
+    color: var(--astral-danger);
+  }
+
+  .desktop-app .astral-hint svg,
+  .desktop-app .astral-note svg,
+  .desktop-app .astral-keys-note svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+    vertical-align: -3px;
+  }
+
+  /* ---------- поле клавиши (`KeyCapture`) ---------- */
+  .desktop-app .astral-key-field {
+    display: inline-grid;
+    justify-items: end;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .desktop-app .astral-key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 132px;
+    min-height: var(--astral-control-h-sm);
+    padding: 0 12px;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-sunken);
+    color: var(--astral-ink);
+    font: inherit;
+    cursor: pointer;
+    transition: border-color var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .desktop-app .astral-key:hover:not(:disabled) {
+    border-color: var(--astral-ink-muted);
+  }
+
+  .desktop-app .astral-key:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: 2px;
+  }
+
+  .desktop-app .astral-key[data-listening="true"] {
+    border-color: var(--astral-accent);
+    box-shadow: 0 0 0 1px var(--astral-accent);
+  }
+
+  .desktop-app .astral-key:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .desktop-app .astral-key-none,
+  .desktop-app .astral-key-wait {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-body);
+  }
+
+  .desktop-app .astral-key-hint {
+    color: var(--astral-ink-faint);
+    font-size: var(--astral-text-small);
+    text-align: right;
+  }
+
+  .desktop-app .astral-key-hint:empty {
+    display: none;
+  }
+
+  /* ---------- тела строк ---------- */
+  .desktop-app .astral-body {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 4px 4px 12px;
+    list-style: none;
+  }
+
+  .desktop-app .astral-keys-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--astral-line);
+  }
+
+  .desktop-app .astral-keys-item:first-child {
+    border-top: 0;
+  }
+
+  .desktop-app .astral-keys-name {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .desktop-app .astral-keys-name b {
+    font-size: var(--astral-text-body);
+    font-weight: 600;
+  }
+
+  .desktop-app .astral-keys-name small {
+    color: var(--astral-ink-muted);
+    font-size: var(--astral-text-small);
+  }
+
+  .desktop-app .astral-keys-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--astral-warning);
+    font-size: var(--astral-text-small);
+  }
+
+  /* ---------- готовые пресеты: плитки 16 : 9, «до/после» идёт за курсором ---------- */
+  .desktop-app .astral-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .desktop-app .astral-preset {
+    min-width: 0;
+  }
+
+  .desktop-app .astral-preset-thumb {
+    position: relative;
+    isolation: isolate;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border: 1px solid var(--astral-line-strong);
+    border-radius: var(--astral-radius);
+    background: var(--astral-surface-sunken);
+    transition: border-color var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .desktop-app .astral-preset:hover .astral-preset-thumb {
+    border-color: var(--astral-ink-muted);
+  }
+
+  .desktop-app .astral-preset.is-active .astral-preset-thumb {
+    border-color: var(--astral-accent);
+    box-shadow: 0 0 0 1px var(--astral-accent);
+  }
+
+  .desktop-app .astral-preset-thumb .reshade-preset-shot,
+  .desktop-app .astral-preset-thumb .reshade-shots-mini,
+  .desktop-app .astral-preset-thumb .reshade-shots-mini .optimization-shots-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .desktop-app .astral-preset-thumb .reshade-shots-mini {
+    --optimization-split: var(--reshade-hover-split, var(--shot-split, 0%));
+  }
+
+  .desktop-app .astral-preset-thumb .optimization-shots-tag {
+    display: none;
+  }
+
+  .desktop-app .astral-preset-thumb .optimization-shots-divider {
+    opacity: 0;
+    transition: opacity var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .desktop-app .astral-preset:hover .optimization-shots-divider,
+  .desktop-app .astral-preset:focus-within .optimization-shots-divider {
+    opacity: 1;
+  }
+
+  .desktop-app .astral-preset-thumb .optimization-shots-range {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .desktop-app .astral-preset-copy {
+    position: absolute;
+    z-index: 2;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 22px 10px 8px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+    color: #fff;
+    font-size: var(--astral-text-small);
+    pointer-events: none;
+  }
+
+  .desktop-app .astral-preset-badge {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--astral-accent);
+    color: var(--astral-accent-ink);
+    pointer-events: none;
+  }
+
+  .desktop-app .astral-preset-badge svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Нажатие по плитке выбирает пресет: прозрачная кнопка поверх кадра. */
+  .desktop-app .astral-preset-pick {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .desktop-app .astral-preset-pick:disabled {
+    cursor: default;
+  }
+
+  .desktop-app .astral-preset-pick:focus-visible {
+    outline: 2px solid var(--astral-line-focus);
+    outline-offset: -2px;
+  }
+
+  /* ---------- узкое окно: одна колонка ---------- */
+  @media (max-width: 1100px) {
+    .desktop-app .astral-reshade-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .desktop-app .astral-reshade-stage {
+      position: static;
+    }
+  }
+}

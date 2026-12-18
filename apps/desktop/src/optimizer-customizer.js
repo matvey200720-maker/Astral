@@ -58,13 +58,13 @@ function resolveGameRoot(input) {
   throw new Error("Выберите папку GTA V Legacy.");
 }
 
-function readProfile(value) {
+function readProfile(value, options) {
   const isPlainObject = typeof value === "object" && value !== null && !Array.isArray(value);
   if (!isPlainObject) throw new TypeError("Профиль оптимизации обязателен.");
   const json = JSON.stringify(value);
   const jsonBytes = Buffer.byteLength(json, "utf8");
   if (jsonBytes > PROFILE_BYTES_MAX) throw new RangeError("Профиль оптимизации превышает 64 КБ.");
-  return normalizeOptimizerProfile(JSON.parse(json));
+  return normalizeOptimizerProfile(JSON.parse(json), options);
 }
 
 /** Результат записи настроек; сбой записи не отменяет остальное, а кладётся в ответ. */
@@ -279,7 +279,7 @@ function parseRequest(run) {
   const requested = input.profile ?? { enabled: [] };
   run.profile = readProfile(requested);
   run.revert = null;
-  if (input?.revert) run.revert = readProfile(input.revert);
+  if (input?.revert) run.revert = readProfile(input.revert, { installed: true });
   run.revertRequired = input.revertRequired !== false;
   run.forceScatter = input.forceScatter === true;
   run.locale = input.locale === "en" ? "en" : "ru";
@@ -341,7 +341,8 @@ async function gatherBases(run) {
   run.before = await readScatterMemory(run.stateDir, run.gameRoot);
 }
 
-const isScatterTweak = (id) => OPTIMIZER_TWEAK_MAP[id]?.recipe?.kind === "procedural";
+/* Файл россыпи правят два вида рецептов: записи мусора и плотность растений. */
+const isScatterTweak = (id) => ["procedural", "plants"].includes(OPTIMIZER_TWEAK_MAP[id]?.recipe?.kind);
 const scatterKey = (profile) => [...new Set((profile?.enabled ?? []).filter(isScatterTweak))].sort().join("|");
 const withoutScatter = (profile) => profile && { ...profile, enabled: profile.enabled.filter((id) => !isScatterTweak(id)) };
 

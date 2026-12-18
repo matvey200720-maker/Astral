@@ -1,0 +1,88 @@
+/* Значок «!» у пунктов, что убирают укрытие, и его подсказка (`OptimizerRiskMark.jsx`). Цвет — предупреждение системы. Лист ленивый (едет с плиткой части по `import()`), правила целиком в слое. */
+@layer overrides {
+  /* Имя пункта режет `overflow`, а значок крупнее строки (мишень 28 px): имя с значком переносится словами, не обрезается. */
+  .optimization-part-tile .ui-pick-copy > b:has(.optimization-risk) {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  /* Последнее слово имени и значок — один кусок: при переносе уходят вместе. */
+  .optimization-risk-tail {
+    white-space: nowrap;
+  }
+
+  .optimization-risk {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 28px;
+    block-size: 28px;
+    margin-block: -7px;
+    margin-inline-start: 2px;
+    vertical-align: middle;
+    border-radius: 999px;
+    color: var(--astral-warning);
+    cursor: help;
+    transition: background var(--astral-duration-fast) var(--astral-ease);
+  }
+
+  .optimization-risk > svg {
+    inline-size: 17px;
+    block-size: 17px;
+  }
+
+  .optimization-risk:hover,
+  .optimization-risk.is-open {
+    background: var(--astral-warning-soft);
+  }
+
+  /* Подсказка живёт в хосте наложений и привязана к значку; на указатель не отзывается. */
+  .optimization-risk-tip {
+    position: fixed;
+    z-index: 270;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 1px solid rgba(var(--astral-warning-rgb), 0.45);
+    border-radius: var(--astral-radius-sm);
+    background: var(--astral-surface-strong);
+    box-shadow: var(--astral-shadow-soft);
+    color: var(--astral-ink);
+    font-size: var(--astral-text-small);
+    font-weight: 500;
+    line-height: 1.45;
+    text-align: start;
+    white-space: normal;
+    pointer-events: none;
+    animation: optimization-risk-in var(--astral-duration-fast)
+      var(--astral-ease) both;
+  }
+
+  /* Стрелка к значку: ромб на кромке подсказки, смещён до значка. */
+  .optimization-risk-tip::before {
+    content: "";
+    position: absolute;
+    inset-block-start: -6px;
+    inset-inline-start: calc(var(--risk-arrow, 20px) - 5px);
+    inline-size: 10px;
+    block-size: 10px;
+    box-sizing: border-box;
+    border: 1px solid rgba(var(--astral-warning-rgb), 0.45);
+    border-inline-end: 0;
+    border-block-end: 0;
+    background: var(--astral-surface-strong);
+    transform: rotate(45deg);
+  }
+
+  .optimization-risk-tip.is-above::before {
+    inset-block: auto -6px;
+    border: 1px solid rgba(var(--astral-warning-rgb), 0.45);
+    border-inline-start: 0;
+    border-block-start: 0;
+  }
+
+  @keyframes optimization-risk-in {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+  }
+}

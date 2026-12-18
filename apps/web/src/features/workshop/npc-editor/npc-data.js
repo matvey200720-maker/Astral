@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEMO_ANIMATION, DEMO_LIST, npcQaDemo } from "../../../closed-part/part-12.js";
+import { npcReadCode } from "./npc-read-text.js";
 import {
   hasDesktopBridge,
   listNpc,
@@ -17,13 +18,15 @@ import {
 } from "../../../api.js";
 
 /**
- * Список педов игры. `status`: `loading`, `ready` (`byId` — запись педа: `present`, `donors`, `installed`; `clips` — общий
+ * Список педов игры (все люди-NPC, 17.12.2026: `models` по порядку игры, `byId` — они же по id). `status`: `loading`, `ready`
+ * (запись педа: `gender`, `archive` — цель общей заплатки, `installed`; `clips` — общий
  * архив анимаций и то, что от Astral по нему стоит), `staged` (игры нет), `error`. `reload()` читает заново — после «Применить» и «Убрать из игры».
  */
 export function useNpcList(gameRoot) {
   const [state, setState] = useState({
     status: hasDesktopBridge() ? "loading" : "staged",
     byId: {},
+    models: [],
     clips: null,
     reason: "",
   });
@@ -34,7 +37,13 @@ export function useNpcList(gameRoot) {
       return undefined;
     }
     if (!hasDesktopBridge() || !gameRoot) {
-      setState({ status: "staged", byId: {}, clips: null, reason: "" });
+      setState({
+        status: "staged",
+        byId: {},
+        models: [],
+        clips: null,
+        reason: "",
+      });
       return undefined;
     }
     let cancelled = false;
@@ -43,14 +52,21 @@ export function useNpcList(gameRoot) {
       .then((answer) => {
         if (cancelled) return;
         if (!answer) {
-          setState({ status: "staged", byId: {}, clips: null, reason: "" });
+          setState({
+            status: "staged",
+            byId: {},
+            models: [],
+            clips: null,
+            reason: "",
+          });
           return;
         }
+        /* Только те, чьи файлы лежат в игре: остальных править нечем. */
+        const models = (answer.models || []).filter((model) => model.present);
         setState({
           status: "ready",
-          byId: Object.fromEntries(
-            (answer.models || []).map((model) => [model.id, model]),
-          ),
+          byId: Object.fromEntries(models.map((model) => [model.id, model])),
+          models,
           clips: answer.clips || null,
           reason: "",
         });
@@ -60,8 +76,9 @@ export function useNpcList(gameRoot) {
           setState({
             status: "error",
             byId: {},
+            models: [],
             clips: null,
-            reason: String(error?.message || error),
+            reason: npcReadCode(error) || "NPC_READ",
           });
       });
     return () => {
@@ -146,7 +163,7 @@ export function useNpcModel(gameRoot, id, donor = "") {
           setState({
             status: "error",
             model: null,
-            reason: String(error?.message || error),
+            reason: npcReadCode(error) || "NPC_READ",
             id,
             donor,
           });
@@ -229,7 +246,7 @@ export function useNpcAnimation(gameRoot, id, wanted) {
             idle: null,
             sources: [],
             users: [],
-            reason: String(error?.message || error),
+            reason: npcReadCode(error) || "NPC_READ",
           });
       });
     return () => {
@@ -297,7 +314,7 @@ export function useNpcTrack(gameRoot, id, source = "", wanted = true) {
             status: "error",
             track: null,
             key,
-            reason: String(error?.message || error),
+            reason: npcReadCode(error) || "NPC_READ",
           });
       });
     return () => {

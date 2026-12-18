@@ -50,6 +50,8 @@ import Slider from "../../../components/ui/Slider.jsx";
 import TextField from "../../../components/ui/TextField.jsx";
 import { useHangarEmblemUrl } from "../hangar-editor/hangar-emblem.js";
 import { PLACE_MODEL_ACCEPT } from "./model-assets.js";
+import { plateIsStretchable, plateSides } from "./useModelsEditor.js";
+import { canStandOnPedestal } from "./model-pedestal.js";
 /* интерьеры: только изнутри (12.10) — подпись поля файла через tr: слой перевода разметки поля ввода не трогает. */
 import { tr, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
@@ -296,6 +298,47 @@ function GifLoad({ items, edit }) {
   );
 }
 
+/*
+ * Логотип на стене: ширина и высота плашки отдельно, в метрах (`edit.stretch`). Ползунок берёт предел чуть больше текущей
+ * стороны, чтобы большой логотип не обрезался краем шкалы; «Как у картинки» возвращает пропорции файла.
+ */
+function PlateSides({ item, edit }) {
+  const [width, height] = plateSides(item);
+  const range = (value) => Math.max(12, Math.ceil(value));
+  return (
+    <>
+      <Slider
+        label="Ширина"
+        value={Math.round(width * 100) / 100}
+        min={PLACE_MODEL_LIMITS.size[0]}
+        max={range(width)}
+        step={0.05}
+        format={metres}
+        onChange={(value) => edit.stretch(item.id, { width: value })}
+      />
+      <Slider
+        label="Высота"
+        value={Math.round(height * 100) / 100}
+        min={PLACE_MODEL_LIMITS.size[0]}
+        max={range(height)}
+        step={0.05}
+        format={metres}
+        onChange={(value) => edit.stretch(item.id, { height: value })}
+      />
+      <div className="recolor-actions">
+        <Button
+          size="sm"
+          variant="ghost"
+          title={tr("Вернуть пропорции картинки: длинная сторона останется прежней")}
+          onClick={() => edit.restoreAspect(item.id)}
+        >
+          {tr("Как у картинки")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 /* Точные цифры — свёрнутым разделом. */
 function Exact({ item, edit, bounds, rules, words = null }) {
   const id = item.id;
@@ -456,17 +499,21 @@ function Settings({ item, edit, bounds, exact, onExact, words = null }) {
       )}
       <LiveNote item={item} rules={rules} edit={edit} />
 
-      {!words?.fixedSize && (
-        <Slider
-          label="Размер"
-          hint="Длинная сторона модели"
-          value={item.size}
-          min={PLACE_MODEL_LIMITS.size[0]}
-          max={PLACE_MODEL_LIMITS.size[1]}
-          step={0.05}
-          format={metres}
-          onChange={(size) => edit.resize(id, size)}
-        />
+      {edit.stretchPlates && plateIsStretchable(item) ? (
+        <PlateSides item={item} edit={edit} />
+      ) : (
+        !words?.fixedSize && (
+          <Slider
+            label="Размер"
+            hint="Длинная сторона модели"
+            value={item.size}
+            min={PLACE_MODEL_LIMITS.size[0]}
+            max={PLACE_MODEL_LIMITS.size[1]}
+            step={0.05}
+            format={metres}
+            onChange={(size) => edit.resize(id, size)}
+          />
+        )
       )}
 
       <div className="recolor-actions">
@@ -549,6 +596,20 @@ function Settings({ item, edit, bounds, exact, onExact, words = null }) {
         <p className="fx-hint">
           {rules.motionNote ? tr(rules.motionNote) : "Движения в зале Majestic нет: модель — часть модели зала, а у неё нет словаря клипов."}
         </p>
+      )}
+
+      {/* Интерьер: модель на полу встаёт на подставку и крутится (`model-pedestal.js`); у картинки-плашки кнопки нет. */}
+      {edit.pedestal && canStandOnPedestal(item) && (
+        <div className="recolor-actions">
+          <Button
+            size="sm"
+            variant="ghost"
+            title={tr("Под моделью встанет цилиндр-подставка, а сама модель поднимется на неё и начнёт крутиться")}
+            onClick={() => edit.pedestal(item.id)}
+          >
+            {tr("На подставку")}
+          </Button>
+        </div>
       )}
 
       <Button

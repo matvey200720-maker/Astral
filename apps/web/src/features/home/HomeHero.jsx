@@ -260,6 +260,20 @@ const blurb = (mod) =>
     .trim()
     .slice(0, 240);
 
+/*
+ * Описание мода — данные карточки с сервера, собранные при выкладке по-русски (`weapon-sound-pack/drafts.js`, `rpf-inspector/anatomy-*.js`). Пометка `lang` — «это данные»:
+ * страховочный переводчик окна (`dom-translate.js`) их не режет на фразы, и аудит языка их не считает. Наполовину переведённое
+ * («Звуковой Paket «…»: 1 ствол — …», 16.12.2026) хуже целиком русского; перевод по шаблону окна — отдельная задача.
+ */
+export function HeroText({ mod }) {
+  const text = blurb(mod);
+  return text ? (
+    <p className="astral-home-hero-text" lang={dataLangOf(text)}>
+      {text}
+    </p>
+  ) : null;
+}
+
 function HeroActions({ mod, state, when, onInstall, onRemove, onOpen }) {
   /* Одна строка без пояснения: про точку возврата нигде не пишем (владелец, 16.11.2026). */
   const [Mark, title] =
@@ -316,7 +330,6 @@ function HeroActions({ mod, state, when, onInstall, onRemove, onOpen }) {
 function HeroCopy({ mod, className, words, actions, titleId, ...rest }) {
   const { language } = words;
   const facts = factsOf(mod, language);
-  const text = blurb(mod);
   return (
     <div {...rest} className={cx("editorial-featured-bottom", className)}>
       <div className="editorial-featured-copy">
@@ -328,7 +341,7 @@ function HeroCopy({ mod, className, words, actions, titleId, ...rest }) {
         <h2 id={titleId} data-length={heroTitleSize(mod.name)}>
           <ModName name={mod.name}>{mod.name}</ModName>
         </h2>
-        {text && <p className="astral-home-hero-text">{text}</p>}
+        <HeroText mod={mod} />
         {actions}
         {facts.length > 0 && (
           <div className="editorial-featured-metrics">{facts}</div>

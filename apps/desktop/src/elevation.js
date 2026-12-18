@@ -2,30 +2,24 @@ import path from "node:path";
 import * as childProcess from "node:child_process";
 import { appLog } from "./app-log.js";
 import os from "node:os";
-import { listenOnSafePort } from "./loopback-port.js";
 import * as nodeCrypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 
-export const BROWSER_OPEN_GRACE_MS = 10000;
 export const READY_FLAG = "--astral-ready-file=";
 export const ELEVATED_FLAG = "--astral-elevated";
 
 // Запуск без окна (установка ветки): повышать такой процесс не нужно.
 const HEADLESS_FLAG = "--install-channel";
 const BLOCKING_FLAGS = [ELEVATED_FLAG, HEADLESS_FLAG];
-const EXPLORER_OPTIONS = { detached: true, stdio: "ignore", windowsHide: true };
-const RELAY_ORIGIN = "http://127.0.0.1";
-const WEB_ADDRESS = /^https?:\/\//i;
 
-// Сроки ожиданий, мс: готовность окна, шаг опроса, согласие на повышение, жизнь одноразового адреса.
-const WAIT = { ready: 120000, poll: 200, consent: 600000, relay: 120000 };
+// Сроки ожиданий, мс: готовность окна, шаг опроса, согласие на повышение.
+const WAIT = { ready: 120000, poll: 200, consent: 600000 };
 
-const POWERSHELL_FIXED_ARGS = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand".split(" ");
+export const POWERSHELL_FIXED_ARGS = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand".split(" ");
 
 // Ответ в UTF-8: иначе кириллица в причине портится.
-const SCRIPT_OPEN = ["$ErrorActionPreference = 'Stop'", "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {}", "try {"];
-const SCRIPT_CLOSE = [
+export const SCRIPT_OPEN = ["$ErrorActionPreference = 'Stop'", "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {}", "try {"];
+export const SCRIPT_CLOSE = [
   "} catch {",
   "  $e = $_.Exception; $code = 0",
   "  while ($e) { if ($e.NativeErrorCode) { $code = $e.NativeErrorCode }; $e = $e.InnerException }",
@@ -36,9 +30,7 @@ const SCRIPT_CLOSE = [
 // Записи журнала: уровень задаётся один раз, источник всегда один.
 const recordAs = (level) => (message, detail = "") =>
   appLog.record({ level, source: "elevation", message, detail });
-const journal = { warn: recordAs("warn"), info: recordAs("info") };
-
-const reasonOf = (failure) => String([failure?.code, failure?.message].find(Boolean) ?? failure);
+export const journal = { warn: recordAs("warn"), info: recordAs("info") };
 
 // Выполняет действие; true, если оно не бросило.
 function attempt(action) {
@@ -51,7 +43,7 @@ function attempt(action) {
   return finished;
 }
 
-const psQuote = (value) => ["'", String(value).replaceAll("'", "''"), "'"].join("");
+export const psQuote = (value) => ["'", String(value).replaceAll("'", "''"), "'"].join("");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Процесс с правами из обычного не открыть, но он существует.
@@ -111,7 +103,7 @@ export function runAsScript({ exe, ...rest }) {
   return lines.join("\n");
 }
 
-const firstFilledLine = (raw) =>
+export const firstFilledLine = (raw) =>
   raw
     .split(/\r?\n/)
     .map((row) => row.trim())
@@ -229,110 +221,6 @@ export const runningElevated = ({ platform = process.platform, ...rest } = {}) =
   return platform === "win32";
 };
 
-// Обработчик одноразового адреса: отвечает переадресацией на первый верный GET, на всё прочее — 404.
-function relayHandler({ route, target, state, retire }) {
-  const refuse = (response) => {
-    response.writeHead(404, { "Cache-Control": "no-store" });
-    response.end();
-  };
-  const redirect = (response) => {
-    response.writeHead(302, {
-      Location: target,
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-    });
-    response.end();
-    retire(true);
-  };
-  return (request, response) => {
-    const { pathname } = new URL(request.url || "/", RELAY_ORIGIN);
-    const matches = !state.spent && request.method === "GET" && pathname === route;
-    (matches ? redirect : refuse)(response);
-  };
-}
-
-export const startRelay = async (target, { lifetimeMs = WAIT.relay, createServer = http.createServer } = {}) => {
-  const route = `/open/${nodeCrypto.randomBytes(24).toString("base64url")}`;
-  const state = { spent: false, timer: null };
-  const gate = { announce: null, server: null };
-  const opened = new Promise((resolve) => {
-    gate.announce = resolve;
-  });
-
-  // Гасит адрес один раз; срок жизни, close() и успешное открытие идут через неё.
-  const retire = (outcome) => {
-    if (state.spent) return;
-    state.spent = true;
-    clearTimeout(state.timer);
-    gate.server.close();
-    gate.announce(outcome);
-  };
-  const close = () => retire(false);
-
-  gate.server = createServer(relayHandler({ route, target, state, retire }));
-  const port = await listenOnSafePort(gate.server);
-  state.timer = setTimeout(close, lifetimeMs);
-  state.timer.unref?.();
-
-  return { url: `${RELAY_ORIGIN}:${port}${route}`, opened, close };
-};
-
-// Запускает проводник с адресом; false, если запуск бросил сразу.
-function runExplorer(launch, address) {
-  let started = true;
-  try {
-    const child = launch("explorer.exe", [address], { ...EXPLORER_OPTIONS });
-    child.on?.("error", (failure) => journal.warn("ссылка: проводник не запустился", reasonOf(failure)));
-    child.unref?.();
-  } catch (failure) {
-    started = false;
-    journal.warn("ссылка: проводник не запустился, открываю напрямую", reasonOf(failure));
-  }
-  return started;
-}
-
-// Ждёт, пока браузер придёт за адресом, но не дольше graceMs.
-async function browserFetchedLink(link, graceMs) {
-  let timer;
-  const lapse = new Promise((resolve) => {
-    timer = setTimeout(resolve, graceMs, false);
-  });
-  try {
-    return await Promise.race([link.opened, lapse]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Поднимает одноразовый адрес; null, если не вышло (причина уходит в журнал).
-async function tryRelay(relay, url) {
-  try {
-    return await relay(url);
-  } catch (failure) {
-    journal.warn("ссылка: одноразовый адрес не поднялся, проводнику уходит сама ссылка", reasonOf(failure));
-    return null;
-  }
-}
-
-export const openUrl = async (shell, target, { elevated = runningElevated, ...rest } = {}) => {
-  const { launch = childProcess.spawn, relay = startRelay } = rest;
-  const { graceMs = BROWSER_OPEN_GRACE_MS } = rest;
-  const url = String(target);
-  const viaShell = () => shell.openExternal(url);
-  if (!WEB_ADDRESS.test(url) || !elevated()) return viaShell();
-
-  const link = await tryRelay(relay, url);
-  if (!runExplorer(launch, link ? link.url : url)) {
-    link?.close();
-    return viaShell();
-  }
-  if (!link) return undefined;
-
-  const fetched = await browserFetchedLink(link, graceMs);
-  if (fetched) {
-    journal.info("ссылка: браузер открыл адрес от проводника");
-    return undefined;
-  }
-  journal.warn(`ссылка: браузер не открыл адрес от проводника за ${Math.round(graceMs / 1000)} с, открываю напрямую`);
-  return viaShell();
-};
+/* Открытие ссылок (`openUrl`, адрес-посредник, запасные браузеры) живёт в `link-open.js` и грузится по первому открытию:
+   статическим `import` оно перебирало потолок исходников старта. */
+export const openUrl = async (...args) => (await import("./link-open.js")).openUrl(...args);

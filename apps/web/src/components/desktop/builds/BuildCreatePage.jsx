@@ -276,11 +276,11 @@ function StackPanel({ props, model, picked }) {
       <div className="builds-stack-total">
         <b>
           <span data-fact="mods">{copy.mods(modCount)}</span>
-          {model.works.length > 0 ? (
+          {model.pickedWorks.length > 0 ? (
             <>
               {" · "}
               <span data-fact="works">
-                {worksCopy.works(model.works.length)}
+                {worksCopy.works(model.pickedWorks.length)}
               </span>
             </>
           ) : null}
@@ -390,6 +390,8 @@ export default function BuildCreatePage(props) {
     pastedCode = null,
     selection = null,
     codeSelection = null,
+    workSelection = null,
+    codeWorkSelection = null,
     language,
   } = props;
   const [rememberedMode, setMode] = useRememberedState(
@@ -414,6 +416,7 @@ export default function BuildCreatePage(props) {
     mods: saving ? installedMods : importMods,
     works: saving ? installedWorks : importWorks,
     selection: saving ? selection : codeSelection,
+    workSelection: saving ? workSelection : codeWorkSelection,
     installedIds,
     availableMods,
     getModSize,
@@ -443,8 +446,20 @@ export default function BuildCreatePage(props) {
   });
   const listLabel = saving ? copy.willSave : copy.codeContents;
   const pickedCount = model.selecting
-    ? model.enabledIds.size
+    ? model.enabledIds.size + model.pickedWorks.length
     : pickedEntries.length;
+  /* «Выбрать все / Снять все» — по модам и работам разом: что можно отметить и сколько отмечено. */
+  const tickable =
+    (model.selecting ? model.installable.length : 0) +
+    (model.workSelecting ? model.works.length : 0);
+  const ticked =
+    (model.selecting ? model.picked.length : 0) +
+    (model.workSelecting ? model.pickedWorks.length : 0);
+  const setAll = (on) => {
+    if (model.selecting) (saving ? selection : codeSelection).onSetAll(on);
+    if (model.workSelecting)
+      (saving ? workSelection : codeWorkSelection).onSetAll(on);
+  };
 
   return (
     <section
@@ -562,25 +577,21 @@ export default function BuildCreatePage(props) {
             </button>
           </div>
         </div>
-        {model.selecting && model.installable.length > 1 ? (
+        {tickable > 1 ? (
           <div className="builds-create-bulk">
             <Button
               size="sm"
               variant="ghost"
-              disabled={model.picked.length === model.installable.length}
-              onClick={() =>
-                (saving ? selection : codeSelection).onSetAll(true)
-              }
+              disabled={ticked === tickable}
+              onClick={() => setAll(true)}
             >
               {copy.selectAll}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              disabled={model.picked.length === 0}
-              onClick={() =>
-                (saving ? selection : codeSelection).onSetAll(false)
-              }
+              disabled={ticked === 0}
+              onClick={() => setAll(false)}
             >
               {copy.selectNone}
             </Button>

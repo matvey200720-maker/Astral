@@ -1,10 +1,11 @@
 /*
  * «NPC» в новом виде мастерской «Вариант 1 — на месте строки» (13.12.2026, только альфа и dev). Слои:
  *
- *   • «NPC» — кого правим (парковщик, полицейская);
+ *   • «Какой NPC» — кого правим: любой человек-NPC игры, список с поиском (имя слева, id справа; 17.12.2026);
  *   • «Цвет» — перекраска одежды (листы `uppr_*` и `lowr_*`) с сохранением светотени;
  *   • «Прозрачность» — NPC виден сквозь себя: непрозрачность 5–99 % у всех листов тела;
- *   • «Модель игры» — вместо NPC встаёт другая модель того же пола; вид закреплён, чтобы клоун не менялся при каждом появлении;
+ *   • «Модель игры» — «Как в игре», «Из игры» (вместо NPC встаёт другая модель того же пола; вид закреплён, чтобы клоун не
+ *     менялся) или «Своя модель» (`.glb` игрока, подогнанный под штатного NPC; 14.12.2026, в игру ставится с 17.12.2026);я при каждом появлении;
  *   • «Анимация» — NPC играет другую анимацию игры вместо стоячей; рядом сказано, кто ещё в игре играет ту же;
  *   • «Стоит в игре» — что уже лежит от Astral и «Убрать из игры».
  *
@@ -19,6 +20,7 @@ import SegmentedControl from "../../../components/ui/SegmentedControl.jsx";
 import Slider from "../../../components/ui/Slider.jsx";
 import Switch from "../../../components/ui/Switch.jsx";
 import {
+  Cube,
   FilmStrip,
   Ghost,
   MaskHappy,
@@ -37,8 +39,9 @@ import {
 } from "../../../components/ui/v1/index.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import NpcAnimationList from "./NpcAnimationList.jsx";
-import NpcDonorList from "./NpcDonorList.jsx";
-import { NPC_LIMITS, NPC_MODELS, donorName } from "./npc-look.js";
+import NpcOwnModel from "./NpcOwnModel.jsx";
+import NpcPickList from "./NpcPickList.jsx";
+import { NPC_LIMITS } from "./npc-look.js";
 
 /* Образцы цвета одежды: насыщенные и тёмные — те, что хорошо читаются на форме. */
 const COLOUR_SWATCHES = Object.freeze([
@@ -76,6 +79,9 @@ function installedMeta(installed) {
 
 export default function NpcLayersV1({
   npc,
+  npcName,
+  npcItems,
+  donorItems,
   look,
   entry,
   installedEntries,
@@ -90,16 +96,44 @@ export default function NpcLayersV1({
   variation,
   donorsReady,
   animationInfo,
+  own = null,
 }) {
   useTr();
   const [openId, setOpenId] = useState("colour");
   const { colour, opacity, model, animation } = look;
-  const donors = entry?.donors || [];
   const donorLabel = model.donor
-    ? donorName(model.donor)
-      ? tr(donorName(model.donor))
-      : model.donor
+    ? donorItems.find((item) => item.id === model.donor)?.label || model.donor
     : "";
+  /* «Модель игры»: что стоит на самом деле и что человек открыл, пока выбирает (пустая модель из игры и свой файл без файла
+     ничего не включают, но их список или кнопку надо показать). */
+  const activeMode = model.on ? "donor" : look.own.on ? "own" : "game";
+  const [paneState, setPaneState] = useState({ id: "", pane: "" });
+  const pane = paneState.id === npc.id ? paneState.pane : "";
+  const shownMode = pane || activeMode;
+  const setPane = (next) => setPaneState({ id: npc.id, pane: next });
+  const ownAvailable = Boolean(own?.enabled);
+  const candidate = model.donor ? "donor" : own?.state ? "own" : "";
+  const pickMode = (value) => {
+    if (value === "game") {
+      setPane("");
+      onChange("mode", { mode: "game" }, tr("NPC: модель"));
+    } else if (value === "donor" && model.donor) {
+      setPane("");
+      onChange("mode", { mode: "donor" }, tr("NPC: модель"));
+    } else if (value === "own" && own?.state) {
+      setPane("");
+      onChange("mode", { mode: "own" }, tr("NPC: модель"));
+    } else setPane(value);
+  };
+  const modelMeta =
+    activeMode === "donor"
+      ? `${tr("Вместо NPC")}: ${donorLabel}`
+      : activeMode === "own"
+        ? `${tr("Своя модель")}: ${own?.state?.fileName || ""}`.replace(
+            /: $/,
+            "",
+          )
+        : tr("Другая модель вместо этого NPC");
 
   const sources = animationInfo?.sources || [];
   const users = animationInfo?.users || [];
@@ -145,18 +179,18 @@ export default function NpcLayersV1({
       <V1Group title={tr("Какой NPC")}>
         <V1Row
           id="npc"
-          title={tr("NPC: {0}").replace("{0}", tr(npc.name))}
-          meta={tr("Парковщик, полицейская · файлы вашей игры")}
+          title={tr("NPC: {0}").replace("{0}", npcName)}
+          meta={npc.id}
           thumb={<User />}
         >
-          <SegmentedControl
-            label={tr("Какой NPC")}
+          <NpcPickList
+            items={npcItems}
             value={npc.id}
-            onChange={onPickNpc}
-            options={NPC_MODELS.map((item) => ({
-              value: item.id,
-              label: tr(item.name),
-            }))}
+            onPick={onPickNpc}
+            searchLabel={tr("Найти NPC")}
+            listLabel={tr("NPC игры")}
+            regionLabel={tr("Какой NPC")}
+            emptyLabel={tr("Такого NPC нет в списке")}
           />
         </V1Row>
       </V1Group>
@@ -291,74 +325,90 @@ export default function NpcLayersV1({
         <V1Row
           id="model"
           title={tr("Модель игры")}
-          meta={
-            model.on
-              ? `${tr("Вместо NPC")}: ${donorLabel}`
-              : tr("Другая модель вместо этого NPC")
-          }
-          thumb={<MaskHappy />}
-          changed={model.on}
-          {...(model.donor
+          meta={modelMeta}
+          thumb={ownAvailable ? <Cube /> : <MaskHappy />}
+          changed={activeMode !== "game"}
+          {...(activeMode !== "game" || candidate
             ? {
-                visible: model.on,
-                onVisibleChange: (on) =>
-                  onChange("model", { on }, tr("NPC: модель")),
+                visible: activeMode !== "game",
+                onVisibleChange: (on) => {
+                  setPane("");
+                  onChange(
+                    "mode",
+                    { mode: on ? candidate : "game" },
+                    tr("NPC: модель"),
+                  );
+                },
               }
             : {})}
           menu={{
-            onReset: model.on
-              ? () =>
-                  onChange("model", { on: false, donor: "" }, tr("NPC: модель"))
-              : undefined,
+            onReset:
+              activeMode !== "game"
+                ? () => {
+                    setPane("");
+                    onChange("mode", { mode: "game" }, tr("NPC: модель"));
+                  }
+                : undefined,
           }}
         >
           <SegmentedControl
             label={tr("Модель NPC")}
-            value={model.on ? "donor" : "game"}
-            onChange={(value) =>
-              value === "game"
-                ? onChange("model", { on: false }, tr("NPC: модель"))
-                : model.donor
-                  ? onChange("model", { on: true }, tr("NPC: модель"))
-                  : undefined
-            }
+            value={shownMode}
+            onChange={pickMode}
             options={[
               { value: "game", label: tr("Как в игре") },
               {
                 value: "donor",
-                label: tr("Другая модель"),
-                title: model.donor
-                  ? undefined
-                  : tr("Выберите модель в списке ниже"),
+                label: tr("Из игры"),
+                title: donorItems.length
+                  ? model.donor
+                    ? undefined
+                    : tr("Выберите модель в списке ниже")
+                  : tr("Для этого NPC в игре нет подходящих моделей"),
               },
+              ...(ownAvailable
+                ? [{ value: "own", label: tr("Своя модель") }]
+                : []),
             ]}
           />
-          <NpcDonorList
-            donors={donorsReady ? donors : []}
-            value={model.on ? model.donor : ""}
-            onPick={(donor) =>
-              onChange("model", { on: true, donor }, tr("NPC: модель"))
-            }
-          />
-          {model.on ? (
-            <V1Field label={tr("Закрепить вид")}>
-              <Switch
-                checked={model.pin}
-                label={tr("Закрепить вид модели")}
-                onChange={(pin) =>
-                  onChange("model", { pin }, tr("NPC: закрепление вида"))
-                }
+          {shownMode === "donor" ? (
+            <>
+              <NpcPickList
+                items={donorsReady ? donorItems : []}
+                value={model.on ? model.donor : ""}
+                onPick={(donor) => {
+                  setPane("");
+                  onChange("model", { on: true, donor }, tr("NPC: модель"));
+                }}
+                searchLabel={tr("Найти модель")}
+                listLabel={tr("Модели игры того же пола")}
+                regionLabel={tr("Модели вместо NPC")}
+                emptyLabel={tr("Такой модели нет в списке")}
               />
-            </V1Field>
+              {model.on ? (
+                <V1Field label={tr("Закрепить вид")}>
+                  <Switch
+                    checked={model.pin}
+                    label={tr("Закрепить вид модели")}
+                    onChange={(pin) =>
+                      onChange("model", { pin }, tr("NPC: закрепление вида"))
+                    }
+                  />
+                </V1Field>
+              ) : null}
+              <p className="fx-hint">
+                {tr(
+                  "Игра сама выбирает одежду и расцветку при каждом появлении NPC. Закреплённый вид не меняется: остаётся одна вещь и одна расцветка на каждую часть тела.",
+                )}
+                {variation?.choices
+                  ? ` ${tr("У этой модели вариантов вида")}: ${variation.choices}.`
+                  : ""}
+              </p>
+            </>
           ) : null}
-          <p className="fx-hint">
-            {tr(
-              "Игра сама выбирает одежду и расцветку при каждом появлении NPC. Закреплённый вид не меняется: остаётся одна вещь и одна расцветка на каждую часть тела.",
-            )}
-            {variation?.choices
-              ? ` ${tr("У этой модели вариантов вида")}: ${variation.choices}.`
-              : ""}
-          </p>
+          {shownMode === "own" && ownAvailable ? (
+            <NpcOwnModel own={own} active={look.own.on} />
+          ) : null}
         </V1Row>
         {entry?.animation ? (
           <V1Row

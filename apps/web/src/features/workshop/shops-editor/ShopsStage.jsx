@@ -18,13 +18,13 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { shownPlaceModels } from "@modovik/climb-contract/recolor/place-models";
-import { shopInterior, shopLookOf } from "@modovik/climb-contract/recolor/shops";
+import { shopHiddenItems, shopInterior, shopLookOf, shopShelfGoodsHidden } from "@modovik/climb-contract/recolor/shops";
 import { StageNote } from "../../../components/ui/StageOverlay.jsx";
 import ModelStage from "../model-stage/ModelStage.jsx";
 import { StageSheetsNote } from "../model-stage/StageControls.jsx";
 import { useShopScene } from "./shop-scene-source.js";
 import { shopAimTarget, shopSurfaceSpec } from "./shops-aim.js";
-import { fill, shopFrameLook, shopModelsText, shopsPlanText, surfaceLabel } from "./shops-text.js";
+import { fill, goodsMaterials, partsWithout, shopFrameLook, shopModelsText, shopsPlanText, surfaceLabel } from "./shops-text.js";
 import { tr, useTr } from "../../../locales/ui.js";
 import { labelled } from "../model-stage/hover-label.js";
 import { steadyScope } from "../model-stage/selection-highlight.js";
@@ -61,9 +61,15 @@ export default function ShopsStage({
   const interior = shopInterior(interiorId);
   const source = useShopScene(interior?.scene ? interiorId : null);
   const look = useMemo(() => shopLookOf(project, interiorId), [project, interiorId]);
+  /* «Убрать товар» (15.12.2026): вещи убранных групп пропадают из кадра — частями сцены (у сцены магазинов сетки без номеров
+     сущностей, `shops-text.js` `partsWithout`). Ссылка на список стабильна, пока набор тот же: ползунок цвета кадр не пересобирает. */
+  const hiddenKey = useMemo(() => shopHiddenItems(project, interiorId).map((item) => item.index).join(","), [project, interiorId]);
+  const shownParts = useMemo(() => partsWithout(asset, hiddenKey ? hiddenKey.split(",").map(Number) : []), [asset, hiddenKey]);
 
   /* Цвет и блеск поверхностей (ТЗ 12.10.2026, задача 2): отделки текстурой у помещений больше нет. */
-  const lookOf = useCallback((index, info) => shopFrameLook(look, info), [look]);
+  const shelfGoodsOff = useMemo(() => shopShelfGoodsHidden(project, interiorId), [project, interiorId]);
+  const goodsOff = useMemo(() => (shelfGoodsOff ? goodsMaterials(asset) : new Set()), [asset, shelfGoodsOff]);
+  const lookOf = useCallback((index, info) => shopFrameLook(look, info, { noGoods: goodsOff.has(index) }), [look, goodsOff]);
 
   const frame = useCallback(
     (loaded) => ({
@@ -117,6 +123,7 @@ export default function ShopsStage({
           ref={stageRef}
           scene={source.url}
           look={lookOf}
+          parts={shownParts}
           frame={frame}
           frameKey={interiorId}
           onScene={(loaded) => {

@@ -1,0 +1,874 @@
+/* Оформление окна установщика «Орбиты» (17.12.2026, выбор владельца из четырёх видов): чёрный Astral, как сайт и окно входа лаунчера. Действует
+   с атрибутом data-variant на <html> (index.html) — он остался от выбора из четырёх, на нём стоят все селекторы ниже. Фон чёрный, главная кнопка белая
+   с чёрным текстом, панели — стекло с тонкой светлой каймой, заголовки крупным широким шрифтом (Russo One). Цвета нет: белый и серые; красный — только
+   у ошибки и «Удалить» (токены --astral-danger). Левая половина — в конце файла: звезда в кольце хода и три орбиты на холсте (js/fx.js).
+
+   Движение — по решению владельца 14.10.2026 гасится только явным ?motion=off (data-motion="off" на <html>); системную настройку
+   «уменьшить движение» окно не читает (tests/installer-ui-motion.test.js), поэтому каждая бесконечная анимация ниже стоит под
+   :not([data-motion="off"]), а общий предохранитель в конце файла убирает все. Переходы — только 100/160/180/220 мс (verify-design-tokens). */
+
+/* ---------- Холст и слои фона ---------- */
+
+:root[data-variant] .installer .installer-sky {
+  background: var(--vx-bg, #000);
+
+  &::before,
+  &::after {
+    display: none;
+  }
+}
+
+.fx-canvas,
+.fx-layer {
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+}
+
+.fx-layer > i {
+  display: block;
+  position: absolute;
+}
+
+/* ---------- Шапка ---------- */
+
+:root[data-variant] .installer {
+  & .brand-mark {
+    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.4));
+  }
+
+  & .brand-word {
+    letter-spacing: 0.02em;
+  }
+
+  & .brand-chip {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: var(--ux-white-72);
+  }
+
+  & .lang-button {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  & .lang-button:hover,
+  & .lang-button[aria-expanded="true"] {
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #fff;
+  }
+
+  & .installer-foot {
+    color: rgba(255, 255, 255, 0.34);
+  }
+}
+
+/* ---------- Панель: стекло ---------- */
+
+:root[data-variant] .installer .panel {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.055),
+      rgba(255, 255, 255, 0.015) 55%
+    ),
+    var(--vx-panel, rgba(7, 7, 8, 0.74));
+  border: 1px solid var(--vx-panel-line, rgba(255, 255, 255, 0.13));
+  border-radius: var(--vx-r-panel, 22px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 28px 70px rgba(0, 0, 0, 0.6);
+
+  /* Тонкая светлая нить по верхней кромке. */
+  &::before {
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.6) 50%,
+      transparent
+    );
+    content: "";
+    height: 1px;
+    left: 10%;
+    opacity: 0.7;
+    pointer-events: none;
+    position: absolute;
+    right: 10%;
+    top: 0;
+    z-index: 2;
+  }
+
+  /* Блик медленно проходит по стеклу. */
+  &::after {
+    background: linear-gradient(
+      105deg,
+      transparent 38%,
+      rgba(255, 255, 255, 0.045) 50%,
+      transparent 62%
+    );
+    content: "";
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+    transform: translateX(-120%);
+    z-index: 0;
+  }
+
+  & > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+/* Уходящий экран: копия поверх нового, тает и снимается (view.js, fadeOut). */
+:root[data-variant] .installer .panel > .screen-ghost {
+  animation: vx-ghost 260ms var(--astral-ease) both;
+  inset: 34px 36px 30px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+}
+
+:root[data-variant] .installer {
+  & .screen-title {
+    font-family: var(--astral-font-display);
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: var(--astral-line-tight);
+  }
+
+  & .screen-text,
+  & .dialog-text {
+    color: rgba(255, 255, 255, 0.6);
+  }
+}
+
+/* Ход удаления и «Удалено»: короткий текст в высокой панели не оставляем у верхней кромки с пустотой ниже, а ставим посередине. */
+:root[data-variant]
+  .installer
+  .screen:is(
+    [data-screen="uninstall-progress"],
+    [data-screen="uninstall-done"]
+  ) {
+  justify-content: center;
+
+  & > .screen-body {
+    flex-basis: auto;
+    flex-grow: 0;
+  }
+}
+
+/* Окно обновления: панель без коробки (display: contents), её нить и блик рисовать негде. */
+:root[data-variant] .installer[data-mode="update"] .panel::before,
+:root[data-variant] .installer[data-mode="update"] .panel::after {
+  display: none;
+}
+
+/* ---------- Шаги и номер активации: нового потока (вход через Discord, 16.12.2026) они не касаются ---------- */
+
+/* Полоса «Старт · Подтверждение · Установка»: подтверждения в браузере больше нет (сервер подтверждает сам), шаги вели бы в никуда. */
+:root[data-variant] .installer .steps {
+  display: none;
+}
+
+/* Номер активации человеку не показывается: код установки сидит в имени файла (экран «Готово», окно прерывания). */
+:root[data-variant] .installer .serial {
+  display: none;
+}
+
+/* Окно скрыто или свёрнуто: все анимации стоят (холст встаёт сам, fx.js). */
+:root[data-paused] .installer *,
+:root[data-paused] .installer *::before,
+:root[data-paused] .installer *::after {
+  animation-play-state: paused !important;
+}
+
+/* ---------- Кнопки ---------- */
+
+:root[data-variant] .installer {
+  & .btn {
+    border-radius: var(--vx-r-btn, 12px);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    overflow: hidden;
+    transition:
+      transform 160ms var(--astral-ease),
+      box-shadow 160ms var(--astral-ease),
+      background 160ms var(--astral-ease),
+      border-color 160ms var(--astral-ease),
+      color 160ms var(--astral-ease),
+      opacity 160ms var(--astral-ease);
+  }
+
+  & .btn:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  /* Главная кнопка: белая, текст чёрный. Серый блик изредка пробегает по ней. */
+  & .btn-primary {
+    background: #fff;
+    border-color: #fff;
+    box-shadow: 0 8px 26px rgba(255, 255, 255, 0.1);
+    color: #000;
+
+    &::after {
+      background: linear-gradient(
+        100deg,
+        transparent 32%,
+        rgba(0, 0, 0, 0.1) 50%,
+        transparent 68%
+      );
+      content: "";
+      inset: 0;
+      pointer-events: none;
+      position: absolute;
+      transform: translateX(-130%);
+    }
+  }
+
+  & .btn-primary:hover:not(:disabled) {
+    background: #fff;
+    box-shadow:
+      0 0 0 3px rgba(255, 255, 255, 0.14),
+      0 12px 34px rgba(255, 255, 255, 0.18);
+    transform: translateY(-1px);
+  }
+
+  & .btn-primary:disabled {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.34);
+
+    &::after {
+      display: none;
+    }
+  }
+
+  & .btn-secondary {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  & .btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.34);
+    transform: translateY(-1px);
+  }
+
+  & .btn-danger:hover {
+    box-shadow: 0 0 22px rgba(var(--astral-danger-rgb), 0.22);
+  }
+
+  & .btn-ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  & .link:hover {
+    color: #fff;
+  }
+
+  & :is(.lang-button, .lang-item, .btn, .link, .branch-card):focus-visible {
+    outline-color: rgba(255, 255, 255, 0.7);
+  }
+}
+
+/* ---------- Поля и подсказки ---------- */
+
+:root[data-variant] .installer {
+  & .field-box {
+    background: rgba(0, 0, 0, 0.5);
+    border-color: rgba(255, 255, 255, 0.14);
+    border-radius: var(--vx-r-ctl, 12px);
+    height: 58px;
+  }
+
+  & .field-box:focus-within {
+    border-color: rgba(255, 255, 255, 0.6);
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.08);
+  }
+
+  & .field-box[data-tone="error"] {
+    border-color: var(--astral-danger);
+    box-shadow: 0 0 0 4px rgba(var(--astral-danger-rgb), 0.14);
+  }
+
+  & .field-box[data-tone="warning"] {
+    border-color: var(--astral-warning);
+  }
+
+  & .field-prefix {
+    color: var(--ux-white-60);
+  }
+
+  & .field-action {
+    border-radius: var(--vx-r-sm, 8px);
+  }
+}
+
+/* ---------- Карточки внутри панели ---------- */
+
+:root[data-variant] .installer {
+  &
+    :is(
+      .kv,
+      .serial,
+      .callout,
+      .details,
+      .branch-card,
+      .usercode,
+      .ready-folder,
+      .welcome-folder
+    ) {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.1);
+    border-radius: var(--vx-r-ctl, 12px);
+  }
+
+  /* Кнопка «Изменить» не сжимается под длинный путь: сжимается путь (многоточие). */
+  & :is(.ready-folder, .welcome-folder) > .btn {
+    flex: none;
+  }
+
+  & .callout[data-tone="info"] > svg {
+    color: var(--ux-white-72);
+  }
+
+  & .callout[data-tone="warning"] {
+    background: var(--astral-warning-soft);
+    border-color: var(--ux-warning-30);
+  }
+
+  & .callout[data-tone="danger"] {
+    background: var(--astral-danger-soft);
+    border-color: var(--ux-danger-30);
+  }
+
+  & .branch-card[data-selected="true"] {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.7);
+  }
+
+  & .branch-card[data-selected="false"]:hover {
+    border-color: rgba(255, 255, 255, 0.3);
+  }
+
+  & .branch-card[data-selected="true"] .branch-radio,
+  & .check > input:checked + .check-box {
+    background: #fff;
+    border-color: #fff;
+    color: #000;
+  }
+
+  & .check-box {
+    border-radius: var(--vx-r-xs, 4px);
+  }
+
+  & .usercode-value {
+    color: #fff;
+    text-shadow: 0 0 22px rgba(255, 255, 255, 0.3);
+  }
+
+  & .next-num {
+    color: var(--ux-white-72);
+  }
+
+  & .next-title {
+    color: rgba(255, 255, 255, 0.46);
+  }
+}
+
+/* ---------- Полоса хода ---------- */
+
+:root[data-variant] .installer {
+  & .bar {
+    background: rgba(255, 255, 255, 0.08);
+    height: 4px;
+  }
+
+  /* Заливка светлеет к голове, у головы тонкое свечение. */
+  & .bar-fill {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.35), #fff);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+    min-width: 6px;
+
+    /* Скачивание шлёт событие каждые 200 мс: с переходом заливка ехала бы всё время, и страница держала бы 60–144 кадра в секунду ради четырёх пикселей. */
+    transition: none;
+  }
+
+  & .bar[data-tone="positive"] .bar-fill {
+    background: #fff;
+  }
+
+  & .file-name {
+    color: rgba(255, 255, 255, 0.94);
+  }
+
+  & .meta-line,
+  & .file-meta {
+    color: rgba(255, 255, 255, 0.46);
+  }
+}
+
+/* ---------- Этапы ---------- */
+
+:root[data-variant] .installer {
+  & .phases {
+    gap: 14px;
+  }
+
+  & .phase-mark {
+    background: #fff;
+    color: #000;
+    transition:
+      background 220ms var(--astral-ease),
+      box-shadow 220ms var(--astral-ease),
+      border-color 220ms var(--astral-ease);
+  }
+
+  & .phase[data-state="pending"] .phase-mark {
+    background: transparent;
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+
+  & .phase[data-state="active"] {
+    color: rgba(255, 255, 255, 0.96);
+  }
+
+  & .phase[data-state="active"] .phase-mark {
+    background: transparent;
+    border-color: rgba(255, 255, 255, 0.24);
+    border-top-color: #fff;
+    color: #fff;
+  }
+
+  & .phase[data-state="active"] .phase-percent {
+    color: #fff;
+    font-weight: 600;
+  }
+
+  & .phase[data-state="error"] .phase-mark {
+    background: var(--astral-danger-soft);
+    border-color: var(--ux-danger-50);
+    color: var(--astral-danger);
+  }
+
+  & .spinner {
+    border-color: rgba(255, 255, 255, 0.22);
+    border-top-color: #fff;
+  }
+}
+
+/* ---------- Кольцо хода ---------- */
+
+:root[data-variant] .installer {
+  /* Кольцо хода — тонкая белая линия: ширины в единицах рисунка 64×64, на кольце в 200 px это ~2 px и ~1,4 px. */
+  & .orbit-arc {
+    filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.75));
+    stroke: #fff;
+    stroke-width: 0.7px;
+  }
+
+  & .orbit-track {
+    stroke: rgba(255, 255, 255, 0.1);
+    stroke-width: 0.45px;
+  }
+
+  & .orbit-flash {
+    fill: rgba(255, 255, 255, 0.14);
+  }
+
+  & .orbit-pulse {
+    stroke: rgba(255, 255, 255, 0.4);
+  }
+
+  & .orbit-ripple {
+    stroke: rgba(255, 255, 255, 0.7);
+  }
+
+  & .orbit-badge {
+    background: #fff;
+    box-shadow: 0 0 22px rgba(255, 255, 255, 0.45);
+    color: #000;
+  }
+
+  & .orbit[data-kind="error"] .orbit-arc {
+    filter: drop-shadow(0 0 4px rgba(var(--astral-danger-rgb), 0.85));
+    stroke: var(--astral-danger);
+  }
+
+  & .orbit[data-kind="error"] .orbit-badge {
+    background: var(--astral-danger);
+    box-shadow: 0 0 22px rgba(var(--astral-danger-rgb), 0.55);
+    color: var(--ux-danger-ink);
+  }
+}
+
+/* Подпись процента на кольце: цифры считает fx.js (data-pct), пока идёт ход. В окне обновления процент уже написан рядом с полосой. */
+:root[data-variant] .installer .orbit[data-pct]:not([data-pct=""])::after {
+  background: rgba(0, 0, 0, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 999px;
+  bottom: -12px;
+  color: #fff;
+  content: attr(data-pct) "%";
+  font-family: var(--mono);
+  font-size: var(--astral-text-small);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  left: 50%;
+  line-height: 1;
+  padding: 5px 10px;
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+:root[data-variant] .installer[data-mode="update"] .orbit[data-pct]::after {
+  display: none;
+}
+
+/* ---------- Окна поверх и меню ---------- */
+
+/* Подложка окон поверх без размытия: в прежних стилях (app.css) у слоя «Прервать установку» стоит размытие на весь экран, а во
+   время него фон продолжает рисоваться, то есть размытие пересчитывается каждый кадр. Правило прежнее, виды его не трогают
+   напрямую (тест запрещает это слово в листах видов), а гасят через переменные: фильтр подложки и стекла меню — none, подложка
+   темнее, чтобы без размытия фон не мешал. Переменные заданы на .astral-first-run (vendor/tokens.css), поэтому и тут на нём: на корне
+   их перебивает значение ближе к слою. */
+:root[data-variant] .astral-first-run {
+  --astral-scrim: rgba(0, 0, 0, 0.84);
+  --astral-scrim-filter: none;
+  --installer-glass: none;
+}
+
+:root[data-variant] .installer {
+  & .dialog {
+    background: rgba(8, 8, 9, 0.96);
+    border-color: rgba(255, 255, 255, 0.16);
+    border-radius: var(--vx-r-panel, 22px);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+  }
+
+  & .lang-menu {
+    background: rgba(8, 8, 9, 0.97);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  & .lang-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  & .lang-item[aria-selected="true"] > svg {
+    color: #fff;
+  }
+}
+
+/* ---------- Окно обновления: общие строки столбца ---------- */
+
+:root[data-variant] .installer[data-mode="update"] {
+  & .upd-versions {
+    color: var(--ux-white-60);
+  }
+
+  & .upd-steps > li[data-state="done"]::before,
+  & .upd-steps > li[data-state="current"]::before {
+    background: #fff;
+  }
+
+  & .upd-steps > li[data-state="current"] {
+    color: #fff;
+  }
+}
+
+:root[data-variant] .installer[data-mode="update"][data-screen="update"] {
+  & .upd-prog .bar {
+    height: 4px;
+  }
+
+  & .upd-prog .bar-fill {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.35), #fff);
+    box-shadow: 0 0 14px rgba(255, 255, 255, 0.5);
+    min-width: 6px;
+  }
+
+  & .upd-outcome .btn-primary {
+    background: #fff;
+    border-color: #fff;
+    border-radius: var(--vx-r-btn, 12px);
+    color: #000;
+  }
+}
+
+/* ---------- Переключатель показа (?switcher=1) ---------- */
+
+.variant-switcher {
+  align-items: center;
+  background: rgba(8, 8, 9, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  display: flex;
+  gap: 2px;
+  left: 50%;
+  padding: 3px;
+  position: absolute;
+  top: 11px;
+  transform: translateX(-50%);
+  z-index: 70;
+}
+
+.variant-pick {
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: var(--astral-text-small);
+  font-weight: 600;
+  height: 24px;
+  min-width: 30px;
+  padding: 0 8px;
+  transition:
+    background 160ms var(--astral-ease),
+    color 160ms var(--astral-ease);
+}
+
+.variant-pick:hover {
+  color: #fff;
+}
+
+.variant-pick[aria-pressed="true"] {
+  background: #fff;
+  color: #000;
+}
+
+/* ---------- Движение ---------- */
+
+@keyframes vx-fade {
+  from {
+    opacity: 0%;
+  }
+}
+
+@keyframes vx-rise {
+  from {
+    opacity: 0%;
+    transform: translate3d(0, 14px, 0);
+  }
+}
+
+@keyframes vx-ghost {
+  to {
+    opacity: 0%;
+    transform: translate3d(0, -6px, 0);
+  }
+
+  from {
+    opacity: 100%;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vx-shine {
+  from {
+    transform: translateX(-130%);
+  }
+
+  to {
+    transform: translateX(130%);
+  }
+}
+
+@keyframes vx-sheen {
+  from {
+    transform: translateX(-120%);
+  }
+
+  to {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes vx-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes vx-spin-back {
+  to {
+    transform: rotate(-1turn);
+  }
+}
+
+:root:not([data-motion="off"]) {
+  /* Экраны сменяются мягко, содержимое подъезжает по очереди. */
+  &[data-variant] .screen:not([data-arrive="true"]):not(.screen-ghost) {
+    animation: vx-fade 260ms var(--astral-ease) both;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    > :is(
+      .steps,
+      .screen-head,
+      .screen-body,
+      .screen-foot,
+      .upd-versions,
+      .upd-prog,
+      .upd-steps
+    ) {
+    animation: vx-rise 460ms var(--astral-ease) both;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    > .screen-body {
+    animation-delay: 70ms;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    > .screen-foot {
+    animation-delay: 140ms;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    .screen-body
+    > * {
+    animation: vx-rise 460ms var(--astral-ease) both;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    .screen-body
+    > :nth-child(2) {
+    animation-delay: 80ms;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    .screen-body
+    > :nth-child(3) {
+    animation-delay: 150ms;
+  }
+
+  &[data-variant]
+    .screen:not([data-arrive="true"]):not(.screen-ghost)
+    .screen-body
+    > :nth-child(n + 4) {
+    animation-delay: 220ms;
+  }
+
+  /* Блики проходят по одному разу, когда fx.js ставит data-sweep на <html> (раз в 16 с, не на ходу установки). Бесконечных анимаций у украшений нет:
+     каждая держала бы страницу на 60–144 кадрах в секунду. */
+  &[data-variant][data-sweep] .installer .panel::after {
+    animation: vx-sheen 2.8s ease-in-out both;
+  }
+
+  &[data-variant][data-sweep] .installer .btn-primary:not(:disabled)::after {
+    animation: vx-shine 2.2s ease-in-out both;
+  }
+
+  &[data-variant] .installer .spinner {
+    animation: vx-spin 0.8s linear infinite;
+  }
+
+  /* Звезда стоит на месте (прежнее дыхание и покачивание на ходу — бесконечные анимации): движение даёт кольцо хода и холст. */
+  &[data-variant] .installer .orbit-star,
+  &[data-variant] .installer .orbit[data-kind="progress"] .orbit-star,
+  &[data-variant] .installer .orbit[data-kind="wait"] .orbit-star {
+    animation: none;
+  }
+}
+
+/* Предохранитель: при ?motion=off ничего из показа не движется. */
+:root[data-motion="off"] .installer *,
+:root[data-motion="off"] .installer *::before,
+:root[data-motion="off"] .installer *::after {
+  animation: none !important;
+}
+
+/* Левая половина «Орбиты» (17.12.2026, выбор владельца): чистый чёрный, как окно обновления. Звезда в тонком кольце хода по центру левой половины, вокруг неё
+   (холст, fx.js, сцена c) три наклонные орбиты: тонкие линии, на каждой светлая дуга с огоньком; на ходу установки орбиты раскручиваются, на удалении
+   идут назад, на ошибке почти встают, на «Готово» светлеют. Справа панель-стекло. Кадра игры нет. Цвета нет. */
+
+:root[data-variant] .installer {
+  --vx-bg: radial-gradient(640px 500px at 25% 50%, #0b0b0c 0%, #000 74%);
+  --vx-panel: rgba(7, 7, 8, 0.86);
+  --vx-panel-line: rgba(255, 255, 255, 0.12);
+  --vx-r-panel: 22px;
+  --vx-r-ctl: 12px;
+  --vx-r-btn: 12px;
+  --vx-r-sm: 8px;
+  --vx-r-xs: 4px;
+}
+
+/* ---------- Левая половина: звезда в кольце, вокруг орбиты ---------- */
+
+:root[data-variant] .installer {
+  & .hero {
+    align-items: center;
+    padding-left: 28px;
+    padding-right: 8px;
+    text-align: center;
+  }
+
+  & #orbit-slot,
+  & .orbit {
+    height: 168px;
+    width: 168px;
+  }
+
+  & #orbit-slot {
+    position: relative;
+  }
+
+  & .orbit-star {
+    height: 88px;
+    margin-left: -44px;
+    margin-top: -44px;
+    width: 88px;
+  }
+
+  /* Тихое сияние за звездой рисует холст (fx.js, drawHalo): дышит там же, где орбиты. */
+  & .hero-title {
+    margin-top: 76px;
+    text-shadow: none;
+  }
+
+  & .hero-sub {
+    color: rgba(255, 255, 255, 0.58);
+    margin-inline: auto;
+    text-shadow: none;
+  }
+}
+
+/* ---------- Окно обновления: орбиты вокруг маленького кольца ---------- */
+
+:root[data-variant] .installer[data-mode="update"] {
+  & .hero {
+    padding: 0;
+  }
+
+  & .orbit,
+  & #orbit-slot {
+    height: 148px;
+    position: relative;
+    width: 148px;
+  }
+
+  & .orbit-star {
+    height: 76px;
+    margin-left: -38px;
+    margin-top: -38px;
+    width: 76px;
+  }
+
+  & .hero-title {
+    margin-top: 44px;
+  }
+}

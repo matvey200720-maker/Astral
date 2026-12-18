@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-variant="orbits">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="motion.css" />
     <link rel="stylesheet" href="vendor/tokens.css" />
     <link rel="stylesheet" href="app.css" />
+    <!-- Оформление «Орбиты» (17.12.2026, выбор владельца): чёрное окно, поверх прежней раскладки app.css. -->
+    <link rel="stylesheet" href="skin.css" />
   </head>
   <body>
     <div
@@ -56,12 +58,6 @@
         </section>
         <section class="panel" id="panel" aria-live="polite"></section>
       </main>
-
-      <!-- Подпись кадра игры под левой половиной (как на первом входе в приложении); в окне обновления её нет: там чёрный фон макета. -->
-      <p class="installer-cap" id="cap">
-        <b id="cap-badge"></b>
-        <span id="cap-name"></span>
-      </p>
 
       <!-- Нижняя строка окна (макет обновления 16.11.2026): слева версия установщика, справа короткая подсказка. -->
       <footer class="installer-foot">

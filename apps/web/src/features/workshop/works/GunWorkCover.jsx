@@ -63,13 +63,13 @@ const note = (kind, src) => {
 };
 
 const GunWorkCover = (props) => {
-  const { className = "", kind = "weapon", state } = props;
+  const { className = "", kind = "weapon", state, picture = "" } = props;
   const stored = useThumbnail(thumbnailOf(state));
   const slot = gunSlotOf(state);
-  /* Миниатюра работы, за ней рисунок ствола из поставки, за ним знак: пустой полоски не бывает. */
+  /* Миниатюра работы, за ней кадр покраски стоящей вещи (его снимает установка), за ним рисунок из поставки и знак: пустой полоски не бывает. */
   const [dead, setDead] = useState("");
   const art = fallbackOf(kind, slot);
-  const src = [stored, art].find((item) => item && !dead.split("|").includes(item)) || "";
+  const src = [stored, picture, art].find((item) => item && !dead.split("|").includes(item)) || "";
   const classes = `gun-work-cover ${className}`.trim();
   const drop = () => {
     note(kind, src);

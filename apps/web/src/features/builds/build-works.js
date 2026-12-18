@@ -1,7 +1,8 @@
 import { addWorkTemplates, readWorkCode, savedWorkCode } from "../workshop/works/work-transfer.js";
 import { workSignature } from "../workshop/install-queue/signature.js";
 import { listWorkshopWorks } from "../workshop/works/workshop-works.js";
-import { WORK_KINDS, gunSlotOf } from "../workshop/works/work-kinds.js";
+import { WORK_KINDS } from "../workshop/works/work-kinds.js";
+import { laneOf, slotOfItem } from "./work-lanes.js";
 import { readInstallRecord } from "../workshop/useInstallRecord.js";
 import { normalizeBuildWorks, normalizeBuildWork } from "./build-works-model.js";
 import { buildWorksEnabled } from "./works-switch.js";
@@ -58,10 +59,13 @@ export async function collectInstalledBuildWorks({
   picturesFor = impactPicturesFor,
   projects = {},
   works = listWorkshopWorks(),
+  skipLanes = NO_LANES,
 } = {}) {
   const records = [];
   for (const work of works) {
     if (!work.installed) continue;
+    // отметку сняли — сохранённая копия работы в сборку не идёт, как и стоящая
+    if (skipLanes.has(laneOf(work.workKind, work.slotId))) continue;
     const record = await orNull(() => packRecord(planSavedWork(work, projects), picturesFor));
     if (record) records.push(record);
   }
@@ -69,20 +73,21 @@ export async function collectInstalledBuildWorks({
 }
 
 export async function collectInstalledLibraryWorks(options = {}) {
-  const { workItems = [], works, projects = {}, picturesFor = impactPicturesFor } = options;
+  const { workItems = [], works, projects = {}, picturesFor = impactPicturesFor, skipLanes = NO_LANES } = options;
   if (!buildWorksEnabled()) return [];
 
-  const saved = await collectInstalledBuildWorks({ works, projects, picturesFor });
+  const saved = await collectInstalledBuildWorks({ works, projects, picturesFor, skipLanes });
   const taken = new Set(saved.map((entry) => laneOf(entry.workKind, entry.slotId)));
   const standing = [];
 
   for (const item of workItems) {
     const plan = planInstalledItem(item, projects);
-    if (!plan || taken.has(plan.lane)) continue;
+    if (!plan || taken.has(plan.lane) || skipLanes.has(plan.lane)) continue;
     // не собралась запись (сбой или нет кода) — вид остаётся свободным для следующей работы
     const record = await orNull(() => packRecord(plan, picturesFor));
     if (!record) continue;
-    taken.add(plan.lane);
+    // Две стоящие вещи одной категории — разные работы (у покраски одежды дорожка общая на категорию): друг друга они не закрывают
+    if (!WORK_KINDS[plan.kind]?.perSlot) taken.add(plan.lane);
     standing.push(record);
   }
   return normalizeBuildWorks([...saved, ...standing]);
@@ -95,11 +100,6 @@ async function orNull(job) {
   } catch {
     return null;
   }
-}
-
-// «Дорожка» занятости: у видов «по стволу» вид + ствол, у остальных только вид
-function laneOf(kind, slot) {
-  return WORK_KINDS[kind]?.perSlot ? `${kind}:${slot}` : kind;
 }
 
 function projectFor(projects, projectId) {
@@ -131,8 +131,9 @@ function planInstalledItem(item, projects) {
   const project = projectFor(projects, projectId);
   if (kindInfo.studio ? !project : !snapshot) return null;
 
-  const slot = kindInfo.perSlot ? gunSlotOf(snapshot) || item.slotId || "" : kindInfo.slotId || "";
+  const slot = slotOfItem(item);
   return {
+    kind,
     lane: laneOf(kind, slot),
     fields: { name: item.name, workKind: kind, slotId: slot, section: kindInfo.section || item.section || DEFAULT_SECTION },
     codeInput: { workKind: kind, state: snapshot || null, name: item.name, projectId },
@@ -217,6 +218,7 @@ function guarded(action, fallback) {
 
 // ---------- константы и леджер ----------
 
+const NO_LANES = Object.freeze(new Set());
 const FNV_OFFSET = 2166136261;
 const FNV_PRIME = 16777619;
 const PICTURE_KIND = "impact";

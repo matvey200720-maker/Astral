@@ -26,6 +26,7 @@ import { tr, useTr } from "../../../locales/ui.js";
 import { trFill } from "../../../locales/tr-fill.js";
 import CartRailButton from "../../../features/cart/CartRailButton.jsx";
 import WeeklyRailButton from "../../../features/weekly/WeeklyRailButton.jsx";
+import { reshadeNavName } from "../../../features/astral-reshade/enabled.js";
 
 export function desktopNavigationItems(language, isAdmin = false) {
   const labels = navigationLabels[language] || navigationLabels.en;
@@ -35,7 +36,7 @@ export function desktopNavigationItems(language, isAdmin = false) {
     ["catalog", labels[1], SquaresFour],
     ["workshop", labels[2], Wrench],
     ["library", labels[3], Books],
-    /* ReShade — две вкладки («ReShade» с пресетами и «DLSS 5»); имя собственное. Ключ раздела прежний — `reshade`: запомненные переходы не теряются. */
+    /* ReShade — две вкладки («ReShade» с пресетами и «DLSS 5»); имя собственное, на альфе — «Astral ReShade» (`features/astral-reshade`). Ключ раздела прежний — `reshade`: запомненные переходы не теряются. */
     ["reshade", "ReShade", DlssGlyph],
     ["game-settings", labels[4], GraphicsGlyph],
     ["optimization", labels[5], Gauge],
@@ -44,10 +45,9 @@ export function desktopNavigationItems(language, isAdmin = false) {
   // Вкладка администратора: публикует в локальный каталог этой машины. На рейке её нет (итог F), её берёт палитра команд.
   if (isAdmin) items.push(["publisher", "Публикация", UploadSimple]);
   /* Раздел, убранный владельцем, остаётся в списке определением, но в рейку не встаёт (`hidden-pages.js`). */
+  items.find(([id]) => id === "reshade")[1] = reshadeNavName();
   return items.filter(([id]) => !isPageHidden(id));
 }
-
-const LONG_NAMES = { reshade: "ReShade и DLSS 5" };
 
 export default function DesktopNavigation({
   page,
@@ -112,7 +112,7 @@ export default function DesktopNavigation({
             >
               <RailGlyph id={id} />
               <RailTip
-                label={LONG_NAMES[id] ? tr(LONG_NAMES[id]) : label}
+                label={id === "reshade" ? tr(reshadeNavName(true)) : label}
                 keys={index < RAIL_SHORTCUTS ? `Ctrl ${index + 1}` : null}
               />
             </button>

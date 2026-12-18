@@ -37,13 +37,15 @@ import {
 import {
   AMBIENT_CLIP_ARCHIVE,
   NPC_FILE_EXTENSIONS,
-  NPC_MODELS,
   effectiveLayer,
+  genderOfPed,
   layerEntryAt,
   npcModelById,
   overlayTarget,
 } from "./npc-models.js";
-import { pinnedParts } from "./npc-wardrobe.js";
+import { catalogFor, listedModels, modelOf } from "./npc-catalog.js";
+import { pinnedParts, placeOfDrawable } from "./npc-wardrobe.js";
+import { silhouetteOfMeshes } from "./custom/preview.js";
 import { variationChoices } from "./npc-variation.js";
 
 const refusal = (code, message) => Object.assign(new Error(message), { code });
@@ -83,12 +85,11 @@ async function readerFor(gameRoot, stateDir, extra) {
 }
 
 /**
- * Подходит ли модель как замена: тот же пол по имени (`a_m_y_…`, `s_f_y_…`: третья часть — `m` или `f`). Животные (`a_c_…`) и
- * чужой пол отпадают: скелет и анимации остаются педа игры, а у зверя и у другого пола скелет другой.
+ * Подходит ли модель как замена: тот же пол (`genderOfPed`: по имени `a_m_y_…`, `s_f_y_…`, у сюжетных — по списку). Животные
+ * (`a_c_…`) и чужой пол отпадают: скелет и анимации остаются педа игры, а у зверя и у другого пола скелет другой.
  */
 export function donorFits(gender, stem) {
-  const match = /^[a-z]+_([a-z])_/.exec(String(stem || ""));
-  return Boolean(match) && match[1] === (gender === "female" ? "f" : "m");
+  return Boolean(gender) && genderOfPed(stem) === gender;
 }
 
 /** Модели того же вложенного архива, у которых есть все четыре файла и тот же пол: ими можно заменить этот пед. */
@@ -117,35 +118,58 @@ export async function donorsOf(reader, model) {
     .sort();
 }
 
-/** Список: какие модели каталога лежат в игре, их заменители и вес архива-заплатки. */
+/**
+ * Список: все люди-NPC игры (каталог по файлам: `npc-catalog.js`) и вес заплатки у каждого. Заплатка — целый вложенный архив,
+ * один на всех педов этого архива: `overlay` и `archiveBytes` у них общие, окно по `archive` (цель заплатки) группирует педов,
+ * которым вместе нужна одна заплатка, и берёт заменителей из того же архива.
+ */
 export async function listNpc(input, context, stateDir, extra = {}) {
   const gameRoot = gameRootOf(input);
   const reader = await readerFor(gameRoot, stateDir, extra);
-  const models = [];
-  for (const model of NPC_MODELS) {
-    const layer = effectiveLayer(model);
-    const present = await reader
-      .has(layerEntryAt(layer, `${model.id}.ydd`))
-      .catch(() => false);
-    const archiveBytes = present
-      ? await reader
-          .sizeOf?.(`${layer.label}:${layer.nested}`)
-          .catch(() => null)
-      : null;
-    /* Что уже лежит в `update.rpf` по цели заплатки: размер записи или `null`. Решает, чья это заплатка, служба. */
+  const catalog = await catalogFor(reader, gameRoot, {
+    fresh: true,
+    cacheable: !extra.reader,
+  });
+  const weights = new Map();
+  const weightOf = async (layer) => {
     const target = overlayTarget(layer);
-    const overlayBytes = await reader
-      .sizeOf?.(`update:${target}`)
-      .catch(() => null);
+    if (!weights.has(target))
+      weights.set(target, {
+        /* Что уже лежит в `update.rpf` по цели заплатки: размер записи или `null`. Решает, чья это заплатка, служба. */
+        overlayBytes: await reader
+          .sizeOf?.(`update:${target}`)
+          .catch(() => null),
+        archiveBytes: await reader
+          .sizeOf?.(`${layer.label}:${layer.nested}`)
+          .catch(() => null),
+      });
+    return { target, ...weights.get(target) };
+  };
+  const models = [];
+  for (const model of listedModels(catalog)) {
+    const layer = effectiveLayer(model);
+    /* Из каталога — файлы на месте по построению; проверенные, которых в описи нет, спрашиваем у игры. */
+    const present = catalog.models.has(model.id)
+      ? true
+      : await reader
+          .has(layerEntryAt(layer, `${model.id}.ydd`))
+          .catch(() => false);
+    const weight = present
+      ? await weightOf(layer)
+      : {
+          target: overlayTarget(layer),
+          overlayBytes: null,
+          archiveBytes: null,
+        };
     models.push({
       id: model.id,
       gender: model.gender,
       present,
       /* Есть ли у педа стоячая анимация, которую можно заменить (вкладка «Анимация»). */
-      animation: Boolean(model.idle),
-      overlay: { target, bytes: overlayBytes ?? null },
-      archiveBytes: archiveBytes ?? null,
-      donors: present ? await donorsOf(reader, model) : [],
+      animation: Boolean(npcModelById(model.id)?.idle),
+      archive: weight.target,
+      overlay: { target: weight.target, bytes: weight.overlayBytes ?? null },
+      archiveBytes: weight.archiveBytes ?? null,
     });
   }
   /* Общий архив анимаций: что в `update.rpf` по его цели сейчас (чья это запись — решает служба). */
@@ -194,12 +218,15 @@ const dimensions = (drawables) => {
  */
 export async function readNpc(input, context, stateDir, extra = {}) {
   const gameRoot = gameRootOf(input);
-  const model = npcModelById(input?.id);
-  if (!model) throw refusal("NPC_UNKNOWN", "Такого педа нет в списке.");
   const donor = String(input?.donor || "").toLowerCase();
   if (donor && !MODEL_ID.test(donor))
     throw refusal("NPC_DONOR", "Недопустимое имя подставляемой модели.");
   const reader = await readerFor(gameRoot, stateDir, extra);
+  const model = await modelOf(reader, input?.id, {
+    gameRoot,
+    cacheable: !extra.reader,
+  });
+  if (!model) throw refusal("NPC_UNKNOWN", "Такого педа нет в списке.");
   const source = donor || model.id;
   if (donor && !(await donorsOf(reader, model)).includes(donor))
     throw refusal("NPC_DONOR", "Такой модели нет в архиве этого педа.");
@@ -346,6 +373,63 @@ export async function readNpc(input, context, stateDir, extra = {}) {
         files[extension]?.length ?? 0,
       ]),
     ),
+  };
+}
+
+/**
+ * Скелет и контур педа для «Своей модели» (14.12.2026): кости из `.yft` (имя, тег, родитель, матрица — обычными
+ * числами) и контур штатной модели низкой детализации спереди. Чужую модель по ним подгоняет `custom/prepare.js`;
+ * контур окно ставит рядом со своим. Только чтение.
+ */
+export async function readNpcFrame(input, context, stateDir, extra = {}) {
+  const gameRoot = gameRootOf(input);
+  const reader = await readerFor(gameRoot, stateDir, extra);
+  const model = await modelOf(reader, input?.id, {
+    gameRoot,
+    cacheable: !extra.reader,
+  });
+  if (!model) throw refusal("NPC_UNKNOWN", "Такого педа нет в списке.");
+  const files = await modelFiles(reader, model);
+  if (!files.ydd || !files.yft)
+    throw refusal("NPC_MISSING", "Файлов этого педа нет в вашей игре.");
+  let bones;
+  let meshes;
+  try {
+    bones = readDrawable(files.yft, {
+      inflateRaw: inflateRawNode,
+    }).drawables.flatMap((drawable) => drawable.bones || []);
+    const parsed = readDrawable(files.ydd, {
+      inflateRaw: inflateRawNode,
+      kind: "ydd",
+      lod: "low",
+    });
+    meshes = parsed.drawables
+      .filter((drawable) => {
+        const place = placeOfDrawable(drawable);
+        return (
+          place?.number === 0 &&
+          ["head", "uppr", "lowr"].includes(place.component)
+        );
+      })
+      .flatMap((drawable) => drawable.meshes);
+  } catch (error) {
+    throw refusal(
+      "NPC_MODEL",
+      `Модель ${model.id} не читается: ${String(error?.message || error)}`,
+    );
+  }
+  if (!bones.length || !meshes.length)
+    throw refusal("NPC_BODY", "В модели педа не нашлось тела.");
+  return {
+    id: model.id,
+    gender: model.gender,
+    bones: bones.map((bone) => ({
+      name: String(bone.name || ""),
+      tag: Number(bone.tag),
+      parent: bone.parent,
+      matrix: Array.from(bone.matrix, Number),
+    })),
+    silhouette: silhouetteOfMeshes(meshes),
   };
 }
 

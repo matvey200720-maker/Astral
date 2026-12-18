@@ -8,6 +8,7 @@ import { modEditor } from "../../../../features/catalog/mod-editor.js";
 import { optimizerCopyFor } from "../../workshop/optimizer/optimizer-copy.js";
 import { humanFailure } from "../../../../utils/installFailure.js";
 import { usePartInstall } from "./PartActions.jsx";
+import { dataLangOf } from "../data-lang.js";
 
 const EMPTY_INFO = { kind: "", layers: [], facts: [] };
 
@@ -25,13 +26,14 @@ function readPart(part, windowLanguage) {
 }
 
 // Секции тела окна: «Что меняет» и (если есть кадры) «Как это выглядит в игре».
+/* Факты части (`domain` карточки) и её описание — данные с сервера, собранные при выкладке: `lang` на li, переводчик окна их не режет на фразы (16.12.2026). */
 function bodySections({ peek, info, facts, shots, failure, language }) {
   const note = (text, extra) => createElement("p", { className: "mod-peek-note", ...extra }, text);
   const changes = createElement(
     "section",
     { key: "changes", className: "mod-peek-section", "aria-labelledby": "mod-peek-changes" },
     createElement("h3", { id: "mod-peek-changes" }, peek.changes),
-    createElement("ul", { className: "mod-peek-facts" }, facts.map((text, at) => createElement("li", { key: `${at}:${text}` }, text))),
+    createElement("ul", { className: "mod-peek-facts" }, facts.map((text, at) => createElement("li", { key: `${at}:${text}`, lang: dataLangOf(text) }, text))),
     info.kind === "clouds" ? note(peek.cloudsNote) : null,
     failure ? note(failure, { role: "alert" }) : null,
   );

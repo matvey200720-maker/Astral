@@ -1,7 +1,7 @@
 // Профиль оптимизации — документ { schemaVersion, enabled, updatedAt }. Всё
 // остальное (включена ли карточка, оценка нагрузки, план правок) выводится из
 // списка `enabled`. Изменения профиля идут через один редуктор команд.
-import { OPTIMIZER_TOTAL_LOAD, OPTIMIZER_TWEAK_MAP, OPTIMIZER_TWEAKS } from "./catalog.js";
+import { OPTIMIZER_LEGACY_INSTALLED, OPTIMIZER_LEGACY_TWEAKS, OPTIMIZER_TOTAL_LOAD, OPTIMIZER_TWEAK_MAP, OPTIMIZER_TWEAKS } from "./catalog.js";
 
 export const OPTIMIZER_SCHEMA_VERSION = 1;
 
@@ -22,9 +22,17 @@ function catalogOrder(ids) {
     .sort((left, right) => CATALOG_RANK.get(left) - CATALOG_RANK.get(right));
 }
 
-export function createOptimizerProfile(input = {}) {
+// Пункт прежней версии заменяется теми, что пришли вместо него (`OPTIMIZER_LEGACY_TWEAKS`);
+// профиль «уже стоящего» в файле (для возврата) — тем, что прежний пункт оставил там
+// (`OPTIMIZER_LEGACY_INSTALLED`).
+const replacementsOf = (id, installed) => {
+  const table = installed ? OPTIMIZER_LEGACY_INSTALLED : OPTIMIZER_LEGACY_TWEAKS;
+  return Object.hasOwn(table, id) ? table[id] : [id];
+};
+
+export function createOptimizerProfile(input = {}, { installed = false } = {}) {
   const listed = input.enabled;
-  const recognized = Array.isArray(listed) ? listed.filter((id) => findTweak(id)) : [];
+  const recognized = Array.isArray(listed) ? listed.flatMap((id) => replacementsOf(id, installed)).filter((id) => findTweak(id)) : [];
   return {
     schemaVersion: OPTIMIZER_SCHEMA_VERSION,
     enabled: catalogOrder(recognized),
@@ -32,9 +40,9 @@ export function createOptimizerProfile(input = {}) {
   };
 }
 
-export function normalizeOptimizerProfile(value) {
+export function normalizeOptimizerProfile(value, options) {
   const isDocument = Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  return createOptimizerProfile(isDocument ? value : undefined);
+  return createOptimizerProfile(isDocument ? value : undefined, options);
 }
 
 // Копия профиля с правкой списка; `edit` меняет множество включённых id.

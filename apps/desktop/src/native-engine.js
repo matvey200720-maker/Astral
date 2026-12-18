@@ -181,6 +181,8 @@ const commands = new Set([
   "patch-animal-model",
   /* Несколько своих вещей на одной вещи игры: одна модель части педа (только хост). */
   "combine-ped-drawable",
+  /* «Своя модель» NPC: геометрия штатного педа заменена чужой моделью, скелет прежний (только хост). */
+  "build-ped-model",
   "restyle-drawable",
   "restyle-model",
   /* Фонари: столб — краска, прозрачность и украшения в модели. */
@@ -453,7 +455,7 @@ export function nativeArguments(command, raw = {}) {
   /* Эмблема в мире (завод): плашки, их типы, место и манифест. Пересадка
      частей модели (лампы штатных ферм в ангар мода): запрос и файл вывода.
      Модели надписи на холме («Вайнвуд»): запрос и папка вывода. */
-  if (["compile-emblem-plates", "compile-star-model", "compile-sky-flyer", "compile-sign-models", "graft-drawable", "skin-from-body", "decorate-drawable", "patch-animal-model", "combine-ped-drawable", "restyle-drawable", "restyle-model", "lamp-pole", "tree-garland", "compile-timecycle-box", "compile-manifest", "compile-mlo-models", "compile-place-types", "compile-placements", "downscale-textures", "pack-textures"].includes(command)) {
+  if (["compile-emblem-plates", "compile-star-model", "compile-sky-flyer", "compile-sign-models", "graft-drawable", "skin-from-body", "decorate-drawable", "patch-animal-model", "combine-ped-drawable", "build-ped-model", "restyle-drawable", "restyle-model", "lamp-pole", "tree-garland", "compile-timecycle-box", "compile-manifest", "compile-mlo-models", "compile-place-types", "compile-placements", "downscale-textures", "pack-textures"].includes(command)) {
     add("input", input.input);
     add("output", input.output);
     return args;

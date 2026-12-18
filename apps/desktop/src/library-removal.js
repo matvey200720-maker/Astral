@@ -541,6 +541,10 @@ async function preparePlan(input, tools) {
         reasonCode = "invalid";
       }
     }
+    if (patch && !problem && (await effectsWithoutRecompose(patch, { modsToRemove, engine, chainPlan, byId }, tools))) {
+      problem = "её собрала прежняя версия Astral поверх удаляемого, и без его следов её не вернуть.";
+      reasonCode = "effects-old-build";
+    }
     const replay = { restorePointId: id, patch: point.patch, directory: patch };
     replays.push(replay);
     sequence.push({ kind: "native", replay });
@@ -989,6 +993,8 @@ export async function removeLibraryItems(input, tools) {
           result.remap[replay.restorePointId] = {
             restorePointId: id,
             patch,
+            /* Пересобранная работа несёт свежие журналы (эффекты: `bloodJournal`, `tracerJournal`) — окно переписывает их в запись. */
+            ...(fresh?.details || {}),
           };
         } catch (error) {
           if (!engineChanged) {
@@ -1230,6 +1236,33 @@ async function removedWorkYields({ points, chainPlan, byId }, tools) {
   };
   const kinds = [...gone].filter((kind) => !held.has(kind) && layered[kind]);
   return kinds.length ? { patches: removed, kinds } : null;
+}
+
+/*
+ * Работа эффектов без записки пересборки (собрана до 16.12.2026) поверх того, что снимают, и правит те же записи (bloodfx.dat, ядра). Её патч хранит
+ * эти файлы вместе с правкой снимаемого: вернуть его как есть — оставить в игре клон автора и его поля (стенд стака S3). Пересобрать не из чего:
+ * проекта рядом с патчем нет. Честный отказ до записи — человек снимает её вместе с выбранным или применяет заново в редакторе (новая сборка
+ * кладёт записку), а не получает молча следы удалённого редукса.
+ */
+async function effectsWithoutRecompose(directory, { modsToRemove, engine, chainPlan, byId }, tools) {
+  try {
+    await fs.access(path.join(directory, "recompose.json"));
+    return false;
+  } catch {}
+  let manifest;
+  try {
+    manifest = JSON.parse(await fs.readFile(path.join(directory, "manifest.json"), "utf8"));
+  } catch {
+    return false;
+  }
+  if (!/^Astral effects\b/.test(String(manifest?.ReduxName || ""))) return false;
+  const own = new Set((Array.isArray(manifest?.Actions) ? manifest.Actions : []).map((action) => entryKey(action?.TargetPath)));
+  const gone = new Set(modsToRemove.flatMap((modId) => (engine?.modEntries?.[modId] || []).map(entryKey)));
+  for (const id of chainPlan.remove) {
+    if (id === ENGINE_STEP || !byId.get(id)?.patch) continue;
+    for (const target of (await patchTargets(byId.get(id), tools)) || []) gone.add(entryKey(target));
+  }
+  return [...own].some((entry) => gone.has(entry));
 }
 
 async function patchTargets(point, tools) {

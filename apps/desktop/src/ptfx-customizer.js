@@ -133,6 +133,7 @@ import {
   slotSheets,
 } from "./ptfx-core-slots.js";
 import { openOriginals } from "./ptfx-originals.js";
+import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
 import { inspectProfile } from "@modovik/install-engine";
 import {
   assertRpfHelperFeatures,
@@ -3049,6 +3050,7 @@ async function materialize(input, context, stateDir, tools) {
     )}\n`,
     { flag: "wx" },
   );
+  await writeEffectsRecompose(directory, input, project);
   await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
 
   const generated = {
@@ -3252,3 +3254,53 @@ export async function applyPtfxCustomization(
     edition: "Legacy",
   };
 }
+
+/*
+ * Пересборка работы эффектов перед возвратом в игру (`patch-recompose.js`, 16.12.2026). Патч хранит bloodfx.dat и три ядра целиком такими, какими
+ * они были при установке, — вместе с правкой редукса, поверх которого работа легла. Удалили редукс из-под неё — библиотека ставила работу обратно
+ * этим патчем, и клон автора с его полями в bloodfx.dat оставались в игре (стенд стака S3: 93 поля и клон во всех трёх ядрах). Теперь рядом с патчем
+ * лежит то, из чего работа собрана: проект, картинки человека и журналы прошлой установки, — и перед возвратом она собирается заново поверх архива,
+ * каким он стал после перемотки. Свежие журналы едут окну в `remap` (`details`): по ним следующее «Применить» снимает уже новую правку.
+ */
+const RECOMPOSE_IMAGES = "recompose";
+
+async function writeEffectsRecompose(directory, input, project) {
+  const images = [];
+  const folder = path.join(directory, RECOMPOSE_IMAGES);
+  const keep = async (group, key, base64) => {
+    if (typeof base64 !== "string" || !base64) return;
+    await fs.mkdir(folder, { recursive: true });
+    const file = `${RECOMPOSE_IMAGES}/${group}-${images.length}.bin`;
+    await fs.writeFile(path.join(directory, file), Buffer.from(base64, "base64"), { flag: "wx" });
+    images.push({ group, key, file });
+  };
+  for (const group of ["impactImages", "burstImages"])
+    if (input?.[group] && typeof input[group] === "object") for (const [key, base64] of Object.entries(input[group])) await keep(group, key, base64);
+  await keep("impactImage", "", input?.impactImage);
+  const previousBlood = boundedJournal(input?.previousBlood);
+  const previousTracers = input?.previousTracers && typeof input.previousTracers === "object" ? input.previousTracers : null;
+  await writeRecomposeSidecar(directory, {
+    kind: "ptfx-effects",
+    project,
+    images,
+    ...(previousBlood ? { previousBlood } : {}),
+    ...(previousTracers ? { previousTracers } : {}),
+  });
+}
+
+registerPatchRecomposer("ptfx-effects", async ({ sidecar, directory, gameRoot, stateDir, context, tools = {} }) => {
+  const input = { gameRoot, project: sidecar.project };
+  const root = path.resolve(directory);
+  for (const image of Array.isArray(sidecar.images) ? sidecar.images : []) {
+    const file = path.resolve(directory, String(image?.file || ""));
+    if (!file.startsWith(root + path.sep)) throw new Error("Картинка в записке пересборки лежит вне патча.");
+    const base64 = (await fs.readFile(file)).toString("base64");
+    if (image.group === "impactImage") input.impactImage = base64;
+    else if (image.group === "impactImages" || image.group === "burstImages") (input[image.group] ??= {})[String(image.key)] = base64;
+  }
+  if (sidecar.previousBlood) input.previousBlood = sidecar.previousBlood;
+  if (sidecar.previousTracers) input.previousTracers = sidecar.previousTracers;
+  const { generated, commitOriginals } = await materialize(input, context, stateDir, tools);
+  await commitOriginals().catch(() => {});
+  return { patch: generated.patch, details: { bloodJournal: generated.bloodJournal ?? null, tracerJournal: generated.tracerJournal ?? null } };
+});

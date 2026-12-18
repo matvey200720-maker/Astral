@@ -2,6 +2,8 @@ import { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffec
 import ClipPlayer from "../../ui/ClipPlayer.jsx";
 import AuthorPage from "./AuthorPage.jsx";
 import ModOpeningFrame from "./ModOpeningFrame.jsx";
+import { isReduxPack } from "../../../features/catalog/redux-gallery.js";
+import { loopCardModeOfPart } from "../../../features/live-loop/loop-preview-source.js";
 import ModCard from "./mod-card/ModCard.jsx";
 import { catalogDownloadCount, packsContaining, packMembers, catalogCategoryForMod, postMates } from "../../../catalog-utils.js";
 import { hasOwnCover, coverFor, usesContainedMedia, usesWeaponMedia } from "../../../utils/catalogMedia.js";
@@ -686,6 +688,16 @@ function ModPage(props) {
  * Первый кадр — каркас (`ModOpeningFrame`), страница собирается следом переходом (11.12.2026, «нажал — открылось»): щелчок по
  * карточке не ждёт тяжёлой сборки, старый экран не висит. Страница автора лёгкая и встаёт сразу.
  */
+/*
+ * Что будет под кадром у страницы (17.12.2026, «рост галереи»): ряд строки выбора — у мода или части редукса с петлёй эффекта (то же правило, что `liveOf` в
+ * `WideCard`), подпись в три слова и лента кадров — у редукса. Каркас держит те же ряды пустыми, и высота галереи от щелчка до готовой страницы не меняется.
+ */
+export function openingShapeOf(mod, allMods = []) {
+  const redux = isReduxPack(mod);
+  const parts = redux ? packMembers(mod, allMods) : [];
+  return { loops: [mod, ...parts].some((one) => Boolean(one && loopCardModeOfPart(one))), redux };
+}
+
 function ModPageOpening(props) {
   const [built, setBuilt] = useState(false);
   useEffect(() => {
@@ -693,7 +705,7 @@ function ModPageOpening(props) {
   }, []);
   if (built) return <ModPage {...props} />;
   const back = given(props.backName, "") || modDetailCopy(given(props.language, "ru")).backTo[given(props.returnTo, "catalog")];
-  return <ModOpeningFrame mod={props.mod} label={back} onBack={props.onBack} />;
+  return <ModOpeningFrame mod={props.mod} label={back} onBack={props.onBack} shape={openingShapeOf(props.mod, given(props.allMods, []))} />;
 }
 
 export default function ModDetailPage(props) {

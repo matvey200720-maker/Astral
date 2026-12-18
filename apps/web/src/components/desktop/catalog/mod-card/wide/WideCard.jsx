@@ -38,6 +38,7 @@ import {
 } from "../../../../../features/catalog/prize-pack.js";
 import { isCatalogWork } from "../../../../../features/workshop/works/catalog-work.js";
 import { useLoopAvailability } from "../../../../../features/live-loop/useLoopAvailability.js";
+import { loopAvailabilityKnown } from "../../../../../features/live-loop/loop-availability.js";
 import { LOOP_PREVIEW_MODES, loopCardModeOfPart, modsWantLoops, ownEffectRefused, useKnownWeaponGroups, useOwnEffectRefusals } from "../../../../../features/live-loop/loop-preview-source.js";
 import { usePreviewPoster } from "../../../../../features/live-loop/loop-poster.js";
 import { canPreviewMod, previewKindOfMod } from "../../../../../features/catalog/preview/preview-entry.js";
@@ -467,7 +468,10 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   useTr();
   /* Какие режимы живой петли записаны (кнопка «Предпросмотр» у трассера, попаданий и килла и живой кадр карточки); пока манифест не прочитан — как раньше. Манифест читается,
      только если у мода или его частей есть вид с петлёй. */
-  useLoopAvailability(modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]));
+  const loopsWanted = modsWantLoops([view.mod, ...(Array.isArray(page?.contents) ? page.contents : []).map((tile) => tile?.mod)]);
+  useLoopAvailability(loopsWanted);
+  /* Манифест петель ещё не ответил, а петля у мода может быть: картинка плитки на входе держится — запустится ли вид сам, пока неизвестно (`CardGallery`, `tileWait`). */
+  const loopsUnknown = Boolean(loopsWanted) && !loopAvailabilityKnown();
   /* Попадание оказалось своими частицами автора без кита (`ownEffectRefused`): кадр части — снова её обложка, ролика и значка запуска нет. */
   const refusals = useOwnEffectRefusals();
   const copy = cardWideCopy(view.language);
@@ -485,6 +489,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   // Поверх страницы — только панель «Состав»; вид, запущенный в кадре галереи (`live`: ключ кадра, род вида и его данные), живёт на месте картинки.
   const [drawer, setDrawer] = useState(false);
   const [live, setLive] = useState(null);
+  /* Кадр, на котором человек сам снял живой вид (■ или Esc): на нём вид сам больше не встаёт, пока кадр не сменят. */
+  const [stoppedKey, setStoppedKey] = useState("");
   // Сколько частей сборки включено из скольких (приезжает из панели «Состав»): «Установить 7 из 8» в шапке и внизу панели.
   const [counts, setCounts] = useState(null);
   const entriesRef = useRef([]);
@@ -606,7 +612,9 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
     if (found.type === "mod" || found.type === "part") {
       /* Прицел стоит ровно в середине кадра: значок ▶ уезжает в угол, чтобы не закрыть его (16.12.2026). */
       const kind = found.type === "mod" ? previewKindOfMod(view.mod) : found.kind;
-      return { play: false, live: true, label: tr("Живой предпросмотр"), ...(kind === "crosshair" ? { corner: true } : {}) };
+      /* Кадр с петлёй эффекта открывает вид сам (`autoLive`): значка ▶ на нём нет (владелец, 17.12.2026). */
+      const auto = Boolean(liveOf(entry));
+      return { play: false, live: true, label: tr("Живой предпросмотр"), ...(kind === "crosshair" ? { corner: true } : {}), ...(auto ? { auto: true } : {}) };
     }
     return null;
   };
@@ -622,9 +630,35 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   const choose = (index) => {
     setActive(index);
     setLive(null);
+    setStoppedKey("");
   };
-  const stopLive = useCallback(() => setLive(null), []);
+  const stopLive = useCallback(() => {
+    setLive((now) => {
+      if (now) setStoppedKey(now.key);
+      return null;
+    });
+  }, []);
+  /*
+   * Кадр с петлёй эффекта (трассер, попадания, килл): живой вид встаёт сам, тем же путём, что по нажатию (`openEntry`), — владелец 17.12.2026: «чтобы
+   * … сразу показывало и ему не надо было кликать еще». Петля карточки (`LoopCardFrame`) и вид читают одни и те же файлы части (`loadLoopPreview`, кэш
+   * окна), а под запущенным видом петля карточки снимается (`CardGallery`: `live` у текущего кадра — null): сцена на кадре одна. Снятый человеком вид сам
+   * не возвращается, пока кадр тот же.
+   */
+  /* Вид у кадра должен уже быть (`previewFor`): манифест петель приходит после первой отрисовки, и ключ появляется вместе с ним. */
+  const autoKey =
+    current && !opening && liveOf(current) && current.key !== stoppedKey && previewFor(current).type !== "image" ? current.key : "";
+  /* Вид прежнего кадра (вариант сменили, кадр ушёл) не считается: на новом кадре вид встаёт свой. */
+  const liveKey = live?.key ?? "";
+  useEffect(() => {
+    if (!autoKey || liveKey === autoKey) return;
+    const entry = frames.find((item) => item.key === autoKey);
+    if (entry) openEntry(entry);
+    // openEntry и frames читаются свежими: запуск решает только ключ кадра и то, стоит ли вид.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoKey, liveKey]);
   const registerEscape = useLiveEscape(Boolean(live), stopLive);
+  /* Картинка плитки держится до первого кадра вида, только если вид встанет сам (`autoKey`) или это ещё неизвестно; вид отказан — кадр со своей картинкой, как обычно. */
+  const tileWait = loopsUnknown || Boolean(autoKey);
 
   // Строка панели «Состав» показывает свой кадр: панель закрывается, кадр части встаёт текущим, и его вид (если он есть) запускается в кадре.
   const showComponent = (id) => {
@@ -835,6 +869,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
         onOpen={openAt}
         badgeOf={badgeOf}
         liveOf={liveOf}
+        tileWait={tileWait}
         skyOf={skyOf}
         cover={page.headCover}
         stage={stage}

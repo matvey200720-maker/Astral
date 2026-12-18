@@ -14,7 +14,7 @@
  */
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { loadBase, debugDump, debugEnabled, emptySlot, profileSlot, sheetOfDds, slotOf } from "./fx-frame-cover.js";
+import { loadBase, debugDump, debugEnabled, emptySlot, profileSlot, slotOf } from "./fx-frame-cover.js";
 import FxLoopStage from "../../live-loop/FxLoopStage.jsx";
 import { killAfterMs } from "../../live-loop/loop-burst.js";
 import { createLoopFxStage } from "../../live-loop/loop-fx-layer.js";
@@ -57,10 +57,10 @@ export const loopModeOfSlot = (slot) => MODE_OF_KIND[slot] || "";
 /* Источник петель окна печи и ход часов — `loop-stepping.js`. */
 const loops = windowLoopSource;
 
-/** Запись набора для вида: рифл, от третьего лица, у попаданий — вблизи в грудь (кость задаёт зона). */
-export async function loopEntryFor(mode, bone = "chest") {
+/** Запись набора для вида: рифл, от третьего лица (`view` — другая камера), у попаданий — вблизи в грудь (кость задаёт зона). */
+export async function loopEntryFor(mode, bone = "chest", view = "third") {
   const all = await loops().list({ mode, bone: mode === "hit" ? bone : undefined });
-  const picked = pickLoop(all, { weaponGroups: null, weapon: LOOP_WEAPON, view: "third", distance: mode === "hit" ? "close" : undefined });
+  const picked = pickLoop(all, { weaponGroups: null, weapon: LOOP_WEAPON, view, distance: mode === "hit" ? "close" : undefined });
   /* Какую запись вида брать: нужная по номеру, если есть в наборе, иначе первая по выбору проигрывателя. */
   const wanted = LOOP_ENTRY[mode] ? all.find((item) => item.id === LOOP_ENTRY[mode]) : null;
   const entry = wanted || picked.entry;
@@ -169,8 +169,8 @@ async function mount({ mode, loop, base, props, clock, killAfter = undefined }) 
 const BLANK = (reason) => ({ reason });
 
 /* Контекст съёмки: запись вида, смонтированный рисовальщик и первый кадр на холсте; `after` ведёт часы и отдаёт кадр. */
-async function shoot({ mode, bone = "chest", base, stageProps, killDuration = undefined, after }) {
-  const found = await loopEntryFor(mode, bone);
+async function shoot({ mode, bone = "chest", view = undefined, base, stageProps, killDuration = undefined, after }) {
+  const found = await loopEntryFor(mode, bone, view);
   if (!found) return BLANK("в наборе петель нет записи этого вида");
   const clock = manualClock();
   const stage = await mount({ mode, loop: found.loop, base, props: stageProps, clock, killAfter: killDuration === undefined ? undefined : killAfterMs(killDuration) });
@@ -242,19 +242,42 @@ const collectSeries = (total, keep, window, size) => async ({ stage, clock, play
   return { small, full };
 };
 
+/* Сколько кадров подряд эффект держится у «устойчивого» мига: по два с каждой стороны. */
+const STEADY_SPAN = 2;
+
 /**
- * Два прогона одной записи: без эффекта автора (`plain`) и с ним (`withEffect`); кадр — где отличие наибольшее среди `from…total`.
- * `{ base, props }` — рисовальщику записи. Результат — `{ entry, frame, at, area, scores }`.
+ * Устойчивый миг: отличие держится и на соседних кадрах. У дыма NICK V4 первые 2–3 кадра выстрела — белые лучи (частицы растянуты по скорости), и наибольшее отличие
+ * снимало их, а в игре и в ролике автора видно клуб. Отличия подряд нет нигде — обычный наибольший кадр.
  */
-async function measuredShot({ mode, bone = "chest", plain, withEffect, total, from, prefix, window = null }) {
-  const size = PROBE[mode === "tracer" ? "tracer" : "hit"];
-  const without = await shoot({ mode, bone, base: plain.base, stageProps: plain.props, after: collectSeries(total, false, window, size) });
-  if (!without.small) return without;
-  const shot = await shoot({ mode, bone, base: withEffect.base, stageProps: withEffect.props, after: collectSeries(total, true, window, size) });
-  if (!shot.small) return shot;
-  const scores = shot.small.map((item, index) => (without.small[index] ? changedPixels(item, without.small[index]) : 0));
+export function steadyMoment(scores, from) {
+  /* Наименьшее отличие окна; сам кадр, что выбивается над окном (вспышка рождения), во столько же раз дешевле. */
+  const held = (index) => {
+    const least = Math.min(...scores.slice(index - STEADY_SPAN, index + STEADY_SPAN + 1));
+    return least > 0 ? (least * least) / scores[index] : 0;
+  };
+  let at = -1;
+  for (let index = Math.max(from, STEADY_SPAN); index < scores.length - STEADY_SPAN; index += 1) if (at < 0 || held(index) > held(at)) at = index;
+  return at >= 0 && held(at) > 0 ? at : loudestMoment(scores, from);
+}
+
+function loudestMoment(scores, from) {
   let at = from;
   for (let index = from; index < scores.length; index += 1) if (scores[index] > scores[at]) at = index;
+  return at;
+}
+
+/**
+ * Два прогона одной записи: без эффекта автора (`plain`) и с ним (`withEffect`); кадр — где отличие наибольшее среди `from…total` (`steady` — где оно держится,
+ * `steadyMoment`). `{ base, props }` — рисовальщику записи. Результат — `{ entry, frame, at, area, scores }`.
+ */
+async function measuredShot({ mode, bone = "chest", view = undefined, plain, withEffect, total, from, prefix, window = null, steady = false }) {
+  const size = PROBE[mode === "tracer" ? "tracer" : "hit"];
+  const without = await shoot({ mode, bone, view, base: plain.base, stageProps: plain.props, after: collectSeries(total, false, window, size) });
+  if (!without.small) return without;
+  const shot = await shoot({ mode, bone, view, base: withEffect.base, stageProps: withEffect.props, after: collectSeries(total, true, window, size) });
+  if (!shot.small) return shot;
+  const scores = shot.small.map((item, index) => (without.small[index] ? changedPixels(item, without.small[index]) : 0));
+  const at = (steady ? steadyMoment : loudestMoment)(scores, from);
   if (await debugEnabled()) {
     await debugDump(`${prefix}-scores.json`, JSON.stringify({ at, scores }));
     for (const index of new Set([0, 1, 2, 3, 4, 6, 8, 10, 14, 18, 24, at])) if (shot.full[index]) await debugDump(`${prefix}-f${String(index).padStart(2, "0")}.png`, covered(shot.full[index], window));
@@ -301,6 +324,20 @@ async function withoutDictionaryLayers(zones) {
 }
 
 /**
+ * Выстрел попадания с эффектом автора. Со стороны стрелка его не видно — та же пуля снимается от спины жертвы: у автора бывает пустой вход и кровь только на
+ * выходе (ENEMY V2, 17.12.2026: вход погашен у всех оружий, его правило стоит на выходе), и спереди её честно закрывает тело. Не видно и оттуда или записи
+ * от спины в наборе нет — остаётся кадр спереди со своим отличием.
+ * @param {object} request — вход `measuredShot`
+ * @param {Function} [measure] — `measuredShot` (подставной в тесте)
+ */
+export async function hitShotSeen(request, measure = measuredShot) {
+  const front = await measure(request);
+  if (!front.frame || front.area >= MIN_CHANGED.hit) return front;
+  const behind = await measure({ ...request, view: "victim", prefix: `${request.prefix}-victim` });
+  return behind.frame && behind.entry.view === "victim" && behind.area >= MIN_CHANGED.hit ? behind : front;
+}
+
+/**
  * Кадр попадания: эффект зоны автора в точке попадания. `zone` — зона «тело» (`coverBodyZone`), `head` — своя зона головы автора или `null`; `bodyOwn` — у тела эффект
  * автора, а не штатный образец: если его нет, а на голове свой есть, снимается голова.
  */
@@ -312,7 +349,8 @@ export async function fxLoopHitCover({ zone, head = null, bodyOwn = true, kit = 
   const card = kit?.length ? authorCardOf(kit) : null;
   const authored = card ? await authorHitBase(base, card).catch(() => ({ reason: "кит не собрался" })) : null;
   if (authored?.base) {
-    const shot = await measuredShot({
+    /* Автор убрал попадание — искать его со спины незачем. */
+    const shot = await (authored.blank ? measuredShot : hitShotSeen)({
       mode: "hit",
       bone: "chest",
       plain: { base, props: { zones: { body: silenceOf(authorZones().body) }, zone: "body" } },
@@ -334,7 +372,7 @@ export async function fxLoopHitCover({ zone, head = null, bodyOwn = true, kit = 
   const id = onHead ? "head" : "body";
   const { zones } = await withoutDictionaryLayers({ [id]: { ...(onHead ? head : zone), enabled: true } });
   const own = zones[id];
-  const shot = await measuredShot({
+  const shot = await (own.layers?.length ? hitShotSeen : measuredShot)({
     mode: "hit",
     bone: onHead ? "head" : "chest",
     plain: { base, props: { zones: { [id]: silenceOf(own) }, zone: id } },
@@ -372,21 +410,15 @@ export function playedZones(card, plan, authorHit) {
  * Автор убрал эффект — выстрел без него, честная подпись `hit-off`.
  */
 export async function fxLoopCoreCover({ card }) {
-  const [{ AUTHOR_HIT, coreCoverPlan }, base] = await Promise.all([import("./core-cover.js"), loadBase()]);
+  const [{ AUTHOR_HIT, coreCoverPlan }, { coreCardSheets }, base] = await Promise.all([import("./core-cover.js"), import("./fx-frame-cover.js"), loadBase()]);
   if (!base?.impact?.model && !base?.tracerScene?.exports?.length) return BLANK("правил эффектов из игры нет (--game, --keys)");
-  const known = { ...(base.tracerScene?.sheets || {}), ...(base.impact?.sheets || {}) };
-  const sheets = {};
-  for (const { name, bytes } of card.dds || []) {
-    const key = Object.keys(known).find((item) => item.toLowerCase() === name.toLowerCase());
-    sheets[key || name] = await sheetOfDds(bytes, known[key], card.grids?.[name.toLowerCase()]);
-  }
-  const plan = coreCoverPlan(base, { ...card, sheets });
+  const plan = coreCoverPlan(base, { ...card, sheets: await coreCardSheets(base, card) });
   if (!plan.scene) return BLANK(plan.reason);
   const tracer = plan.scene === "tracer";
   const withZones = playedZones(card, plan, AUTHOR_HIT);
   const mode = tracer ? "tracer" : "hit";
   const window = tracer ? TRACER_WINDOW : HIT_WINDOW;
-  const shot = await measuredShot({
+  const shot = await (tracer || card.merge?.blank ? measuredShot : hitShotSeen)({
     mode,
     plain: { base, props: tracer ? {} : { zones: plan.withoutZones || {}, zone: "body" } },
     withEffect: { base: plan.base, props: tracer ? {} : { zones: withZones, zone: "body" } },
@@ -394,6 +426,8 @@ export async function fxLoopCoreCover({ card }) {
     from: tracer ? 1 : 2,
     prefix: "loop-core",
     window,
+    /* Правило автора на выходе пули: дым за спиной, а не миг рождения. */
+    steady: card.merge?.side === "exit",
   });
   if (!shot.frame) return shot;
   const least = MIN_CHANGED[mode];

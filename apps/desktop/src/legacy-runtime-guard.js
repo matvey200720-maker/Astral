@@ -17,11 +17,20 @@ import { describeProcess } from "./game-processes.js";
 import { blockingGameProcesses } from "./game-edition-processes.js";
 import { clearModsShadow } from "./game-loaders.js";
 
+/*
+ * Отказы предохранителя (15.12.2026): текст остаётся русским — его узнают журнал и окно, — а код `ASTRAL_*` лежит на ошибке.
+ * Окно показывает слова на языке человека по тексту: семейства `game-unconfirmed`, `legacy-only` и `mods-shadow`
+ * (`apps/web/src/utils/installFailure.js`), код через границу окон Electron не доезжает.
+ */
+const guardRefusal = (code, message) =>
+  Object.assign(new Error(message), { code });
+
 export async function findGame(targetId) {
   const games = await discoverGames();
   const game = games.find((item) => item.id === String(targetId || ""));
   if (!game)
-    throw new Error(
+    throw guardRefusal(
+      "ASTRAL_GAME_GONE",
       "Установка GTA V больше не найдена. Выполните повторное сканирование.",
     );
   return game;
@@ -78,7 +87,8 @@ const assertNoModsShadow = async (gameRoot, genitive) => {
   /* Файл называется целиком: «папка mods» человеку — это поиск по диску, а
      путь он открывает в проводнике. Окно показывает его в «Подробностях». */
   const archive = path.join(gameRoot, ...MODS_SHADOW_ARCHIVE.split("/"));
-  throw new Error(
+  throw guardRefusal(
+    "ASTRAL_MODS_SHADOW",
     `Игра читает ${MODS_SHADOW_ARCHIVE}, а не свой update.rpf: рядом стоит ` +
       `загрузчик (${[...shadow.hooks, ...shadow.plugins].join(", ")}). ` +
       `Уберите копию архива из папки mods или отключите загрузчик — иначе ` +
@@ -87,22 +97,37 @@ const assertNoModsShadow = async (gameRoot, genitive) => {
 };
 
 /* `deps` — для проверок: `discover` (список игр), `run` (подставной список процессов) и `hung` (подставные сведения о зависшей игре). */
-export const legacyRuntimeGuard = (genitive, subject, { discover = discoverGames, run, hung } = {}) => ({
+export const legacyRuntimeGuard = (
+  genitive,
+  subject,
+  { discover = discoverGames, run, hung } = {},
+) => ({
   assertRuntimeSafety: async (gameRoot) => {
     const games = await discover();
     const game = games.find(
       (item) =>
         path.resolve(item.path).toLowerCase() === gameRoot.toLowerCase(),
     );
-    if (!game) throw new Error("Папка GTA V Legacy не подтверждена Astral.");
+    if (!game)
+      throw guardRefusal(
+        "ASTRAL_GAME_UNCONFIRMED",
+        "Папка GTA V Legacy не подтверждена Astral.",
+      );
     if (String(game.edition || "Legacy").toLowerCase() !== "legacy")
-      throw new Error(
+      throw guardRefusal(
+        "ASTRAL_LEGACY_ONLY",
         `${subject} Majestic / GTA5RP поддерживает только GTA V Legacy.`,
       );
-    const running = await runningGameProcesses(game, run === undefined ? {} : { run });
+    const running = await runningGameProcesses(
+      game,
+      run === undefined ? {} : { run },
+    );
     if (running.length) {
       /* Путь найденного процесса — в журнал, один раз на процесс; отказ его не ждёт. */
-      if (run === undefined) void import("./game-process-facts.js").then((facts) => facts.noteBlockingProcesses(running)).catch(() => {});
+      if (run === undefined)
+        void import("./game-process-facts.js")
+          .then((facts) => facts.noteBlockingProcesses(running))
+          .catch(() => {});
       const words = await import("./game-running-refusal.js");
       throw words.gameRunningError(
         `Закройте GTA V и лаунчер проекта перед применением ${genitive}. ` +

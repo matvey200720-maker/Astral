@@ -115,6 +115,16 @@ export class EffectInstance {
      * пропорцией нет, не меняются.
      */
     this.aspectOf = typeof options.aspectOf === "function" ? options.aspectOf : null;
+    /*
+     * Скорость с длиной отрезка до точки цели (масштаб в нём уже есть), а не
+     * по одному направлению. Так в игре: у SMOG KILLA цель пыли в 0.2 м, и
+     * через 0.13 с пыль в 13 см от груди, а по одному направлению — в 33 см
+     * (покадрово, заход 17.12.2026). То же говорят числа штатных правил:
+     * факел `ent_sht_flame` (цель в 25 м, множитель 1) без длины летел бы
+     * 0.3 м/с. Включают попадания на кадре; прочие сцены подобраны на глаз
+     * под прежнюю скорость и переходят на эту отдельно.
+     */
+    this.speedByTarget = options.speedByTarget === true;
     const next = sequence(this.seed ^ 0x2545f491);
     this.duration = lerp(rule.duration[0], rule.duration[1], next());
     this.playback = lerp(rule.playback[0], rule.playback[1], next()) || 1;
@@ -268,7 +278,11 @@ export class EffectInstance {
         ? aim
         : [aim[0] - local[0], aim[1] - local[1], aim[2] - local[2]];
       const length = Math.hypot(direction[0], direction[1], direction[2]);
-      if (length > 1e-6) {
+      if (this.speedByTarget) {
+        velocityLocal[0] = direction[0] * speedScalar;
+        velocityLocal[1] = direction[1] * speedScalar;
+        velocityLocal[2] = direction[2] * speedScalar;
+      } else if (length > 1e-6) {
         const scale = (speedScalar * zoom) / length;
         velocityLocal[0] = direction[0] * scale;
         velocityLocal[1] = direction[1] * scale;

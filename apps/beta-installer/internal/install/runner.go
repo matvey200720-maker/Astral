@@ -495,6 +495,7 @@ func (act *activation) reply() map[string]any {
 type submitParams = struct {
 	Code        string `json:"code"`
 	OpenBrowser *bool  `json:"openBrowser"`
+	Discord     bool   `json:"discord"`
 }
 
 func (r *Runner) hSubmitCode(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -502,7 +503,7 @@ func (r *Runner) hSubmitCode(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	code, err := r.startCode(in.Code)
+	code, err := r.startCode(in.Code, in.Discord)
 	if err != nil {
 		return nil, bridge.Errf("CODE_FORMAT", false, "%s", err.Error())
 	}

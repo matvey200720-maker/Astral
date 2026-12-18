@@ -1,10 +1,13 @@
 /*
  * Сборка заплаток NPC для «Применить» (13.12.2026) — функция потока чтения игры (`game-read-host.js`): главный процесс
- * игру не читает. Берёт файлы модели из слоя, который игра смонтирует последним, правит их на частной копии вложенного
+ * игру не читает. С 17.12.2026 — любой пед игры (`npc-catalog.js`), а педы одного вложенного архива делят одну заплатку: игра
+ * заменяет архив целиком, и две заплатки на одну цель друг друга затирали бы. Берёт файлы модели из слоя, который игра смонтирует последним, правит их на частной копии вложенного
  * архива и кладёт готовый архив-заплатку в папку состояния. В игру ничего не пишет: в `update.rpf` заплатку кладёт
  * служба главного процесса (`npc-service.js`) после всех проверок.
  *
- * Запрос: `{ gameRoot, project: { models: { <id>: { colour?, opacity?, donor?, pin? } } } }`
+ * Запрос: `{ gameRoot, project: { models: { <id>: { colour?, opacity?, donor?, own?, pin? } } }, own?: { <id>: { parts, diffuse } } }`
+ *   own     — вместо педа встаёт «Своя модель»: части и лист цвета подготовила служба (`custom/custom-service.js`), здесь они
+ *             становятся `.ydd` и `.ytd` (`custom/own-build.js`); без подготовки отказ `NPC_OWN_NONE`;
  *   colour  — `{ hex, strength, brightness }`: перекраска листов `uppr_*`/`lowr_*`;
  *   opacity — 0…1 (меньше 1 — прозрачность всех листов тела);
  *   donor   — id другой модели того же пака: её файлы ложатся под именами этой;
@@ -20,16 +23,13 @@ import { callNativeEngine } from "../native-engine.js";
 import { provisionArchiveSupport } from "../loader-provisioner.js";
 import { readerCall } from "../game-archive-reader.js";
 import { donorsOf, modelFiles } from "./npc-reads.js";
+import { modelOf } from "./npc-catalog.js";
+import { buildOwnFiles } from "./custom/own-build.js";
 import { checkNpcModel } from "./npc-check.js";
 import { donorEdits, recolourNpc, transparentNpc } from "./npc-build.js";
 import { buildClipsOutput } from "./npc-animation.js";
 import { patchNestedArchive } from "./npc-nested.js";
-import {
-  effectiveLayer,
-  layerEntryAt,
-  npcModelById,
-  overlayTarget,
-} from "./npc-models.js";
+import { effectiveLayer, layerEntryAt, overlayTarget } from "./npc-models.js";
 import { normalizeProject } from "./npc-project.js";
 import { pinVariation } from "./npc-variation.js";
 
@@ -72,26 +72,45 @@ export async function buildNpcPackage(input, context, stateDir, extra = {}) {
   const outputs = [];
   try {
     const animations = {};
+    /* Педы по заплаткам: одна цель — одна заплатка со всеми правками её педов. */
+    const groups = new Map();
     for (const [id, entry] of Object.entries(entries)) {
       if (entry.animation) animations[id] = entry.animation;
       /* Запись только про анимацию: файлы педа не трогаются, заплатки пака нет. */
-      if (
+      if (!(
         entry.donor ||
         entry.colour ||
         entry.opacity !== undefined ||
-        entry.pin
-      )
-        outputs.push(
-          await buildModel({
-            id,
-            entry,
-            reader,
-            native,
-            keysDirectory,
-            root,
-            gameRoot,
-          }),
-        );
+        entry.pin ||
+        entry.own
+      ))
+        continue;
+      const model = await modelOf(reader, id, {
+        gameRoot,
+        cacheable: !extra.reader,
+      });
+      if (!model)
+        throw refusal("NPC_UNKNOWN", `Такого педа нет в списке: ${id}.`);
+      const layer = effectiveLayer(model);
+      const target = overlayTarget(layer);
+      if (!groups.has(target)) groups.set(target, { layer, items: [] });
+      groups.get(target).items.push({ id, entry, model });
+    }
+    let index = 0;
+    for (const group of groups.values()) {
+      index += 1;
+      outputs.push(
+        await buildGroup({
+          group,
+          index,
+          own: input?.own || {},
+          reader,
+          native,
+          keysDirectory,
+          root,
+          gameRoot,
+        }),
+      );
     }
     if (Object.keys(animations).length)
       outputs.push(
@@ -112,27 +131,26 @@ export async function buildNpcPackage(input, context, stateDir, extra = {}) {
   return { buildId, root, build: NPC_BUILD, outputs };
 }
 
-async function buildModel({
+/** Правки файлов одного педа: `[{ name, bytes }]` — его `.ydd/.yft/.ytd/.ymt`, которые изменились. */
+async function pedEdits({
   id,
   entry,
+  model,
+  own,
   reader,
   native,
-  keysDirectory,
-  root,
+  work,
   gameRoot,
 }) {
-  const model = npcModelById(id);
-  const layer = effectiveLayer(model);
   if (entry.donor && !(await donorsOf(reader, model)).includes(entry.donor))
     throw refusal("NPC_DONOR", "Такой модели нет в архиве этого педа.");
-  const own = await modelFiles(reader, model);
-  if (!own.ydd || !own.ytd || !own.yft || !own.ymt)
+  const stock = await modelFiles(reader, model);
+  if (!stock.ydd || !stock.ytd || !stock.yft || !stock.ymt)
     throw refusal("NPC_MISSING", `В вашей игре нет файлов педа ${id}.`);
   const source = entry.donor
     ? await modelFiles(reader, model, entry.donor)
-    : own;
+    : stock;
   const files = { ...source };
-  const work = path.join(root, `work-${id}`);
   await fs.mkdir(work, { recursive: true });
   if (entry.donor) {
     const verdict = checkNpcModel({ files });
@@ -143,6 +161,19 @@ async function buildModel({
       );
   }
   const changed = new Set(entry.donor ? ["ydd", "yft", "ytd", "ymt"] : []);
+  if (entry.own) {
+    /* Своя модель: штатные файлы педа остаются основой, `.ydd` и `.ytd` заменяются, скелет прежний. */
+    const built = await buildOwnFiles({
+      id,
+      files: stock,
+      own: own?.[id],
+      native,
+      work: path.join(work, "own"),
+    });
+    files.ydd = built.ydd;
+    files.ytd = built.ytd;
+    changed.add("ydd").add("ytd");
+  }
   if (entry.colour) {
     const painted = await recolourNpc({
       ytd: files.ytd,
@@ -173,12 +204,39 @@ async function buildModel({
     });
     changed.add("ymt");
   }
-  const edits = entry.donor
+  return entry.donor
     ? donorEdits(id, files)
     : [...changed].sort().map((extension) => ({
         name: `${id}.${extension}`,
         bytes: files[extension],
       }));
+}
+
+/** Заплатка одного вложенного архива: правки всех его педов за один раз. */
+async function buildGroup({
+  group,
+  index,
+  own,
+  reader,
+  native,
+  keysDirectory,
+  root,
+  gameRoot,
+}) {
+  const { layer, items } = group;
+  const edits = [];
+  const work = path.join(root, `work-${index}`);
+  for (const item of items)
+    edits.push(
+      ...(await pedEdits({
+        ...item,
+        own,
+        reader,
+        native,
+        work: path.join(work, item.id),
+        gameRoot,
+      })),
+    );
   const nested = await reader.read(`${layer.label}:${layer.nested}`);
   if (!nested)
     throw refusal("NPC_ARCHIVE", `Не вынулся архив ${layer.nested}.`);
@@ -196,7 +254,7 @@ async function buildModel({
     edits,
     existing,
   });
-  const directory = path.join(root, id);
+  const directory = path.join(root, `patch-${index}`);
   await fs.mkdir(directory, { recursive: true });
   const file = path.join(directory, fileName);
   await fs.writeFile(file, bytes);
@@ -206,7 +264,9 @@ async function buildModel({
     .sizeOf(`update:${target}`)
     .catch(() => null);
   return {
-    id,
+    /* `ids` — все педы, чьи правки в этой заплатке; `id` — первый (для записей, которым нужен один). */
+    id: items[0].id,
+    ids: items.map((item) => item.id),
     target,
     file,
     sha256: sha256(bytes),

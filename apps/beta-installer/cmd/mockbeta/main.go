@@ -18,6 +18,7 @@ import (
 type settings struct {
 	urlFile        string
 	confirmAfter   int
+	confirmOnStart bool
 	sizeMB         int
 	files          int
 	slowMS         int
@@ -34,6 +35,7 @@ func readSettings(args []string) settings {
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	fs.StringVar(&c.urlFile, "url-file", "", "куда записать адрес сервера")
 	fs.IntVar(&c.confirmAfter, "confirm-after", 3, "сколько опросов до автоподтверждения (0 — не подтверждать само)")
+	fs.BoolVar(&c.confirmOnStart, "confirm-on-start", false, "подтвердить установку сразу при start: код сайта, вход через Discord уже был (новый поток, код в имени файла)")
 	fs.IntVar(&c.sizeMB, "size", 30, "размер base.zip, МБ")
 	fs.IntVar(&c.files, "files", 0, "сколько мелких файлов добавить в base.zip (распаковка идёт дольше, ход виден)")
 	fs.IntVar(&c.slowMS, "slow", 20, "пауза на каждые 32 КБ раздачи base, мс")
@@ -93,6 +95,7 @@ func main() {
 func newMock(c settings) *betatest.Server {
 	srv := betatest.NewServer(&logTB{})
 	srv.AutoConfirmAfter = c.confirmAfter
+	srv.ConfirmOnStart = c.confirmOnStart
 	srv.SlowBase = time.Duration(c.slowMS) * time.Millisecond
 	srv.Rel.BaseZip = betatest.MakeZip(betaFiles(c.sizeMB, c.files))
 	srv.Rebuild()
