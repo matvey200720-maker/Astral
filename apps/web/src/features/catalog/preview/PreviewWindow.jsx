@@ -178,6 +178,7 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
                 data={state.data}
                 language={language}
                 slot={slot}
+                poster={poster}
                 onReady={onShown}
                 onFail={fail}
                 registerEscape={registerEscape}

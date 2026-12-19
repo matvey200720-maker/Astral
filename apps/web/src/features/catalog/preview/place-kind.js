@@ -33,9 +33,23 @@ const BY_VEGETATION_LABEL = Object.freeze({
   "Трава и кусты": Object.freeze([]),
 });
 
+/*
+ * Работа мастерской из каталога (`publicationMode: "work"`, «Сакура · Astral» и прочие варианты растительности Astral, `apps/desktop/src/vegetation-works.js`): у неё код работы, а пакета с файлами
+ * нет. Номер у неё облачный, и `hasPartPackage` (облачный номер = есть пакет) её пропускал: вид места просил пакет, каталог разрешения не давал, и на кадре вставала плашка «Не удалось
+ * получить пакет этой части» (владелец, 18.12.2026). Видам, что строятся из пакета части, работа не годится; у работы растительности свой вид — сцена мастерской с её цветами (`WorkPlace.jsx`).
+ */
+const isWorkCard = (part) => part?.publicationMode === "work";
+
+/* Есть ли у части пакет, из которого Desktop собирает место: номер, не сборка, пакет есть, и это не работа мастерской. */
+const packaged = (part) => Boolean(part?.id) && !isCatalogBundle(part) && !isWorkCard(part) && hasPartPackage(part);
+
+/** Работа растительности из каталога: код работы вида `vegetation`. Её место — штатные сцены мастерской с её цветами, без пакета и без Desktop. */
+export const isVegetationWork = (part) =>
+  isWorkCard(part) && part.work?.kind === "vegetation" && typeof part.work.code === "string" && part.work.code !== "";
+
 /** Штатные сцены мастерской, подходящие части по слоту и подписи; пусто — вида нет. Порядок — как у печи. */
 export function placeScenesOf(part) {
-  if (!part?.id || isCatalogBundle(part) || !hasPartPackage(part)) return [];
+  if (!packaged(part)) return [];
   const slot = partKindOf(part);
   if (slot === "vegetation") {
     const label = String(part.categoryLabel || "").trim();
@@ -48,13 +62,13 @@ export function placeScenesOf(part) {
  * Часть-ангар (P2, 28.11.2026): слот каталога `hangar` (так печь обложек выбирает `hangarCover`, `part-covers.js`). Предпросмотр — ангар автора: его модели на местах штатного ангара,
  * кадр `hangar-inside` (`HangarPlace.jsx`). Штатных сцен у такой части нет (`placeScenesOf` пуст).
  */
-export const isHangarPart = (part) => Boolean(part?.id) && !isCatalogBundle(part) && hasPartPackage(part) && partKindOf(part) === "hangar";
+export const isHangarPart = (part) => packaged(part) && partKindOf(part) === "hangar";
 
 /**
  * Часть-интерьер редукса (P4, 28.11.2026): слот каталога `interior` (у печи обложек — вид черновика `interiors`, `interiorRoute`). Предпросмотр — зал изнутри (`HallPlace.jsx`): сцена и глаз
  * те же, что снимает печь. Штатных сцен у такой части нет (`placeScenesOf` пуст).
  */
-export const isInteriorPart = (part) => Boolean(part?.id) && !isCatalogBundle(part) && hasPartPackage(part) && partKindOf(part) === "interior";
+export const isInteriorPart = (part) => packaged(part) && partKindOf(part) === "interior";
 
 /*
  * Ряд мастерской с моделями автора (16.12.2026, слово владельца: «сделать банкоматы и остановки и все короче как в мастерской»): часть со слотом каталога `atms` или `busstops` показывает
@@ -64,11 +78,11 @@ export const isInteriorPart = (part) => Boolean(part?.id) && !isCatalogBundle(pa
 const PROPS_BY_SLOT = Object.freeze({ atms: "atm", busstops: "busstop" });
 
 /** Семейство ряда мастерской у части (`atm` | `busstop`) или `""`. */
-export const propsFamilyOf = (part) =>
-  part?.id && !isCatalogBundle(part) && hasPartPackage(part) && Object.hasOwn(PROPS_BY_SLOT, partKindOf(part)) ? PROPS_BY_SLOT[partKindOf(part)] : "";
+export const propsFamilyOf = (part) => (packaged(part) && Object.hasOwn(PROPS_BY_SLOT, partKindOf(part)) ? PROPS_BY_SLOT[partKindOf(part)] : "");
 
 /** Вид предпросмотра места (`places`) или `""`. */
-export const placeKindOf = (part) => (placeScenesOf(part).length || isHangarPart(part) || isInteriorPart(part) || propsFamilyOf(part) ? PLACE_VIEW : "");
+export const placeKindOf = (part) =>
+  placeScenesOf(part).length || isHangarPart(part) || isInteriorPart(part) || propsFamilyOf(part) || isVegetationWork(part) ? PLACE_VIEW : "";
 
 /* Набор подписей карточки загрузки сцены (`stage-loader/loader-kits.js`) по штатной сцене. */
 export const PLACE_LOAD_KITS = Object.freeze({

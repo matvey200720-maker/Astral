@@ -498,6 +498,7 @@ contextBridge.exposeInMainWorld("modovik", {
   planTreeStudio: (input) => invoke(IPC.WORKSHOP_PLAN_TREES, input),
   applyTreeStudio: (input) => invoke(IPC.WORKSHOP_APPLY_TREES, input),
   planLampStudio: (input) => invoke(IPC.WORKSHOP_PLAN_LAMPS, input),
+  lampFarLightsMissing: (input) => invoke(IPC.WORKSHOP_LAMPS_FAR_LIGHTS, input),
   applyLampStudio: (input) => invoke(IPC.WORKSHOP_APPLY_LAMPS, input),
   planWallbang: (input) => invoke(IPC.WORKSHOP_PLAN_WALLBANG, input),
   applyWallbang: (input) => invoke(IPC.WORKSHOP_APPLY_WALLBANG, input),

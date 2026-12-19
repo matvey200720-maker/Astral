@@ -146,6 +146,7 @@ const IPC_CHANNELS = Object.freeze({
   WORKSHOP_READ_LAMPS: "modovik:workshop-read-lamps",
   WORKSHOP_PLAN_LAMPS: "modovik:workshop-plan-lamps",
   WORKSHOP_APPLY_LAMPS: "modovik:workshop-apply-lamps",
+  WORKSHOP_LAMPS_FAR_LIGHTS: "modovik:workshop-lamps-far-lights",
   /* Листопад с деревьев: правила-доноры и их листы из игры для кадра. */
   WORKSHOP_READ_TREE_LEAVES: "modovik:workshop-read-tree-leaves",
   /* Дерево кадра: модель из игры игрока одним GLB (только чтение). */

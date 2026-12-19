@@ -7,8 +7,11 @@
  */
 
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+
+import { ARCHIVE_PATH_LIMIT } from "../archivefix-retry.js";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function sha256File(file) {
@@ -32,6 +35,15 @@ export function checkTarget(target) {
   )
     throw refusal("NPC_TARGET", `Недопустимый путь заплатки: ${target}`);
 }
+
+/*
+ * Рабочая папка огней паков лежит глубоко в профиле: при имени пользователя от 14 знаков файл в частной копии выходил длиннее
+ * предела ArchiveFix (`ARCHIVE_PATH_LIMIT`), набор пака не собирался, и вдали оставался свет из игры (19.12.2026). С запасом до
+ * предела такая сборка уходит в короткую временную папку Windows.
+ */
+export const nestedTooDeep = (work, stem) =>
+  path.resolve(work, "root-00000000", "t", stem).length >
+  ARCHIVE_PATH_LIMIT - 12;
 
 /** Папка-«игра» для штатного движка: пустой `GTA5.exe` и вложенный архив как верхний. */
 async function privateRoot(work, name, bytes) {
@@ -101,41 +113,51 @@ export async function patchNestedArchive({
   if (!edits.length) return nested;
   /* Имя файла — настоящее: ключ шифрования заголовка выбирается по имени и размеру. */
   const stem = path.basename(fileName);
-  const root = await privateRoot(work, stem, nested);
-  const actions = edits.map((edit) => ({
-    Type: existing.has(edit.name.toLowerCase()) ? "Replace" : "Import",
-    TargetPath: `t/${stem.replace(/\.rpf$/i, "")}:/${edit.name}`,
-    IsWholeReplaceNestedRpf: false,
-  }));
-  const patch = await writeManifest(
-    path.join(work, `patch-${randomUUID().slice(0, 8)}`),
-    "Astral NPC nested",
-    actions,
-    edits.map((edit) => edit.bytes),
-  );
-  const restore = path.join(work, "restore");
-  const before = process.env.ASTRAL_RESTORE_POINTS_ROOT;
-  process.env.ASTRAL_RESTORE_POINTS_ROOT = restore;
+  /* Глубокая рабочая папка — всё частное (копия, опись, точка отката) уходит в короткую временную. */
+  const short = nestedTooDeep(work, stem)
+    ? await fs.mkdtemp(path.join(os.tmpdir(), "astral-rpf-"))
+    : null;
+  const place = short ?? work;
+  const made = [];
   try {
-    await native(
-      "install-rpf-patch",
-      {
-        patch,
-        gameRoot: root,
-        archiveFix: path.join(keysDirectory, "ArchiveFix.exe"),
-        keys: keysDirectory,
-      },
-      {},
+    const root = await privateRoot(place, stem, nested);
+    made.push(root);
+    const actions = edits.map((edit) => ({
+      Type: existing.has(edit.name.toLowerCase()) ? "Replace" : "Import",
+      TargetPath: `t/${stem.replace(/\.rpf$/i, "")}:/${edit.name}`,
+      IsWholeReplaceNestedRpf: false,
+    }));
+    const patch = await writeManifest(
+      path.join(place, `patch-${randomUUID().slice(0, 8)}`),
+      "Astral NPC nested",
+      actions,
+      edits.map((edit) => edit.bytes),
     );
+    const restore = path.join(place, "restore");
+    made.push(patch, restore);
+    const before = process.env.ASTRAL_RESTORE_POINTS_ROOT;
+    process.env.ASTRAL_RESTORE_POINTS_ROOT = restore;
+    try {
+      await native(
+        "install-rpf-patch",
+        {
+          patch,
+          gameRoot: root,
+          archiveFix: path.join(keysDirectory, "ArchiveFix.exe"),
+          keys: keysDirectory,
+        },
+        {},
+      );
+    } finally {
+      if (before === undefined) delete process.env.ASTRAL_RESTORE_POINTS_ROOT;
+      else process.env.ASTRAL_RESTORE_POINTS_ROOT = before;
+    }
+    return await fs.readFile(path.join(root, "t", stem));
   } finally {
-    if (before === undefined) delete process.env.ASTRAL_RESTORE_POINTS_ROOT;
-    else process.env.ASTRAL_RESTORE_POINTS_ROOT = before;
+    /* Частное убирается и после отказа. */
+    for (const one of short ? [short] : made)
+      await fs.rm(one, { recursive: true, force: true }).catch(() => {});
   }
-  const out = await fs.readFile(path.join(root, "t", stem));
-  await fs.rm(root, { recursive: true, force: true }).catch(() => {});
-  await fs.rm(restore, { recursive: true, force: true }).catch(() => {});
-  await fs.rm(patch, { recursive: true, force: true }).catch(() => {});
-  return out;
 }
 
 /**

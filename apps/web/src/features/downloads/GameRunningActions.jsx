@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import {
   describeInstallFailure,
   failureLine,
+  familyOfWords,
 } from "../../utils/installFailure.js";
 import { isGameRunningRefusal } from "../../utils/game-running.js";
 
@@ -27,10 +28,10 @@ const SPOKEN_KINDS = new Set([
   "no-space",
 ]);
 const spokenKind = (text) => {
-  const kind = describeInstallFailure(
-    { message: String(text || "") },
-    "ru",
-  )?.kind;
+  /* Готовые слова отказа («Файл игры занят. Закройте GTA V…») семьи не меняют; сырой отказ движка разбирается. */
+  const kind =
+    familyOfWords(text) ??
+    describeInstallFailure({ message: String(text || "") }, "ru")?.kind;
   return SPOKEN_KINDS.has(kind) ? kind : "";
 };
 

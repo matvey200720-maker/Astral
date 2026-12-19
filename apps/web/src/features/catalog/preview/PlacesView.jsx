@@ -7,8 +7,9 @@ import { cameraGuide } from "../../workshop/model-stage/stage-camera.js";
 import HallPlace from "./HallPlace.jsx";
 import HangarPlace from "./HangarPlace.jsx";
 import ModelsPlace from "./ModelsPlace.jsx";
-import { PLACE_LOAD_KITS, isHangarPart, isInteriorPart, propsFamilyOf } from "./place-kind.js";
+import { PLACE_LOAD_KITS, isHangarPart, isInteriorPart, isVegetationWork, propsFamilyOf } from "./place-kind.js";
 import PropsPlace from "./PropsPlace.jsx";
+import WorkPlace from "./WorkPlace.jsx";
 import { usePlacePreview, usePlaceShot } from "./place-preview.js";
 import { placeRefusalText, sheetsRefusalText, useShotReport } from "./place-words.js";
 
@@ -110,5 +111,7 @@ export default function PlacesView(props) {
   if (isInteriorPart(part)) return <HallPlace {...props} variant="interior" />;
   /* Банкоматы и остановки (16.12.2026): ряд их редактора мастерской с моделями автора. */
   if (propsFamilyOf(part)) return <PropsPlace {...props} />;
+  /* Работа растительности из каталога (18.12.2026): пакета нет — сцена мастерской с цветами работы. */
+  if (isVegetationWork(part)) return <WorkPlace {...props} />;
   return <StatPlaces {...props} />;
 }

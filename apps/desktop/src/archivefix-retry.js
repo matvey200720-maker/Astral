@@ -17,6 +17,24 @@
 
 export const ARCHIVEFIX_NOT_APPLIED = /ArchiveFix did not encrypt the archive header/i;
 
+/*
+ * ArchiveFix (старый .NET) не открывает пути от 260 знаков и молча ничего не делает, а движок правит копию в
+ * `.astral-stage-<32 знака>\` рядом с архивом — на 47 знаков длиннее самого файла. Значит, архив длиннее 212 знаков не
+ * собрать никакими повторами (19.12.2026).
+ */
+export const ARCHIVE_PATH_LIMIT = 259 - ("\\.astral-stage-".length + 32);
+
+/** Отказ по длине пути вместо общего «не зашифровал»: путь архива — в кавычках отказа движка. `null` — дело не в длине. */
+export function archivePathRefusal(failure) {
+  const text = String(failure?.message ?? failure ?? "");
+  const at = /'(.+\.rpf)'/i.exec(text)?.[1] ?? "";
+  if (!ARCHIVEFIX_NOT_APPLIED.test(text) || at.length <= ARCHIVE_PATH_LIMIT) return null;
+  return Object.assign(new Error(`Слишком длинный путь для сборки архива: ${at.length} знаков, предел ${ARCHIVE_PATH_LIMIT} (${at}).`), {
+    code: "ASTRAL_PATH_TOO_LONG",
+    cause: failure,
+  });
+}
+
 /** Пауза перед второй и третьей попыткой: пересбор архива и так занимает секунды, а проверка антивируса маленького файла — доли секунды. */
 export const ARCHIVEFIX_RETRY_DELAYS_MS = Object.freeze([2000, 5000]);
 
@@ -49,6 +67,11 @@ export async function retryArchiveFixNotApplied(run, { delays = ARCHIVEFIX_RETRY
       return await run(attempt);
     } catch (error) {
       if (!isArchiveFixNotApplied(error)) throw error;
+      const tooLong = archivePathRefusal(error);
+      if (tooLong) {
+        onGiveUp?.(tooLong, attempt + 1);
+        throw tooLong;
+      }
       const delay = delays[attempt];
       if (delay === undefined || signal?.aborted) {
         onGiveUp?.(error, attempt + 1);

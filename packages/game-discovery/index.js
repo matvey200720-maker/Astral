@@ -444,6 +444,22 @@ export function inspectGameFolder(
     source,
   );
 }
+/*
+ * Номер игры (`id`) — магазин и первые девять байт пути, поэтому две папки в одном месте получали один номер: «C:\\Program
+ * Files\\Rockstar Games\\Grand Theft Auto V Legacy» и «…\\gta redux» — обе `rockstar-QzpcUHJvZ3Jh`. «Сделать основной» у второй
+ * выбирало первую (игрок, 18.12.2026). Формат номера менять нельзя: на нём записи установок и точки отката. Поэтому первая
+ * папка списка держит прежний номер (её и находил поиск по номеру), а у следующих к нему добавлен отпечаток полного пути.
+ */
+export function withDistinctIds(games) {
+  const taken = new Set();
+  return games.map((game) => {
+    const id = taken.has(game.id)
+      ? `${game.id}-${createHash("sha256").update(path.resolve(game.path).toLowerCase()).digest("hex").slice(0, 8)}`
+      : game.id;
+    taken.add(id);
+    return id === game.id ? game : { ...game, id };
+  });
+}
 export async function addCustomInstallation(folder, store = "Rockstar") {
   const item = inspectGameFolder(folder, { store });
   if (!item)
@@ -456,7 +472,11 @@ export async function addCustomInstallation(folder, store = "Rockstar") {
   );
   items.push({ path: item.path, store: item.store });
   writeCustom(items);
-  return item;
+  /* Номер — как в общем списке: у папки рядом с уже найденной игрой он свой. */
+  const listed = (await discoverGames()).find(
+    (game) => game.path.toLowerCase() === item.path.toLowerCase(),
+  );
+  return listed ? { ...item, id: listed.id } : item;
 }
 /** Убрать папку, добавленную вручную (вторая папка игры удалена). */
 export async function removeCustomInstallation(folder) {
@@ -521,11 +541,13 @@ export async function discoverGames({ fresh = false } = {}) {
     ...custom,
   ];
   const seen = new Set();
-  return all.filter(
-    (item) =>
-      item &&
-      !seen.has(item.path.toLowerCase()) &&
-      seen.add(item.path.toLowerCase()),
+  return withDistinctIds(
+    all.filter(
+      (item) =>
+        item &&
+        !seen.has(item.path.toLowerCase()) &&
+        seen.add(item.path.toLowerCase()),
+    ),
   );
 }
 export const discoveryInfo = {

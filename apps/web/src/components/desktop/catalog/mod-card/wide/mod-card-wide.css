@@ -476,4 +476,59 @@
     font-weight: 600;
     text-align: end;
   }
+
+  /*
+   * 3D ствола прямо в кадре карточки (владелец 18.12.2026: «чтобы сразу когда нажимаешь на карточку любого гана или гп там карточка оружия была уже 3d моделькой»).
+   * Вид встаёт сам (`WideCard`, `AUTO_VIEWS`), значков ▶ и ■ у него нет. Пока модель едет, слой вида прозрачен: на экране та же картинка слайда, что стояла, без
+   * слов «Загружаем модель» и процента; загрузка дольше ~0,5 с — внизу проявляется тонкая полоса. Модель встала — сцена проявляется поверх картинки одной сменой.
+   * Модель не открылась — вид снимается (`onFail`), кадр остаётся картинкой. Правила сильнее общих правил слоя вида в `card-gallery.css` (лишний `[data-kind]`).
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] {
+    background: transparent;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] .mod-model-stage:not(:has(.weapon-viewer-embedded[data-ready])) {
+    background: transparent;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] .weapon-viewer-embedded:not([data-ready]) canvas {
+    visibility: hidden;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] .mod-model-stage:has(.weapon-viewer-embedded[data-ready]) {
+    animation: xw-gun-live-in var(--astral-duration-fast) var(--astral-ease) both;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] .weapon-viewer-state.is-quiet {
+    place-content: end center;
+    padding-bottom: 28px;
+    background: transparent;
+    pointer-events: none;
+    animation: xw-gun-live-wait var(--astral-duration) var(--astral-ease) 500ms both;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-kind="model"] .weapon-viewer-state.is-quiet .weapon-viewer-progress {
+    width: 120px;
+    height: 2px;
+  }
+
+  @keyframes xw-gun-live-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes xw-gun-live-wait {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 0.7;
+    }
+  }
 }

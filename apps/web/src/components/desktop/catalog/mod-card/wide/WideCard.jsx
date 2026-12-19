@@ -28,6 +28,7 @@ import { cardWideCopy } from "../../../../../features/catalog/card-wide-copy.js"
 import { packBrowseCopy } from "../../../../../features/catalog/pack-browse-copy.js";
 import { useCatalogFavorites } from "../../../../../features/catalog/use-catalog-favorites.js";
 import { hasPartPackage } from "../../../../../features/catalog/part-workshop.js";
+import { partKindOf } from "../../../../../features/catalog/part-kind.js";
 import { useComponentChoice } from "../../../../../features/catalog/bundles/component-actions.js";
 import { modEditor } from "../../../../../features/catalog/mod-editor.js";
 import { isReduxPack } from "../../../../../features/catalog/redux-gallery.js";
@@ -94,8 +95,24 @@ import {
   weaponTiles,
 } from "./wide-model.js";
 
-/* Виды кадра, что встают сами (`autoKey`); все они отмечают свой первый показанный кадр, и плитка держится до него (`tileWait`). */
-const AUTO_VIEWS = new Set(["mod", "part"]);
+/*
+ * Живой вид кадра — правилом, а не списком разделов (владелец 18.12.2026, одно замечание четыре раза за час — оружие, прицел, мини-карта, таймцикл:
+ * «предпросмотр не просил нажатие»). У кадра есть живой вид — он встаёт сам при открытии карточки и при переходе на кадр, без ▶ и без ■; Esc уходит странице
+ * («назад»), если сам вид его не забрал (полёт по залу). Все виды, что дают кадру `previewFor`:
+ *   mod    — живой вид самого мода (`previewKindOfMod`: прицел, мини-карта, большая карта, таймцикл, место и работа растительности…) — сам;
+ *   part   — живой вид части редукса (те же виды и петли эффектов) — сам;
+ *   model  — 3D ствола (ганпак, одиночный ган) — сам;
+ *   person — примерка одежды на персонаже — по щелчку: Desktop собирает персонажа из игры человека (секунды работы и сотни МБ), а цвет вещи выбирают до неё;
+ *   player — ролик, YouTube, сутки таймцикла роликом — по щелчку: звук и трафик без спроса, у них свой ▶ «Смотреть видео».
+ * Виды, что встают сами, отмечают свой первый показанный кадр, и плитка входа держится до него (`tileWait`).
+ */
+const LIVE_VIEWS = Object.freeze({ mod: "auto", part: "auto", model: "auto", person: "click", player: "click" });
+const AUTO_VIEWS = new Set(Object.keys(LIVE_VIEWS).filter((type) => LIVE_VIEWS[type] === "auto"));
+/*
+ * 3D ствола встаёт сам (владелец 18.12.2026: «чтобы сразу когда нажимаешь на карточку любого гана или гп там карточка оружия была уже 3d моделькой»), но не
+ * в тот же такт, что кадр сменился: при быстром листании холст и модель не заводятся на каждом пролетевшем кадре. Пока ждёт и пока модель едет — картинка слайда.
+ */
+const MODEL_SETTLE_MS = 200;
 
 /*
  * Страница мода — «карточки» (21.11.2026, макет владельца «Да, очень хорошо, делаем такой дизайн»); до этого — карточка «Пульт» с правой панелью. Одна раскладка на все виды модов.
@@ -141,8 +158,9 @@ const liveKindLabel = (kind, language) =>
   tr("Живой предпросмотр");
 
 /* Esc снимает вид в кадре. Вид может забрать Esc себе, пока ему есть что закрыть раньше (полёт по залу арены: первый Esc выходит из полёта, второй снимает вид), — страж
-   `registerEscape`, как у окна `PreviewWindow`. Клавишу ловим в фазе перехвата: страница под видом по этому Esc «назад» не уходит. */
-function useLiveEscape(on, stop) {
+   `registerEscape`, как у окна `PreviewWindow`. Клавишу ловим в фазе перехвата: страница под видом по этому Esc «назад» не уходит.
+   Вид, что встаёт сам (`stoppable` ложно), Esc не снимает: Esc, который вид не забрал себе, уходит странице, как на кадре-картинке. */
+function useLiveEscape(on, stop, stoppable = true) {
   const guard = useRef(null);
   const stopping = useRef(stop);
   stopping.current = stop;
@@ -156,6 +174,13 @@ function useLiveEscape(on, stop) {
     if (!on) return undefined;
     const onKey = (event) => {
       if (event.key !== "Escape" || document.querySelector(WINDOW_OPEN)) return;
+      if (!stoppable) {
+        if (!event.repeat && guard.current?.(event)) {
+          event.stopPropagation();
+          event.preventDefault();
+        }
+        return;
+      }
       event.stopPropagation();
       if (event.repeat) return;
       if (guard.current?.(event)) {
@@ -166,7 +191,7 @@ function useLiveEscape(on, stop) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [on]);
+  }, [on, stoppable]);
   return registerEscape;
 }
 
@@ -647,22 +672,34 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
   /* Вид у кадра должен уже быть (`previewFor`): манифест петель приходит после первой отрисовки, и ключ появляется вместе с ним. */
   /*
    * Владелец 17.12.2026, «без ▶»: живой вид встаёт сам у каждого кадра с живым видом мода или части — небо, мини-карта, прицел, эффекты с петлёй и без
-   * (прежде сам вставал только кадр с петлёй, остальные ждали щелчка по ▶ — слова 06.12 и 14.12 этим заменены). 3D ствола и примерка (`model`, `person`)
-   * сами не встают: сборка персонажа тяжёлая, а цвет вещи выбирают до неё; они открываются щелчком по кадру, значка ▶ у них тоже нет. Ролик и YouTube
-   * (`player`) сами не играют: у них свой ▶ «Смотреть видео». Снятый человеком вид (■, Esc) на том же кадре сам не встаёт.
+   * (прежде сам вставал только кадр с петлёй, остальные ждали щелчка по ▶ — слова 06.12 и 14.12 этим заменены). 18.12.2026 — общим правилом (`LIVE_VIEWS`):
+   * 3D ствола тоже встаёт сам, чуть погодя (`MODEL_SETTLE_MS`) и тихо; ■ нет ни у одного вида, что встаёт сам. Снятый человеком вид (■ и Esc у примерки и
+   * ролика) или отказавшая модель на том же кадре сами не встают.
    */
   const autoType = current && !opening && current.key !== stoppedKey ? previewFor(current).type : "image";
   const autoKey = AUTO_VIEWS.has(autoType) ? current.key : "";
   /* Вид прежнего кадра (вариант сменили, кадр ушёл) не считается: на новом кадре вид встаёт свой. */
   const liveKey = live?.key ?? "";
   useEffect(() => {
-    if (!autoKey || liveKey === autoKey) return;
+    if (!autoKey || liveKey === autoKey) return undefined;
     const entry = frames.find((item) => item.key === autoKey);
-    if (entry) openEntry(entry);
+    if (!entry) return undefined;
+    if (autoType !== "model") {
+      openEntry(entry);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => openEntry(entry), MODEL_SETTLE_MS);
+    return () => window.clearTimeout(timer);
     // openEntry и frames читаются свежими: запуск решает только ключ кадра и то, стоит ли вид.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoKey, liveKey]);
-  const registerEscape = useLiveEscape(Boolean(live), stopLive);
+  /* Вид, что встаёт сам, снять нельзя (■ нет): Esc его не трогает и уходит странице; вид уходит только со сменой кадра. */
+  const registerEscape = useLiveEscape(Boolean(live), stopLive, Boolean(live) && !AUTO_VIEWS.has(live.type));
+  /* Модель ствола не открылась: вид снимается тихо, на кадре снова его картинка; сам на этом кадре он больше не встаёт, щелчок по кадру пробует ещё раз. */
+  const failLive = useCallback((key) => {
+    setLive((now) => (now?.key === key ? null : now));
+    setStoppedKey(key);
+  }, []);
   /* Картинка плитки держится до первого кадра вида, только если вид встанет сам (`autoKey`) или это ещё неизвестно; вид отказан — кадр со своей картинкой, как обычно. */
   const tileWait = loopsUnknown || Boolean(autoKey);
 
@@ -734,6 +771,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
             language={view.language}
             mod={person ? view.mod : null}
             colour={person ? frameColour : ""}
+            quiet={!person}
+            onFail={person ? undefined : () => failLive(found.key)}
           />
         </div>
       );
@@ -762,6 +801,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
           kind: live.type === "part" ? live.kind : live.type,
           /* Какой вид сцены в кадре (`timecycle`, `arenas`…): у вида мода `kind` — просто «mod», а лист кадра должен знать, где у сцены свои органы. */
           view: live.type === "mod" ? previewKindOfMod(view.mod) : live.kind,
+          /* У вида, что встаёт сам, кнопки ■ нет (владелец 18.12.2026): вид стоит, пока кадр не сменят. ■ — у примерки и ролика. */
+          stoppable: !AUTO_VIEWS.has(live.type),
         }
       : null;
 
@@ -882,7 +923,8 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
         onStop={stopLive}
         onDead={dropSlide}
         kindLabel={kind === WIDE_REDUX || kind === WIDE_GUN ? kicker : packContentsCopy(view.language).kinds?.[LIVE_KIND_WORDS[previewKindOfMod(view.mod)]] || ""}
-        fit={Boolean(page.clothing)}
+        /* Мини-карта и большая карта — тоже по рамке рисунка (18.12.2026): обложка 3 : 2 обрезкой в кадре 400 : 171 теряла верх и низ, живая карта встаёт в ту же рамку (`MinimapView`). */
+        fit={Boolean(page.clothing) || (kind === WIDE_PLAIN && ["minimap", "large-map"].includes(partKindOf(view.mod)))}
       />
     ) : (
       <div

@@ -191,6 +191,18 @@ function hasRenderableMesh(root) {
   return found;
 }
 
+/*
+ * `OrbitControls` вешает keydown (и keyup, пока зажат Ctrl) на корень холста — документ — и снимает их там же при `dispose()`, спрашивая корень заново. Но эффект
+ * снимается, когда холст уже вынут из документа: корень у него тогда — сам вынутый кусок, и слушатели оставались на документе, а с ними холст, контекст WebGL,
+ * камера и управление — по одному набору на каждый показ модели (снимок кучи в Electron, 18.12.2026: после 40 смен ствола в кадре карточки 40 холстов держал
+ * `document`). Снимаем с того корня, куда они вешались.
+ */
+function releaseControlKeys(controls, root) {
+  if (!controls || typeof root?.removeEventListener !== "function") return;
+  if (controls._interceptControlDown) root.removeEventListener("keydown", controls._interceptControlDown, { capture: true });
+  if (controls._interceptControlUp) root.removeEventListener("keyup", controls._interceptControlUp, { capture: true });
+}
+
 export default function WeaponModelViewer({
   modelUrl,
   fallbackModelUrl,
@@ -201,6 +213,13 @@ export default function WeaponModelViewer({
   kind = "weapon",
   finish = "default",
   embedded = false,
+  /*
+   * Тихий вид в кадре карточки (владелец 18.12.2026: «карточка оружия сразу 3d моделькой»): пока модель едет, слой прозрачен — под ним стоит та же картинка
+   * слайда, слов «Загружаем модель» и процента нет, тонкая полоса проявляется только после ~0,5 с (`gun-live.css`); модель не открылась — ни слов, ни кнопки,
+   * вызывается `onFail`, и кадр остаётся картинкой. Окно «3D» и одежда идут без него, как раньше.
+   */
+  quiet = false,
+  onFail,
   /* Поле вокруг модели (доля кадра с каждой стороны) вместо общего: окно «Сделать заменёнку» просит меньше — вещь во всю сцену (16.11.2026); без значения — как у всех. */
   pad = null,
   /* Окну нужно знать, что на экране: `true` — подменённая модель (цвет, персонаж) пуста или не открылась, показана витрина; `false` — модель, которую просили. */
@@ -219,10 +238,16 @@ export default function WeaponModelViewer({
   titleRef.current = title;
   const shownRef = useRef(onShown);
   shownRef.current = onShown;
+  const failRef = useRef(onFail);
+  failRef.current = onFail;
   const closeButtonRef = useRef(null);
   const [loadKey, setLoadKey] = useState(0);
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("loading");
+  /* Тихий вид: отказ модели отдаётся тому, кто её показал (карточка снимает вид, на кадре снова его картинка). */
+  useEffect(() => {
+    if (quiet && status === "error") failRef.current?.();
+  }, [quiet, status]);
 
   useEffect(() => {
     if (embedded) return undefined;
@@ -287,6 +312,7 @@ export default function WeaponModelViewer({
     let onControlsChange = null;
     let onControlsEnd = null;
     let onVisibilityChange = null;
+    let controlsRoot = null;
     const abortController = new AbortController();
     /*
      * Внимание (`attention.js`). Витрина во встроенном виде крутит модель сама
@@ -365,6 +391,7 @@ export default function WeaponModelViewer({
         });
 
         const controls = new OrbitControls(camera, canvas);
+        controlsRoot = canvas.getRootNode();
         controls.enableDamping = true;
         controls.dampingFactor = 0.075;
         controls.enablePan = false;
@@ -375,8 +402,11 @@ export default function WeaponModelViewer({
         controls.target.set(0, 0, 0);
         controlsRef.current = controls;
         /* Колесо над моделью — приближение (`OrbitControls` берёт его без passive): метка для правила `scroll` аудита. Модель теперь стоит и прямо в кадре
-           страницы мода, среди прокрутки (06.12.2026), и колесо над ней страницу не листает. */
-        canvas.dataset.wheel = "zoom";
+           страницы мода, среди прокрутки (06.12.2026), и колесо над ней страницу не листает.
+           Тихая модель (`quiet`, кадр карточки каталога, встаёт сама — 18.12.2026) колесо отдаёт странице: модель занимает почти весь кадр, и страница под ней
+           иначе не листалась бы вовсе. Приближения там нет, `OrbitControls` при `enableZoom = false` колесо не гасит. */
+        controls.enableZoom = !quiet;
+        canvas.dataset.wheel = quiet ? "page" : "zoom";
 
         scene.add(
           new THREE.HemisphereLight(
@@ -721,6 +751,7 @@ export default function WeaponModelViewer({
           controlsRef.current.removeEventListener("end", onControlsEnd);
         }
       }
+      releaseControlKeys(controlsRef.current, controlsRoot);
       controlsRef.current?.dispose?.();
       controlsRef.current = null;
       cameraRef.current = null;
@@ -746,12 +777,19 @@ export default function WeaponModelViewer({
         }, 0);
       }
     };
-  }, [embedded, fallbackModelUrl, finish, kind, loadKey, modelUrl, pad]);
+  }, [embedded, fallbackModelUrl, finish, kind, loadKey, modelUrl, pad, quiet]);
 
   const stage = (
     <div className="weapon-viewer-stage">
       <canvas ref={canvasRef} />
-      {status !== "ready" && (
+      {quiet && status === "loading" && (
+        <div className="weapon-viewer-state is-quiet" aria-hidden="true">
+          <span className="weapon-viewer-progress">
+            <i style={{ width: `${Math.max(8, progress)}%` }} />
+          </span>
+        </div>
+      )}
+      {!quiet && status !== "ready" && (
         <div className={`weapon-viewer-state is-${status}`}>
           {previewUrl && (
             <img
@@ -798,6 +836,8 @@ export default function WeaponModelViewer({
       <div
         className="weapon-viewer-embedded"
         aria-label={`${title}: ${copy.optimized}`}
+        data-quiet={quiet ? "" : undefined}
+        data-ready={status === "ready" ? "" : undefined}
       >
         {stage}
       </div>

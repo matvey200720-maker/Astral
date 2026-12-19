@@ -479,6 +479,21 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     { depthTest: true, depthWrite: true },
   );
   backdropMaterial.depthFunc = THREE.AlwaysDepth;
+  /*
+   * Кадр под своими сетками в цветах экрана (`material.userData.plateSpace`, дырка от пули `fx-frame/frame-wound.js`): фото фона и кривая, которой
+   * его цвет переведён в HDR. Наклейка, что затемняет кадр игры, считает множитель HDR так, чтобы на экране цвет под ней умножился на её долю: умножение
+   * HDR светлой майки после filmic гасит слабое затемнение (плечо кривой), и кайма и край раны пропадали. Ссылки — те же объекты, что у фона.
+   */
+  const plateSpaceUniforms = {
+    uPhoto: backdropMaterial.uniforms.uPhoto,
+    uPhotoRect: backdropMaterial.uniforms.uPhotoRect,
+    uPlate: backdropMaterial.uniforms.uPlate,
+    uFilmic0: backdropMaterial.uniforms.uFilmic0,
+    uFilmic1: backdropMaterial.uniforms.uFilmic1,
+    uGamma: backdropMaterial.uniforms.uGamma,
+    uScreen: { value: new THREE.Vector2(1, 1) },
+    uOnPlate: { value: 0 },
+  };
   const thresholdMaterial = postMaterial(BLOOM_THRESHOLD_FRAGMENT, {
     uScene: { value: null },
     uTexel: { value: new THREE.Vector2(1, 1) },
@@ -1036,6 +1051,9 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     /* Частицы: сперва модели (пишут глубину), затем спрайты в порядке
        событий, как их рисует игра. */
     particleScene.clear();
+    /* Под сетками фон — фото кадра (а не сцена-шейдер или мир): тогда они считают затемнение в цветах экрана. */
+    plateSpaceUniforms.uOnPlate.value = postMesh.material === backdropMaterial && !world && backdropMaterial.uniforms.uPhoto.value ? 1 : 0;
+    plateSpaceUniforms.uScreen.value.set(hdrTarget.width, hdrTarget.height);
     for (const object of sceneObjects) particleScene.add(object);
     const used = new Set();
     const usedModels = new Set();
@@ -1212,6 +1230,7 @@ export function createPtfxRenderer({ canvas, lighting, share = false }) {
     /* Свои сетки сцены (кадр фонарей: украшения столба); `[]` — убрать. */
     setSceneObjects: (objects) => {
       sceneObjects = Array.isArray(objects) ? objects.filter(Boolean) : [];
+      for (const object of sceneObjects) if (object.material?.userData?.plateSpace) Object.assign(object.material.uniforms, plateSpaceUniforms);
     },
     setSceneShader,
     setWorld,

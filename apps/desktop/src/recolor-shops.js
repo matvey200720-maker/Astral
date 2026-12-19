@@ -22,10 +22,11 @@
  *     LTD), — в своей копии модели помещения (`astral_shops_<помещение>_<модель>`,
  *     архетип — в постоянных типах набора, сущности помещения — на копии):
  *     штатная модель не меняется, и в LTD полки остаются как были;
- *   • убранные вещи — дальностью прорисовки сущности интерьера 1 см
- *     (`patchMloEntities`): комнаты, порталы и номера сущностей остаются
- *     как были. Сущность сверяется с описью по хешу модели: файл игры другой
- *     версии — отказ, а не правка мимо;
+ *   • убранные вещи — дальностью прорисовки сущности интерьера 1 см, а вещь
+ *     без своей коллизии ещё и уходит под пол (`hideEntity`): комнаты,
+ *     порталы и номера сущностей остаются как были. Сущность сверяется с
+ *     описью по хешу модели: файл игры другой версии — отказ, а не правка
+ *     мимо;
  *   • заменённые вещи (проверенные пары и готовые интерьеры, задача 4 ТЗ
  *     11.10.2026, ночь) — той же правкой сущности: модель, место и поворот
  *     (`shopSwapPlace` — та же арифметика, что ставит модель в кадре).
@@ -70,6 +71,77 @@ export { shopSurfaceOp };
 
 /* Сущность не видна дальше 1 см — «Убрать» без правки комнат и порталов (как у арены). */
 export const HIDDEN_LOD = 0.01;
+/*
+ * Одной дальности мало: вещь игра гасит плавно, и в паре метров та просвечивает, поэтому убранная вещь уходит на 200 м вниз.
+ * Правило одно у «Убрать товар» и у «Оптимизации» и решает, за чем можно укрыться (`SOFT_GOODS`): вниз — вещь без своей
+ * коллизии любого размера (преграда, если она есть, лежит в статике помещения и никуда не едет) и вещь со своей коллизией
+ * не крупнее 0,6 м. Крупное с коллизией и то, что перекрывает окно или проём, прячется одной дальностью: коллизия уехала
+ * бы вместе с вещью, и на сервере игрок прошёл бы или прострелил там, где у остальных она стоит.
+ */
+export const HIDDEN_DROP = 200;
+export const SOFT_GOODS = new Set([
+  "p_int_jewel_mirror", "p_tumbler_cs2_s", "p_whiskey_bottle_s", "p_wine_glass_s", "prop_armour_pickup", "prop_attache_case_01", "prop_bar_beans",
+  "prop_bar_caddy", "prop_bar_coastbarr", "prop_bar_coasterdisp", "prop_bar_cockshaker", "prop_bar_cockshakropn", "prop_bar_drinkstraws",
+  "prop_bar_fruit", "prop_bar_lemons", "prop_bar_limes", "prop_bar_napkindisp", "prop_bar_stirrers", "prop_beer_am", "prop_beer_bar", "prop_beer_blr",
+  "prop_beer_logopen", "prop_beer_patriot", "prop_beer_pissh", "prop_beer_stz", "prop_beer_stzopen", "prop_beerdusche", "prop_bikerset",
+  "prop_bodyarmour_02", "prop_bodyarmour_03", "prop_bodyarmour_04", "prop_bodyarmour_05", "prop_bottle_brandy", "prop_bottle_cognac",
+  "prop_box_ammo07a", "prop_box_ammo07b", "prop_box_guncase_01a", "prop_box_guncase_02a", "prop_brandy_glass", "prop_champ_01a", "prop_champ_01b",
+  "prop_champ_cool", "prop_cherenkov_01", "prop_cherenkov_02", "prop_cherenkov_03", "prop_cherenkov_04", "prop_cocktail", "prop_drink_whisky",
+  "prop_drinkmenu", "prop_food_cb_donuts", "prop_food_ketchup", "prop_food_mustard", "prop_food_sugarjar", "prop_ftowel_01", "prop_ftowel_07",
+  "prop_ftowel_08", "prop_ftowel_10", "prop_glass_stack_02", "prop_glass_stack_04", "prop_glass_stack_05", "prop_glass_stack_09",
+  "prop_glass_stack_10", "prop_jewel_02c", "prop_optic_jd", "prop_optic_rum", "prop_optic_vodka", "prop_peanut_bowl_01", "prop_pinacolada",
+  "prop_pint_glass_02", "prop_pitcher_02", "prop_rum_bottle", "prop_shot_glass", "prop_stripmenu", "prop_stripset", "prop_tall_glass", "prop_tequila",
+  "prop_tequila_bottle", "prop_tumbler_01b", "prop_tumbler_01b_bar", "prop_vodka_bottle", "prop_whiskey_01", "prop_whiskey_bottle", "prop_wine_bot_01",
+  "prop_wine_bot_02", "prop_wine_glass", "prop_wine_red", "v_10_back_jackets", "v_10_liquorstorebeerstacks", "v_10_lquorbeerstackshope", "v_16_mags",
+  "v_22_bullets", "v_22_handguns", "v_22_merch01", "v_22_merchglass003", "v_22_merchglass004", "v_22_merchglass005", "v_22_merchglass009",
+  "v_22_merchglass010", "v_22_merchglass011", "v_22_merchglass1", "v_22_merchglass2", "v_22_merchglass3", "v_22_merchglass4", "v_22_merchglass5",
+  "v_22_merchglass6", "v_22_merchglass7", "v_22_merchglass8", "v_22_wallguns", "v_2_atsm_mesh_bottles", "v_49_tat2stuff", "v_51_briefsbox",
+  "v_51_clothes04", "v_51_clothing01", "v_51_clothing02", "v_51_clothing03", "v_51_clothing04", "v_51_clothing05", "v_51_clothing06",
+  "v_51_clothing07", "v_51_clothing08", "v_51_masks", "v_51_masks01", "v_52_clothing01", "v_52_clothing013", "v_52_clothing02", "v_52_clothing04",
+  "v_52_clothing05", "v_52_clothing07", "v_52_clothing08", "v_52_clothing09", "v_52_clothing12", "v_52_disp_table01", "v_52_puffa", "v_52_shirts",
+  "v_52_shoeboxes", "v_52_shoeboxes2", "v_52_trouserdisp", "v_52_varsity", "v_53_cglassshalves", "v_53_displaycases", "v_53_displayitems",
+  "v_53_displayitems01", "v_53_maindisplay", "v_53_menmags", "v_53_menmags01", "v_53_shoes", "v_68_donuts", "v_68_mags", "v_7_handguns",
+  "v_7_merchandise", "v_7_merchglass003", "v_7_merchglass004", "v_7_merchglass005", "v_7_merchglass009", "v_7_merchglass010", "v_7_merchglass011",
+  "v_7_merchglass1", "v_7_merchglass2", "v_7_merchglass3", "v_7_merchglass4", "v_7_merchglass5", "v_7_merchglass6", "v_7_merchglass7",
+  "v_7_merchglass8", "v_7_shirts", "v_7_wallguns", "v_club_brablu", "v_club_skirtflare", "v_club_skirtplt", "v_hair_d_bcream", "v_hair_d_gel",
+  "v_hair_d_shave", "v_haird_mousse", "v_ind_cs_bottle", "v_med_bottles3", "v_res_fa_shoebox1", "v_res_fa_shoebox2", "v_res_fa_shoebox3",
+  "v_res_fa_shoebox4", "v_res_foodjara", "v_res_foodjarc", "v_ret_247_bread1", "v_ret_247_cereal1", "v_ret_247_choptom", "v_ret_247_eggs",
+  "v_ret_247_flour", "v_ret_247_ketchup1", "v_ret_247_lotterysign", "v_ret_247_mustard", "v_ret_247_pharmbetta", "v_ret_247_pharmdeo",
+  "v_ret_247_popcan2", "v_ret_247_swtcorn2", "v_ret_247_tomsoup1", "v_ret_247_tuna", "v_ret_247_vegsoup1", "v_ret_gc_ammo2", "v_ret_gc_ammo3",
+  "v_ret_gc_ammo5", "v_ret_gc_ammo8", "v_ret_gc_gasmask", "v_ret_gc_mags", "v_ret_hd_prod1_", "v_ret_hd_prod2_", "v_ret_hd_prod3_", "v_ret_hd_prod4_",
+  "v_ret_hd_prod5_", "v_ret_hd_prod6_", "v_ret_ml_beeram", "v_ret_ml_beerbar", "v_ret_ml_beerben1", "v_ret_ml_beerbla1", "v_ret_ml_beerbla2",
+  "v_ret_ml_beerdus", "v_ret_ml_beerjak1", "v_ret_ml_beerjak2", "v_ret_ml_beerlog1", "v_ret_ml_beerpat2", "v_ret_ml_beerpis1", "v_ret_ml_beerpis2",
+  "v_ret_ml_beerpride", "v_ret_ml_chips1", "v_ret_ml_chips2", "v_ret_ml_chips3", "v_ret_ml_chips4", "v_ret_ml_cigs", "v_ret_ml_cigs2",
+  "v_ret_ml_cigs3", "v_ret_ml_cigs4", "v_ret_ml_cigs5", "v_ret_ml_cigs6", "v_ret_ml_sweet1", "v_ret_ml_sweet2", "v_ret_ml_sweet3", "v_ret_ml_sweet4",
+  "v_ret_ml_sweet5", "v_ret_ml_sweet6", "v_ret_ml_sweet7", "v_ret_ml_sweet8", "v_ret_ml_sweet9", "v_ret_ml_sweetego", "v_ret_ps_bag_01",
+  "v_ret_ps_bag_02", "v_ret_ps_box_01", "v_ret_ps_box_02", "v_ret_ps_box_03", "v_ret_ps_carrier01", "v_ret_ps_carrier02", "v_ret_ps_cologne",
+  "v_ret_ps_cologne_01", "v_ret_ps_shades01", "v_ret_ps_shades02", "v_ret_ps_shoe_01", "v_ret_ps_tissue", "v_ret_ps_toiletbag", "v_ret_ps_toiletry_01",
+  "v_ret_ps_toiletry_02", "v_ret_ta_ink03", "v_ret_ta_ink04", "v_ret_ta_ink05", "v_serv_bs_cliipbit1", "v_serv_bs_cliipbit2", "v_serv_bs_cliipbit3",
+  "v_serv_bs_clippers", "v_serv_bs_comb", "v_serv_bs_cond", "v_serv_bs_foam1", "v_serv_bs_foamx3", "v_serv_bs_gelx3", "v_serv_bs_hairdryer",
+  "v_serv_bs_looroll", "v_serv_bs_mug", "v_serv_bs_razor", "v_serv_bs_scissors", "v_serv_bs_shampoo", "v_serv_bs_shvbrush",
+]);
+/* `lodLevel` ближней вещи: 0 — HD, 5 — одиночная HD. */
+const NEAR_LEVELS = new Set([0, 5]);
+
+/**
+ * Прячет сущность интерьера по смещению `at`: дальность 1 см, ближняя вещь без потомков ещё и вниз. Уже спрятанная не
+ * трогается (по правленому файлу сдвиг не повторяется). `false` — менять нечего.
+ */
+export function hideEntity(view, at) {
+  if (view.getFloat32(at + 76, true) === Math.fround(HIDDEN_LOD)) return false;
+  view.setFloat32(at + 76, HIDDEN_LOD, true);
+  if (NEAR_LEVELS.has(view.getUint32(at + 84, true)) && view.getUint32(at + 88, true) === 0)
+    view.setFloat32(at + 40, view.getFloat32(at + 40, true) - HIDDEN_DROP, true);
+  return true;
+}
+/* Убрать вещь по правилу обоих путей: `soft` — модель из `SOFT_GOODS` (дальность и вниз), иначе одна дальность. */
+function hideGoods(view, at, soft) {
+  if (soft) return hideEntity(view, at);
+  if (view.getFloat32(at + 76, true) === Math.fround(HIDDEN_LOD)) return false;
+  view.setFloat32(at + 76, HIDDEN_LOD, true);
+  return true;
+}
+
 /* Структура Meta интерьера (`CMloArchetypeDef`) — хеш с регистром, как в `rage-meta.mjs`. */
 const MLO_ARCHETYPE = 0x10506455;
 const ENTITY_SET_BYTES = 48;
@@ -148,7 +220,7 @@ export function readMloEntities(bytes) {
 
 /**
  * Прячет вещи интерьера `mlo` (хеш имени) по модели: у каждой сущности — своей и из наборов, — чья модель из
- * `models` (хеши имён), дальность прорисовки 1 см. Остальное в файле как есть; комнаты, порталы и номера
+ * `models` (хеши имён), дальность прорисовки 1 см (модель из `SOFT_GOODS` — ещё и вниз). Остальное в файле как есть; комнаты, порталы и номера
  * сущностей прежние. Повтор по уже правленому файлу даёт те же байты (`changed: false`). Нет интерьера в
  * файле — отказ: файл игры другой версии. `{ bytes, hidden, changed }`: `hidden` — сколько сущностей спрятано.
  */
@@ -159,14 +231,14 @@ export function hideMloModels(bytes, { mlo, models }) {
   const found = mloEntityTable(resource).get(mlo >>> 0);
   if (!found) throw new Error("В типах помещения нет интерьера: файл игры другой версии.");
   const wanted = new Set(models.map((hash) => hash >>> 0));
+  const soft = new Set([...SOFT_GOODS].map((name) => jenkinsHash(name) >>> 0));
   let hidden = 0;
   let changed = 0;
   for (const at of [...found.own, ...found.sets.flat()]) {
-    if (!wanted.has(view.getUint32(at + 8, true) >>> 0)) continue;
+    const model = view.getUint32(at + 8, true) >>> 0;
+    if (!wanted.has(model)) continue;
     hidden += 1;
-    if (view.getFloat32(at + 76, true) === Math.fround(HIDDEN_LOD)) continue;
-    view.setFloat32(at + 76, HIDDEN_LOD, true);
-    changed += 1;
+    if (hideGoods(view, at, soft.has(model))) changed += 1;
   }
   return changed ? { bytes: repacked(raw, resource), hidden, changed: true } : { bytes: raw, hidden, changed: false };
 }
@@ -217,8 +289,8 @@ export function patchArchetypeFields(bytes, changes) {
 /**
  * Правка сущностей интерьеров файла типов на месте: `edits` — `[{ mlo
  * (хеш имени), count (сколько сущностей в описи), entities: [{ index,
- * expect (хеш модели), lodDist?, archetype?, fit?, lift? }] }]`: дальность
- * (убрать вещь), другая модель (заменить вещь — второй заход) и её место:
+ * expect (хеш модели), lodDist?, archetype?, fit?, lift?, hide? }] }]`: `hide`
+ * (убрать вещь: `hideEntity`), дальность, другая модель (заменить вещь — второй заход) и её место:
  * `fit` — сдвиг и доворот проверенной пары (`shopSwapPlace`, та же
  * арифметика, что у кадра: задача 4 ТЗ 11.10.2026, ночь), `lift` — подъём
  * по высоте. Вещь набора сущностей называется номером набора в типах
@@ -255,6 +327,7 @@ export function patchMloEntities(bytes, edits) {
       /* Абсолютное место и поворот (слой «добавлено Astral» интерьеров серверов, 27.11.2026): оси MLO, поворот — кватернион x, y, z, w как в типах. */
       if (entity.position) entity.position.forEach((value, axis) => view.setFloat32(at + 32 + axis * 4, value, true));
       if (entity.rotation) entity.rotation.forEach((value, axis) => view.setFloat32(at + 48 + axis * 4, value, true));
+      if (entity.hide) hideEntity(view, at);
     }
   }
   return repacked(raw, resource);
@@ -365,7 +438,7 @@ export function shopFilePlan(input) {
     if (hidden.length || swapped.length || retargeted.length) {
       const entry = ytyps.get(interior.ytyp.file) || { file: interior.ytyp.file, at: interior.ytyp.at, edits: [] };
       const byIndex = new Map();
-      for (const item of hidden) byIndex.set(item.index, { index: item.index, expect: jenkinsHash(item.model) >>> 0, lodDist: HIDDEN_LOD });
+      for (const item of hidden) byIndex.set(item.index, { index: item.index, expect: jenkinsHash(item.model) >>> 0, ...(SOFT_GOODS.has(item.model) ? { hide: true } : { lodDist: HIDDEN_LOD }) });
       for (const item of swapped) byIndex.set(item.index, { index: item.index, expect: jenkinsHash(item.model) >>> 0, archetype: jenkinsHash(item.to) >>> 0, fit: item.fit, swap: item.to });
       /* Убранная вещь с копией — и убрана, и на копии: правки одной сущности — одной записью. */
       for (const item of retargeted) byIndex.set(item.index, { ...(byIndex.get(item.index) || {}), ...item });
@@ -475,7 +548,7 @@ export async function buildShopFiles(input, { game = null, images = new Map(), c
       continue;
     }
     files.push({ name: entry.file, bytes: patchMloEntities(base, entry.edits) });
-    const entities = entry.edits.reduce((sum, edit) => sum + edit.entities.filter((entity) => entity.lodDist !== undefined).length, 0);
+    const entities = entry.edits.reduce((sum, edit) => sum + edit.entities.filter((entity) => entity.hide || entity.lodDist !== undefined).length, 0);
     const swaps = entry.edits.reduce((sum, edit) => sum + edit.entities.filter((entity) => entity.swap).length, 0);
     report.hidden += entities;
     report.swapped = (report.swapped || 0) + swaps;

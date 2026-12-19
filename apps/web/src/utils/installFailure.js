@@ -493,6 +493,11 @@ const WORDS = [
     "Установка остановлена, но игра не вернулась к прежнему состоянию. Закройте GTA V и откройте Настройки → GTA V → \u00abВернуть GTA V без модов\u00bb — игра вернётся целиком. Подробности — в журнале ({logs}).",
   ],
   [
+    "path-too-long",
+    "Слишком длинный путь к файлам сборки",
+    "Повторите установку; не помогло — пришлите логи: {logs}. В игру ничего не записано.",
+  ],
+  [
     "points-moving",
     "Astral переносит точки отката",
     "Точки отката переезжают в новую папку кэша. Дождитесь конца переноса и нажмите \u00abПовторить\u00bb. В игру ничего не записано.",
@@ -832,6 +837,7 @@ const RULES = [
     "astral-storage",
     /путь вне защищённого хранилища|Файл базы восстановления недоступен|Файл контрольной точки недоступен|Payload RPF-entry недоступен|Состояние RPF-архива повреждено|пропала из кэша Astral/i,
   ],
+  ["path-too-long", /Слишком длинный путь для сборки архива/i],
   ["points-moving", /Astral переносит точки отката/i],
   ["points-mismatch", /Копия точки отката на новом месте не совпала/i],
   ["foreign-kept", /Всё, что меняет эта работа, ты решил оставить своим/],
@@ -1492,6 +1498,22 @@ export function describeInstallFailure(error, language = currentUiLanguage()) {
       : (RULES.find(([, pattern]) => pattern.test(detail))?.[0] ?? "unknown");
   const { reason, advice } = failureWords({ kind, detail }, language);
   return { kind, detail, reason, advice };
+}
+
+/**
+ * Семья отказа, чьими готовыми словами (`failureLine`) начинается текст, или `null` — это сырой отказ движка. Готовые слова
+ * нельзя разбирать заново: в советах есть «Закройте GTA V» и «GTA5.exe», по которым узнаётся «игра запущена» (19.12.2026).
+ */
+export function familyOfWords(text, language = currentUiLanguage()) {
+  const value = String(text || "");
+  let found = null;
+  let length = 0;
+  for (const kind of FAILURE_KINDS) {
+    /* Без места под имя в конце («…создавать папки в {path}»): у настоящего отказа там имя. */
+    const reason = failureWords({ kind, detail: "" }, language).reason.trim();
+    if (reason && reason.length > length && value.startsWith(reason)) [found, length] = [kind, reason.length];
+  }
+  return found;
 }
 
 export function failureLine(failure) {

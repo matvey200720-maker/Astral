@@ -251,13 +251,16 @@
   }
 
   /* Мини-карта: один кадр по центру окна. */
+  /* Размер кадра — опора размеров внутри (`container-type`): карта меряется по своему кадру, а не по окну (18.12.2026). */
   .desktop-app .pv-minimap {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     align-items: center;
     justify-content: center;
     gap: 56px;
     min-height: 0;
+    container-type: size;
   }
 
   .desktop-app .pv-minimap figure {
@@ -267,13 +270,35 @@
     min-width: 0;
   }
 
-  /* Мини-карта (один вид с 14.12.2026): холст проигрывателя `minimap.gfx` (`MinimapGfxLive`), сцена 191 × 136 на чёрном фоне; без файла — прежний рисунок
-     (`MinimapPreview`) в ту же ширину: сам он ограничен 384 px (`minimap-customizer.css`, `.mmc-map`). */
+  /*
+   * Мини-карта (один вид с 14.12.2026): холст проигрывателя `minimap.gfx` (`MinimapGfxLive`), сцена 191 × 136; без файла — прежний рисунок (`MinimapPreview`)
+   * в ту же ширину: сам он ограничен 384 px (`minimap-customizer.css`, `.mmc-map`). Ширина — от высоты кадра (`cqh`), а не окна: прежнее `100vh - 220px` в кадре
+   * галереи давало карту выше кадра, и в окне 1100 × 700 полосы и цифры срезались (ролик владельца 18.12.2026).
+   */
   .desktop-app .pv-minimap-gfx {
     flex: 1 1 0;
     min-width: 0;
-    max-width: min(980px, calc((100vh - 220px) * 191 / 136));
+    max-width: min(980px, calc((100cqh - 32px) * 191 / 136));
     margin: 0;
+  }
+
+  /* Холст фильма стоит там же и того же размера, что рисунок картинки карточки (`MinimapView`, `minimap-fit.js`): место и размер задаёт вид, фона у сцены нет. */
+  .desktop-app .pv-minimap[data-placed] .pv-minimap-gfx {
+    position: static;
+    max-width: none;
+  }
+
+  .desktop-app .pv-minimap-gfx-canvas.is-placed {
+    position: absolute;
+    background: transparent;
+    aspect-ratio: auto;
+  }
+
+  /* Кнопки вида не влезают сбоку от карты строкой — встают столбиком в том же углу. */
+  .desktop-app .pv-switches[data-stack] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
   }
 
   .desktop-app .pv-minimap-gfx .mmc-map {
@@ -430,6 +455,26 @@
   /* Фото под загрузкой стоит так же, как фото в галерее (одиночный кадр — целиком, `card-gallery.css`): нажатие на кадр картинку не увеличивает и не сдвигает. */
   .desktop-app .pv-inline .pv-poster {
     object-fit: contain;
+  }
+
+  /*
+   * Мини-карта в кадре галереи (18.12.2026, «без скачка»): пока фильм поднимается, видна сама картинка кадра под видом — слой вида прозрачен, своего фото у него
+   * нет (картинка кадра стоит то обрезкой, то по рамке рисунка — второе фото встало бы иначе). Холст фильма проявляется ровно на месте её рисунка (`MinimapView`),
+   * и, когда проявился, картинка кадра под ним прячется: фона у холста нет, два рисунка разом не видны.
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage .xw-live[data-view="minimap"],
+  .desktop-app .mod-wide .xw-live[data-view="minimap"] .pv-inline[data-kind="minimap"],
+  .desktop-app .mod-wide .xw-live[data-view="minimap"] .pv-inline[data-kind="minimap"] .pv-wait {
+    background: transparent;
+  }
+
+  .desktop-app .mod-wide .xw-live[data-view="minimap"] .pv-inline[data-kind="minimap"] :is(.pv-poster, .pv-skeleton) {
+    visibility: hidden;
+  }
+
+  .desktop-app .mod-wide .xw-gallery.is-stage:has(.xw-live[data-view="minimap"] .pv-inline[data-shown] .pv-minimap[data-placed]) .xw-slide.is-current > .xw-slide-image {
+    visibility: hidden;
+    transition: visibility 0s linear 420ms;
   }
 
   /*

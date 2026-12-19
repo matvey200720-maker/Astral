@@ -1150,13 +1150,11 @@ export function registerInstallerIpc({
         /* Звук стволов звукового пака: поставлен пак — его стволы получают звук из его потоков, снят — переопределения снимаются, как при
            обычном снятии (`catalog-uninstall.js`). Отказ установку не отменяет. */
         try {
-          const { applyPackWeaponVoice, packWeaponVoiceEnabled, removePackWeaponVoice } = await import("./pack-weapon-overrides.js");
+          const { packWeaponVoiceEnabled, removePackWeaponVoice, settlePackWeaponVoices } = await import("./pack-weapon-overrides.js");
           const voiceOn = packWeaponVoiceEnabled();
           if ((voiceOn && records.length) || removing.length) {
             const studio = await import("./sound-studio.js");
-            if (voiceOn)
-              for (const record of records)
-                await applyPackWeaponVoice({ record, profile, targetId: game.id, gameRoot: game.path, stateDir: storageOptions.stateDir, studio });
+            if (voiceOn) await settlePackWeaponVoices({ records, profile, targetId: game.id, gameRoot: game.path, stateDir: storageOptions.stateDir, studio, log: appLog });
             for (const packId of removing)
               await removePackWeaponVoice({ packId, targetId: game.id, gameRoot: game.path, stateDir: storageOptions.stateDir, installed: installedNow, studio });
           }

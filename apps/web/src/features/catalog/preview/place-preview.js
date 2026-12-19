@@ -404,8 +404,9 @@ const SHOT_LOADING =Object.freeze({ status: "loading", shot: null });
 /**
  * Кадр штатной сцены `scene` (`{ url, look, frame, objects? }` из `SCENE_SHOTS`): строится после того, как источник листов встал, и освобождается вместе с видом. Пустое имя — ждём.
  * `status`: `loading`, `ready` (`shot.objects` — готовый список объектов кадра), `failed`.
+ * `options` — заявка кадру (`{ project }`: работа растительности красит листву и кусты сцены, как печь обложек работ, `vegetation-works.js`); новая заявка — новый кадр, поэтому её держат одной ссылкой.
  */
-export function usePlaceShot(scene, deps = {}) {
+export function usePlaceShot(scene, deps = {}, options = undefined) {
   const [state, setState] = useState(SHOT_LOADING);
   useEffect(() => {
     setState(SHOT_LOADING);
@@ -415,7 +416,7 @@ export function usePlaceShot(scene, deps = {}) {
     let built = null;
     let objects = null;
     (async () => {
-      built = await make();
+      built = await make(options);
       /* Ушли, пока кадр строился: выход уже отработал, и отпустить построенное больше некому. */
       if (!live) {
         built?.release?.();
@@ -433,6 +434,6 @@ export function usePlaceShot(scene, deps = {}) {
       built?.release?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene]);
+  }, [scene, options]);
   return state;
 }

@@ -6,6 +6,9 @@ import * as soundStudio from "@modovik/sound-studio";
 import * as packVoice from "@modovik/sound-studio/pack-voice";
 import * as weaponPack from "@modovik/weapon-sound-pack";
 
+import { isMajesticRoute } from "./majestic-skipped-packs.js";
+import { isRageMpGameFolder } from "./rage-trees-veg-guard.js";
+
 // Переопределения стволов из звукового пака: поток пака -> сессия студии -> связь «пак, ствол, мод, слот».
 
 export const PACK_WEAPON_VOICE_SWITCH = "ASTRAL_RUST_PACK_WEAPON_VOICE";
@@ -61,12 +64,13 @@ function toLayer(target, entry, layer) {
   return { archive: leafName(target), entry: leafName(entry), file: layer.cachePath, sha256: layer.sha256 || null };
 }
 
-// Слои мода по записям архивов установки: объекты (archive, entry, file, sha256).
+// Слои мода по записям архивов установки: объекты (archive, entry, file, sha256). Записи архивов движок держит в
+// `targets[цель].archives[архив].entries` (не в `resources`: там обычные файлы игры).
 export function packEntryLayers(profile, targetId, record) {
   const archiveEntries = [...(record?.archiveEntries || [])];
   return archiveEntries.flatMap((item) => {
     const { target, entry } = item;
-    const layers = profile?.targets?.[targetId]?.resources?.[target]?.entries?.[entry]?.layers;
+    const layers = profile?.targets?.[targetId]?.archives?.[target]?.entries?.[entry]?.layers;
     const matching = [...(layers || [])].filter((layer) => layer.modId === record.modId && layer.cachePath);
     return matching.map((layer) => toLayer(target, entry, layer));
   });
@@ -285,6 +289,68 @@ export async function applyPackWeaponVoice(request) {
     });
   }
   return relink(stateDir, targetId, compute);
+}
+
+/* Папка, в которую смотрит лаунчер Majestic (его настройки), — по вызову. */
+async function majesticFolder() {
+  const { majesticGamePath } = await import("./launcher-game-paths.js");
+  return (await majesticGamePath()).persisted?.path ?? null;
+}
+
+const sameFolder = (left, right) =>
+  Boolean(left && right) && path.resolve(String(left)).toLowerCase() === path.resolve(String(right)).toLowerCase();
+
+/*
+ * Почему на этой папке шаг не идёт: пакет `astral_audio`, где живёт голос стволов, не читают ни Majestic
+ * (`majestic-skipped-packs.js`), ни RAGE MP (GTA 5 RP). Каждый ствол — своя пересборка пакета, и на такой папке все они
+ * были бы впустую. `null` — шаг идёт.
+ */
+export async function packWeaponVoiceBlocker(gameRoot, { env = process.env, readRage, readMajestic = majesticFolder } = {}) {
+  if (isMajesticRoute(env)) return "выбран Majestic, его клиент не читает пакет astral_audio";
+  if (await isRageMpGameFolder(gameRoot, { readRage })) return "папка клиента RAGE MP (GTA 5 RP), он не читает пакет astral_audio";
+  const majestic = await readMajestic().catch(() => null);
+  if (sameFolder(majestic, gameRoot)) return "папка игры Majestic, его клиент не читает пакет astral_audio";
+  return null;
+}
+
+const weaponList = (ids) => (ids.length ? ` (${ids.map((id) => String(id).replace(/^WEAPON_/, "")).join(", ")})` : "");
+
+/* Итог шага одной строкой журнала установки. */
+export function packWeaponVoiceLine(packId, result, seconds) {
+  const head = `Голос пака стволам (${packId})`;
+  if (!result) return `${head}: слоёв пака в состоянии установки нет, стволам ничего не назначено`;
+  const { applied, partial, failed } = result;
+  const broken = failed.length ? `, первый сбой — ${failed[0].weaponId}: ${String(failed[0].message).slice(0, 300)}` : "";
+  return (
+    `${head}: applied=${applied.length}${weaponList(applied)}, partial=${partial.length}${weaponList(partial)}, ` +
+    `failed=${failed.length}${weaponList(failed.map((item) => item.weaponId))}${broken}; ${seconds} с`
+  );
+}
+
+/*
+ * Шаг после установки: каждому поставленному паку звуков — голос стволам либо причина, почему нет; итог строкой в журнал
+ * установки (`log` — журнал приложения). Сбой одного пака не мешает остальным и снятию.
+ */
+export async function settlePackWeaponVoices(request) {
+  const { records, profile, targetId, gameRoot, stateDir, studio, log, env, readRage, readMajestic, now = Date.now } = request;
+  const note = (message, level) => log?.record({ level, source: "install", message });
+  const packs = records.filter(isSoundPackRecord);
+  if (!packs.length) return;
+  const blocker = await packWeaponVoiceBlocker(gameRoot, { env, readRage, readMajestic });
+  for (const record of packs) {
+    if (blocker) {
+      note(`Голос пака стволам (${record.modId}): не ставился — ${blocker}`, "info");
+      continue;
+    }
+    const started = now();
+    try {
+      const result = await applyPackWeaponVoice({ record, profile, targetId, gameRoot, stateDir, studio });
+      const level = !result || result.failed.length ? "warn" : "info";
+      note(packWeaponVoiceLine(record.modId, result, Math.round((now() - started) / 1000)), level);
+    } catch (error) {
+      note(`Голос пака стволам (${record.modId}): не поставлен — ${error?.message || error}`, "warn");
+    }
+  }
 }
 
 export async function removePackWeaponVoice(request) {

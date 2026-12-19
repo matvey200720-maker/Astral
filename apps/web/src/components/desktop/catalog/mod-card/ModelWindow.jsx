@@ -28,6 +28,9 @@ export function ModelView({
   language,
   mod = null,
   colour = "",
+  /* Кадр карточки, где ствол встаёт сам (`WideCard`, 18.12.2026): тихая загрузка без слов поверх картинки слайда, отказ — `onFail`, кадр остаётся картинкой. */
+  quiet = false,
+  onFail,
 }) {
   useTr();
   const clothing = kind === "clothing" && Boolean(model);
@@ -49,7 +52,7 @@ export function ModelView({
         <React.Suspense
           fallback={
             /* Пока код вьюера едет (в первый раз) — картинка модели, а не пустое место; дальше её держит сам вьюер, пока едет модель. */
-            preview ? <img className="mod-model-still" src={preview} alt="" draggable="false" /> : <ModWait what={clothing ? "clothing" : "gun"} />
+            quiet ? null : preview ? <img className="mod-model-still" src={preview} alt="" draggable="false" /> : <ModWait what={clothing ? "clothing" : "gun"} />
           }
         >
           <WeaponModelViewer
@@ -63,6 +66,8 @@ export function ModelView({
             title={name}
             language={language}
             kind={kind}
+            quiet={quiet}
+            onFail={onFail}
           />
         </React.Suspense>
       ) : (

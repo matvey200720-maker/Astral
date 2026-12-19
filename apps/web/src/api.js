@@ -1166,6 +1166,10 @@ export async function applyTreeStudio(input) {
 export function lampStudioSupported() {
   return typeof desktopBridge()?.applyLampStudio === "function";
 }
+/** Стоит ли «Фонари», у которых вдали остался свет из игры (ставила старая версия). */
+export async function lampFarLightsMissing(input) {
+  return Boolean(await desktopBridge()?.lampFarLightsMissing?.(input));
+}
 export async function planLampStudio(input) {
   const desktop = desktopBridge();
   if (!desktop?.planLampStudio)

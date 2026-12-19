@@ -23,6 +23,20 @@
       var(--astral-void);
   }
 
+  /*
+   * Один кадр с петлёй (`is-lone-loop`: трассер, попадания, килл; `CardGallery`, каркас входа `ModOpeningFrame`): у галереи нет своей рамки и подсветки — кадр стоит
+   * сам на фоне страницы, а не в коробке шире себя (владелец 18.12.2026, «карточка в карточке»). Рамка прозрачная, а не снята: размеры галереи те же, ничего не сдвигается.
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-lone-loop {
+    border-color: transparent;
+    background: none;
+  }
+
+  /* Сезонный иней галереи (`features/seasonal`, `winter-targets.js`) рисует светлую кромку и узор по углам рамки хозяина: без рамки он сам чертил ту же коробку. Шапка снега остаётся. */
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-lone-loop > .xw-frost {
+    display: none;
+  }
+
   /* Кадр стоит своей формой (скруглён по картинке), чёрных полей по бокам нет. Картинка, близкая к 16 : 9 (`data-frame="fill"`, `CardGallery` `markFrameFill`), — ниже. */
   .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image {
     inset: 0;
@@ -41,6 +55,14 @@
   .desktop-app .mod-wide .xw-gallery.is-stage .xw-slide-image[data-frame="fill"]:not([data-fit]) {
     width: 100%;
     object-fit: cover;
+  }
+
+  /*
+   * Одиночный кадр с петлёй (трассер, попадания, килл; `data-loop`, `CardGallery`): картинка (постер петли, фото) — в том же прямоугольнике 16 : 9, 76 % по центру, что
+   * и живой вид над ней. Во всю ширину кадра она выглядывала из-под вида полосами того же кадра слева и справа (владелец 18.12.2026: «карточка в карточке»).
+   */
+  .desktop-app .mod-wide .xw-gallery.is-stage.is-single .xw-slide[data-loop] > .xw-slide-image[data-frame="fill"]:not([data-fit]) {
+    width: 76%;
   }
 
   /* Ширина и высота кадра — те же, что у галереи без витрины (`card-gallery.css`: 76 % при 16 : 9, один кадр — во всю ширину): витрина кадр не уменьшает. */

@@ -79,7 +79,8 @@ export default function ModOpeningFrame({ mod, label = "", onBack = null, shape 
         onBack={onBack}
       />
       {tile ? (
-        <div className="xw-gallery is-stage is-single" role="img" aria-label={title}>
+        /* Мод с петлёй без ленты кадров — как страница (`CardGallery`, `is-lone-loop`): рамки галереи нет с первого кадра, на входе она не мигает. */
+        <div className={`xw-gallery is-stage is-single${shape?.loops && !shape?.redux ? " is-lone-loop" : ""}`} role="img" aria-label={title}>
           <div className="xw-reel">
             <div className="xw-track">
               <div className="xw-strip">

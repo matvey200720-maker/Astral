@@ -61,7 +61,7 @@ const GAP_PX = 12;
  * на входе больше не держится (`SlideView`, `held`). Слой вида — по ссылке, ответ — один раз на запуск.
  */
 /* Вид не петли (небо, мини-карта, прицел, эффекты без петли) отмечает показ `.pv-stage[data-shown]`; петля внутри него — своим первым кадром. */
-const LIVE_SETTLED = ".fx-frame-box:not([data-fx-undrawn]), [data-refused], .pv-failure";
+const LIVE_SETTLED = ".fx-frame-box:not([data-fx-undrawn]), [data-refused], .pv-failure, .weapon-viewer-embedded[data-ready]";
 const liveSettledIn = (node) => Boolean(node.querySelector(LIVE_SETTLED) || (node.querySelector(".pv-stage[data-shown]") && !node.querySelector(".fx-frame-box[data-fx-undrawn]")));
 function useLiveSettled() {
   const [node, setNode] = useState(null);
@@ -288,6 +288,8 @@ function SlideView({
       onClick={() => onPick(index)}
       data-audit-ignore="box-overflow"
       data-live-shown={live && current && liveShown ? "" : undefined}
+      /* Кадр с петлёй (трассер, попадания, килл): его картинка стоит в прямоугольнике живого вида, а не во всю ширину одиночного кадра (`big-slide.css`). */
+      data-loop={loopMode || undefined}
     >
       {src || clip || awaiting || skyWanted ? (
         <>
@@ -424,6 +426,8 @@ export default function CardGallery({
   const tile = tilePictureOf(view.mod);
   /* Кадр с живой петлёй в галерее есть — под кадрами стоит ряд её строки выбора (`useHeldRow`). */
   const barRow = Boolean(liveOf) && items.some((entry) => liveOf(entry));
+  /* Один кадр, и это петля (трассер, попадания, килл): галерея без своей рамки и подсветки — кадр стоит сам, не в коробке (владелец 18.12.2026, «карточка в карточке»). */
+  const loneLoop = count === 1 && Boolean(liveOf) && Boolean(loopCardModeOfPart(liveOf(items[0]) || null));
   const quiet = useMemo(() => ({ mod: view.mod.id, until: performance.now() + SKY_QUIET_MS }), [view.mod.id]);
   /* Кадр сменили — городок ждёт, пока листание не кончится: срок сдвигается, `useCalm` перечитывает его по своему таймеру. */
   const settled = useRef(at);
@@ -477,7 +481,7 @@ export default function CardGallery({
   return (
     <div
       ref={root}
-      className={`xw-gallery is-stage${count === 1 ? " is-single" : ""}${playing ? " is-playing" : ""}`}
+      className={`xw-gallery is-stage${count === 1 ? " is-single" : ""}${loneLoop ? " is-lone-loop" : ""}${playing ? " is-playing" : ""}`}
       role="group"
       aria-roledescription="carousel"
       aria-label={view.cardCopy.frames}
@@ -542,15 +546,17 @@ export default function CardGallery({
                   {stage.label}
                 </span>
               )}
-              <button
-                type="button"
-                className="xw-live-stop"
-                aria-label={tr("Остановить предпросмотр")}
-                title={tr("Остановить предпросмотр")}
-                onClick={stop}
-              >
-                <Stop weight="fill" aria-hidden="true" />
-              </button>
+              {stage.stoppable !== false && (
+                <button
+                  type="button"
+                  className="xw-live-stop"
+                  aria-label={tr("Остановить предпросмотр")}
+                  title={tr("Остановить предпросмотр")}
+                  onClick={stop}
+                >
+                  <Stop weight="fill" aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -137,6 +137,9 @@ export async function installLamps({
       editor: "lamps",
       gameRoot: game.path,
       installedState: state,
+      /* Огни вдали этой версии пишутся во все наборы паков — обновлять такую работу незачем. Набор не собрался — отметки
+         нет: Библиотека сверится с записями работы и предложит обновить. */
+      ...(result?.summary?.lodPackError ? {} : { farLights: 1 }),
       files: result?.files?.length || 0,
       models: result?.models?.length || 0,
     },
