@@ -2,7 +2,7 @@
 
 Здесь лежат SHA-256 файлов, которые раздаёт сайт astral-mods.online. Скачали установщик — посчитайте его сумму и сравните с таблицей. Совпала — файл тот, что выпустили мы, и по дороге его никто не подменил.
 
-Обновлено: 18.12.2026.
+Обновлено: 19.12.2026.
 
 ## Как проверить
 
@@ -24,6 +24,9 @@ Get-FileHash .\AstralBetaSetup.exe -Algorithm SHA256
 
 | Версия | Файл | SHA-256 |
 |---|---|---|
+| 1.0.42 | `base.zip` | `e4ca8a9eec48e181df77fe008e2d45e1ac0a1dc94f2cc9cc3154d1750d6f11fd` |
+| 1.0.42 | `web.bundle` | `4e54f232b0d3f7e81ae13ea65dd89edda88f5c3dd3f923fa3eb4cbd3ae6fcca5` |
+| 1.0.42 | `manifest.json` | `02ae96eee7faae67c15601eada3bf5e313778462f95db835a75a732d3bd3429e` |
 | 1.0.41 | `base.zip` | `956383c34d87baf3658241935b823eb79c8ec0987c1ca053542e8e198fc930e4` |
 | 1.0.41 | `web.bundle` | `32649a654b7105e1d4404d239f70abf7a29d9e5e0b6f0b9d4b9be671435f7e46` |
 | 1.0.41 | `manifest.json` | `8cfc56b2c7d4f436194d8d85e8c34ccf87a4f238ccbc2dbff5c2220a2580ea10` |
