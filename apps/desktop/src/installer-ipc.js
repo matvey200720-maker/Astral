@@ -387,7 +387,7 @@ export function registerInstallerIpc({
       { roots: [storageOptions.stateDir, game.path] },
     );
     /* Пересборка архива, подмена снаружи и отказ подготовки слоя — строкой в журнал (`prepare-log.js`). */
-    if (astralLayer && (astralLayer.committed || astralLayer.swap || astralLayer.ownEdits || astralLayer.status === "unavailable"))
+    if (astralLayer && (astralLayer.committed || astralLayer.swap || astralLayer.ownEdits || astralLayer.baseRebuilt || astralLayer.status === "unavailable"))
       logPrepare({
         result: astralLayer,
         before: archiveBefore,

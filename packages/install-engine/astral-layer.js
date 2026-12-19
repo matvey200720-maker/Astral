@@ -70,11 +70,12 @@ import { carrierOwnership, carrierVerdict, liveFileIdentity, parkLostCarrierMods
 import { sharedManifestsToRelocate } from "./manifest-containers.js";
 import { cleanDirectUpdateBase } from "./direct-base-cleanup.js";
 import { composeCountOf, ensureArchiveResource } from "./resource-composition.js";
-import { packedManifestPath } from "./chunk-store.js";
+import { packedManifestPath, storedFileSize } from "./chunk-store.js";
+import { archiveReaders, foreignBaseRefusal, rebuildBaseByEngine, refuseIfUnreadable } from "./base-open-check.js";
 import { exists } from "./storage-state.js";
 import { noteReconcile, reconcileEventsSince } from "./reconcile-report.js";
 import { findMovedTarget, moveTarget, repointTarget } from "./moved-target.js";
-import { foreignBaseOf, foreignBaseVerdict } from "./foreign-base.js";
+import { carriedForeignBase, foreignBaseOf, foreignBaseVerdict } from "./foreign-base.js";
 import { adoptedContainerNames, carryPresentTraces } from "./carried-traces.js";
 
 /* Размер штатного update.rpf для признака чужой сборки: число, функция или ничего. Опись не нашлась или не прочиталась — сказать нечем, подготовка идёт дальше. */
@@ -198,6 +199,19 @@ const ASTRAL_LAYER_MARKER_BYTES = Buffer.from(
   `${JSON.stringify({ product: "Astral", layer: ASTRAL_LAYER_SCHEMA, container: ASTRAL_CONTAINER_ROOT })}\n`,
   "utf8",
 );
+
+/* Файл метки в хранилище: его кладёт подготовка и пересборка основы (`base-open-check.js`). */
+async function ensureMarkerPayload(paths) {
+  const sha256 = createHash("sha256").update(ASTRAL_LAYER_MARKER_BYTES).digest("hex");
+  const file = path.join(paths.payloads, ASTRAL_LAYER_MOD_ID, sha256);
+  if (!(await fs.stat(file).then(() => true, () => false))) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const stage = `${file}.${randomUUID()}.stage`;
+    await fs.writeFile(stage, ASTRAL_LAYER_MARKER_BYTES);
+    await fs.rename(stage, file);
+  }
+  return { path: file, sha256 };
+}
 
 const unique = (values) =>
   [...new Set(values.map((value) => value.toLowerCase()))].sort((a, b) =>
@@ -688,6 +702,8 @@ export async function prepareAstralLayerCore(
     dlcListProvider,
     rpfComposer,
     rpfProbe,
+    /* Открывает ли помощник RPF архив (`base-open-check.js`): `async ({ archivePath, … })`; отказ — тем же текстом, что при установке. */
+    helperProbe = null,
     signal,
     assertRuntimeSafety,
     onProgress,
@@ -803,6 +819,11 @@ export async function prepareAstralLayerCore(
       target.astralLayer?.registryReady && markerLayer(target)
         ? "ready"
         : "backup-only";
+    const probes = { helperProbe, engineProbe: rpfProbe };
+    const liveContext = () => ({ archivePath: resolveInside(root, ASTRAL_UPDATE_TARGET), gameRoot: root, edition, signal });
+    const baseContext = (archivePath) => ({ archivePath, gameRoot: root, edition, signal });
+    /* Уже спрошенный помощник о нынешней основе (быстрый путь) — второй раз не спрашиваем. */
+    let asked = null;
     if (!force && currentTarget?.astralLayer?.schema === ASTRAL_LAYER_SCHEMA) {
       const status = await astralLayerStatus(currentTarget, {
         resolveInside,
@@ -844,6 +865,27 @@ export async function prepareAstralLayerCore(
       const wantCarrierRepair = carrierCheck.lost?.length > 0;
       /* Проба нашла всё на изменившемся носителе — его отпечаток запоминается, следующие старты пробу не зовут. */
       const carrierIdentityChanged = !wantCarrierRepair && recordCarrierIdentity(currentTarget, carrierCheck.identities);
+      /* Основа, снятая до этой проверки (или снятая установкой), спрашивается один раз (`base-open-check.js`). Разложенная на куски —
+         не трогается: ради проверки на старте 2 ГБ не собираются. */
+      const fastBase = currentTarget.resources?.[ASTRAL_UPDATE_TARGET]?.compositionBase;
+      let wantOpenBase = false;
+      let baseChecked = false;
+      /* Не открывает никто: уже подготовленную игру это не переводит в отказ-исключение — снятие модов и «Вернуть без модов» идут как шли, а окно говорит словами. */
+      let refusal = null;
+      if (
+        status.status === "ready" &&
+        composerReady &&
+        fastBase?.exists &&
+        currentTarget.astralLayer.openedBaseSha256 !== fastBase.sha256 &&
+        (await exists(fastBase.path))
+      ) {
+        asked = { sha256: fastBase.sha256, ...(await archiveReaders(baseContext(fastBase.path), probes)) };
+        if (asked.readers === "ok") {
+          currentTarget.astralLayer.openedBaseSha256 = fastBase.sha256;
+          baseChecked = true;
+        } else if (asked.readers === "engine") wantOpenBase = true;
+        else if (asked.readers === "none") refusal = foreignBaseRefusal(asked.reason).message;
+      }
       if (
         status.status === "ready" &&
         !wantRegistry &&
@@ -851,11 +893,28 @@ export async function prepareAstralLayerCore(
         !wantCaseRepair &&
         !wantRewind &&
         !wantManifestSplit &&
-        !wantCarrierRepair
+        !wantCarrierRepair &&
+        !wantOpenBase
       ) {
+        /* Основу сменила установка (`rebaseDirectUpdateIfNeeded`): признак чужой сборки прежней основы к новой не относится. */
+        const previous = foreignBaseOf(currentTarget);
+        let markChanged = false;
+        if (previous && fastBase?.sha256 && currentTarget.astralLayer.baseSha256 !== fastBase.sha256) {
+          const mark = carriedForeignBase({
+            previous,
+            baseBytes: await storedFileSize(fastBase.path).catch(() => null),
+            stockBytes: await stockUpdateBytesOf(stockUpdateBytes, { gameRoot: root, edition }),
+            baseChanged: true,
+          });
+          if (mark) currentTarget.astralLayer.foreignBase = mark;
+          else delete currentTarget.astralLayer.foreignBase;
+          currentTarget.astralLayer.baseSha256 = fastBase.sha256;
+          markChanged = true;
+        }
         if (status.refreshedIdentity) currentTarget.astralLayer.updateIdentity = status.identity;
-        if (status.refreshedIdentity || moved || carrierIdentityChanged) await writeState(current, stateDir);
-        return summarize(currentTarget, finalStatus(currentTarget), {
+        if (status.refreshedIdentity || moved || carrierIdentityChanged || baseChecked || markChanged) await writeState(current, stateDir);
+        return summarize(currentTarget, refusal ? "unavailable" : finalStatus(currentTarget), {
+          ...(refusal ? { reason: refusal } : {}),
           changed: moved,
           /* Архив отличается от собранного только правками мастерской: пересборка не нужна (`astralLayerStatus`). */
           ...(status.ownEdits ? { ownEdits: true } : {}),
@@ -918,7 +977,8 @@ export async function prepareAstralLayerCore(
         });
         liveMarker = Boolean(live?.marker);
       } catch (error) {
-        if (error?.code !== "ASTRAL_FOREIGN_LAYER") throw error;
+        /* Архив не открывает ни движок, ни помощник — отказ словами (`refuseIfUnreadable` всегда бросает). */
+        if (error?.code !== "ASTRAL_FOREIGN_LAYER") await refuseIfUnreadable(error, liveContext(), probes);
         foreignTraces = error.registrations;
       }
     }
@@ -948,15 +1008,20 @@ export async function prepareAstralLayerCore(
         targetKey,
         signal,
       });
-    const rebased = await rebaseDirectUpdateIfNeeded({
-      target,
-      root,
-      paths,
-      targetKey,
-      contentXmlProvider,
-      dlcListProvider,
-      signal,
-    });
+    let rebased;
+    try {
+      rebased = await rebaseDirectUpdateIfNeeded({
+        target,
+        root,
+        paths,
+        targetKey,
+        contentXmlProvider,
+        dlcListProvider,
+        signal,
+      });
+    } catch (error) {
+      await refuseIfUnreadable(error, liveContext(), probes);
+    }
     if (layersOverEntries.length)
       forgetWorkOverOn(target.resources?.[ASTRAL_UPDATE_TARGET], layersOverEntries, keepWorkOver, target.archives?.[ASTRAL_UPDATE_TARGET]);
     if (typeof adjustLayers === "function") await adjustLayers(target);
@@ -993,6 +1058,38 @@ export async function prepareAstralLayerCore(
         reconcile: reconcileEventsSince(saved, startedAt),
       });
     }
+    /* Помощник RPF должен открывать основу, иначе установки после подготовки падают (`base-open-check.js`). */
+    let rebuilt = null;
+    let openedBaseSha256 = null;
+    const baseResource = target.resources[ASTRAL_UPDATE_TARGET];
+    if (composerReady && baseResource.compositionBase?.exists) {
+      const { path: basePath, sha256 } = baseResource.compositionBase;
+      if (currentTarget?.astralLayer?.openedBaseSha256 === sha256) openedBaseSha256 = sha256;
+      else {
+        const check = asked?.sha256 === sha256 ? asked : await archiveReaders(baseContext(basePath), probes);
+        if (check.readers === "ok") openedBaseSha256 = sha256;
+        else if (check.readers === "none") throw foreignBaseRefusal(check.reason);
+        else if (check.readers === "engine") {
+          onProgress?.({ phase: "astral-layer-inspect", percent: 86 });
+          rebuilt = await rebuildBaseByEngine({
+            target,
+            resource: baseResource,
+            directory: path.join(paths.bases, targetKey, "update-rebases"),
+            root,
+            edition,
+            marker: { entry: ASTRAL_LAYER_MARKER_ENTRY, ...(await ensureMarkerPayload(paths)) },
+            compose: rpfComposer,
+            helperProbe,
+            reason: check.reason,
+            signal,
+          });
+          openedBaseSha256 = rebuilt.sha256;
+          /* Метка теперь в основе: прежний слой «import» на ней отказал бы. */
+          const marker = markerLayer(target);
+          if (marker) marker.action = "upsert";
+        }
+      }
+    }
     let registryReady = Boolean(target.astralLayer?.registryReady);
     if (providersReady) {
       onProgress?.({ phase: "astral-layer-registry", percent: 88 });
@@ -1020,20 +1117,7 @@ export async function prepareAstralLayerCore(
       // путём, что и моды, и переживает снятие последнего мода, но уходит с
       // «Вернуть без модов» вместе со всеми слоями.
       if (!markerLayer(target)) {
-        const markerHash = createHash("sha256")
-          .update(ASTRAL_LAYER_MARKER_BYTES)
-          .digest("hex");
-        const cachePath = path.join(
-          paths.payloads,
-          ASTRAL_LAYER_MOD_ID,
-          markerHash,
-        );
-        if (!(await exists(cachePath))) {
-          await fs.mkdir(path.dirname(cachePath), { recursive: true });
-          const stage = `${cachePath}.${randomUUID()}.stage`;
-          await fs.writeFile(stage, ASTRAL_LAYER_MARKER_BYTES);
-          await fs.rename(stage, cachePath);
-        }
+        const { path: cachePath, sha256: markerHash } = await ensureMarkerPayload(paths);
         const entryState =
           ownRecordValue(archive.entries, ASTRAL_LAYER_MARKER_ENTRY) ||
           setRecordValue(archive.entries, ASTRAL_LAYER_MARKER_ENTRY, {
@@ -1045,7 +1129,7 @@ export async function prepareAstralLayerCore(
             version: String(ASTRAL_LAYER_SCHEMA),
             /* Над следами прежней установки метка могла остаться в основе:
                `upsert` кладёт её, есть она там или нет. */
-            action: foreignTraces ? "upsert" : liveMarker ? "replace" : "import",
+            action: foreignTraces || rebuilt ? "upsert" : liveMarker ? "replace" : "import",
             cachePath,
             sha256: markerHash,
           },
@@ -1100,26 +1184,42 @@ export async function prepareAstralLayerCore(
       });
       if (change) affected.push(change);
     }
-    /* «Игра изменена другой сборкой» (`foreign-base.js`): признак ставит и снимает событие с новой основой — первая основа и подмена снаружи (проверка файлов магазином вернула штатный архив — признак уходит). Остальные подготовки несут прежний. */
+    /* «Игра изменена другой сборкой» (`foreign-base.js`): признак ставит событие с новой основой — первая основа и подмена снаружи (проверка файлов магазином вернула штатный архив — признак уходит). Остальные подготовки несут прежний, пока основа по числам такая же чужая. */
     const measureSize = !liveMarker && !foreignTraces;
-    const foreignBase =
-      freshBaseline || swap
-        ? foreignBaseVerdict({
-            compose: composeCounts,
-            liveBytes: identityFound?.size ?? null,
-            stockBytes: measureSize ? await stockUpdateBytesOf(stockUpdateBytes, { gameRoot: root, edition }) : null,
-            measureSize,
-          })
-        : foreignBaseOf(currentTarget);
+    const base = target.resources[ASTRAL_UPDATE_TARGET].compositionBase;
+    /* Переписанная движком основа мёртвого места уже не несёт: признак считается по числам прежней. */
+    const counts = rebuilt?.compose ? { ...composeCounts, ...rebuilt.compose } : composeCounts;
+    let foreignBase;
+    if (freshBaseline || swap)
+      foreignBase = foreignBaseVerdict({
+        compose: counts,
+        liveBytes: identityFound?.size ?? null,
+        stockBytes: measureSize ? await stockUpdateBytesOf(stockUpdateBytes, { gameRoot: root, edition }) : null,
+        measureSize,
+      });
+    else {
+      /* Основу могла снять установка между подготовками (после сброса — штатную): старый признак переносится, только если основа такая же чужая (`carriedForeignBase`). */
+      const previous = foreignBaseOf(currentTarget);
+      foreignBase =
+        previous &&
+        carriedForeignBase({
+          previous,
+          compose: counts,
+          baseBytes: await storedFileSize(base.path).catch(() => null),
+          stockBytes: await stockUpdateBytesOf(stockUpdateBytes, { gameRoot: root, edition }),
+          baseChanged: Boolean(currentTarget?.astralLayer?.baseSha256) && currentTarget.astralLayer.baseSha256 !== base.sha256,
+        });
+    }
     target.astralLayer = {
       schema: ASTRAL_LAYER_SCHEMA,
       container: ASTRAL_CONTAINER_ROOT,
       preparedAt: new Date().toISOString(),
-      baseSha256: target.resources[ASTRAL_UPDATE_TARGET].compositionBase.sha256,
+      baseSha256: base.sha256,
       registryReady,
       updateIdentity: await liveIdentity(
         resolveInside(root, ASTRAL_UPDATE_TARGET),
       ),
+      ...(openedBaseSha256 ? { openedBaseSha256 } : {}),
       ...(foreignBase ? { foreignBase } : {}),
     };
     let result;
@@ -1153,8 +1253,9 @@ export async function prepareAstralLayerCore(
       committed: affected.length > 0,
       rebased,
       freshBaseline,
-      ...(composeCounts ? { compose: composeCounts } : {}),
+      ...(counts ? { compose: counts } : {}),
       ...(swap ? { swap } : {}),
+      ...(rebuilt ? { baseRebuilt: true } : {}),
       reconcile: reconcileEventsSince(saved, startedAt),
     });
   });

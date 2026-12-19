@@ -1634,6 +1634,11 @@ export function createRpfArchive(request) {
   return runRpfHelper({ ...request, mode: "create" });
 }
 
+/* Открывает ли архив именно помощник (`install-engine/base-open-check.js`): подготовка слоя спрашивает его об основе. */
+export function probeRpfArchiveWithHelper({ archivePath, ...request }) {
+  return runRpfHelper({ operations: [], ...request, mode: "probe", baseArchive: archivePath, writer: "helper" });
+}
+
 export function probeRpfArchive({ archivePath, ...request }) {
   if (composeOnEngine("probe"))
     return runReadOnEngine(

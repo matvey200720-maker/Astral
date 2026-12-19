@@ -392,6 +392,13 @@ const WORDS = [
     "update.rpf повреждён или не от этой игры",
     "В нём нет реестра игры {file} — так бывает, если update.rpf подменили файлом под другую версию GTA V или он скачался не целиком. Проверьте целостность файлов игры: {verify} Моды из update.rpf при этом пропадут. Затем перезапустите Astral и нажмите «Повторить».",
   ],
+  /* Помощник RPF не открывает update.rpf игры (`Archive update.rpf cannot be opened: … no game key decrypts`, журнал игрока 1.0.40 и
+     1.0.41) или так же отказала подготовка (`ASTRAL_FOREIGN_BASE`, `install-engine/base-open-check.js`); имя кнопки — в `refineForeignBase`. */
+  [
+    "foreign-base",
+    "Файл игры update.rpf заменён другой сборкой",
+    "Astral не может открыть такой файл. Откройте Настройки → Игра → {reset} и после этого не возвращайте свой update.rpf. В игру ничего не записано.",
+  ],
   [
     "foreign-archive",
     "Архив игры переделан другой сборкой",
@@ -772,6 +779,7 @@ const RULES = [
     "archive-full",
     /too large for the RPF7 table of contents|too many file names for the RPF7 table of contents/i,
   ],
+  ["foreign-base", /ASTRAL_FOREIGN_BASE|Archive update\.rpf cannot be opened:[^\n]*no game key decrypts/i],
   [
     "foreign-archive",
     /Архив игры переделан другой сборкой|Ядро эффектов \S+ не собрано: YPT|CodeWalker\.GameFiles\.YptFile\.Load|CodeWalker\.GameFiles\.Particle\w+\.Read|YPT could not be decoded|некуда лечь\. Скорее всего core\.ypt заменён редуксом/i,
@@ -1438,7 +1446,13 @@ function refineArchiveFull({ text, reason, advice, code }) {
   return { reason, advice: `${numbers}${tail}` };
 }
 
+// Имя операции сброса — то же, что на кнопке «Настройки → Игра».
+function refineForeignBase({ reason, advice, code }) {
+  return { reason, advice: advice.replace("{reset}", trIn(code, KEY_ROOM_RESET)) };
+}
+
 const REFINERS = new Map([
+  ["foreign-base", refineForeignBase],
   ["archive-keys-damaged", refineKeysDamaged],
   ["archive-full", refineArchiveFull],
   ["game-file-missing", refineGameFolder],

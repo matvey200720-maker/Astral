@@ -2377,6 +2377,7 @@ spiritsrow.yft
 v_10_liquorporn.ydr
 v_10_liquorstorebeerstacks.ydr
 v_10_lquorbeerstackshope.ydr
+v_10_price_note.ydr
 v_ret_ml_6bottles.yft
 v_ret_ml_beeram.yft
 v_ret_ml_beerbar.yft
@@ -2463,6 +2464,7 @@ v_51_counter.ydr
 v_51_det_back.ydr
 v_51_masks.ydr
 v_51_masks01.ydr
+v_51_posters.ydr
 v_51_v_clothlo2_txd+hi.ytd
 v_51_v_clothlo2_txd.ytd
 v_51_v_shadowmap.ydr

@@ -3,6 +3,7 @@ import { healCarrierHosts } from "@modovik/install-engine/carrier-host-heal.js";
 import {
   composeRpfArchive,
   probeRpfArchive,
+  probeRpfArchiveWithHelper,
   provideLegacyDlcList,
   provideUpdateContentXml,
   resolveRpfHelperExecutable,
@@ -54,6 +55,8 @@ export async function provisionAstralLayer({
     dlcListProvider: helper ? provideLegacyDlcList : null,
     rpfComposer: helper ? composeRpfArchive : null,
     rpfProbe: helper ? probeRpfArchive : null,
+    /* Основу, которую помощник не открывает, подготовка переписывает движком или отказывает словами (`base-open-check.js`). */
+    helperProbe: helper ? probeRpfArchiveWithHelper : null,
     materializers: ENTRY_MATERIALIZERS,
     assertRuntimeSafety,
     onProgress,

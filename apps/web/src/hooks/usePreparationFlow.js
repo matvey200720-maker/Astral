@@ -65,6 +65,8 @@ export function usePreparationFlow({
   onHeavyShells = null,
   /* Работы «Арена» с моделью зала не со штатным строением (сборка до 20.11.2026, Majestic её не принимает): `[{ set, modId, names }]`. */
   onRebuiltShells = null,
+  /* Файл игры заменён другой сборкой и не открывается (`base-open-check.js`): сырой отказ подготовки, слова — у всплывашки. */
+  onForeignBase = null,
 }) {
   const preparationRun = useRef("");
   /* `stopWait` — ожидание выхода игры (`game-exit-wait.js`); `waitLogged` — строка «ждём выхода игры» в журнале одна на ожидание. */
@@ -76,6 +78,8 @@ export function usePreparationFlow({
   heavyShellsRef.current = onHeavyShells;
   const rebuiltShellsRef = useRef(onRebuiltShells);
   rebuiltShellsRef.current = onRebuiltShells;
+  const foreignBaseRef = useRef(onForeignBase);
+  foreignBaseRef.current = onForeignBase;
   const [preparation, setPreparation] = useState({
     status: "idle",
     progress: 0,
@@ -219,6 +223,9 @@ export function usePreparationFlow({
           ? { status: "stock" }
           : actual.astralLayer || null;
         const layerDetail = describeAstralLayer(astralLayer, language);
+        /* Док подготовки скрыт (`product-v5.css`), а подготовка остаётся «готово»: без всплывашки человек не узнал бы, почему установки откажут. */
+        if (astralLayer?.status === "unavailable" && /ASTRAL_FOREIGN_BASE/.test(String(astralLayer.reason || "")))
+          foreignBaseRef.current?.(String(astralLayer.reason));
         if (layerDetail) {
           steps = steps.map((step) =>
             step.id === "profile" ? { ...step, detail: layerDetail } : step,

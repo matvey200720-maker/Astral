@@ -275,6 +275,30 @@ export function shopsImageAssets(input) {
 export const shopsEmblemDecals = (input) => outsideEmblemDecals(normalizeShopsProject(input).outside);
 
 /**
+ * Модели, где кроме товара есть постройка: прилавок, стеллаж, стойка с одеждой, витрина. Набор их не прячет. Прятать
+ * целиком значило бы убрать с глаз укрытие, чья преграда остаётся в статике помещения: сквозь прилавок стало бы видно,
+ * а кассы и подписи повисли бы в воздухе (кадры захода 19.12.2026). Товар из первой части списка убирают слои
+ * «Магазины» оптимизации — тем же нажатием «Убрать товар». Во второй части слоёв нет: витрины, подиум, стол, прилавок
+ * и стёкла прилавков остаются как в игре.
+ */
+export const SHOP_STRUCTURE_MODELS = Object.freeze(
+  new Set([
+    ...["v_22_bullets", "v_22_merch01", "v_22_wallguns", "v_7_handguns", "v_7_shirts", "v_7_wallguns"],
+    ...["v_51_clothes04", "v_51_clothing01", "v_51_clothing02", "v_51_clothing03", "v_51_clothing04", "v_51_clothing05"],
+    ...["v_51_clothing06", "v_51_clothing07", "v_51_clothing08", "v_51_masks", "v_51_masks01", "v_52_clothing01"],
+    ...["v_52_clothing02", "v_52_clothing04", "v_52_clothing05", "v_52_clothing07", "v_52_clothing08", "v_52_clothing09"],
+    ...["v_52_clothing12", "v_52_displayfront", "v_52_puffa", "v_52_shirts", "v_52_varsity", "v_53_cglassshalves"],
+    ...["v_53_windowdisplays", "v_68_donuts", "v_68_mags", "v_ret_247_donuts", "v_ret_247_lottery"],
+    /* Кресла парикмахерской — не товар: на них висят мелочи, и за ними можно укрыться. */
+    ...["v_serv_bs_barbchair2", "v_serv_bs_barbchair3", "v_serv_bs_barbchair5"],
+    /* Слоёв «Магазины» для них нет: это одна постройка (витрины, стол, тату-угол, прилавок оружейного без стволов). */
+    ...["v_53_displaycases", "v_53_maindisplay", "v_52_disp_table01", "v_49_tat2stuff", "v_22_handguns"],
+    ...["003", "004", "005", "009", "010", "011", "1", "2", "3", "4", "5", "6", "7", "8"].map((n) => `v_22_merchglass${n}`),
+    ...["003", "004", "005", "009", "010", "011", "1", "2", "3", "4", "5", "6", "7", "8"].map((n) => `v_7_merchglass${n}`),
+  ]),
+);
+
+/**
  * Номера сущностей помещения, что уходят из игры: вещи убранных групп и
  * убранные по одной. `[{ index, model, group }]` по возрастанию номера.
  */
@@ -283,7 +307,7 @@ export function shopHiddenItems(input, interiorId) {
   const interior = shopInterior(interiorId);
   const groups = new Set(look.hidden);
   const removed = new Set(look.removed);
-  return (interior?.items || []).filter((item) => groups.has(item.group) || removed.has(item.index)).sort((a, b) => a.index - b.index);
+  return (interior?.items || []).filter((item) => (groups.has(item.group) && !SHOP_STRUCTURE_MODELS.has(item.model)) || removed.has(item.index)).sort((a, b) => a.index - b.index);
 }
 
 /** Рамка модели вещи или каталога замены: `{ min, max, bz, size }` (м, в осях модели) или `null`. */

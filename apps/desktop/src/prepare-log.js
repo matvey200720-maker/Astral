@@ -95,6 +95,9 @@ export function prepareLogEntries({ result, before = null, after = null, seconds
       source: SOURCE,
       message: `подготовка игры: слой Astral не подготовлен (${secondsText(seconds)}) — ${result.reason ? String(result.reason).slice(0, 600) : "причина не названа"}`,
     });
+  /* Чужой `update.rpf`, который помощник не открывает (`install-engine/base-open-check.js`): пересобрано и без подмены живого файла. */
+  if (result.baseRebuilt)
+    entries.push({ level: "warn", source: SOURCE, message: "подготовка игры: помощник RPF не открывал основу update.rpf — движок переписал её" });
   if (result.swap?.outside)
     entries.push({
       level: "warn",

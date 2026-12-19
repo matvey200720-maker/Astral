@@ -15,8 +15,8 @@
  *                  `apps/desktop/src/stock-reset/stock-manifest.js`). Только там, где живой архив чужой по определению: первая
  *                  подготовка без следов самого Astral и подмена снаружи (после наших же правок размер штатному не равен).
  *
- * Признак держится, пока основа та же: его ставит и снимает только такое событие (первая основа, подмена снаружи) — проверка
- * файлов магазином возвращает штатный архив, подготовка снимает новую основу, признак уходит сам.
+ * Ставит признак только такое событие (первая основа, подмена снаружи); прежний держится, пока основа по числам такая же
+ * чужая (`carriedForeignBase`): проверка файлов магазином или сброс возвращают штатный архив — признак уходит сам.
  */
 
 /** Разница в размере и мёртвое место, с которых архив считается чужим: те же 16 МБ, что у строки журнала. */
@@ -59,6 +59,36 @@ export function foreignBaseVerdict({
     ...(sizeKnown ? { stockBytes: Math.round(stockBytes) } : {}),
     at,
   };
+}
+
+/**
+ * Прежний признак на подготовке, которая новую основу не снимала. Основу между подготовками могла снять установка
+ * (`rebaseDirectUpdateIfNeeded`), подготовка этого не видит и переносила признак прежней: после «Сбросить GTA до стандартной»
+ * человеку снова советовали сброс (журнал игрока 1.0.41). Признак уходит, когда нынешняя основа по числам штатная: мёртвого
+ * места за порогом нет, а размер равен размеру штатного `update.rpf`; размер штатного неизвестен — когда основа сменилась.
+ *
+ * @param {object} input
+ * @param {object | null} input.previous прежний признак
+ * @param {{deadBytesBefore?: number} | null} [input.compose] счёт сборки над нынешней основой
+ * @param {number | null} [input.baseBytes] размер нынешней основы
+ * @param {number | null} [input.stockBytes] размер штатного `update.rpf`
+ * @param {boolean} [input.baseChanged] основа не та, что в прошлую подготовку
+ */
+export function carriedForeignBase({
+  previous,
+  compose = null,
+  baseBytes = null,
+  stockBytes = null,
+  baseChanged = false,
+}) {
+  if (!previous) return null;
+  const dead = compose?.deadBytesBefore;
+  if (finite(dead) && dead > FOREIGN_BASE_BYTES) return previous;
+  if (finite(baseBytes) && finite(stockBytes) && stockBytes > 0)
+    return Math.abs(baseBytes - stockBytes) > FOREIGN_BASE_BYTES
+      ? previous
+      : null;
+  return baseChanged ? null : previous;
 }
 
 /** Признак для ответа подготовки: сохранённый в состоянии слоя или `null`. */

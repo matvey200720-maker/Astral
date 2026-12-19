@@ -125,6 +125,9 @@ export const copyBaseline = (baseline, fallback = missingBaseline()) => {
     /* Основа очищена от записей Astral (`direct-base-cleanup.js`) и снята с
        живого архива с этим хешем. */
     ...(source?.withoutAstral === true ? { withoutAstral: true } : {}),
+    /* Основа переписана движком из самого файла человека (`base-open-check.js`): это не принятый
+       живой архив, и уборка своих записей не делает из неё новый «оригинал». */
+    ...(source?.rewritten === true ? { rewritten: true } : {}),
     /* Версия проверки сдвиговых записей (`healShiftEntries`): основа, прошедшая её, больше не проверяется. */
     ...(Number.isInteger(source?.shiftAudit) ? { shiftAudit: source.shiftAudit } : {}),
     /* Версия проверки копии на записи самого Astral (`pristine-astral.js`): копия с этой отметкой больше не читается. */

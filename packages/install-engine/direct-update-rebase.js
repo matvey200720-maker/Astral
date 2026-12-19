@@ -440,6 +440,9 @@ async function removeOwnEntriesFromAdoptedBase({
   const base = resource.compositionBase;
   const adopted = path.join(paths.bases, targetKey, "update-rebases");
   if (!base?.exists || base.withoutAstral === true || !base.path) return false;
+  /* Переписанная движком основа лежит в той же папке, но снята не с живого архива: уборка объявила бы
+     её «оригиналом», и «Вернуть GTA V без модов» отдал бы не файл человека. */
+  if (base.rewritten === true) return false;
   const relative = path.relative(
     path.resolve(adopted),
     path.resolve(base.path),

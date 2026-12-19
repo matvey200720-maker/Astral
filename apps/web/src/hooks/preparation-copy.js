@@ -1,12 +1,13 @@
 // Слова автомата подготовки GTA V на шести языках: preparationCopyFor(language) отдаёт дерево текстов
 // языка, describeAstralLayer и describeRockstarCopy собирают подпись шага (пустая строка — не менять).
 
-import { failureReason } from "../utils/installFailure.js";
+import { failureReason, humanFailure } from "../utils/installFailure.js";
 
 const LANGUAGES = ["ru", "uk", "en", "de", "pl", "fr"];
 const FALLBACK_LANGUAGE = "en";
 // Диск полон: слова про диск и сколько свободно — теми же словами, что у отказа установки (`utils/installFailure.js`), а не сырое ENOSPC (разбор 01.12.2026).
 const DISK_FULL_REASON = /ASTRAL_INSUFFICIENT_SPACE|ENOSPC|no space left/i;
+const FOREIGN_BASE_REASON = /ASTRAL_FOREIGN_BASE/;
 const LAYER_STATUSES = [
   "ready",
   "backup-only",
@@ -311,6 +312,12 @@ export function describeAstralLayer(layer, language) {
   if (!layer || typeof layer !== "object") return "";
   const words = preparationCopyFor(language).layer;
   const status = layer.status;
+  /* Файл игры заменён другой сборкой и не открывается (`base-open-check.js`): целиком словами семейства отказа, с тем, что нажать. */
+  if (
+    status === "unavailable" &&
+    FOREIGN_BASE_REASON.test(String(layer.reason || ""))
+  )
+    return humanFailure({ message: String(layer.reason) }, language);
   if (status === "unavailable")
     return layer.reason
       ? words.unavailable(

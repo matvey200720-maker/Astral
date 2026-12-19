@@ -268,11 +268,40 @@ export const SHELF_GOODS_MODELS = Object.freeze([
  * Правила по отдельным файлам сверх общих (14.12.2026, кадры «после» Ponsonbys): `goods` — ещё сетки-товар
  * только этого файла (текстура общая с мебелью, а здесь это головные уборы, манжеты и подошвы на подставках),
  * `pieces` — мелкие куски оснастки (текстура сетки, самый большой размер куска в метрах), от которой без вещей
- * остались одни штифты на пустом месте. Ложатся в запись файла в описи как есть.
+ * остались одни штифты на пустом месте, `keep` — сетки, что в этом файле остаются вопреки общему списку:
+ * на них стоит то, что не убирается. Ложатся в запись файла в описи как есть.
+ *
+ * Правило (19.12.2026): вещь и то, на чём она стоит, уходят вместе или остаются вместе. Что повисло, находит
+ * `scripts/lib/shelf-support.mjs` (тест — `tests/shelf-support.game.js`).
  */
 export const SHELF_FILE_RULES = Object.freeze({
   "v_53_clothesbits.ydr": Object.freeze({
     goods: Object.freeze([{ match: "^ah_clohipans2$" }]),
+    /* Крючки вешалок: без пиджаков висят в воздухе. */
+    pieces: Object.freeze([{ match: "^ah_shinymet$", maxSize: 0.26 }]),
+  }),
+  /* Витрины: вешалки без пиджаков висят в воздухе. */
+  "v_53_windowdisplays.ydr": Object.freeze({
+    goods: Object.freeze([{ match: "^km_v_ps_hanger$" }]),
+  }),
+  /* Ценники на убранной одежде. */
+  "v_51_posters.ydr": Object.freeze({
+    pieces: Object.freeze([
+      { match: "^gz_v_cl_lowposters$", maxSize: 0.1 },
+      { match: "^gz_v_cl_posters02$", maxSize: 0.16 },
+    ]),
+  }),
+  /* Ценник винного на убранном штабеле. */
+  "v_10_price_note.ydr": Object.freeze({
+    goods: Object.freeze([{ match: "^ah_liquorpricenote$" }]),
+  }),
+  /* Коробки в подсобке тира остаются: на них лежат папки и бумаги, и за ними можно укрыться. */
+  "v_7_officestuff.ydr": Object.freeze({
+    keep: Object.freeze([{ match: "^gz_v_tp_cardbox01$" }]),
+  }),
+  /* Штыри под убранными наушниками. */
+  "v_7_recposters.ydr": Object.freeze({
+    goods: Object.freeze([{ match: "^gz_v_ct_metal01_256$" }]),
   }),
   "v_53_cglassshalves.ydr": Object.freeze({
     goods: Object.freeze([{ match: "^prop_dummy_01$" }]),
@@ -350,6 +379,11 @@ export const SHELF_OUTSIDE_FILES = Object.freeze([
     name,
     at: SHELF_OUTSIDE_DIRS.sports + name,
   })),
+  /* Ценники Binco: в сценах магазинов этой модели нет, а одежда под ними убирается. */
+  {
+    name: "v_51_posters.ydr",
+    at: "x64h.rpf:levels/gta5/interiors/v_int_51.rpf/v_51_posters.ydr",
+  },
   {
     name: "prop_detergent_01b.ydr",
     at: `${SHELF_OUTSIDE_DIRS.fastfood}prop_detergent_01b.ydr`,

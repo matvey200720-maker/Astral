@@ -78,9 +78,15 @@ function goodsTest(strip) {
  * которую нельзя вычёркивать по всей игре (общая тёмная древесина, а в этом файле — головные уборы и подошвы).
  */
 function fileGoodsTest(strip, file) {
-  const base = goodsTest(strip);
+  const common = goodsTest(strip);
+  /* `file.keep` — сетки, что в этом файле остаются: на них стоит то, что не убирается. */
+  const kept = (file.keep || []).map((rule) => new RegExp(rule.match, "i"));
+  const base = kept.length
+    ? (mesh) =>
+        common(mesh) && !kept.some((re) => re.test(String(mesh.texture)))
+    : common;
   if (!file.goods?.length) return base;
-  const extra = file.goods.map((rule) => ({
+  const extra = (file.goods || []).map((rule) => ({
     re: new RegExp(rule.match, "i"),
     min: Number(rule.minVertices) || 0,
     max: Number(rule.maxVertices) || Infinity,
@@ -126,7 +132,8 @@ function repack(bytes, resource) {
 
 /**
  * `file` — запись описи (`name`, `strip: "goods" | "shadow" | "blank" | "shadowmap" | "mlo"`), `strip` — правила описи.
- * `goods` у записи — ещё сетки-товар только этого файла, `pieces` — мелкие куски оснастки без вещей (см. `fileGoodsTest`, `piecesTest`).
+ * `goods` у записи — ещё сетки-товар только этого файла, `keep` — что остаётся вопреки общему списку, `pieces` — мелкие куски
+ * оснастки без вещей (см. `fileGoodsTest`, `piecesTest`).
  * `shadowmap` — словарь с теневой картой комнаты: светлые пятна теней вещей стираются из текстуры.
  * `mlo` — файл типов интерьера (`ytyp`): вещи из `file.hide` прячутся в таблице интерьера `file.mlo` (дальность 1 см).
  * `blank` — текстуры с картинкой вещей (одежда на щитах лотка) перерисовываются на месте: остаётся фон.

@@ -602,3 +602,13 @@ export function thinSmallPieces(resource, { kind = "ydr", small }) {
   }
   return { empty: false, removed, kept };
 }
+
+/* Связные куски модели — проверке «ничего не повисло» (`scripts/lib/shelf-support.mjs`). */
+export {
+  drawableAt,
+  geometriesOf,
+  modelsOf,
+  pieces,
+  positionsOf,
+  shaderTextures,
+};
