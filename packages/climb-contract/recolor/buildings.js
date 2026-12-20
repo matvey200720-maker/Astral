@@ -513,6 +513,48 @@ function textSourcePlans(project, place) {
   });
 }
 
+/*
+ * Дальняя модель (до 220 м) несёт MEGA MALL и таблички вырезами со своей копии
+ * листа: убранное вырезают из неё так же, как из листа вблизи. Замер по игре
+ * 19.12.2026 (256×256): строки 0–110 — MEGA MALL, 113–176 — белая Carson SELF
+ * STORAGE, 181–228 — синяя Carson (слева) и ENTRANCE (справа), 234–252 — синие
+ * буквы SELF STORAGE. Куски названы по целям на стенах здания: дальний лист —
+ * копия здания, пилоны у дороги — отдельные модели.
+ */
+const lodPiece = (x0, y0, x1, y1) => Object.freeze({ rect: Object.freeze([x0, y0, x1, y1]), swap: false, flipU: false, flipV: false });
+const MALL_LOD_SHEET = Object.freeze({
+  file: "sc1_22_lod.ytd",
+  at: "x64k.rpf:levels/gta5/_citye/scentral_01/sc1_22.rpf/sc1_22_lod.ytd",
+  texture: "sc1_22_cutout_lodsc1_22_cutout_lod_a",
+});
+const HIDDEN_LOD_PIECES = Object.freeze({
+  megamall: Object.freeze({
+    title: { sheet: MALL_LOD_SHEET, islands: [lodPiece(0, 0, 1, 0.4336)] },
+    "storage-walls": { sheet: MALL_LOD_SHEET, islands: [lodPiece(0, 0.4336, 1, 0.698)] },
+    "storage-blue": { sheet: MALL_LOD_SHEET, islands: [lodPiece(0, 0.698, 0.4375, 0.9023), lodPiece(0, 0.9023, 1, 1)] },
+    entrance: { sheet: MALL_LOD_SHEET, islands: [lodPiece(0.4375, 0.698, 1, 0.9023)] },
+  }),
+});
+
+/** Дальние копии листов, из которых вырезаются убранные надписи и таблички: `[{ file, at, texture, islands }]`. */
+export function buildingHiddenLodSheets(input, place) {
+  const project = normalizeBuildingProject(place, input);
+  const pieces = HIDDEN_LOD_PIECES[place] || {};
+  /* Убрана на каждом своём месте стен; надпись стен — своим правилом (`RETIRED_TITLES`). */
+  const hidden = buildingTextTargets(place)
+    .filter((target) => target.id !== TITLE_TARGET && target.places.every((spot) => buildingSpotSettings(project, target, spot)?.mode === "hidden"))
+    .map((target) => target.id);
+  if (retiredTitleHidden(place, project.title)) hidden.unshift("title");
+  const out = new Map();
+  for (const key of hidden) {
+    const piece = pieces[key];
+    if (!piece) continue;
+    if (!out.has(piece.sheet.texture)) out.set(piece.sheet.texture, { ...piece.sheet, islands: [] });
+    out.get(piece.sheet.texture).islands.push(...piece.islands);
+  }
+  return [...out.values()];
+}
+
 /** Источники, где облики целей разошлись (`plates`): `Set` ключей `title`, `sign:<id>`. */
 export function buildingSplitSources(input, place) {
   const project = normalizeBuildingProject(place, input);
@@ -551,6 +593,22 @@ export function buildingClearedRegions(input, place) {
  * `text` — свой текст, `blank` — «Убрать» у листа без прозрачности (плашка
  * цветом). Картинку `text` рисует окно (`key`).
  */
+/* Стена с баннером или цветом, под полотном которой лежит место (мерки те же, что у печати `buildingSidePrints`). */
+function sideOverSpot(project, place, spot) {
+  for (const [id, item] of Object.entries(project.sides)) {
+    const side = buildingSide(place, id);
+    if (!side || sideIsStock(item)) continue;
+    const n = side.normal;
+    if (spot.normal[0] * n[0] + spot.normal[1] * n[1] + spot.normal[2] * n[2] < 0.9) continue;
+    const d = [0, 1, 2].map((axis) => spot.point[axis] - side.point[axis]);
+    const depth = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+    const across = Math.abs(d[1] * n[0] - d[0] * n[1]);
+    if (depth < -1 || depth > 0.5 || across > (side.width + spot.width) / 2 || Math.abs(d[2]) > (side.height + spot.height) / 2) continue;
+    return { item, depth, normal: n };
+  }
+  return null;
+}
+
 export function buildingTextPlates(input, place) {
   const project = normalizeBuildingProject(place, input);
   const out = [];
@@ -562,6 +620,11 @@ export function buildingTextPlates(input, place) {
         const stock = !settings || textIsStock(settings);
         const kind = stock ? (plan.opaque ? null : "restore") : settings.mode === "hidden" ? (plan.opaque ? "blank" : null) : "text";
         if (!kind) continue;
+        /* Баннер или цвет стены без «надписей поверх» закрывает это место: своя плашка шла в 6 мм за полотном,
+           спорила с ним и проступала издалека (случай игрока, 19.12.2026). С «Вкл.» плашка встаёт от грани. */
+        const over = sideOverSpot(project, place, spot);
+        if (over && !over.item.signs) continue;
+        const lift = over && over.depth < 0 ? -over.depth : 0;
         out.push({
           key: `mark:${target.id}:${spot.regionIndex}:${spot.placeIndex}`,
           kind,
@@ -573,7 +636,7 @@ export function buildingTextPlates(input, place) {
           lines: settings && kind === "text" ? islandTextLines(settings, target.lines, target, spot) : null,
           vertical: target.vertical,
           opaque: plan.opaque,
-          point: spot.point,
+          point: lift ? spot.point.map((value, axis) => value + over.normal[axis] * lift) : spot.point,
           normal: spot.normal,
           width: spot.width,
           height: spot.height,
@@ -782,14 +845,19 @@ export function createBuildingProject(place) {
 /*
  * Своя надпись вместо букв MEGA MALL на стенах Мегамолла снята по слову
  * владельца (05.10.2026: «функционал „надпись Мегамолл на стенах здания“
- * убери — он не нужен»). Буквы на стенах остаются как в игре; свой текст на
- * стенах — инструментом «Текст» (общая система надписей), пилон у дороги —
- * в «Табличках», объёмные буквы DAVIS MEGA MALL — в «Надписи».
+ * убери — он не нужен»). Свой текст на стенах — инструментом «Текст» (общая
+ * система надписей), пилон у дороги — в «Табличках», объёмные буквы DAVIS
+ * MEGA MALL — в «Надписи». Убрать штатные буквы можно (слово владельца
+ * 19.12.2026: такие надписи должны убираться), поэтому видов два: «как в
+ * игре» и «убрана».
  */
 const RETIRED_TITLES = new Set(["megamall"]);
 
 /** Снята ли своя надпись места вместо штатных букв на стенах. */
 export const buildingTitleRetired = (place) => RETIRED_TITLES.has(place);
+
+/* Убрана ли снятая надпись: единственный вид, кроме «как в игре». */
+const retiredTitleHidden = (place, title) => RETIRED_TITLES.has(place) && plain(title).mode === "hidden";
 
 /** Работа места в порядке; лишние поля отбрасываются молча. */
 function buildingItemsOf(place, source) {
@@ -833,6 +901,8 @@ function normalizeBuildingProjectRaw(place, input) {
   const sourcePlaces = plain(source.signPlaces);
   for (const target of buildingTextTargets(place)) {
     if (target.places.length < 2) continue;
+    /* Убранная надпись стен уходит целиком: своя запись отдельного места не оставляет там букв. */
+    if (target.id === TITLE_TARGET && retiredTitleHidden(place, source.title)) continue;
     for (const spot of target.places) {
       const key = buildingSignPlaceKey(target.id, spot);
       const raw = sourcePlaces[key];
@@ -852,7 +922,7 @@ function normalizeBuildingProjectRaw(place, input) {
     title: {
       ...normalizeText(source.title, { style: "classic", colour: "#f0a8a8", outline: "#3a1f1f", ...titleDefaults }),
       ...normalizeTitlePlace(place, source.title),
-      ...(RETIRED_TITLES.has(place) ? { mode: "standard" } : {}),
+      ...(RETIRED_TITLES.has(place) ? { mode: retiredTitleHidden(place, source.title) ? "hidden" : "standard" } : {}),
     },
     signs,
     signPlaces,

@@ -125,6 +125,8 @@ function buildingLayout(place) {
   const boards = buildingBillboards(place);
   const title = buildingTitle(place);
   const titleOwn = title && !buildingTitleRetired(place) ? title : null;
+  /* Штатная надпись без своего текста (MEGA MALL): строка с глазиком — видна или убрана. */
+  const titleHide = title && buildingTitleRetired(place) ? title : null;
   const letters = buildingSigns(place).filter(
     (sign) => sign.tool === "title" && sign.covers?.length,
   );
@@ -163,7 +165,7 @@ function buildingLayout(place) {
     ...parts.map((id) => `part:${id}`),
     ...sides.map((side) => `side:${side.id}`),
     ...boards.map((board) => `board:${board.id}`),
-    ...(titleOwn ? ["title"] : []),
+    ...(titleOwn || titleHide ? ["title"] : []),
     ...letters.map((sign) => `letters:${sign.id}`),
     ...signs.map((entry) => `sign:${entry.id}`),
     "texts",
@@ -179,6 +181,7 @@ function buildingLayout(place) {
     sides,
     boards,
     titleOwn,
+    titleHide,
     letters,
     signs,
     presets,
@@ -515,7 +518,7 @@ export default function BuildingLayersV1({
         project.billboards[board.id]?.mode === "image" &&
         Boolean(project.billboards[board.id].image?.asset),
     ),
-    layout.titleOwn ? textChanged(project.title) : false,
+    layout.titleOwn || layout.titleHide ? textChanged(project.title) : false,
     ...layout.letters.map((sign) => textChanged(project.signs[sign.id])),
     ...layout.signs.map((entry) => textChanged(project.signs[entry.id])),
     Object.keys(project.signPlaces || {}).length > 0,
@@ -669,8 +672,30 @@ export default function BuildingLayersV1({
           })}
         </V1Group>
       ) : null}
-      {layout.titleOwn || layout.letters.length || layout.signs.length ? (
+      {layout.titleOwn ||
+      layout.titleHide ||
+      layout.letters.length ||
+      layout.signs.length ? (
         <V1Group title={tr("Надписи и таблички")}>
+          {layout.titleHide
+            ? (() => {
+                const row = textRow(
+                  "title",
+                  tr(layout.titleHide.label),
+                  layout.titleHide.text || "",
+                  project.title,
+                  (patch) => onTitle(patch, "Надпись: режим"),
+                );
+                return (
+                  <V1Row
+                    id="title"
+                    thumb={<TextAa aria-hidden="true" />}
+                    {...row}
+                    menu={{ ...row.menu, onColor: undefined }}
+                  />
+                );
+              })()
+            : null}
           {layout.titleOwn ? (
             <V1Row
               id="title"

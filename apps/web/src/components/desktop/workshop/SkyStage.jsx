@@ -320,6 +320,9 @@ export default function SkyStage({
   onDayPlaying = null,
   /* Шейдер собран и первый кадр неба нарисован: каталог проявляет сцену поверх фото. У мастерской `null`. */
   onReady = null,
+  /* Колесо над кадром — приближение. В кадре страницы мода (`InlinePreview`, 19.12.2026) `false`: небо занимает почти весь кадр, и колесо
+     над ним уходит странице, как над моделью ствола; в окне предпросмотра и в мастерской приближение остаётся. */
+  wheelZoom = true,
 }) {
   useTr();
   const canvasRef = useRef(null);
@@ -509,7 +512,7 @@ export default function SkyStage({
    */
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return undefined;
+    if (!canvas || !wheelZoom) return undefined;
     const onWheel = (event) => {
       event.preventDefault();
       const delta = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
@@ -528,7 +531,7 @@ export default function SkyStage({
       canvas.removeEventListener("wheel", onWheel);
       unmarkWheel();
     };
-  }, [failure]);
+  }, [failure, wheelZoom]);
 
   function startDrag(event) {
     if (event.button !== 0 && event.button !== 2) return;

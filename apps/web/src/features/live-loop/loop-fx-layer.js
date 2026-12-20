@@ -75,7 +75,8 @@ export function createLoopFxStage({ canvas, share = true, sprites = () => ({}), 
   const renderer = createPtfxRenderer({ canvas, lighting, share });
   const cameraPosition = () => renderer.camera.position;
   const fx = createShotFx({ bank, renderer, cameraPosition });
-  const hits = createFrameHitFx({ bank: hitBank, cameraPosition, sprites });
+  /* Угол обзора — камеры плиты петли (`fovY` кадра игры): от него вес LOD попадания. */
+  const hits = createFrameHitFx({ bank: hitBank, cameraPosition, cameraFov: () => renderer.camera.fov, sprites });
   const lookup = (name) => fx.lookup(name) || hits.lookup(name);
 
   const syncMeshes = () => renderer.setMeshes({ ...coreMeshes, ...hits.meshes() });

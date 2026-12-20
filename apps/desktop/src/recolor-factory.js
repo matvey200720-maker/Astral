@@ -82,6 +82,7 @@ import { hideGrimeDecals } from "./recolor-grime.js";
 import { buildLodFiles, createLookField, nearPlateTriangles } from "./recolor-lod.js";
 import { patchResourceTextures } from "./recolor-textures.js";
 import { texturePayload } from "./texture-payload.js";
+import { among, everySheet, readOverNeighbour, shownSheets } from "./recolor-stock.js";
 import { inflateResource } from "@modovik/native-rs";
 
 const inflateRaw = inflateResource;
@@ -273,7 +274,7 @@ export async function buildFactoryFiles(input, resources, { game = null, images 
   };
   const readVanilla = async (name, location = FACTORY_VANILLA[name]) => {
     if (!game || !location) throw new Error(`Для отделки нужен штатный файл ${name} из вашей GTA V — подключите игру.`);
-    const vanilla = await game.read(location);
+    const vanilla = await readOverNeighbour(game, location, undefined, everySheet);
     if (!vanilla) throw new Error(`В вашей GTA V нет штатного файла ${name} — проверьте целостность игры.`);
     return vanilla;
   };
@@ -328,7 +329,7 @@ export async function buildFactoryFiles(input, resources, { game = null, images 
       for (const location of [item.at, item.hidr].filter(Boolean)) {
         const name = location.split("/").pop().toLowerCase();
         if (shipped.has(name)) continue;
-        const bytes = await game.read(location).catch(() => null);
+        const bytes = await readOverNeighbour(game, location, undefined, everySheet).catch(() => null);
         if (!bytes) continue;
         let done;
         try {
@@ -352,7 +353,7 @@ export async function buildFactoryFiles(input, resources, { game = null, images 
   for (const decal of FACTORY_OVERLAY_DECALS) {
     if (!factoryOverlayDecalHidden(project, decal.texture)) continue;
     const already = files.find((file) => file.name === decal.file);
-    const base = already ? already.bytes : game && FACTORY_VANILLA[decal.file] ? await game.read(FACTORY_VANILLA[decal.file]).catch(() => null) : resources.get(decal.file);
+    const base = already ? already.bytes : game && FACTORY_VANILLA[decal.file] ? await readOverNeighbour(game, FACTORY_VANILLA[decal.file], among([decal.texture]), shownSheets).catch(() => null) : resources.get(decal.file);
     if (!base) continue;
     const cleaned = hideGrimeDecals(base, [decal.texture]);
     if (!cleaned.bytes) continue;
@@ -488,7 +489,7 @@ export async function buildFactoryLod(input, { game, resources, lod, images = ne
   for (const item of FACTORY_INVENTORY.factory.footprint || []) {
     /* Рельеф вокруг — не облик завода: вдали его листы не берут цвет корпуса. */
     if (!item.at || factoryTerrainModel(item.model)) continue;
-    const bytes = await game.read(item.at).catch(() => null);
+    const bytes = await readOverNeighbour(game, item.at, undefined, everySheet).catch(() => null);
     const drawable = bytes ? drawableFrom(item.at, bytes) : null;
     if (drawable) field.addDrawable(drawable, item.placement, lookOf("buildings", item.model));
   }

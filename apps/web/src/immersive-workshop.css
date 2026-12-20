@@ -360,13 +360,16 @@ html[data-theme] .weapon-viewer-dialog .weapon-viewer-header p {
   background: rgba(255, 255, 255, 0.09);
 }
 
+/* Заполнение во всю ширину, видимая часть — `scaleX` от левого края (`model-load-progress.js`): ход загрузки не меняет раскладку. */
 .weapon-viewer-progress i {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, #31d2c2, #838383);
   box-shadow: 0 0 18px rgba(179, 179, 179, 0.5);
-  transition: width 180ms ease;
+  transform-origin: left center;
+  transition: transform 180ms ease;
 }
 
 .weapon-viewer-state button {

@@ -76,7 +76,7 @@ export function usePartData(part, kind) {
       : loadPartPreview(part, kind);
     reading.then(
       (data) => alive && setState({ status: "ready", data, progress: null }),
-      (error) => alive && setState({ status: "failed", data: null, progress: null, reason: error?.message }),
+      (error) => alive && setState({ status: "failed", data: null, progress: null, reason: error?.code === "PART_ACCESS" ? "PART_ACCESS" : error?.message }),
     );
     return () => {
       alive = false;
@@ -120,14 +120,16 @@ function Waiting({ poster, shown, kind, note = "", progress = null, status = "lo
   );
 }
 
-/* Почему вида нет: «файлы не прочитаны» — только когда это правда. Эффект из своих частиц автора прочитан, но показать его пока нечем. */
-const failureText = (reason) =>
-  reason === "PREVIEW_OWN_EFFECT"
-    ? tr("Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает")
-    : tr("Файлы части не удалось прочитать — предпросмотра нет");
+/* Почему вида нет: «файлы не прочитаны» — только когда это правда. Эффект из своих частиц автора прочитан, но показать его пока нечем. Облако не выдало
+   разрешение на скачивание (`PART_ACCESS`, `part-workshop.js`) — файлы и не читались, причина — доступ (19.12.2026). */
+const FAILURE_TEXTS = {
+  PREVIEW_OWN_EFFECT: () => tr("Попадание этого мода — свои частицы автора: предпросмотр их пока не показывает"),
+  PART_ACCESS: () => tr("Нет доступа к файлам части: облако не выдало разрешение на скачивание — предпросмотра нет"),
+};
+const failureText = (reason) => (FAILURE_TEXTS[reason] ?? (() => tr("Файлы части не удалось прочитать — предпросмотра нет")))();
 
 /* Тело вида: его же ставит в кадр страницы мода `InlinePreview.jsx` (06.12.2026), без окна вокруг. */
-export function Body({ state, kind, language, slot, poster, shown, onShown, registerEscape }) {
+export function Body({ state, kind, language, slot, poster, shown, onShown, registerEscape, inline = false }) {
   useTr();
   const [photoGone, setPhotoGone] = useState(false);
   /* Вид отказался показывать: слова причины. Вид при этом снимается, а фото части остаётся. */
@@ -182,6 +184,7 @@ export function Body({ state, kind, language, slot, poster, shown, onShown, regi
                 onReady={onShown}
                 onFail={fail}
                 registerEscape={registerEscape}
+                inline={inline}
               />
             </div>
           </StageLoaderSkin.Provider>

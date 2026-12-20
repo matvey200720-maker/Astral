@@ -20,6 +20,11 @@ const powerOfTwo = (value, limit) => Math.min(limit, Math.max(16, 2 ** Math.ceil
 
 /* Большая сторона листа дальней копии: её видно только издалека. */
 export const FAR_PLATE_SHEET = 256;
+/* Дальний лист большой стены крупнее (19.12.2026, случай игрока): 256 точек на полотно ~100 м давали
+   крупные квадраты вместо надписи. Сторона — по 16 точек на метр большей стороны, от 256 до 1024. */
+export const FAR_PLATE_SHEET_MAX = 1024;
+const FAR_PLATE_DENSITY = 16;
+export const farPlateSheetLimit = (size) => Math.max(FAR_PLATE_SHEET, powerOfTwo(Math.max(0, ...(size || [])) * FAR_PLATE_DENSITY, FAR_PLATE_SHEET_MAX));
 
 /*
  * Дальняя копия — всегда своей моделью `<имя>_far` (падение 30.10.2026):
@@ -31,8 +36,9 @@ function withFarModel(plate) {
   if (!plate.far || plate.far.image || !plate.image) return plate;
   const width = plate.texture?.[0] || powerOfTwo(plate.image.width, 1024);
   const height = plate.texture?.[1] || powerOfTwo(plate.image.height, 1024);
-  const scale = Math.min(1, FAR_PLATE_SHEET / Math.max(width, height));
-  const texture = [powerOfTwo(width * scale, FAR_PLATE_SHEET), powerOfTwo(height * scale, FAR_PLATE_SHEET)];
+  const limit = farPlateSheetLimit(plate.size);
+  const scale = Math.min(1, limit / Math.max(width, height));
+  const texture = [powerOfTwo(width * scale, limit), powerOfTwo(height * scale, limit)];
   return { ...plate, far: { ...plate.far, image: plate.image, texture } };
 }
 

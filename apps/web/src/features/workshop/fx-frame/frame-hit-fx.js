@@ -8,7 +8,7 @@
  */
 import { EffectInstance, effectFrame, modelBatches, spriteBatches, trailBatches } from "@modovik/ptfx-runtime";
 import { PLACEMENTS, cloneName, createImpactClones } from "../../../components/desktop/workshop/ptfx/impact-clones.js";
-import { shotLod } from "../combat-stage/combat-schedule.js";
+import { hitLod } from "../combat-stage/combat-schedule.js";
 import { REBIND_BUDGET_MS, ageInstance } from "../combat-stage/combat-shot-fx.js";
 import { EXIT_DEPTH } from "./frame-shot-plan.js";
 import { createFrameWounds } from "./frame-wound.js";
@@ -36,9 +36,10 @@ const now = () =>(typeof performance !== "undefined" ? performance.now() : Date.
  * @param {object} options
  * @param {object} options.bank — банк листов клонов (`createTextureBank`)
  * @param {() => {x:number,y:number,z:number}} options.cameraPosition
+ * @param {() => number} options.cameraFov — вертикальный угол обзора камеры кадра, градусы (`fovV` кадра игры): от него вес LOD (`hitLod`)
  * @param {(zoneId: string, settings: object) => object} [options.sprites] — картинки слоёв зоны
  */
-export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) }) {
+export function createFrameHitFx({ bank, cameraPosition, cameraFov, sprites = () => ({}) }) {
   const clones = createImpactClones({ bank, sprites });
   /* Дырка от пули на теле — рана игры, а не эффект автора: она есть и у зоны без клона (`frame-wound.js`). */
   const wounds = createFrameWounds();
@@ -62,7 +63,7 @@ export function createFrameHitFx({ bank, cameraPosition, sprites = () => ({}) })
         /* Игра ставит ось Z входного эффекта против полёта пули — наружу к стрелку, выходного — по полёту, из спины. */
         frame: effectFrame({ origin: point, z: front ? direction : direction.map((value) => -value), up: [0, 0, 1] }),
         seed: seed + (front ? 0 : 101),
-        evolutions: { LOD: shotLod({ distance, lod: rule.lod }), angle: 0 },
+        evolutions: { LOD: hitLod({ distance, fov: cameraFov(), lod: rule.lod }), angle: 0 },
         speedByTarget: true,
         nearClip: true,
       });

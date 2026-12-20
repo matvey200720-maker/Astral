@@ -128,6 +128,9 @@ function useHeldRow() {
   return [node, setNode, held];
 }
 
+/* Доля ряда с кадром в окне, с которой он «целиком виден»: ведение в поле зрения не нужно (`reelInView`). */
+const REEL_SHOWN = 0.98;
+
 /* Городок на кадре таймцикла не запускается, пока открывается страница мода и пока кадры листают: раньше этих сроков его кадр не ставится вовсе. */
 const SKY_QUIET_MS = 1600;
 const SKY_SETTLE_MS = 1500;
@@ -444,8 +447,31 @@ export default function CardGallery({
    * а не вся галерея: лента миниатюр под кадром на 1600 × 900 в окно не входит, и `nearest` по всей галерее сдвигал страницу на ~40 px при каждом запуске,
    * уводя строку «Каталог · Редуксы / Установить» под гирлянду (16.12.2026). Кадр и так виден — страница стоит.
    */
+  /*
+   * Ряд с кадром целиком в окне — ехать некуда, и `scrollIntoView` не зовётся: он сам считает раскладку посреди смены кадра, а у ганпака вид встаёт на каждой
+   * смене ствола (профиль 19.12.2026: ~9 мс раскладки на смену при ×1, до ~36 мс при ×4 — тот самый долгий кадр смены). Виден ли ряд, знает наблюдатель
+   * пересечений: он отвечает после отрисовки и раскладку не дёргает. Нет наблюдателя или ответа ещё не было — по-старому, ряд ведётся в поле зрения.
+   */
+  const reelInView = useRef(false);
+  const hasFrames = count > 0;
   useEffect(() => {
-    if (!playing) return;
+    const frame = root.current?.querySelector(".xw-reel") || root.current;
+    if (!frame || typeof IntersectionObserver !== "function") return undefined;
+    const watch = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        reelInView.current = Boolean(entry?.isIntersecting) && entry.intersectionRatio >= REEL_SHOWN;
+      },
+      { threshold: [0, REEL_SHOWN] },
+    );
+    watch.observe(frame);
+    return () => {
+      watch.disconnect();
+      reelInView.current = false;
+    };
+  }, [hasFrames]);
+  useEffect(() => {
+    if (!playing || reelInView.current) return;
     const frame = root.current?.querySelector(".xw-reel") || root.current;
     frame?.scrollIntoView?.({ block: "nearest" });
   }, [playing]);
@@ -481,7 +507,11 @@ export default function CardGallery({
   return (
     <div
       ref={root}
-      className={`xw-gallery is-stage${count === 1 ? " is-single" : ""}${loneLoop ? " is-lone-loop" : ""}${playing ? " is-playing" : ""}`}
+      /* Вид идёт — признаком `data-playing`, а не классом `is-playing`: на этот класс в мастерской есть правило `.studio-preview-stage:not(.is-playing) *`,
+         и по нему смена класса у любого узла пересчитывает стили всего его поддерева. У галереи это ~450 узлов дважды на каждой смене ствола
+         (трасса 19.12.2026: 7–11 мс при ×1 на смену кадра — почти весь долгий кадр смены). */
+      className={`xw-gallery is-stage${count === 1 ? " is-single" : ""}${loneLoop ? " is-lone-loop" : ""}`}
+      data-playing={playing ? "" : undefined}
       role="group"
       aria-roledescription="carousel"
       aria-label={view.cardCopy.frames}

@@ -33,6 +33,7 @@ function InlineSession({ kind, part, language, poster = "", registerEscape = nul
         shown={shown}
         onShown={arrive}
         registerEscape={registerEscape}
+        inline
       />
       <div className="pv-inline-controls" ref={setSlot} />
     </div>

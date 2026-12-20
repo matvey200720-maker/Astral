@@ -22,7 +22,7 @@ const WEATHERS = Object.freeze(["CLEAR", "CLOUDS", "RAIN", "SNOW"]);
 const REGION = "GLOBAL";
 const DAY_PLAY = Object.freeze({ autoStart: true, loop: true });
 
-export default function SkyView({ data, slot, onReady }) {
+export default function SkyView({ data, slot, onReady, inline = false }) {
   useTr();
   const { project } = data;
   const [weather, setWeather] = useState("CLEAR");
@@ -89,6 +89,8 @@ export default function SkyView({ data, slot, onReady }) {
             dayPlay={DAY_PLAY}
             /* Первый кадр неба нарисован — окно проявляет сцену поверх фото (`PreviewWindow`). */
             onReady={onReady}
+            /* В кадре страницы мода колесо листает страницу, приближение — только в окне предпросмотра. */
+            wheelZoom={!inline}
           />
         )}
       </div>

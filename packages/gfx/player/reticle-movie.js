@@ -24,6 +24,14 @@ export const RETICLE_WEAPONS = Object.freeze([
 const HITMARKER = Object.freeze({ kill: 1, hit: 2 });
 /* `SET_RETICLE_LOCKON_TYPE`: −1 — нет цели, 2 — враг. */
 const LOCKON = Object.freeze({ none: -1, enemy: 2 });
+/*
+ * `SET_RETICLE_STYLE(0)` — цвет прицела в покое. Игра (строка `SET_RETICLE_STYLE` есть в GTA5.exe) красит им прицел и после смены оружия,
+ * и когда цель ушла: стиль 0 — `STYLES[0]`, а это тот самый массив `DEFAULT_COLOUR` из конструктора класса. Ветки `SET_RETICLE_LOCKON_TYPE`
+ * «нет цели» в стоке красят белым и кладут в `DEFAULT_COLOUR` новый белый массив, но `STYLES[0]` остаётся прежним. Поэтому мод, который
+ * поменял только цвет конструктора (vista, kl0my, size, rew… — бирюзовая точка), в игре бирюзовый в покое, красный на враге и снова
+ * бирюзовый, когда цель ушла (ролик автора kl0my, 19.12.2026). Без этого вызова проигрыватель показывал такие прицелы белыми.
+ */
+const STYLE_AT_REST = 0;
 /* Разброс после выстрела гаснет за столько тиков (30 в секунду). */
 const SPREAD_TICKS = 9;
 
@@ -123,7 +131,8 @@ export function reticleOrdinarySignature(bytes) {
 function framesSignature(bytes, sniper) {
   let player;
   try {
-    player = createReticleMovie(bytes);
+    /* Без стиля игры: отпечаток снимается так же, как до 19.12.2026 (сток — `af443d4b`), и цвет конструктора мода не делает стоковую оптику «своей». */
+    player = createReticleMovie(bytes, { gameStyle: false });
     player.start();
   } catch {
     return null;
@@ -157,7 +166,8 @@ export function hasOwnSniperReticle(bytes) {
 }
 
 /**
- * `bytes` — файл `hud_reticle.gfx`; опции: `hudColour(id) → [r, g, b, a] | null`, `weapon` — id из `RETICLE_WEAPONS`.
+ * `bytes` — файл `hud_reticle.gfx`; опции: `hudColour(id) → [r, g, b, a] | null`, `weapon` — id из `RETICLE_WEAPONS`, `gameStyle: false` — не слать
+ * `SET_RETICLE_STYLE(0)` (только отпечатки оптики: они снимались без него).
  * Игра: `INITIALISE` из кода корня, потом контейнер HUD зовёт `READY`, и только тогда у класса есть `reticleMC` (конструктор зовёт
  * `READY` до того, как `INITIALISE` подцепил `CONTENT`).
  */
@@ -169,13 +179,27 @@ export function createReticleMovie(bytes, options = {}) {
 
   const weaponOf = (id) => RETICLE_WEAPONS.find((weapon) => weapon.id === id) ?? null;
 
+  /* Цель и цвет покоя, как шлёт игра: на враге стиль, потом красная ветка цели; без цели — ветка «нет цели», потом стиль 0 поверх её белого. */
+  function applyLock() {
+    const style = () => {
+      if (options.gameStyle !== false) movie.call("SET_RETICLE_STYLE_EXTERNAL", STYLE_AT_REST);
+    };
+    if (state.target) {
+      style();
+      movie.call("SET_RETICLE_LOCKON_TYPE_EXTERNAL", LOCKON.enemy);
+    } else {
+      movie.call("SET_RETICLE_LOCKON_TYPE_EXTERNAL", LOCKON.none);
+      style();
+    }
+  }
+
   function setWeapon(id) {
     const weapon = weaponOf(id) ?? reticleWeaponsIn(movie)[0];
     if (!weapon) return;
     state.weapon = weapon;
     movie.call("SET_RETICLE_TYPE_EXTERNAL", weapon.hash, false, false, false, weapon.sniper);
     movie.call("SET_RETICLE_VISIBLE_EXTERNAL", true);
-    movie.call("SET_RETICLE_LOCKON_TYPE_EXTERNAL", state.target ? LOCKON.enemy : LOCKON.none);
+    applyLock();
   }
 
   function start() {
@@ -202,7 +226,7 @@ export function createReticleMovie(bytes, options = {}) {
     /** На цели — прицел врага, как при наведении на противника. */
     setTarget(on) {
       state.target = Boolean(on);
-      movie.call("SET_RETICLE_LOCKON_TYPE_EXTERNAL", state.target ? LOCKON.enemy : LOCKON.none);
+      applyLock();
     },
     /** Выстрел: разброс подскакивает и за ~0,3 с возвращается (`SET_RETICLE_ACCURACY`). У снайперок разброса нет. */
     shoot() {

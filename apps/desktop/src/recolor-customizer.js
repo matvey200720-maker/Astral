@@ -1536,7 +1536,9 @@ export function withNeighbours(game, neighbours) {
      и `close` — без имён файлов. `root` и `engineHooks` убраны: сборка билбордов движком (`billboards-engine-build.js`, `ASTRAL_BILLBOARDS_ENGINE=1`) читает игру по `game.root` сама и обошла бы соседа молча — с соседями идёт путь JS. */
   const has = async (at) => (neighbours.get(nameOf(at))?.at ? game.has(neighbours.get(nameOf(at)).at) : game.has(at));
   const sizeOf = async (at) => (neighbours.get(nameOf(at))?.at ? game.sizeOf(neighbours.get(nameOf(at)).at) : game.sizeOf(at));
-  return { ...game, read, has, sizeOf, root: undefined, engineHooks: undefined };
+  /* Штатный файл имени, что занято соседом: в чужой модели нашего листа может не быть (`recolor-billboards.js`); не занято — `null`. */
+  const stockRead = async (at) => (neighbours.get(nameOf(at))?.at ? game.read(at) : null);
+  return { ...game, read, has, sizeOf, stockRead, root: undefined, engineHooks: undefined };
 }
 
 export async function buildRecolorPackage(

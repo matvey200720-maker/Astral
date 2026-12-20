@@ -9,5 +9,6 @@ export const foamSentence = closedPart;
 export const hiddenKindsLine = closedPart;
 export const leftOutSentences = closedPart;
 export const magazineSentence = closedPart;
+export const modelFailedProblem = closedPart;
 export const packCardName = closedPart;
 export const rejectedReasons = closedPart;

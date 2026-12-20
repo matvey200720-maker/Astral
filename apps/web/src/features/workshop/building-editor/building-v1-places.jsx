@@ -188,26 +188,33 @@ export function SideV1({ place, side, project, onSide, onNotice }) {
                 onChange={(next) => set({ look: next }, "цвет")}
               />
             </V1Field>
-            <SegmentedControl
-              label={tr("Рельеф стены")}
-              size="sm"
-              options={ON_OFF()}
-              value={item.relief ? "on" : "off"}
-              onChange={(value) => set({ relief: value === "on" }, "рельеф")}
-            />
+            <V1Field label={tr("Рельеф стены")}>
+              <SegmentedControl
+                label={tr("Рельеф стены")}
+                size="sm"
+                options={ON_OFF()}
+                value={item.relief ? "on" : "off"}
+                onChange={(value) => set({ relief: value === "on" }, "рельеф")}
+              />
+            </V1Field>
           </>
         ) : null}
         {item.mode !== "standard" ? (
           <>
-            <SegmentedControl
-              label={tr("Надпись и таблички поверх")}
-              size="sm"
-              options={ON_OFF()}
-              value={item.signs ? "on" : "off"}
-              onChange={(value) =>
-                set({ signs: value === "on", signsSet: true }, "надпись поверх")
-              }
-            />
+            <V1Field label={tr("Надпись и таблички поверх")}>
+              <SegmentedControl
+                label={tr("Надпись и таблички поверх")}
+                size="sm"
+                options={ON_OFF()}
+                value={item.signs ? "on" : "off"}
+                onChange={(value) =>
+                  set(
+                    { signs: value === "on", signsSet: true },
+                    "надпись поверх",
+                  )
+                }
+              />
+            </V1Field>
             <Slider
               label={tr("Непрозрачность")}
               value={item.opacity}

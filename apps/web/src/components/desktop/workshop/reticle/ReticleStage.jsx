@@ -108,6 +108,10 @@ export default function ReticleStage({
   animation = null,
   /* Байты `hud_reticle.gfx` мода: прицел автора вместо прицела из настроек (только обычный прицел). */
   gfx = null,
+  /* Файл автора не исполнился: зовётся один раз. Слайд каталога без настроек прицела отказывает словами — нарисовать вместо файла образец нельзя. */
+  onGfxFail = null,
+  /* Проигрыватель нарисовал первый кадр файла автора. */
+  onGfxReady = null,
 }) {
   useTr();
   const language = useUiLanguage();
@@ -222,7 +226,11 @@ export default function ReticleStage({
                     matte
                     className="reticle-gfx-art"
                     onWeapons={setWeapons}
-                    onFail={() => setGfxFailed(true)}
+                    onReady={onGfxReady}
+                    onFail={() => {
+                      setGfxFailed(true);
+                      onGfxFail?.();
+                    }}
                   />
                 </Suspense>
               ) : null}

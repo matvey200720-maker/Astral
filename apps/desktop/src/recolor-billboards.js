@@ -227,8 +227,8 @@ export async function buildBillboardFiles(input, { game = null, images = new Map
   const report = { boards: changed.length, sheets: 0, files: 0, glow: 0, copies: 0, missing: [], oversize: [], keptTail: [] };
   const plan = billboardPlan(project);
   /* Листы файла — в пуле потоков: файл игры, облик работы и только его свои картинки. */
-  const paintViaJs = async (item) => {
-    const base = await game.read(item.at).catch(() => null);
+  const paintViaJs = async (item, read = game.read) => {
+    const base = await read(item.at).catch(() => null);
     if (!base) return { missing: [item.file] };
     const assets = new Set(item.sheets.flatMap(({ items }) => items.flatMap(({ look }) => [look.mode === "image" ? look.image.asset : "", billboardDrawingKey(look.drawing)]).filter(Boolean)));
     const payload = {
@@ -267,13 +267,21 @@ export async function buildBillboardFiles(input, { game = null, images = new Map
       onEngine = null;
     }
   }
-  const painted = await mapLimit(plan.files, FILE_JOBS, async (item, index) => {
+  const paintFile = async (item, index) => {
     const row = onEngine?.[index];
     if (!row || row.status === "fallback") return paintViaJs(item);
     if (row.status === "missing") return { missing: [item.file] };
     const missing = (row.missing || []).map((name) => `${item.file}: ${name}`);
     if (row.status === "unchanged") return { bytes: null, textures: [], sheets: 0, missing };
     return { bytes: row.bytes, textures: row.textures, sheets: row.sheets, missing };
+  };
+  const painted = await mapLimit(plan.files, FILE_JOBS, async (item, index) => {
+    const done = await paintFile(item, index);
+    if (!done.missing?.length || !game.stockRead) return done;
+    /* Под щитом лежит чужая копия без нашего листа (редукс заменил модель своей): красить в ней нечего, и вблизи остался бы чужой
+       щит при нашем вдали. Щиты ставятся позже и потому главнее: красим штатный файл. */
+    const stock = await paintViaJs(item, game.stockRead);
+    return stock.bytes && (stock.missing?.length || 0) < done.missing.length ? stock : done;
   });
   if (onEngine) {
     const states = onEngine.map((row) => row.status);

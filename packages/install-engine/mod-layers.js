@@ -81,3 +81,32 @@ export function supersedeInstalled(target, supersededIds, affectedPaths) {
 
 /* Пересчёт слоя слотов звука после снятия и установки слоёв банков (`audio-slot-layer.js`). */
 export { settleAudioSlotLayer } from "./audio-slot-layer.js";
+
+/*
+ * Плашки набора неделимы: вблизи игра берёт `…_marks_map.ymap`, вдали — `…_marks_map_lod.ymap`. Работа с ближней
+ * картой без дальней (собрана до дальних копий) легла бы поверх чужой пары: вблизи новое, вдали старое. Владелец такой
+ * дальней карты уходит целиком («новое заменяет старое») — но только если это ПРЕЖНЯЯ РАБОТА ТОГО ЖЕ НАБОРА
+ * (`local-legacy-<набор>-…`), а новая — тоже работа этого набора. Редукс или мод из каталога с дальней картой под тем же
+ * именем — чужая вещь: снять её значило бы удалить мод человека, поэтому он остаётся стоять, как стоял.
+ */
+const NEAR_PLATE_MAP = /_marks_map\.ymap$/i;
+/* Набор своей работы по id `local-legacy-<набор>-<12 знаков>`. Своя проверка, без `recolor-manifest-trust.js`: этот модуль грузится раньше него,
+   и общий импорт замыкал круг (`placesStreamOf` до инициализации — тест `places-rp-parts` не грузился). */
+const WORK_SET = /^local-legacy-([a-z]+)-[a-f0-9]{12}$/;
+const workSetOf = (modId) => WORK_SET.exec(String(modId || ""))?.[1] || null;
+export function splitPlateOwners(parsed, target) {
+  const set = workSetOf(parsed.id);
+  if (!set) return [];
+  const writes = new Set(parsed.files.map((file) => `${file.target}\n${String(file.entry || "").toLowerCase()}`));
+  const owners = new Set();
+  for (const file of parsed.files) {
+    if (!NEAR_PLATE_MAP.test(file.entry || "")) continue;
+    const far = String(file.entry).replace(NEAR_PLATE_MAP, "_marks_map_lod.ymap").toLowerCase();
+    if (writes.has(`${file.target}\n${far}`)) continue;
+    const entries = target.archives?.[file.target]?.entries || {};
+    const key = Object.keys(entries).find((entry) => entry.toLowerCase() === far);
+    const owner = entries[key]?.layers?.at(-1)?.modId;
+    if (owner && owner !== parsed.id && workSetOf(owner) === set) owners.add(owner);
+  }
+  return [...owners];
+}

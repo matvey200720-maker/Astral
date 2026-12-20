@@ -12,16 +12,40 @@ import { prepareClothingMaterial } from "./features/catalog/clothing-viewer-mate
 import { prepareWeaponMaterial } from "./features/catalog/weapon-viewer-material.js";
 import { firstLine, notePreviewFailure } from "./features/clothing/preview-journal.js";
 import { frameHasPixels } from "./features/catalog/blank-frame.js";
+import { progressFillStyle, steppedProgress } from "./features/catalog/model-load-progress.js";
 import {
   FRAME_PAD,
-  fitRotating,
-  visibleBounds,
   visiblePoints,
 } from "./features/catalog/model-framing.js";
+import {
+  boundsOffThread,
+  fitOffThread,
+} from "./features/catalog/model-framing-client.js";
 import {
   createSceneWarmup,
   skipShaderChecks,
 } from "./features/workshop/model-stage/shader-warmup.js";
+import {
+  claimWindowRenderer,
+  releaseWindowRenderer,
+} from "./features/workshop/engine/window-renderer.js";
+import { thinViewYaw } from "./components/desktop/workshop/gunpack/thin-view.js";
+
+/*
+ * Окружение «комнаты» просмотрщика (сигма 0,02 — блики модели те же, что были у своего рендерера) — одно на рендерер окна: на смене ствола в карточке
+ * его не собирать заново. Рендерер окна пересоздан (простой, потеря контекста) — ключ другой, окружение собирается снова.
+ */
+const roomEnvironments = new WeakMap();
+function viewerEnvironment(renderer) {
+  let texture = roomEnvironments.get(renderer);
+  if (!texture) {
+    const generator = new THREE.PMREMGenerator(renderer);
+    texture = generator.fromScene(new RoomEnvironment(), 0.02).texture;
+    generator.dispose();
+    roomEnvironments.set(renderer, texture);
+  }
+  return texture;
+}
 import {
   profilePixelRatio,
   qualityProfile,
@@ -244,6 +268,9 @@ export default function WeaponModelViewer({
   const [loadKey, setLoadKey] = useState(0);
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("loading");
+  /* Первый кадр модели нарисован (текстуры уже в видеочипе, программы собраны): только с него корень помечается `data-ready`, и карточка
+     снимает картинку слайда (`CardGallery`, `LIVE_SETTLED`) — до этого на экране стоит прежнее, а не пустой холст. */
+  const [painted, setPainted] = useState(false);
   /* Тихий вид: отказ модели отдаётся тому, кто её показал (карточка снимает вид, на кадре снова его картинка). */
   useEffect(() => {
     if (quiet && status === "error") failRef.current?.();
@@ -298,6 +325,8 @@ export default function WeaponModelViewer({
     let resizeObserver = null;
     let intersectionObserver = null;
     let renderer = null;
+    let lease = null;
+    const leaseOwner = {};
     let warmup = null;
     let scene = null;
     let loadedRoot = null;
@@ -308,6 +337,9 @@ export default function WeaponModelViewer({
     let documentVisible = document.visibilityState !== "hidden";
     let settleFrames = 0;
     let scheduleRender = () => {};
+    /* Текстуры модели, которые ещё не залиты в видеочип: по одной на кадр до первой отрисовки (`renderer.initTexture`), чтобы заливка пяти
+       листов не легла одним долгим кадром в первую отрисовку. */
+    let pendingUploads = [];
     let onControlsStart = null;
     let onControlsChange = null;
     let onControlsEnd = null;
@@ -344,6 +376,7 @@ export default function WeaponModelViewer({
     });
 
     setStatus("loading");
+    setPainted(false);
     setProgress(0);
 
     const setup = async () => {
@@ -351,13 +384,25 @@ export default function WeaponModelViewer({
         if (disposed) return;
 
         const profile = qualityProfile();
-        renderer = new THREE.WebGLRenderer({
-          canvas,
-          antialias: profile.antialias,
-          alpha: true,
-          powerPreference: "high-performance",
-        });
-        skipShaderChecks(renderer);
+        /* Модель в кадре страницы (`embedded`) рисует рендерер окна (`window-renderer.js`), а холст вида получает готовый кадр копией:
+           смена ствола в карточке ганпака больше не заводит новый контекст WebGL и не собирает заново окружение и программы (профиль 19.12:
+           ~50 мс главного потока на смену при ×1 — новый контекст, окружение `fromScene` и его шейдеры). Окно занято или холст без 2d — свой рендерер, как раньше. */
+        lease = embedded
+          ? claimWindowRenderer(leaseOwner, { antialias: profile.antialias, strict: false })
+          : null;
+        if (lease && !canvas.getContext("2d")) {
+          releaseWindowRenderer(leaseOwner);
+          lease = null;
+        }
+        renderer =
+          lease?.renderer ??
+          new THREE.WebGLRenderer({
+            canvas,
+            antialias: profile.antialias,
+            alpha: true,
+            powerPreference: "high-performance",
+          });
+        if (!lease) skipShaderChecks(renderer);
         renderer.setPixelRatio(profilePixelRatio(profile));
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -370,12 +415,16 @@ export default function WeaponModelViewer({
         renderer.setClearColor(0x000000, 0);
 
         scene = new THREE.Scene();
-        pmremGenerator = new THREE.PMREMGenerator(renderer);
-        environmentTexture = pmremGenerator.fromScene(
-          new RoomEnvironment(),
-          0.02,
-        ).texture;
-        scene.environment = environmentTexture;
+        if (lease) {
+          scene.environment = viewerEnvironment(renderer);
+        } else {
+          pmremGenerator = new THREE.PMREMGenerator(renderer);
+          environmentTexture = pmremGenerator.fromScene(
+            new RoomEnvironment(),
+            0.02,
+          ).texture;
+          scene.environment = environmentTexture;
+        }
 
         const camera = new THREE.PerspectiveCamera(34, 1, 0.02, 100);
         camera.position.set(...INITIAL_CAMERA);
@@ -460,12 +509,8 @@ export default function WeaponModelViewer({
                 resolve,
                 (event) => {
                   if (!event.total || disposed) return;
-                  setProgress(
-                    Math.min(
-                      100,
-                      Math.round((event.loaded / event.total) * 100),
-                    ),
-                  );
+                  /* Шаг 5 % (`model-load-progress.js`): кусок из сети, не сдвинувший полосу на шаг, ничего не перерисовывает. */
+                  setProgress((previous) => steppedProgress(previous, event.loaded, event.total));
                 },
                 reject,
               );
@@ -499,10 +544,14 @@ export default function WeaponModelViewer({
         loadedRoot = gltf.scene;
         shownRef.current?.(!modelCandidateUrls(modelUrl, undefined, loadKey).includes(servedFrom));
         /* Рамка — по видимой геометрии (`model-framing.js`): уровни LOD, скрытые узлы и выбросы вершин в сцене GLB
-           сдвигали центр и раздували размер — модель «подпрыгивала» или выходила огромной. */
-        const bounds =
-          visibleBounds(loadedRoot)?.box ||
-          new THREE.Box3().setFromObject(loadedRoot);
+           сдвигали центр и раздували размер — модель «подпрыгивала» или выходила огромной. Точки снимает окно, а границы
+           и вписывание витрины считает поток (`model-framing-client.js`): на смене ствола эта арифметика стоила
+           50–90 мс одного кадра (профиль 19.12). */
+        const firstBounds = await boundsOffThread(visiblePoints(loadedRoot));
+        if (disposed || abortController.signal.aborted) return;
+        const bounds = firstBounds
+          ? new THREE.Box3(new THREE.Vector3(...firstBounds.min), new THREE.Vector3(...firstBounds.max))
+          : new THREE.Box3().setFromObject(loadedRoot);
         const size = bounds.getSize(new THREE.Vector3());
         const center = bounds.getCenter(new THREE.Vector3());
         const maxDimension = Math.max(size.x, size.y, size.z) || 1;
@@ -510,7 +559,9 @@ export default function WeaponModelViewer({
           (kind === "clothing" ? 3.2 : 5.25) / maxDimension;
         loadedRoot.scale.setScalar(normalizedScale);
         loadedRoot.position.copy(center).multiplyScalar(-normalizedScale);
-        loadedRoot.rotation.set(0, 0, 0);
+        /* Кастет и другие «ребристые» модели — широкой гранью к камере, как на обложке (одно правило со съёмщиком, `thin-view.js`); центр ниже
+           пересчитывается по точкам уже повёрнутой модели. */
+        loadedRoot.rotation.set(0, thinViewYaw(size, kind), 0);
         if (finish === "prismatic-carbine") {
           applyPrismaticCarbineFinish(THREE, loadedRoot);
         }
@@ -548,23 +599,38 @@ export default function WeaponModelViewer({
             material.needsUpdate = true;
           });
         });
+        const textures = new Set();
+        loadedRoot.traverse((child) => {
+          if (!child.isMesh) return;
+          for (const material of [child.material].flat()) {
+            for (const value of Object.values(material || {})) {
+              if (value?.isTexture) textures.add(value);
+            }
+          }
+        });
+        pendingUploads = [...textures];
         pivot.add(loadedRoot);
         loadedRoot.updateMatrixWorld(true);
-        const fittedBounds =
-          visibleBounds(loadedRoot)?.box ||
-          new THREE.Box3().setFromObject(loadedRoot);
-        const fittedCenter = fittedBounds.getCenter(new THREE.Vector3());
+        /* Точки после подготовки материалов: одежда открывает материалы, скрытые в GLB (`prepareClothingMaterial`),
+           и рамка обязана их учесть. */
+        const fittedPoints = visiblePoints(loadedRoot);
+        const fittedBounds = await boundsOffThread(fittedPoints);
+        if (disposed || abortController.signal.aborted) return;
+        const fittedCenter = fittedBounds
+          ? new THREE.Vector3(...fittedBounds.center)
+          : new THREE.Box3().setFromObject(loadedRoot).getCenter(new THREE.Vector3());
         loadedRoot.position.sub(fittedCenter);
         loadedRoot.updateMatrixWorld(true);
-        /* Точки модели вокруг начала координат: по ним камера вписывается на любом повороте. */
-        const fittedPoints = visiblePoints(loadedRoot);
-        warmup.warm();
-        setProgress(100);
-        setStatus("ready");
+        /* Точки модели вокруг начала координат: по ним камера вписывается на любом повороте. Сдвиг тот же, что у
+           модели, поэтому точки сдвигаются здесь, а не снимаются со сцены второй раз. */
+        for (let at = 0; at < fittedPoints.length; at += 3) {
+          fittedPoints[at] -= fittedCenter.x;
+          fittedPoints[at + 1] -= fittedCenter.y;
+          fittedPoints[at + 2] -= fittedCenter.z;
+        }
 
-        const fitCamera = () => {
-          const parent = canvas.parentElement;
-          const rect = parent?.getBoundingClientRect();
+        const frameAspect = () => {
+          const rect = canvas.parentElement?.getBoundingClientRect();
           const width = Math.max(
             1,
             Math.round(rect?.width || canvas.clientWidth),
@@ -573,14 +639,45 @@ export default function WeaponModelViewer({
             1,
             Math.round(rect?.height || canvas.clientHeight),
           );
-          const aspect = width / height;
+          return width / height;
+        };
+        const framePad = pad ?? (embedded ? FRAME_PAD * 0.7 : FRAME_PAD);
+        /* Вписывание по соотношению сторон: готовое — сразу, новое — в потоке, кадр встаёт, когда ответ пришёл. */
+        const fits = new Map();
+        const fitKey = (aspect) => aspect.toFixed(3);
+        const requestFit = (aspect) => {
+          const key = fitKey(aspect);
+          if (!fits.has(key))
+            fits.set(
+              key,
+              fitOffThread(fittedPoints, { fov: camera.fov, aspect, pad: framePad }).then((fit) => {
+                fits.set(key, fit);
+                return fit;
+              }),
+            );
+          return fits.get(key);
+        };
+        await requestFit(frameAspect());
+        if (disposed || abortController.signal.aborted) return;
+        warmup.warm();
+        setProgress(100);
+        setStatus("ready");
+
+        const fitCamera = () => {
+          const aspect = frameAspect();
           /* Расстояние — по проекции самих точек на всех поворотах (`fitRotating`): прежняя формула по размерам рамки
              выпускала длинные стволы за край кадра (51 из 310 на настоящих GLB) и раздувала размер у остальных. */
-          const fit = fitRotating(fittedPoints, {
-            fov: camera.fov,
-            aspect,
-            pad: pad ?? (embedded ? FRAME_PAD * 0.7 : FRAME_PAD),
-          });
+          const known = requestFit(aspect);
+          if (typeof known?.then === "function") {
+            void known.then(() => {
+              if (disposed || fitCameraRef.current !== fitCamera) return;
+              if (fitKey(frameAspect()) !== fitKey(aspect)) return;
+              fitCamera();
+              scheduleRender?.(2);
+            });
+            return;
+          }
+          const fit = known;
           const distance = fit.distance || 6;
 
           camera.position.set(0, fit.targetY + Math.min(0.38, distance * 0.055), distance);
@@ -612,6 +709,16 @@ export default function WeaponModelViewer({
           frame = 0;
           if (disposed || !canvasInViewport || !documentVisible) return;
           if (!warmup.ready) return;
+          if (pendingUploads.length) {
+            const texture = pendingUploads.shift();
+            try {
+              renderer.initTexture?.(texture);
+            } catch {
+              /* не залилась заранее — её зальёт первая отрисовка, как прежде */
+            }
+            frame = window.requestAnimationFrame(render);
+            return;
+          }
           if (
             controls.autoRotate &&
             !controlsInteractionActive &&
@@ -627,7 +734,9 @@ export default function WeaponModelViewer({
           const delta = Math.min(clock.getDelta(), 0.1);
           controls.update(delta);
           renderer.render(scene, camera);
+          lease?.present(canvas);
           drawn += 1;
+          if (drawn === 1) setPainted(true);
           if (drawn === 2 || (blankSeen && drawn === 4)) {
             const seen = frameHasPixels(renderer);
             if (seen === false && !blankSeen) {
@@ -768,6 +877,11 @@ export default function WeaponModelViewer({
       environmentTexture?.dispose?.();
       pmremGenerator?.dispose?.();
       scene?.clear?.();
+      if (lease) {
+        /* Рендерер окна не наш: модель освобождена выше, рендерер возвращается окну (он сам гасится после простоя). */
+        releaseWindowRenderer(leaseOwner);
+        return;
+      }
       renderer?.dispose?.();
       if (!canvas.isConnected) {
         renderer?.forceContextLoss?.();
@@ -785,7 +899,7 @@ export default function WeaponModelViewer({
       {quiet && status === "loading" && (
         <div className="weapon-viewer-state is-quiet" aria-hidden="true">
           <span className="weapon-viewer-progress">
-            <i style={{ width: `${Math.max(8, progress)}%` }} />
+            <i style={progressFillStyle(progress)} />
           </span>
         </div>
       )}
@@ -811,7 +925,7 @@ export default function WeaponModelViewer({
             <>
               <b>{copy.loading}</b>
               <span className="weapon-viewer-progress">
-                <i style={{ width: `${Math.max(8, progress)}%` }} />
+                <i style={progressFillStyle(progress)} />
               </span>
               <small>{progress}%</small>
             </>
@@ -837,7 +951,7 @@ export default function WeaponModelViewer({
         className="weapon-viewer-embedded"
         aria-label={`${title}: ${copy.optimized}`}
         data-quiet={quiet ? "" : undefined}
-        data-ready={status === "ready" ? "" : undefined}
+        data-ready={status === "ready" && painted ? "" : undefined}
       >
         {stage}
       </div>

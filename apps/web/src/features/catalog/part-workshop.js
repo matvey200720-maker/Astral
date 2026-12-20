@@ -222,8 +222,15 @@ const grantFor = async (mod, deps) => {
   return ask(mod.id);
 };
 
+/* Отказ в разрешении на скачивание (нет входа, сессия истекла, мод закрыт, песочница без грантов) помечается `PART_ACCESS`: слова те же, а предпросмотр
+   называет причину — доступ, а не «не удалось прочитать» (19.12.2026: у лида оружия в песочнице так отказывали все облачные прицелы и таймцикл). */
+const grantOrRefusal = (mod, deps) =>
+  grantFor(mod, deps).catch((error) => {
+    throw Object.assign(new Error(error?.message || String(error)), { code: "PART_ACCESS", cause: error });
+  });
+
 const readCloudFiles = async (mod, kind, deps) => {
-  const { manifest, packageBaseUrl: baseUrl } = await grantFor(mod, deps);
+  const { manifest, packageBaseUrl: baseUrl } = await grantOrRefusal(mod, deps);
   /* Версия пакета, из которого прочитано, — в ссылку работы на часть (`part-origin.js`). */
   if (deps.seen) deps.seen.version = String(manifest?.version || "");
   const read = deps.readFiles || (await LOAD.api()).readCatalogPartFiles;

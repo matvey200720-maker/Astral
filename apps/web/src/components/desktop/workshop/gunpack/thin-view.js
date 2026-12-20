@@ -1,20 +1,32 @@
 /*
  * Ось вида кадра ствола. Профиль смотрит вдоль z и показывает ширину по x; у кастета и подобных вещей x узкая, а глубина z больше полутора ширин —
  * вид сбоку выходит тонкой полосой «ребром». У такой модели камера встаёт вдоль x (видна её широкая грань); обычные стволы, пистолеты и нож не меняются.
+ * Правило одно на съёмщик обложек (`gunpack-scene.js`, направление камеры) и просмотрщик 3D (`WeaponModelViewer.jsx`, поворот модели к камере):
+ * все 8 кастетов каталога снимались плашмя, а в просмотрщике стояли ребром (19.12.2026).
  */
 export const THIN_RATIO = 1.5;
 const FACE_ON = [1, 0.12, 0.3];
 
-const isThin = (span) => span.z > THIN_RATIO * span.x;
+/** Модель «ребром»: глубина по z больше полутора ширин по x. */
+export const isThinSpan = (span) => span.z > THIN_RATIO * span.x;
 
 /** Направление камеры (единичное) для модели с такими размерами по осям; прежнее — если модель не «ребром». */
 export function thinViewDirection(direction, span) {
-  if (!isThin(span)) return direction;
+  if (!isThinSpan(span)) return direction;
   const length = Math.hypot(...FACE_ON);
   return FACE_ON.map((value) => value / length);
 }
 
+/**
+ * Поворот модели вокруг вертикали (радианы) для просмотрщика, у которого камера стоит спереди (+z): «ребристая» модель поворачивается так, чтобы к камере
+ * смотрела та же грань, что съёмщик снимает с FACE_ON. Не оружие (одежда) и обычные стволы — без поворота.
+ */
+export function thinViewYaw(span, kind = "weapon") {
+  if (kind !== "weapon" || !isThinSpan(span)) return 0;
+  return Math.atan2(-FACE_ON[0], FACE_ON[2]);
+}
+
 /** Длина модели в метрах для раскладки коллажа: у снятой широкой гранью — видимая ширина (z), увеличенная в 2,5 раза, чтобы мелкий предмет читался. */
 export function collageLengthOf(span) {
-  return isThin(span) ? 2.5 * span.z : span.x;
+  return isThinSpan(span) ? 2.5 * span.z : span.x;
 }

@@ -96,6 +96,22 @@ function diffuseOrNothing(textureFor) {
   return (material, role) => (role === "diffuse" && material?.reflectSheet ? null : textureFor(material, role));
 }
 
+/*
+ * Материал с листом отражения едет в GLB без имени диффуза (19.12.2026). `drawableToGlb` хранит картинки по ключу «роль:имя» и спрашивает `textureFor` только
+ * на первом материале с этим ключом: у Pink LT (Heavy Sniper MK2) лист «dds black» стоит и у прожилок default, и у прожилок reflect, default шёл первым,
+ * и reflect получал из запаса тот же чёрный лист — цвет листа relix123 × чёрное = чёрные прожилки, а у игры и на обложке они лилово-серые. Имя диффуза
+ * остаётся в `diffuseName`: по нему GLB называет материал, мастерская ищет деталь.
+ */
+function withoutReflectDiffuse(drawable) {
+  const stripped = new Map();
+  const strip = (material) => {
+    if (!stripped.has(material)) stripped.set(material, { ...material, textures: { ...material.textures, diffuse: undefined }, diffuseName: material.textures?.diffuse });
+    return stripped.get(material);
+  };
+  const meshes = (drawable?.meshes || []).map((mesh) => (mesh?.material?.reflectSheet ? { ...mesh, material: strip(mesh.material) } : mesh));
+  return { ...drawable, meshes };
+}
+
 /**
  * GLB из готовой модели ствола `{ drawable, textureFor }` (то, что отдаёт `modelOf`): один шов сборки для каталога и студии. `encodePng` — кодировщик картинок.
  * `asCover` — цвет, как на обложке: материал с шейдером отражения (`reflect`, `*_reflect`: диффуз чёрный, цвет в листе отражения) красится цветом листа (`packages/gunpack/shader-colour.js`), чёрный лист в GLB не едет.
@@ -106,13 +122,13 @@ export async function glbOfModel(model, settings) {
   const { name, encodePng: pngEncoder } = settings;
   const asCover = optionOr(settings, "asCover", false);
   const reflected = asCover
-    ? shaderColour.withReflectColours(drawable, (sheet) => textureFor({ textures: { sheet } }, "sheet"))
+    ? withoutReflectDiffuse(shaderColour.withReflectColours(drawable, (sheet) => textureFor({ textures: { sheet } }, "sheet")))
     : null;
   const options = {
     name,
     encodePng: pngEncoder,
     textureFor: diffuseOrNothing(textureFor),
-    materialName: (material) => material?.textures?.diffuse || "",
+    materialName: (material) => material?.textures?.diffuse || material?.diffuseName || "",
     /* Цвета вершин у оружия — служебные маски шейдера, а не оттенок: просмотрщик glTF умножил бы на них картинку цвета. У «Боевого PDW · FrozenLove» стоял (1; 0,976; 0): розово-голубой ствол
        в «3D» выходил жёлто-зелёным, как и у ствола из игры (`weapon-glb-thread.js`). */
     vertexColours: false,
@@ -128,12 +144,25 @@ async function assembleGlb(weapon, files, settings, pngEncoder, extra = {}) {
   return { bytes, placed: model.placed };
 }
 
-export async function weaponGlb(weapon, tree, limits = {}) {
+const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
+
+/* «3D» ствола для каталога: `{ bytes }` или `{ bytes: null, reason }`. Отказ сборки не глотается (19.12.2026: 2153 ствола каталога ушли без «3D», а почему —
+   нигде не записано; из тех же пакетов GLB собирается): причину кладут в отчёт партии. Ошибка чтения файлов кадра, как и раньше, бросается. */
+export async function weaponGlbResult(weapon, tree, limits = {}) {
   const maxTexture = optionOr(limits, "maxTexture", 1024);
   const maxBytes = optionOr(limits, "maxBytes", 41943040);
   const files = await readShotFiles(weapon, tree);
-  const built = assembleGlb(weapon, files, { maxTexture, parts: [] }, encodePng, { asCover: true });
-  return built.then((glb) => (glb.bytes.byteLength <= maxBytes ? glb.bytes : null)).catch(() => null);
+  try {
+    const glb = await assembleGlb(weapon, files, { maxTexture, parts: [] }, encodePng, { asCover: true });
+    if (glb.bytes.byteLength <= maxBytes) return { bytes: glb.bytes, reason: "" };
+    return { bytes: null, reason: `GLB ${megabytes(glb.bytes.byteLength)} МБ — больше предела ${megabytes(maxBytes)} МБ` };
+  } catch (error) {
+    return { bytes: null, reason: String(error?.message || error || "сборка GLB не удалась") };
+  }
+}
+
+export async function weaponGlb(weapon, tree, limits = {}) {
+  return (await weaponGlbResult(weapon, tree, limits)).bytes;
 }
 
 // Части ответа: сначала собранные обвесы (с источником файла), затем недостающие.

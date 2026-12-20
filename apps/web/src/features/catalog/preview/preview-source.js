@@ -104,13 +104,14 @@ export function loadPartPreview(part, kind, deps = {}) {
     const job = (async () => {
       /* Небо читается одним запросом с кадром карточки (`card-sky-source.js`): часть качается один раз. */
       const files = await (kind === "timecycle" ? readSkyFiles(part, read) : read(part, kind));
-      const data = viewDataOf(
-        kind,
-        await parse(kind, files, { name: part.name || "" }),
-      );
+      /* У прицела разбор в настройки необязателен: файл автора показывается и без них, поэтому сбой разбора не отказ. */
+      const parsing = Promise.resolve().then(() => parse(kind, files, { name: part.name || "" }));
+      const data = viewDataOf(kind, await (kind === "crosshair" ? parsing.catch(() => null) : parsing));
+      /* Прицел: сам файл автора рядом с настройками — его исполняет проигрыватель, как игра (`ReticleView` → `ReticleGfxLive`). Настройки — запасной путь, если файл не
+         исполнится. Прицел, который разбор в настройки не узнал или на котором разбор упал, всё равно показывается файлом: раньше окно отказывало ему словами
+         «Файлы части не удалось прочитать», хотя файл был прочитан (снимок TRIPZ владельца, 19.12.2026). */
+      if (kind === "crosshair" && files?.[0]?.bytes) return { config: data?.config ?? null, gfx: files[0].bytes };
       if (!data) throw new Error("PREVIEW_EMPTY");
-      /* Прицел: сам файл автора рядом с настройками — по нему петля оружий рисует кадры снайперки и хевика (`ReticleLoopView`). */
-      if (kind === "crosshair" && files?.[0]?.bytes) return { ...data, gfx: files[0].bytes };
       /* Мини-карта: сам `minimap.gfx` автора — проигрыватель исполняет его как игра (`MinimapGfxLive`); внешние картинки фильма — из `minimap.ytd` автора, если он есть. */
       if (kind === "minimap" && files?.[0]?.bytes) return { ...data, gfx: files[0].bytes, textures: await authorTextures(part, files[0].bytes, read) };
       /* Небо: файлы облаков части рядом с проектом — петля суток рисует облака автора, а без них — облака игры (`SkyLoopView`). */

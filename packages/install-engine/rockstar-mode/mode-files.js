@@ -131,7 +131,16 @@ export async function activeWriter(folder, { alive = pidAlive, now = Date.now, s
 /* ------------------------------- замок переходов -------------------------- */
 
 const STALE_LOCK_MS = 2 * 60_000;
+/* Файл замка уже создан, а номер процесса в него ещё не записан: замок живой. Пустой дольше этого — процесс упал на полпути. */
+const EMPTY_LOCK_GRACE_MS = 2_000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Замок без номера процесса брошен: файла уже нет или он пустой дольше `EMPTY_LOCK_GRACE_MS`. */
+const emptyLockLeft = (file) =>
+  fs.stat(file).then(
+    (info) => Math.abs(Date.now() - info.mtimeMs) > EMPTY_LOCK_GRACE_MS,
+    (error) => error?.code === "ENOENT",
+  );
 
 /**
  * Один переход за раз на все процессы: файл замка создаётся флагом `wx`.
@@ -151,8 +160,9 @@ export async function withTransitionLock(folder, task, { timeoutMs = 30_000, pol
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
       const holder = await readJson(file, {});
-      const age = now() - Date.parse(holder.at || 0);
-      if (!Number.isInteger(holder.pid) || !alive(holder.pid) || age > STALE_LOCK_MS) {
+      const named = Number.isInteger(holder.pid);
+      const left = named ? !alive(holder.pid) || now() - Date.parse(holder.at || 0) > STALE_LOCK_MS : await emptyLockLeft(file);
+      if (left) {
         await remove(file);
         continue;
       }

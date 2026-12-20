@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ORDINARY_RETICLE_DEFAULTS } from "@modovik/reticle-contract";
 import ReticleStage from "../../../components/desktop/workshop/reticle/ReticleStage.jsx";
-import { useTr } from "../../../locales/ui.js";
+import { tr, useTr } from "../../../locales/ui.js";
 import { useArrived } from "./use-arrived.js";
 
 /*
@@ -14,9 +14,15 @@ import { useArrived } from "./use-arrived.js";
  * есть `hud_reticle.gfx` мода (`data.gfx`) — в кадре прицел автора из файла, оружие — только то, что есть в файле (`ReticleStage` с `gfx`);
  * файла нет или он не исполнился — прицел из настроек векторно, без выбора оружия. Вид на кадре игры с лупой (14.12) убран.
  */
-export default function ReticleView({ data, onReady }) {
+export default function ReticleView({ data, onReady, onFail }) {
   useTr();
-  useArrived(onReady);
+  /* Прицел без настроек (разбор не узнал рисунок, 19.12.2026) держится только на файле автора: готов — когда проигрыватель нарисовал первый кадр, не исполнился —
+     слова, а не прицел по умолчанию. */
+  const ownOnly = !data.config;
+  useArrived(ownOnly ? null : onReady);
+  const gfxFailed = () => {
+    if (ownOnly) onFail?.(tr("Файлы части прочитаны, но показать их предпросмотр пока не умеет"));
+  };
   const config = useMemo(
     () => ({ ...ORDINARY_RETICLE_DEFAULTS, ...data.config }),
     [data.config],
@@ -34,6 +40,8 @@ export default function ReticleView({ data, onReady }) {
         onState={setState}
         hit={state === "target"}
         gfx={data.gfx || null}
+        onGfxFail={gfxFailed}
+        onGfxReady={ownOnly ? onReady : null}
       />
     </div>
   );

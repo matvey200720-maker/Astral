@@ -86,7 +86,8 @@ export function createFrameStage({ canvas, share = true, onShot = null, onFrame 
   const renderer = createPtfxRenderer({ canvas, lighting, share });
   const cameraPosition = () => renderer.camera.position;
   const fx = createShotFx({ bank, renderer, cameraPosition });
-  const hits = createFrameHitFx({ bank: hitBank, cameraPosition, sprites });
+  /* Угол обзора — камеры кадра игры (`fovY` из scene.json, `setFrame`): от него вес LOD попадания. */
+  const hits = createFrameHitFx({ bank: hitBank, cameraPosition, cameraFov: () => renderer.camera.fov, sprites });
 
   /* Лист по имени текстуры: ядро знает свои, клоны — свои; не нашлось у первого — спросим второго. */
   const lookup = (name) => fx.lookup(name) || hits.lookup(name);

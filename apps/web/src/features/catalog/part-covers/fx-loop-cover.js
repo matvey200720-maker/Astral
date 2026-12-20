@@ -50,6 +50,14 @@ export const CROP_CENTER = 0.5;
 export const TRACER_WINDOW = Object.freeze({ zoom: 1.7, x: 0.46, y: 0.56 });
 /* Попадание: жертва в записи далеко, эффект мелкий — крупный план по ней, одинаковый у всех карточек вида. */
 export const HIT_WINDOW = Object.freeze({ zoom: 1.8, x: 0.5, y: 0.5 });
+/* Плита кадров попадания — крупнее на 800 × 1,8 / 1080 = 1,333 (2560 × 1440): вырез окна HIT_WINDOW (высота плиты / 1,8 = 800, ширина 1200) ложится
+   в обложку 1200 × 800 точка в точку, без растяжки. Окно замера `PROBE.hit` и порог `MIN_CHANGED.hit` считаются в точках обложки и не меняются. На плите 1920 × 1080 вырез 900 × 600 растягивался до 1200 × 800, и край раны и частиц размывался с 0,5 до 1,6 точки
+   (разбор 19.12, `fx-frame/frame-wound.js`). Трассер и килл — на прежней плите. */
+export const HIT_STAGE = Object.freeze({
+  width: Math.round((STAGE.width * LOOP_COVER.height * HIT_WINDOW.zoom) / STAGE.height),
+  height: Math.round(LOOP_COVER.height * HIT_WINDOW.zoom),
+});
+const stageOf = (mode) => (mode === "hit" ? HIT_STAGE : STAGE);
 
 const MODE_OF_KIND = Object.freeze({ tracers: "tracer", "hit-effects": "hit", "kill-effects": "kill" });
 export const loopModeOfSlot = (slot) => MODE_OF_KIND[slot] || "";
@@ -103,7 +111,8 @@ function covered(canvas, window = null) {
  */
 async function mount({ mode, loop, base, props, clock, killAfter = undefined }) {
   const host = document.createElement("div");
-  host.style.cssText = `position:fixed;left:0;top:0;width:${STAGE.width}px;height:${STAGE.height}px;overflow:hidden;z-index:-1;background:#000`;
+  const { width, height } = stageOf(mode);
+  host.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;overflow:hidden;z-index:-1;background:#000`;
   const style = document.createElement("style");
   style.textContent = ".fx-loop-cover,.fx-loop-cover .fx-frame-box{position:relative;width:100%;height:100%}.fx-loop-cover canvas{position:absolute;left:0;top:0;width:100%;height:100%}.fx-loop-cover img{display:none}";
   document.body.append(style, host);
@@ -338,6 +347,21 @@ export async function hitShotSeen(request, measure = measuredShot) {
 }
 
 /**
+ * Эффект автора только на выходе пули (`merge.side: "exit"`: на входе пусто, правило стоит на выходе): спереди его закрывает тело — у NICK REDUX V4 дым за мишенью,
+ * из-за плеч видны клочья, а отличие кадра (270) порог `hitShotSeen` проходит, и запись от спины не бралась (решение лида 1, 19.12.2026: правило по смыслу,
+ * а не порог отличия). Такой кадр снимается записью от спины сразу; нет её в наборе или кадр не вышел — прежний путь `hitShotSeen`.
+ * @param {object} request — вход `measuredShot`
+ * @param {Function} [measure] — `measuredShot` (подставной в тесте)
+ */
+export async function exitOnlyShot(request, measure = measuredShot) {
+  const behind = await measure({ ...request, view: "victim", prefix: `${request.prefix}-victim` });
+  /* От спины — только если эффект на кадре виден (тот же порог, что у `hitShotSeen`): у kl0my и makesizegreatagain (effects_size, 19.12.2026) эффекта не видно
+     ни с какой стороны, и пустой кадр от спины терял то, что было спереди, — попадание в футболку. */
+  if (behind.frame && behind.entry?.view === "victim" && behind.area >= MIN_CHANGED.hit) return behind;
+  return hitShotSeen(request, measure);
+}
+
+/**
  * Кадр попадания: эффект зоны автора в точке попадания. `zone` — зона «тело» (`coverBodyZone`), `head` — своя зона головы автора или `null`; `bodyOwn` — у тела эффект
  * автора, а не штатный образец: если его нет, а на голове свой есть, снимается голова.
  */
@@ -418,7 +442,9 @@ export async function fxLoopCoreCover({ card }) {
   const withZones = playedZones(card, plan, AUTHOR_HIT);
   const mode = tracer ? "tracer" : "hit";
   const window = tracer ? TRACER_WINDOW : HIT_WINDOW;
-  const shot = await (tracer || card.merge?.blank ? measuredShot : hitShotSeen)({
+  /* Правило автора только на выходе — запись от спины (`exitOnlyShot`); вход или вход с выходом — как было. */
+  const exitOnly = !tracer && !card.merge?.blank && card.merge?.side === "exit";
+  const shot = await (tracer || card.merge?.blank ? measuredShot : exitOnly ? exitOnlyShot : hitShotSeen)({
     mode,
     plain: { base, props: tracer ? {} : { zones: plan.withoutZones || {}, zone: "body" } },
     withEffect: { base: plan.base, props: tracer ? {} : { zones: withZones, zone: "body" } },

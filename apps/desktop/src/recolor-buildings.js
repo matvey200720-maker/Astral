@@ -54,6 +54,7 @@ import {
   buildingTextPlates,
   buildingTitle,
   buildingClearedRegions,
+  buildingHiddenLodSheets,
   buildingWallDecals,
   buildingWallTexture,
   normalizeBuildingProject,
@@ -65,6 +66,7 @@ import { placementTransform } from "@modovik/climb-contract/recolor/placement";
 import { hideGrimeDecals } from "./recolor-grime.js";
 import { buildLodFiles, createLookField, createSurfaceSampler, nearPlateTriangles } from "./recolor-lod.js";
 import { bakeFile, inflateRaw, resourceRefs } from "./recolor-sheets.js";
+import { among, everySheet, readOverNeighbour, shownSheets } from "./recolor-stock.js";
 
 const isPlate = (record) => Math.max(record?.width || 0, record?.height || 0) <= 8;
 
@@ -501,7 +503,7 @@ async function buildBuildingLod(place, project, { game, lod, plateImages, pictur
   for (const placement of inventory?.placements || []) {
     if (!placement.at) continue;
     if (!drawables.has(placement.at)) {
-      const bytes = await game.read(placement.at).catch(() => null);
+      const bytes = await readOverNeighbour(game, placement.at, undefined, everySheet).catch(() => null);
       let drawable = null;
       try {
         drawable = bytes ? readDrawable(openResourceWith(new Uint8Array(bytes), inflateRaw), { inflateRaw, kind: placement.at.split(".").pop() }).drawables[0] || null : null;
@@ -545,7 +547,7 @@ export async function buildBuildingFiles(place, input, { game = null, pictures =
 
   /* Листы частей, надписи и табличек — на месте в файлах игры. */
   for (const [name, entry] of buildingOpsByFile(place, project, { pictures })) {
-    const base = entry.at ? await game.read(entry.at).catch(() => null) : null;
+    const base = entry.at ? await readOverNeighbour(game, entry.at, (sheet) => entry.ops.has(sheet)).catch(() => null) : null;
     if (!base) {
       report.missing.push(name);
       continue;
@@ -567,7 +569,7 @@ export async function buildBuildingFiles(place, input, { game = null, pictures =
     const textures = model.textures.filter((item) => hidden.has(item.part)).map((item) => item.name);
     if (!textures.length) continue;
     const already = files.find((file) => file.name === model.name);
-    const base = already ? already.bytes : await game.read(model.at).catch(() => null);
+    const base = already ? already.bytes : await readOverNeighbour(game, model.at, among(textures), shownSheets).catch(() => null);
     if (!base) {
       report.missing.push(model.name);
       continue;
@@ -597,7 +599,7 @@ export async function buildBuildingFiles(place, input, { game = null, pictures =
       continue;
     }
     const already = files.find((file) => file.name === erase.file);
-    const base = already ? already.bytes : await game.read(erase.at).catch(() => null);
+    const base = already ? already.bytes : await readOverNeighbour(game, erase.at, among(erase.textures), shownSheets).catch(() => null);
     if (!base) {
       report.missing.push(erase.file);
       continue;
@@ -625,7 +627,7 @@ export async function buildBuildingFiles(place, input, { game = null, pictures =
       if (rails && !extra.maxHeight) continue;
       const extraPlacements = (inventory.placements || []).filter((item) => item.model === extra.model);
       const extraAlready = files.find((file) => file.name === extra.file);
-      const extraBase = extraAlready ? extraAlready.bytes : extra.at ? await game.read(extra.at).catch(() => null) : null;
+      const extraBase = extraAlready ? extraAlready.bytes : extra.at ? await readOverNeighbour(game, extra.at, among(extra.textures), shownSheets).catch(() => null) : null;
       if (!extraBase || !extraPlacements.length) {
         report.missing.push(extra.file);
         continue;
@@ -689,6 +691,20 @@ export async function buildBuildingFiles(place, input, { game = null, pictures =
     files.push(...lodBuilt.files);
     patches.push({ file: "lod", lod: true, files: [...names] });
     lodReport = lodBuilt.report;
+  }
+  /* Убранная надпись — и с дальней копии листа: после дальних планов, поверх их же файла этого словаря. */
+  for (const sheet of buildingHiddenLodSheets(project, place)) {
+    const own = files.find((file) => file.name.toLowerCase() === sheet.file);
+    const base = own ? own.bytes : await readOverNeighbour(game, sheet.at, among([sheet.texture])).catch(() => null);
+    const clear = { layers: [{ islands: sheet.islands, image: null, transform: { background: "clear" } }] };
+    const baked = base ? await bakeFile(base, sheet.file, (name) => (name === sheet.texture ? clear : null)) : null;
+    if (!baked?.textures.length) {
+      report.missing.push(sheet.file);
+      continue;
+    }
+    if (own) own.bytes = baked.bytes;
+    else files.push({ name: sheet.file, bytes: baked.bytes });
+    patches.push({ file: sheet.file, cleared: sheet.texture });
   }
   return { files, patches, report, ...(lodReport ? { lodReport } : {}) };
 }

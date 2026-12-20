@@ -85,6 +85,8 @@ import {
   vegetationProjectIsVanilla,
 } from "@modovik/climb-contract/recolor/vegetation";
 import { rememberSha256 } from "@modovik/install-engine/file-fingerprint.js";
+import { astralContainerOf } from "@modovik/install-engine/astral-paths.js";
+import { registrationIndex } from "@modovik/install-engine/container-order.js";
 import { statePaths } from "@modovik/install-engine/storage-state.js";
 import {
   VEGETATION_DLC_ALL_PACKS,
@@ -238,12 +240,20 @@ export async function astralSetFiles({ gameRoot, stateDir, readState, except = i
   const target = targets.find((item) => item?.gameRoot && path.resolve(item.gameRoot).toLowerCase() === path.resolve(gameRoot).toLowerCase());
   /* `except` — чья работа собирает (её файлы не соседские): у растительности — она сама, у дорог — дороги (`recolor-customizer.js`). */
   const installed = (target?.installed || []).filter((item) => !except(item?.modId));
+  /* Одно имя в двух контейнерах: берётся копия того, что виден в игре, — по порядку регистрации («что поставил позже, то главнее»,
+     `container-order.js`), а не по порядку записей в состоянии. Состояние без слоёв записей — порядок прежний. */
+  const registered = registrationIndex(target);
+  const seenAt = new Map();
   for (const item of installed) {
     for (const entry of item.archiveEntries || []) {
       if (String(entry?.target).toLowerCase() !== "update/update.rpf") continue;
       const place = String(entry.entry || "").toLowerCase();
       if (!/^x64\/astral\/[a-z0-9_]+\.rpf\/[^/]+$/.test(place)) continue;
-      files.set(place.split("/").pop(), { at: `update:${place}`, owner: item.modId });
+      const name = place.split("/").pop();
+      const rank = registered.get(astralContainerOf(place)) ?? -1;
+      if (rank < (seenAt.get(name) ?? -1)) continue;
+      seenAt.set(name, rank);
+      files.set(name, { at: `update:${place}`, owner: item.modId });
     }
   }
   /* Носители Astral (`update/update2.rpf` и штатные паки, GTA 5 RP, 21.11.2026): контейнеры чужих работ — в `x64/astral` у update2 и в `x64/levels/gta5` у пака (`carrierEntryRoot`). Дороги в
