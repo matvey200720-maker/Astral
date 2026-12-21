@@ -11,7 +11,11 @@ import { appOverlaysUpdateRoute } from "./overlays-update-install.js";
  */
 export async function clothingContainerOptions(stateDir, deps = {}, env = process.env) {
   if (deps.clothingContainer) return deps.clothingContainer;
-  const note = (message) => console.warn(`[astral] ${message}`);
+  /* Строки маршрута («Одежда через update.rpf: пакет … — N файлов в контейнер») идут и в журнал приложения: без них по журналу игрока не видно, куда легла вещь. */
+  const note = (message) => {
+    console.warn(`[astral] ${message}`);
+    deps.journal?.({ level: "info", message });
+  };
   const clothingUpdateRoute = appClothingUpdateRoute({ env, note });
   const overlaysUpdateRoute = appOverlaysUpdateRoute({ env, note });
   if (!clothingUpdateRoute && !overlaysUpdateRoute) return {};

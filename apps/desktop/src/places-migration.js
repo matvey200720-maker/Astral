@@ -21,7 +21,7 @@ import { fingerprintSha256 } from "@modovik/install-engine/file-fingerprint.js";
 import { installLocalRecolorPackage, installLocalRoadsPackage, installLocalVegetationPackage } from "@modovik/install-engine/local-packages.js";
 import { buildRoadsManifest, isLocalRoadsManifest, isRoadsModId } from "@modovik/install-engine/roads-manifest-trust.js";
 import { ROADS_DLC_PACKS, roadsArchiveOf, roadsPackOf } from "@modovik/install-engine/roads-dlc.js";
-import { buildRecolorManifest, isLocalRecolorManifest, isRecolorModId, RECOLOR_SETS, recolorRouteOf } from "@modovik/install-engine/recolor-manifest-trust.js";
+import { buildRecolorManifest, isLocalRecolorManifest, isPlacesContainerRecord, isRecolorModId, RECOLOR_SETS, recolorRouteOf } from "@modovik/install-engine/recolor-manifest-trust.js";
 import { composeRpfArchive, probeRpfArchive, provideLegacyDlcList, provideUpdateContentXml } from "./rpf-composer.js";
 import { readGameMapNames } from "./game-map-names-host.js";
 import { buildVegetationManifest, isLocalVegetationManifest, isVegetationModId } from "@modovik/install-engine/vegetation-manifest-trust.js";
@@ -228,6 +228,8 @@ async function migratePlacesOnce({ gameRoot, targetId, stateDir, tools: override
     const moving = gameSet ? MOVING_GAME_SETS[gameSet] : null;
     const setId = gameSet || Object.keys(PLACE_SETS).find((id) => isRecolorModId(item?.modId, id));
     if (!setId) continue;
+    /* Контейнерная форма режима RP (версия 5) — нынешний маршрут Majestic и GTA 5 RP, в astral_places её не уносим (тикет 6). */
+    if (!moving && isPlacesContainerRecord(item)) continue;
     /* Переносится место, чьи файлы лежат не там, где их кладёт нынешняя
        схема: в контейнере update.rpf (до 06.10) или одним архивом пакета
        мест (схема 2 того же дня — она роняла игру на загрузке). */

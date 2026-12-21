@@ -44,7 +44,8 @@ export async function clothingRegistrationStatus(target, { resolveInside }) {
   const placed = (target?.installed || []).some((item) =>
     (item?.archiveEntries || []).some((entry) => entry.target === CLOTHING_DLC_TARGET),
   );
-  if (!target?.gameRoot || (!registered && !placed)) return { inUse: false };
+  if (!target?.gameRoot || (!registered && !placed))
+    return (await import("./clothing-container-state.js")).hasClothingContainer(target) ? { inUse: false, container: true } : { inUse: false };
   let host = "missing";
   try {
     const stat = await fs.lstat(resolveInside(target.gameRoot, CLOTHING_DLC_TARGET));

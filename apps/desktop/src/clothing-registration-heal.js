@@ -87,7 +87,8 @@ export async function healClothingRegistration({
 }) {
   if (game?.edition !== "Legacy") return { outcome: "unsupported" };
   const found = await status({ targetId: game.id, stateDir });
-  if (!found?.inUse) return { outcome: "none" };
+  if (!found?.inUse)
+    return { outcome: "none", ...(found?.container && { container: true }) };
   /* Сеанс игры без модов или удержание «игра возвращена к исходной»: регистрации нет намеренно, чинить нельзя (движок и сам откажет). */
   if (found.paused) return { outcome: "skipped", why: found.paused, found };
   const hostThere = found.host === "present";
@@ -160,7 +161,7 @@ export function healLogEntry(result, label = "") {
     case "none":
       return {
         level: "info",
-        message: `${prefix}Astral-одежды в игре нет, регистрацию не проверяю`,
+        message: `${prefix}${result.container ? "вещи Astral в контейнере update.rpf, пакет astral_clothing не нужен" : "Astral-одежды в игре нет"}, регистрацию не проверяю`,
       };
     case "intact":
       return {

@@ -73,13 +73,15 @@ import { openGameOffThread } from "./game-archive-client.js";
 import { archiveKeysDirectory, provisionArchiveSupport } from "./loader-provisioner.js";
 import {
   composeRpfArchive,
+  extractRpfEntry,
   probeRpfArchive,
   provideLegacyDlcList,
   provideUpdateContentXml,
 } from "./rpf-composer.js";
+import { appLog } from "./app-log.js";
 import { patchResourceTextures, readResourceTextures } from "./recolor-textures.js";
 import { MODEL_BUILD, textureLevelFiles } from "./texture-levels.js";
-import { buildDrawDistancePackage, installedDrawDistance } from "./draw-distance.js";
+import { buildDrawDistancePackage, drawDistanceLiveState, installedDrawDistance } from "./draw-distance.js";
 import { callNativeEngine } from "./native-engine.js";
 import { prepareTexturesDlcHost } from "./textures-dlc-host.js";
 import { rebuildDependents, rememberLayerWork } from "./layer-works.js";
@@ -670,6 +672,9 @@ const defaultTools = () => ({
   installTextures: installLocalTexturesPackage,
   texturesHost: prepareTexturesDlcHost,
   installDrawDistance: installLocalDrawDistancePackage,
+  /* Запись живого архива игры — сверка «дальность стоит в игре, а не только в записи движка». */
+  readEntry: extractRpfEntry,
+  log: (record) => appLog.record(record),
   /* Нативный хост (карта с коробкой дальности) — по контексту службы. */
   compile: null,
 });
@@ -1103,6 +1108,16 @@ export function createOptimizationService({
    * `{ distance, look }`; дальности нет («Как в игре») — пакет снимается.
    */
   const compile = (command, input) => (tools.compile ? tools.compile(command, input) : callNativeEngine(command, input, nativeContext() || {}));
+  /* Что лежит в живом update.rpf: сбой чтения — «не знаем» (`intact: null`), а не «нет»: такую установку не трогаем. */
+  async function liveDrawDistance(built, gameRoot) {
+    try {
+      return await drawDistanceLiveState({ gameRoot, settings: built.settings, extract: tools.readEntry, stateDir });
+    } catch (error) {
+      return { intact: null, problems: [], error: String(error?.message || error).split("\n")[0] };
+    }
+  }
+  const logDrawDistance = (level, message) => tools.log?.({ level, source: "install", message: `дальность прорисовки: ${message}` });
+
   async function planDrawDistance(input) {
     const gameRoot = path.resolve(String(input?.gameRoot || ""));
     const game = await confirmedGame(gameRoot, tools.discover);
@@ -1118,9 +1133,12 @@ export function createOptimizationService({
     const built = await buildDrawDistancePackage(input.drawDistance, stateDir, { compile });
     plans.set(planId, { drawDistance: true, built, gameRoot, targetId, expiresAt: clock() + PLAN_TTL_MS });
     const same = current.length === 1 && current[0].modId === built.manifest.id;
+    /* Запись «стоит» — не доказательство: сверяем живой файл игры (см. `drawDistanceLiveState`). */
+    const repair = same && (await liveDrawDistance(built, gameRoot)).intact === false;
     return {
       planId,
-      status: same ? "unchanged" : "install",
+      status: same && !repair ? "unchanged" : "install",
+      ...(repair ? { repair: true } : {}),
       distance: built.settings.distance,
       modId: built.manifest.id,
       files: built.manifest.files.length,
@@ -1144,13 +1162,25 @@ export function createOptimizationService({
       return { status: current.length ? "removed" : "unchanged", removed: current.map((item) => item.modId), distance: null, gameRoot, targetId };
     }
     await assertPackageIntact(built);
-    if (current.length === 1 && current[0].modId === built.manifest.id)
-      return { status: "unchanged", layerModId: built.manifest.id, distance: built.settings.distance, gameRoot, targetId, files: built.manifest.files.length };
+    let standing = current;
+    let repaired = false;
+    if (current.length === 1 && current[0].modId === built.manifest.id) {
+      const live = await liveDrawDistance(built, gameRoot);
+      if (live.intact !== false) {
+        logDrawDistance("info", `${built.settings.distance} м, в игре на месте${live.intact === null ? " (сверить не вышло" + (live.error ? `: ${live.error}` : "") + ")" : ` (far_clip ${live.farClip})`}`);
+        return { status: "unchanged", layerModId: built.manifest.id, distance: built.settings.distance, gameRoot, targetId, files: built.manifest.files.length };
+      }
+      /* Движок числит дальность поставленной, а в игре её нет: ставим заново, а не отвечаем «без изменений». */
+      logDrawDistance("warn", `${built.settings.distance} м: по записи стоит, в игре нет (${live.problems.join("; ")}) — ставлю заново`);
+      await uninstallAll([current[0].modId], gameRoot, targetId, assertRuntimeSafety);
+      standing = [];
+      repaired = true;
+    }
     const options = engineOptions(built, gameRoot, targetId, stateDir, tools);
     const enginePlan = await tools.plan(options);
     /* Чужой мод на тех же записях — под дальностью, не снимается (задача 3). */
     const over = (enginePlan?.conflicts || []).map((item) => item.modId).filter((modId) => modId && !isDrawDistanceModId(modId));
-    const replaceModIds = [...new Set([...(enginePlan?.conflicts || []).map((item) => item.modId).filter((modId) => isDrawDistanceModId(modId)), ...current.map((item) => item.modId)])]
+    const replaceModIds = [...new Set([...(enginePlan?.conflicts || []).map((item) => item.modId).filter((modId) => isDrawDistanceModId(modId)), ...standing.map((item) => item.modId)])]
       .filter((modId) => modId && modId !== built.manifest.id)
       .sort();
     await tools.installDrawDistance({
@@ -1162,8 +1192,15 @@ export function createOptimizationService({
       assertRuntimeSafety: () => assertRuntimeSafety?.(gameRoot),
       onProgress,
     });
+    /* Что в игре после установки: если и теперь модификатора нет — это видно в журнале, а не «молча стоит». */
+    const after = await liveDrawDistance(built, gameRoot);
+    logDrawDistance(
+      after.intact === false ? "warn" : "info",
+      `${built.settings.distance} м установлена${repaired ? " заново" : ""}: ${after.intact === true ? `в игре на месте (far_clip ${after.farClip})` : after.intact === false ? `в игре не нашлась (${after.problems.join("; ")})` : "сверить с игрой не вышло"}`,
+    );
     return {
       status: "installed",
+      ...(repaired ? { repaired: true } : {}),
       layerModId: built.manifest.id,
       distance: built.settings.distance,
       replaced: replaceModIds,

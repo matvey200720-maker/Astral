@@ -42,6 +42,8 @@ export const LOCAL_RECOLOR_TRUST = Symbol("local-recolor-package");
    типы и манифест места — в контейнер update.rpf, пакету мест — только
    перекрытия файлов игры (`recolorRouteOf`). */
 export const RECOLOR_SCHEMA = 4;
+/* Схема контейнерной формы мест режима RP (`places-container-manifest-trust.js`). */
+export const PLACES_CONTAINER_SCHEMA = 5;
 
 const MiB = 1024 * 1024;
 
@@ -581,6 +583,10 @@ export const isRecolorModId = (value, setId = null) => {
 };
 
 export const recolorSetOfModId = (value) => MOD_ID.exec(String(value || ""))?.[1] || null;
+
+/** Место в контейнерной форме режима RP: версия `5.0.0-<12 знаков хэша>` (перенос мест её не трогает, тикет 6). */
+const CONTAINER_VERSION = new RegExp(`^${PLACES_CONTAINER_SCHEMA}\\.0\\.0-[a-f0-9]{12}$`);
+export const isPlacesContainerRecord = (item) => isRecolorModId(item?.modId) && CONTAINER_VERSION.test(String(item?.version || ""));
 
 /**
  * Манифест набора из описи собранных файлов `{ name, size, sha256 }`. `mapOnly` — штатный словарь-наполнитель фасада Majestic: одна запись в архиве сетевой

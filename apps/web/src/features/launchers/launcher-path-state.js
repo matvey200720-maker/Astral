@@ -67,6 +67,12 @@ export const majesticBlocksSwitch = (check) =>
   Boolean(check?.launchers?.majesticRunning) &&
   pointsAtOriginal(check?.launchers?.majestic);
 
+/** Игру запустил Majestic Launcher из своей папки `Multiplayer\backup` (журнал игрока 21.12.2026): папка процесса не папка игры, игра идёт из пути в настройках лаунчера. */
+export const runningViaMajestic = (check) => check?.running?.via === "majestic";
+
+/** Главный процесс уже ждёт, пока Majestic закроется, и переключит путь сам (`rockstar-delivery.js: waitForMajesticClose`). */
+export const mainIsWaiting = (check) => check?.waiting === true;
+
 /** Итог «Переключить путь» от главного процесса: лаунчер был открыт, путь не тронут. */
 export const outcomeWaitsForLauncher = (outcome) =>
   [outcome?.majestic, outcome?.rage].includes("launcher-open");

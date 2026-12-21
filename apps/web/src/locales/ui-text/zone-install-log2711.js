@@ -1,6 +1,6 @@
 /*
  * Слова починки установки по журналу игрока (27.11.2026): «GTA V зависла» (`utils/installFailure.js`, семейство `game-hung`) и плашка
- * «игра запущена не из папки с модами» (`features/launchers/LauncherPathNotice.jsx`). «Скрыть» уже есть в словаре.
+ * «игра запущена не из папки с модами» (`features/launchers/LauncherPathNotice.jsx`; с 21.12.2026 — и запуск через Majestic Launcher, и «закрыть его полностью, значок у часов»). «Скрыть» уже есть в словаре.
  * Русская строка → [uk, en, de, pl]; французский — `fr/zone-install-log2711.js`.
  */
 export const zoneInstallLog2711 = {
@@ -75,19 +75,27 @@ export const zoneInstallLog2711 = {
       "Der Pfad in {launchers} ließ sich nicht umstellen. Wähle den Ordner {copy} im Server-Launcher selbst aus.",
       "Nie udało się przełączyć ścieżki w {launchers}. Wskaż folder {copy} w samym launcherze serwera.",
     ],
-  "Закройте Majestic Launcher: пока он открыт, он вернёт старый путь. Как только он закроется, путь переключится сам.":
+  "Игра запущена через Majestic Launcher из исходной папки ({original}), а моды Astral стоят во второй папке ({copy}) — в запущенной игре их нет. Закройте игру и Majestic Launcher полностью (и значок у часов): Astral сам переключит в нём путь, и игра откроется с модами.":
     [
-      "Закрийте Majestic Launcher: поки він відкритий, він поверне старий шлях. Щойно він закриється, шлях перемкнеться сам.",
-      "Close Majestic Launcher: while it is open it will put the old path back. As soon as it closes, the path switches by itself.",
-      "Schließe den Majestic Launcher: Solange er geöffnet ist, setzt er den alten Pfad zurück. Sobald er geschlossen ist, wird der Pfad von selbst umgestellt.",
-      "Zamknij Majestic Launcher: dopóki jest otwarty, przywróci starą ścieżkę. Gdy tylko się zamknie, ścieżka przełączy się sama.",
+      "Гру запущено через Majestic Launcher з вихідної папки ({original}), а моди Astral стоять у другій папці ({copy}) — у запущеній грі їх немає. Закрийте гру та Majestic Launcher повністю (і значок біля годинника): Astral сам перемкне в ньому шлях, і гра відкриється з модами.",
+      "The game was started through Majestic Launcher from the original folder ({original}), while the Astral mods are in the second folder ({copy}) — the running game does not have them. Close the game and Majestic Launcher completely (the icon by the clock too): Astral will switch the path in it by itself, and the game will open with the mods.",
+      "Das Spiel wurde über den Majestic Launcher aus dem Originalordner ({original}) gestartet, die Astral-Mods liegen aber im zweiten Ordner ({copy}) — im laufenden Spiel fehlen sie. Beende das Spiel und den Majestic Launcher vollständig (auch das Symbol neben der Uhr): Astral stellt den Pfad darin selbst um, und das Spiel startet mit den Mods.",
+      "Gra została uruchomiona przez Majestic Launcher z folderu źródłowego ({original}), a mody Astral są w drugim folderze ({copy}) — w uruchomionej grze ich nie ma. Zamknij grę i Majestic Launcher całkowicie (także ikonę przy zegarze): Astral sam przełączy w nim ścieżkę, a gra uruchomi się z modami.",
     ],
-  "Majestic Launcher открыт: закройте его, затем нажмите «Переключить путь».": [
-    "Majestic Launcher відкритий: закрийте його, потім натисніть «Перемкнути шлях».",
-    "Majestic Launcher is open: close it, then press “Switch path”.",
-    "Der Majestic Launcher ist geöffnet: Schließe ihn und drücke dann „Pfad umstellen“.",
-    "Majestic Launcher jest otwarty: zamknij go, a potem naciśnij „Przełącz ścieżkę”.",
-  ],
+  "Закройте Majestic Launcher полностью: и окно, и значок у часов (правой кнопкой мыши по нему — закрыть). Пока он открыт, он вернёт старый путь. Как только он закроется, Astral сам переключит путь.":
+    [
+      "Закрийте Majestic Launcher повністю: і вікно, і значок біля годинника (правою кнопкою миші по ньому — закрити). Поки він відкритий, він поверне старий шлях. Щойно він закриється, Astral сам перемкне шлях.",
+      "Close Majestic Launcher completely: both the window and the icon by the clock (right-click it and close it). While it is open it will put the old path back. As soon as it closes, Astral will switch the path by itself.",
+      "Schließe den Majestic Launcher vollständig: das Fenster und das Symbol neben der Uhr (Rechtsklick darauf, dann beenden). Solange er geöffnet ist, setzt er den alten Pfad zurück. Sobald er geschlossen ist, stellt Astral den Pfad selbst um.",
+      "Zamknij Majestic Launcher całkowicie: zarówno okno, jak i ikonę przy zegarze (prawym przyciskiem myszy — zamknij). Dopóki jest otwarty, przywróci starą ścieżkę. Gdy tylko się zamknie, Astral sam przełączy ścieżkę.",
+    ],
+  "Majestic Launcher открыт: закройте его полностью, в том числе значок у часов, затем нажмите «Переключить путь».":
+    [
+      "Majestic Launcher відкритий: закрийте його повністю, разом зі значком біля годинника, потім натисніть «Перемкнути шлях».",
+      "Majestic Launcher is open: close it completely, including the icon by the clock, then press “Switch path”.",
+      "Der Majestic Launcher ist geöffnet: Schließe ihn vollständig, auch das Symbol neben der Uhr, und drücke dann „Pfad umstellen“.",
+      "Majestic Launcher jest otwarty: zamknij go całkowicie, także ikonę przy zegarze, a potem naciśnij „Przełącz ścieżkę”.",
+    ],
   "Переключить путь": [
     "Перемкнути шлях",
     "Switch path",

@@ -364,6 +364,21 @@ export function registerLibraryRemovalIpc({
     return merged ? { ...result, rebuilt: merged } : result;
   };
 
+  /* Сверка штатной карты после снятия «Большой карты» (`library-removal-map.js`); модуль грузится по требованию, сбой сверки снятие не ломает. */
+  const checkStockMapAfter = async (result, game, tools) => {
+    try {
+      const { stockMapAfterRemoval, stockMapTools } = await import("./library-removal-map.js");
+      return await stockMapAfterRemoval({
+        result,
+        tools: stockMapTools({ game, tools, nativeContext }),
+        log: (line) => appLog.record(line),
+      });
+    } catch (error) {
+      appLog.record({ level: "warn", source: "install", message: `после снятия карты: сверка не вышла: ${String(error?.message || error).split("\n")[0]}` });
+      return null;
+    }
+  };
+
   handleIpc(IPC.LIBRARY_REMOVE, (event, input) =>
     trusted(event, async () => {
       /* Очередь загрузок пишет в тот же архив своим движком: пока в ней
@@ -399,6 +414,8 @@ export function registerLibraryRemovalIpc({
         if (summary) appLog.record(summary);
         const rebuilt = await trail.phase("пересборка поверх", () => withRebuiltAfterRemoval(result, game, tools));
         await trail.phase("сверка слоя", () => healAfter(game, tools, "удаления из библиотеки"));
+        /* Снята «Большая карта» — в игре должна остаться штатная, а не наша прошлая из основы движка (21.12.2026); не вышло — строка в журнал, снятие уже сделано. */
+        const stockMap = await trail.phase("штатная карта", () => checkStockMapAfter(result, game, tools));
         /* Снята последняя работа, которой нужна пара загрузчиков, — пара уходит (только наша; 23.11.2026). */
         await trail.phase("загрузчики", () =>
           retireLoadersIfUnused({
@@ -408,7 +425,7 @@ export function registerLibraryRemovalIpc({
           }),
         );
         completed = true;
-        return rebuilt;
+        return stockMap ? { ...rebuilt, stockMap: { state: stockMap.state, ...(stockMap.modId ? { modId: stockMap.modId } : {}) } } : rebuilt;
       } finally {
         /* Журнал снятию не мешает: не вышло записать — снятие идёт своим ответом. */
         try {

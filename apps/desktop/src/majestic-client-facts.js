@@ -89,3 +89,55 @@ export function majesticClientFactLines({ client = {}, prefs = null } = {}) {
   }
   return lines;
 }
+
+/*
+ * Тикет 21.12.2026 («на карте паузы Majestic пропали все значки»): в отчёте игрока нет двух вещей, что клиент пишет в голове журнала, —
+ * сколько у видеокарты своей памяти («[hooks] Dedicated VRAM: 7 GB») и какие ресурсы игры он зарегистрировал при запуске
+ * («[assets] Registered minimap» и т. д.; в журналах владельца это minimap ×2, hud, graphics, а при поставленных карте и воде ещё
+ * плитки карты паузы и десятки waterfog — что именно клиент так отмечает, не доказано). Сводка только пересказывает строки, ничего не выводя
+ * из них: что значит список, решает тот, кто читает отчёт.
+ */
+const VRAM = /\[hooks\]\s*Dedicated VRAM:\s*(\d+(?:[.,]\d+)?)\s*GB/i;
+const REGISTERED = /\[assets\]\s*Registered\s+(\S+)/g;
+const REGISTERED_GROUPS = 12;
+
+/* Десятки одинаковых имён (waterfog-296, waterfog-296-dx, minimap_0_1, minimap_sea_2_0) сводятся в одну группу со звёздочкой. */
+const registeredGroup = (name) =>
+  String(name)
+    .replace(/-\d+(?:-dx)?$/i, "-*")
+    .replace(/_(sea_)?\d+_\d+$/i, (_, sea) => `_${sea || ""}*`);
+
+/** Видеопамять и зарегистрированные клиентом ресурсы из головы журнала; чего нет — `null` и пустой список. */
+export function parseClientAssets(text) {
+  const head = String(text || "");
+  const vram = VRAM.exec(head);
+  const counts = new Map();
+  for (const match of head.matchAll(REGISTERED)) {
+    const group = registeredGroup(match[1]);
+    counts.set(group, (counts.get(group) || 0) + 1);
+  }
+  return {
+    vramGb: vram ? Number(vram[1].replace(",", ".")) : null,
+    registered: [...counts.entries()].map(([name, count]) => ({ name, count })),
+  };
+}
+
+/** Строки сводки про видеопамять и зарегистрированные ресурсы; нечего сказать — пусто. */
+export function majesticAssetFactLines({
+  vramGb = null,
+  registered = [],
+} = {}) {
+  const lines = [];
+  if (vramGb !== null)
+    lines.push(`Видеопамять по данным клиента Majestic: ${vramGb} ГБ.`);
+  if (registered.length) {
+    const shown = registered
+      .slice(0, REGISTERED_GROUPS)
+      .map(({ name, count }) => (count > 1 ? `${name} ×${count}` : name));
+    const rest = registered.length - shown.length;
+    lines.push(
+      `Ресурсы игры, которые клиент Majestic зарегистрировал при запуске («[assets] Registered …»): ${shown.join(", ")}${rest > 0 ? `, ещё ${rest}` : ""}.`,
+    );
+  }
+  return lines;
+}

@@ -93,7 +93,7 @@ async function placesReclaimBytes({
  * набор в архивах сетевой карты, набор уже стоит в пакете `astral_places`. Длину `update.rpf` не прочитать — ошибка: режим не гадает про бюджет.
  * Majestic (18.12.2026, журнал игрока 1.0.40): набор, уже стоящий в `astral_places`, не отказ, а переезд (`moved`): клиент этот пакет пропускает, и отказ запирал работу в месте, где её не видно. Прежняя запись
  * набора уходит той же транзакцией (`replaceModIds` в `recolor-customizer.js`), соседи в пакете остаются (`supersede-empty-direct-dlc.test.js`). Так же переезжает набор, который
- * везёт носитель на GTA 5 RP (ангар, 19.12.2026): этот пакет не подключает и RAGE MP. Иначе отказ прежний.
+ * везёт носитель на GTA 5 RP (ангар, 19.12.2026): этот пакет не подключает и RAGE MP. С 21.12.2026 так же при режиме, включённом сам (`placesRouteAuto`); включённому человеком — отказ прежний.
  */
 export async function placesContainerRequest({ env = process.env, setId, statUpdate, readState, targetId = "", stateDir = "" } = {}) {
   if (!placesUpdateRouteEnabled(env) || !PLACES_DLC_SETS.includes(setId)) return null;
@@ -105,7 +105,8 @@ export async function placesContainerRequest({ env = process.env, setId, statUpd
   const state = await readState({ stateDir });
   const installed = state?.targets?.[targetId]?.installed || [];
   const moved = placesPacksStanding({ setId, installed });
-  if (moved && !isMajesticRoute(env) && !mapCarrier) throw new PlacesContainerRefusal("packs-standing", { setId });
+  /* Режим включён сам (метка RP) — переезд на любом сервере, астрал-пакет не подключают ни Majestic, ни RAGE MP (тикет 6). Включённому человеком — отказ. */
+  if (moved && !isMajesticRoute(env) && !mapCarrier && !placesRouteAuto(env)) throw new PlacesContainerRefusal("packs-standing", { setId });
   let updateLength;
   try {
     updateLength = Number(await statUpdate());

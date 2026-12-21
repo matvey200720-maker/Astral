@@ -5,7 +5,6 @@ import * as appLog from "./app-log.js";
 import path from "node:path";
 import { newestMajesticClientLog, newestRageMpLog } from "./game-crash/client-logs.js";
 import { scrubGameText } from "./game-crash/scrub.js";
-import { majesticClientFactLines, parseClientHead, parseLauncherPrefs } from "./majestic-client-facts.js";
 
 /*
  * Правила для Windows (ТЗ 11.11.2026, «Журнал падений игры»): хвосты журналов клиентов уходят в выгрузку для тикета —
@@ -106,8 +105,12 @@ const WHITELISTED = /DLC (\S+) added to whitelist/;
 const SKIPPED = /Skipping game DLC: dlcpacks:\/([^/\s]+)\/? \(not whitelisted\)/i;
 const DIGEST_HEAD_BYTES = 1024 * 1024;
 
+/* Факты клиента Majestic (`majestic-client-facts.js`, ~7 КБ) нужны только при сборке отчёта игрока — грузятся `import()`, а не на старте (21.12.2026: потолок `tests/main-startup-imports.test.js`). */
+const loadClientFacts = () => import("./majestic-client-facts.js");
+
 /** `prefs` — разобранный prefs лаунчера (`parseLauncherPrefs`): к сводке добавляются сборка клиента, папка игры и путь лаунчера. */
-export function majesticDlcDigest(text, prefs = null) {
+export async function majesticDlcDigest(text, prefs = null) {
+  const { majesticAssetFactLines, majesticClientFactLines, parseClientAssets, parseClientHead } = await loadClientFacts();
   const allowed = new Set();
   const skipped = new Set();
   for (const line of String(text || "").split(/\r?\n/)) {
@@ -117,6 +120,7 @@ export function majesticDlcDigest(text, prefs = null) {
     if (skip) skipped.add(skip[1].toLowerCase());
   }
   const lines = majesticClientFactLines({ client: parseClientHead(text), prefs });
+  lines.push(...majesticAssetFactLines(parseClientAssets(text)));
   if (!allowed.size && !skipped.size) return lines.join("\n");
   const own = [...skipped].filter((name) => name.startsWith("astral"));
   lines.push(`Белый список клиента: ${allowed.size} DLC. Пропущено паков: ${skipped.size}.`);
@@ -146,6 +150,7 @@ async function readLauncherPrefs(env, fsImpl) {
   const base = env.APPDATA;
   if (!base || typeof fsImpl.readFile !== "function") return null;
   try {
+    const { parseLauncherPrefs } = await loadClientFacts();
     return parseLauncherPrefs(await fsImpl.readFile(path.join(base, "majestic-launcher", "prefs.latest.json"), "utf8"));
   } catch {
     return null;
@@ -160,7 +165,7 @@ export function majesticDlcSource(options = {}) {
     label: "Клиент Majestic: сборка, папка игры и какие DLC подключены (последний запуск игры)",
     read: async () => {
       const file = await newestMajesticClientLog({ env });
-      return file ? majesticDlcDigest(await readHead(file, fsImpl, DIGEST_HEAD_BYTES), await readLauncherPrefs(env, fsImpl)) : "";
+      return file ? await majesticDlcDigest(await readHead(file, fsImpl, DIGEST_HEAD_BYTES), await readLauncherPrefs(env, fsImpl)) : "";
     },
   };
 }

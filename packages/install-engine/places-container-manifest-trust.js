@@ -3,7 +3,7 @@ import { LOCAL_PLACES_CONTAINER_TRUST } from "./container-trust-symbols.js";
 import { ROADS_CONTAINER_MAX_BYTES } from "./roads-update-route.js";
 import { PLACES_RP_MANIFEST, PLACES_RP_MANIFEST_PAYLOAD, placesRpNeverByContainer } from "./places-rp-parts.js";
 import { PLACES_UPDATE_TARGET, PLACES_WHOLE_SETS, placesContainerEntry, placesPartialSet } from "./places-update-route.js";
-import { RECOLOR_SETS, recolorSetOfModId } from "./recolor-manifest-trust.js";
+import { PLACES_CONTAINER_SCHEMA, RECOLOR_SETS, recolorSetOfModId } from "./recolor-manifest-trust.js";
 import { MAP_CARRIER_PACK, MAP_CARRIER_TARGET, PLACES_MAP_CARRIER_CAPABILITY, mapCarrierEntry, placesMapCarrierCarries, placesMapCarrierSet } from "./places-map-carrier.js";
 
 /*
@@ -17,8 +17,7 @@ import { MAP_CARRIER_PACK, MAP_CARRIER_TARGET, PLACES_MAP_CARRIER_CAPABILITY, ma
  * контейнером он не едет (его модель и коллизия — файлы сетевой карты). Носитель берёт только снятое и только то, что `placesMapCarrierCarries` пускает; в отпечатке его имена
  * помечены пакетом-носителем — та же работа с носителем и без него — две разные работы.
  */
-export { LOCAL_PLACES_CONTAINER_TRUST };
-export const PLACES_CONTAINER_SCHEMA = 5;
+export { LOCAL_PLACES_CONTAINER_TRUST, PLACES_CONTAINER_SCHEMA };
 
 const MAX_TOTAL_BYTES = ROADS_CONTAINER_MAX_BYTES;
 const CAPABILITIES = Object.freeze(["rpf-container-entry-v1", "astral-content-rpf-v1", "direct-update-rpf-v1", "direct-update-entries-v1"]);

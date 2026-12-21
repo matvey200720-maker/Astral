@@ -23,10 +23,12 @@ export const frZoneInstallLog2711 = {
     "Pour que {launchers} ouvre aussi le jeu depuis le dossier des mods, changez son chemin.",
   "Путь в {launchers} переключить не удалось. Укажите папку {copy} в самом лаунчере сервера.":
     "Impossible de changer le chemin dans {launchers}. Indiquez le dossier {copy} dans le lanceur du serveur lui-même.",
-  "Закройте Majestic Launcher: пока он открыт, он вернёт старый путь. Как только он закроется, путь переключится сам.":
-    "Fermez Majestic Launcher\u00a0: tant qu’il est ouvert, il remettra l’ancien chemin. Dès qu’il est fermé, le chemin change tout seul.",
-  "Majestic Launcher открыт: закройте его, затем нажмите «Переключить путь».":
-    "Majestic Launcher est ouvert\u00a0: fermez-le, puis cliquez sur «\u00a0Changer le chemin\u00a0».",
+  "Игра запущена через Majestic Launcher из исходной папки ({original}), а моды Astral стоят во второй папке ({copy}) — в запущенной игре их нет. Закройте игру и Majestic Launcher полностью (и значок у часов): Astral сам переключит в нём путь, и игра откроется с модами.":
+    "Le jeu a été lancé via Majestic Launcher depuis le dossier d’origine ({original}), alors que les mods d’Astral se trouvent dans le second dossier ({copy})\u00a0: ils sont absents du jeu en cours. Fermez le jeu et Majestic Launcher complètement (y compris l’icône près de l’horloge)\u00a0: Astral y changera le chemin lui-même, et le jeu s’ouvrira avec les mods.",
+  "Закройте Majestic Launcher полностью: и окно, и значок у часов (правой кнопкой мыши по нему — закрыть). Пока он открыт, он вернёт старый путь. Как только он закроется, Astral сам переключит путь.":
+    "Fermez Majestic Launcher complètement\u00a0: la fenêtre et l’icône près de l’horloge (clic droit dessus, puis fermer). Tant qu’il est ouvert, il remettra l’ancien chemin. Dès qu’il est fermé, Astral changera le chemin tout seul.",
+  "Majestic Launcher открыт: закройте его полностью, в том числе значок у часов, затем нажмите «Переключить путь».":
+    "Majestic Launcher est ouvert\u00a0: fermez-le complètement, y compris l’icône près de l’horloge, puis cliquez sur «\u00a0Changer le chemin\u00a0».",
   "Переключить путь": "Changer le chemin",
   "Не ждать": "Ne pas attendre",
   "{launchers} открывает игру из другой папки ({folders}), не из папки с модами Astral. Если так и задумано, делать ничего не нужно.":

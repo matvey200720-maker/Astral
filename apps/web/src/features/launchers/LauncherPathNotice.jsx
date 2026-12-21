@@ -5,11 +5,13 @@ import Button from "../../components/ui/Button.jsx";
 import { tr, useTr } from "../../locales/ui.js";
 import {
   launcherNames,
+  mainIsWaiting,
   majesticBlocksSwitch,
   noticeKindOf,
   otherPathLaunchers,
   outcomeWaitsForLauncher,
   pairsOf,
+  runningViaMajestic,
   wrongLaunchers,
 } from "./launcher-path-state.js";
 import {
@@ -34,6 +36,7 @@ import "./launcher-path-notice.css";
  */
 export const CHECK_POLL_MS = 120_000;
 export const WAIT_POLL_MS = 4_000;
+export const MAIN_WAIT_POLL_MS = 10_000;
 const DONE_SHOWN_MS = 6_000;
 
 /* «Игра запущена из исходной папки»: скрыто до следующего запуска Astral (она привязана к запущенному процессу, и после перезапуска проблема либо ушла, либо
@@ -41,12 +44,16 @@ const DONE_SHOWN_MS = 6_000;
    строка про чужую папку) помнятся между запусками по паре «лаунчер — путь» (`launcher-path-memory.js`). */
 const hidden = new Set();
 const keyOf = (check) => `${check?.copy?.path}|${check?.copy?.original}`;
+/* «Не ждать»: главный процесс ждёт закрытия Majestic сам (он ставит ожидание при сборке и подготовке, не дожидаясь нажатия), и отказ человека снимает ожидание и помнится до
+   следующего запуска окна или нового нажатия «Переключить путь». */
+const declined = new Set();
 
 export default function LauncherPathNotice({
   gameId,
   preparationStatus = "",
   pollMs = CHECK_POLL_MS,
   waitMs = WAIT_POLL_MS,
+  watchMs = MAIN_WAIT_POLL_MS,
 }) {
   useTr();
   const [check, setCheck] = useState(null);
@@ -114,6 +121,7 @@ export default function LauncherPathNotice({
 
   const point = useCallback(async () => {
     setPhase("working");
+    declined.clear();
     try {
       const answer = await pointLauncherPaths({ targetId: gameId });
       if (!alive.current) return;
@@ -125,6 +133,41 @@ export default function LauncherPathNotice({
       if (alive.current) setPhase("failed");
     }
   }, [gameId]);
+
+  /* Главный процесс уже ждёт закрытия Majestic (его поставила сборка, подготовка или прежнее нажатие, а окно открылось позже): путь переключит он сам, окну остаётся показать
+     ожидание и, когда Majestic закроется, сказать, что путь переключён. Опрос реже, чем у ожидания по нажатию: переключает не окно. Условие опроса — простое да/нет
+     (`mainWait`), а «переключено» узнаётся отдельно по смене ответа: иначе первый же ответ снимал бы свой же опрос, не договорив. */
+  const mainWait =
+    phase !== "waiting" && mainIsWaiting(check) && !declined.has(keyOf(check));
+  useEffect(() => {
+    if (!mainWait) return undefined;
+    const timer = setInterval(() => void refresh(), watchMs);
+    return () => clearInterval(timer);
+  }, [mainWait, refresh, watchMs]);
+  const wasMainWaiting = useRef(false);
+  useEffect(() => {
+    if (
+      wasMainWaiting.current &&
+      !mainIsWaiting(check) &&
+      !noticeKindOf(check) &&
+      check?.launchers?.majestic?.state === "on-copy"
+    )
+      setPhase("done");
+    wasMainWaiting.current =
+      mainIsWaiting(check) && !declined.has(keyOf(check));
+  }, [check]);
+
+  /* «Не ждать»: ожидание снимается и в главном процессе, иначе путь переключился бы вопреки отказу. */
+  const stopWaiting = useCallback(() => {
+    declined.add(keyOf(check));
+    setPhase("idle");
+    void pointLauncherPaths({ targetId: gameId, stop: true })
+      .then((answer) => {
+        if (alive.current && lastGame.current === gameId && answer?.check)
+          setCheck(answer.check);
+      })
+      .catch(() => {});
+  }, [check, gameId]);
 
   /* Ждём закрытия Majestic: после нажатия человека, и только пока он не отказался («Не ждать»). */
   useEffect(() => {
@@ -255,7 +298,11 @@ export default function LauncherPathNotice({
       (line, [slot, value]) => line.replaceAll(slot, value),
       tr(text),
     );
-  const waitingOnMajestic = phase === "waiting" || majesticBlocksSwitch(check);
+  const waitingNow =
+    phase === "waiting" ||
+    (mainIsWaiting(check) && !declined.has(keyOf(check)));
+  const waitingOnMajestic = waitingNow || majesticBlocksSwitch(check);
+  const viaMajestic = kind === "from-original" && runningViaMajestic(check);
 
   return (
     <DesktopOverlayPortal>
@@ -273,15 +320,19 @@ export default function LauncherPathNotice({
               : tr("Лаунчер откроет игру не из папки с модами")}
         </p>
         <p>
-          {kind === "from-original"
+          {viaMajestic
             ? say(
-                "Игра запущена из исходной папки ({original}), а моды Astral стоят во второй папке ({copy}) — в запущенной игре их нет. Закройте игру и запустите её кнопкой «Запустить» в Astral: она стартует игру из папки с модами.",
+                "Игра запущена через Majestic Launcher из исходной папки ({original}), а моды Astral стоят во второй папке ({copy}) — в запущенной игре их нет. Закройте игру и Majestic Launcher полностью (и значок у часов): Astral сам переключит в нём путь, и игра откроется с модами.",
               )
-            : say(
-                "{launchers} запускает игру не из папки с модами Astral ({copy}), поэтому моды в ней не появятся.",
-              )}
+            : kind === "from-original"
+              ? say(
+                  "Игра запущена из исходной папки ({original}), а моды Astral стоят во второй папке ({copy}) — в запущенной игре их нет. Закройте игру и запустите её кнопкой «Запустить» в Astral: она стартует игру из папки с модами.",
+                )
+              : say(
+                  "{launchers} запускает игру не из папки с модами Astral ({copy}), поэтому моды в ней не появятся.",
+                )}
         </p>
-        {kind === "from-original" && wrong.length > 0 && (
+        {kind === "from-original" && !viaMajestic && wrong.length > 0 && (
           <p>
             {say(
               "Чтобы {launchers} тоже открывал игру из папки с модами, переключите в нём путь.",
@@ -297,17 +348,17 @@ export default function LauncherPathNotice({
         )}
         {waitingOnMajestic && (
           <p>
-            {phase === "waiting"
+            {waitingNow
               ? tr(
-                  "Закройте Majestic Launcher: пока он открыт, он вернёт старый путь. Как только он закроется, путь переключится сам.",
+                  "Закройте Majestic Launcher полностью: и окно, и значок у часов (правой кнопкой мыши по нему — закрыть). Пока он открыт, он вернёт старый путь. Как только он закроется, Astral сам переключит путь.",
                 )
               : tr(
-                  "Majestic Launcher открыт: закройте его, затем нажмите «Переключить путь».",
+                  "Majestic Launcher открыт: закройте его полностью, в том числе значок у часов, затем нажмите «Переключить путь».",
                 )}
           </p>
         )}
         <div className="launcher-path-actions">
-          {wrong.length > 0 && phase !== "waiting" && (
+          {wrong.length > 0 && !waitingNow && (
             <Button
               variant="secondary"
               size="sm"
@@ -317,8 +368,8 @@ export default function LauncherPathNotice({
               {tr("Переключить путь")}
             </Button>
           )}
-          {phase === "waiting" && (
-            <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
+          {waitingNow && (
+            <Button variant="ghost" size="sm" onClick={stopWaiting}>
               {tr("Не ждать")}
             </Button>
           )}

@@ -1185,8 +1185,10 @@ export async function installClothingReplacePackages(
   /* Проект вещи: по её маршруту (`clothing-route.js`), иначе — по запросу окна. */
   const serverOf = (item) => item.route?.server ?? item.server ?? origin?.server ?? "";
   /* Журнал (13.11.2026): куда легла каждая вещь — архив, путь записи, ped/компонент/номер; запись в Astral Clothing DLC при Majestic — предупреждение. */
+  /* Режим контейнера (RP): записи, что ушли в `update.rpf`, называются по месту, куда легли (`x64/astral/astral_rp_clothing.rpf/…`), а не по пакету одежды из манифеста: разбор журнала игрока 21.12.2026 принял их за запись в `astral_clothing`. */
+  const written = (item) => (container.clothingUpdateRoute && !item.pack ? { ...item.manifest, files: translateClothingFiles({ files: item.manifest.files }).files } : item.manifest);
   for (const item of built)
-    for (const note of clothingWriteNotes(item.manifest, { server: serverOf(item), kind: origin ? "Замена" : "Покраска" })) deps.journal?.(note);
+    for (const note of clothingWriteNotes(written(item), { server: serverOf(item), kind: origin ? "Замена" : "Покраска" })) deps.journal?.(note);
   /* Штатная вещь, что встала на месте в паке игры, вытесняет прежнюю заменёнку на ней в Astral Clothing DLC. */
   const superseded = await removeSupersededOtherRoute({ cross, allowed, consented, stateDir, deps, game, targetId: first.targetId });
   /* Увидит ли игра записанное (14.11.2026): DLC одежды зарегистрирован в update.rpf; RAGE MP и Majestic запускают игру из той же папки, куда пишет Astral. Клиент, которому запись
