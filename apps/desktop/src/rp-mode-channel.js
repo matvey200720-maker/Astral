@@ -53,14 +53,17 @@ export const RP_BOTH_CLIENTS_DEFAULT = "on";
 export const RP_MODE_MAJESTIC_KINDS = Object.freeze(["weapons", "roads", "vegetation", "places", "overlays"]);
 
 /**
- * Носитель сетевой карты Majestic (05.12.2026, ведущая по слову владельца: ангар и всё невидимое на Majestic; `packages/install-engine/places-map-carrier.js`): снятое с контейнера мест
- * (перекрытия, вещи по одной, вид издали, файлы сетевой карты) кладётся в свои архивы штатного пакета mpairraces, которые игра включает набором `GROUP_MAP`. ТОЛЬКО канал alpha и ТОЛЬКО
- * режим Majestic (выбор «Majestic» или найден один Majestic): в бету и релиз не идёт, пока владелец не проверит на Majestic. Ставится, как прочие умолчания режима, в `ASTRAL_RP_MODE_AUTO`
- * (смена «Где играю» его снимает); слово человека в окружении сильнее. Имена записаны здесь без импорта пакета установки; равенство держит `tests/places-map-carrier.test.js`.
+ * Носитель сетевой карты (05.12.2026; `packages/install-engine/places-map-carrier.js`): снятое с контейнера мест кладётся в свои архивы пакета mpairraces (набор `GROUP_MAP`). С релиза 1.0.45 — на всех
+ * каналах режима: в альфе все наборы, в бете и релизе один ангар (`ASTRAL_PLACES_MAP_CARRIER_SETS`, решение ведущей 20.12.2026). Подробности — `docs/RP-PLACES-CONTAINER.md`. Ставится в `ASTRAL_RP_MODE_AUTO`
+ * (смена «Где играю» снимает), слово человека сильнее. Имена записаны без импорта пакета установки; равенство держит `tests/places-map-carrier.test.js`.
  */
 export const PLACES_MAP_CARRIER_ENV = "ASTRAL_PLACES_MAP_CARRIER";
 export const PLACES_MAP_CARRIER_WORD = "mpairraces";
-export const PLACES_MAP_CARRIER_CHANNEL = "alpha";
+export const PLACES_MAP_CARRIER_SETS_ENV = "ASTRAL_PLACES_MAP_CARRIER_SETS";
+export const PLACES_MAP_CARRIER_CHANNELS = Object.freeze(["alpha", "beta", "release"]);
+/** Каналы, где носитель на Majestic везёт все наборы; в остальных — только `PLACES_MAP_CARRIER_NARROW`. Расширить релиз — добавить сюда "release" (после слова владельца). */
+export const PLACES_MAP_CARRIER_ALL_SETS_CHANNELS = Object.freeze(["alpha"]);
+export const PLACES_MAP_CARRIER_NARROW = "hangar";
 
 /** Сервер, для которого режим включён (`majestic` — режим Majestic): по нему окно называет сервер в словах «видно / не видно» (`rp-words.js`). Пусто — GTA 5 RP. */
 export const RP_SERVER_ENV = "ASTRAL_RP_SERVER";
@@ -109,6 +112,8 @@ export async function findMajestic() {
 const BOTH_LINE = "найдены RAGE MP и Majestic: режим RP не включён, включить вручную — ASTRAL_RP_MODE=on";
 /** Два клиента, выбора нет, `RP_BOTH_CLIENTS_DEFAULT = "on"`: режим включён сам, человек может выбрать другое (уровень `info`, не поломка). */
 const BOTH_AUTO_LINE = "найдены RAGE MP и Majestic: режим RP включён сам; другое — Настройки → GTA V → Где играю";
+/** Строка выбора «GTA 5 RP» (20.12.2026): без неё в журнале не видно, что место сменили. */
+const PLACE_RP_LINE = "в настройках выбрано «GTA 5 RP»: режим RP для всех видов";
 const PLACE_OFF_LINE = (place) => `в настройках выбрано «${place === "majestic" ? "Majestic" : "Только сюжет"}»: режим RP не включён`;
 
 /** Поставил ли выключатель `name` сам режим (а не человек): места установки читают это в момент установки. */
@@ -183,7 +188,8 @@ async function applyRpModeDefaultNow({
   else if (word !== "on" && (chosen === "majestic" || chosen === "story")) {
     note(PLACE_OFF_LINE(chosen), "info");
     return none;
-  } else if (word !== "on" && chosen !== "rp") {
+  } else if (word !== "on" && chosen === "rp") note(PLACE_RP_LINE, "info");
+  else if (word !== "on") {
     let rage = false;
     try {
       rage = Boolean(await detect());
@@ -228,15 +234,19 @@ async function applyRpModeDefaultNow({
     env[name] = value;
     set.push(name);
   }
-  /* Режим Majestic: имя сервера для слов окна (все каналы) и носитель сетевой карты мест (только альфа). Слово человека сильнее. */
+  /* Режим Majestic: имя сервера для слов окна (все каналы). Слово человека сильнее. */
   if (only) {
     if (String(env[RP_SERVER_ENV] ?? "").trim() === "") {
       env[RP_SERVER_ENV] = "majestic";
       set.push(RP_SERVER_ENV);
     }
-    if (channel === PLACES_MAP_CARRIER_CHANNEL && only.includes("places") && String(env[PLACES_MAP_CARRIER_ENV] ?? "").trim() === "") {
-      env[PLACES_MAP_CARRIER_ENV] = PLACES_MAP_CARRIER_WORD;
-      set.push(PLACES_MAP_CARRIER_ENV);
+  }
+  if (PLACES_MAP_CARRIER_CHANNELS.includes(channel) && (!only || only.includes("places")) && String(env[PLACES_MAP_CARRIER_ENV] ?? "").trim() === "") {
+    env[PLACES_MAP_CARRIER_ENV] = PLACES_MAP_CARRIER_WORD;
+    set.push(PLACES_MAP_CARRIER_ENV);
+    if (!PLACES_MAP_CARRIER_ALL_SETS_CHANNELS.includes(channel) && String(env[PLACES_MAP_CARRIER_SETS_ENV] ?? "").trim() === "") {
+      env[PLACES_MAP_CARRIER_SETS_ENV] = PLACES_MAP_CARRIER_NARROW;
+      set.push(PLACES_MAP_CARRIER_SETS_ENV);
     }
   }
   if (set.length) env[RP_MODE_AUTO_ENV] = [...new Set([...String(env[RP_MODE_AUTO_ENV] ?? "").split(",").map((item) => item.trim()).filter(Boolean), ...set])].join(",");

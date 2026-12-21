@@ -22,4 +22,6 @@ export const frZoneRpPlaces2111 = {
     "Objets des pièces un par un (retirer, remplacer, modèles propres à l’intérieur, couleur des étagères communes)",
   "Часть фасадов снаружи (стоянки, заправки)":
     "Une partie des façades extérieures (parkings, stations-service)",
+  "Ангар поставлен для сюжетной игры и на пробу для Majestic и GTA 5 RP: будет ли он виден на сервере, ещё не проверено. Если там обычный ангар, напишите в поддержку.":
+    "Le hangar est installé pour le mode histoire et à l’essai pour Majestic et GTA 5 RP\u00a0: on n’a pas encore vérifié s’il se voit sur un serveur. S’il y paraît inchangé, écrivez au support.",
 };

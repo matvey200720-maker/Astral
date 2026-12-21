@@ -30,11 +30,17 @@ export const zoneRpFallback2111 = {
     "Astral-Straßen oder -Vegetation sind schon auf die alte Weise installiert, deshalb sind sie auf GTA 5 RP nicht zu sehen. Damit sie dort erscheinen, entferne sie: {0} → {1} oder {2} → „{3}“ → „{4}“, und wende sie dann erneut an.",
     "Drogi lub roślinność Astral są już zainstalowane starym sposobem, więc na GTA 5 RP ich nie widać. Aby pojawiły się tam, usuń je: {0} → {1} lub {2} → „{3}” → „{4}”, a potem zastosuj ponownie.",
   ],
-  "Эти места перекрывают файлы игры, которые на GTA 5 RP пока не ставятся.": [
-    "Ці місця перекривають файли гри, які на GTA 5 RP поки що не встановлюються.",
-    "These places override game files that cannot be installed on GTA 5 RP yet.",
-    "Diese Orte überschreiben Spieldateien, die sich auf GTA 5 RP noch nicht installieren lassen.",
-    "Te miejsca nadpisują pliki gry, które na GTA 5 RP na razie się nie instalują.",
+  "Эта работа переделывает саму карту игры, а такую переделку Astral на GTA 5 RP пока не ставит.": [
+    "Ця робота переробляє саму карту гри, а таку переробку Astral на GTA 5 RP поки що не ставить.",
+    "This work rebuilds the game map itself, and Astral can't install such a rebuild on GTA 5 RP yet.",
+    "Diese Arbeit baut die Spielkarte selbst um, und einen solchen Umbau installiert Astral auf GTA 5 RP noch nicht.",
+    "Ta praca przebudowuje samą mapę gry, a takiej przebudowy Astral na GTA 5 RP jeszcze nie instaluje.",
+  ],
+  "Она поставлена только для сюжетной игры: на сервере это место останется обычным.": [
+    "Її встановлено лише для сюжетної гри: на сервері це місце залишиться звичайним.",
+    "It is installed for story mode only: on the server the place stays as usual.",
+    "Sie ist nur für den Story-Modus installiert: Auf dem Server bleibt der Ort wie gewohnt.",
+    "Jest zainstalowana tylko dla trybu fabularnego: na serwerze to miejsce zostaje bez zmian.",
   ],
   "Эту работу пока нельзя поставить для GTA 5 RP.": [
     "Цю роботу поки що не можна встановити для GTA 5 RP.",
@@ -47,5 +53,30 @@ export const zoneRpFallback2111 = {
     "Installed the old way: the work is in the story game, but it is not visible on GTA 5 RP.",
     "Auf die alte Weise installiert: Die Arbeit ist im Story-Modus vorhanden, auf GTA 5 RP aber nicht sichtbar.",
     "Zainstalowano starym sposobem: praca jest w grze fabularnej, ale na GTA 5 RP jej nie widać.",
+  ],
+  /* Что именно стоит прежним способом (20.12.2026): дороги, растительность и набор мест называются сами; прежняя общая строка выше остаётся для случая, когда неизвестно, что стоит. Названия наборов — слова мастерской из своих файлов. */
+  "Дороги Astral уже установлены прежним способом, поэтому на GTA 5 RP их не видно. Чтобы они там появились, снимите их: {0} → {1} → «{2}» → «{3}», затем примените заново.": [
+    "Дороги Astral уже встановлені попереднім способом, тому на GTA 5 RP їх не видно. Щоб вони там з’явилися, зніміть їх: {0} → {1} → «{2}» → «{3}», потім застосуйте заново.",
+    "Astral roads are already installed the old way, so they are not visible on GTA 5 RP. To get them there, remove them: {0} → {1} → “{2}” → “{3}”, then apply again.",
+    "Astral-Straßen sind schon auf die alte Weise installiert, deshalb sind sie auf GTA 5 RP nicht zu sehen. Damit sie dort erscheinen, entferne sie: {0} → {1} → „{2}“ → „{3}“, und wende sie dann erneut an.",
+    "Drogi Astral są już zainstalowane starym sposobem, więc na GTA 5 RP ich nie widać. Aby pojawiły się tam, usuń je: {0} → {1} → „{2}” → „{3}”, a potem zastosuj ponownie.",
+  ],
+  "Растительность Astral уже установлена прежним способом, поэтому на GTA 5 RP её не видно. Чтобы она там появилась, снимите её: {0} → {1} → «{2}» → «{3}», затем примените заново.": [
+    "Рослинність Astral уже встановлена попереднім способом, тому на GTA 5 RP її не видно. Щоб вона там з’явилася, зніміть її: {0} → {1} → «{2}» → «{3}», потім застосуйте заново.",
+    "Astral vegetation is already installed the old way, so it is not visible on GTA 5 RP. To get it there, remove it: {0} → {1} → “{2}” → “{3}”, then apply again.",
+    "Die Astral-Vegetation ist schon auf die alte Weise installiert, deshalb ist sie auf GTA 5 RP nicht zu sehen. Damit sie dort erscheint, entferne sie: {0} → {1} → „{2}“ → „{3}“, und wende sie dann erneut an.",
+    "Roślinność Astral jest już zainstalowana starym sposobem, więc na GTA 5 RP jej nie widać. Aby pojawiła się tam, usuń ją: {0} → {1} → „{2}” → „{3}”, a potem zastosuj ponownie.",
+  ],
+  "Набор «{0}» Astral уже установлен прежним способом, поэтому на GTA 5 RP его не видно. Чтобы он там появился, снимите его из игры и примените заново.": [
+    "Набір «{0}» Astral уже встановлено попереднім способом, тому на GTA 5 RP його не видно. Щоб він там з’явився, зніміть його з гри та застосуйте заново.",
+    "The Astral set “{0}” is already installed the old way, so it is not visible on GTA 5 RP. To get it there, remove it from the game and apply it again.",
+    "Der Astral-Satz „{0}“ ist schon auf die alte Weise installiert, deshalb ist er auf GTA 5 RP nicht zu sehen. Damit er dort erscheint, entferne ihn aus dem Spiel und wende ihn dann erneut an.",
+    "Zestaw Astral „{0}” jest już zainstalowany starym sposobem, więc na GTA 5 RP go nie widać. Aby pojawił się tam, usuń go z gry i zastosuj ponownie.",
+  ],
+  "Этот набор Astral уже установлен прежним способом, поэтому на GTA 5 RP его не видно. Чтобы он там появился, снимите его из игры и примените заново.": [
+    "Цей набір Astral уже встановлено попереднім способом, тому на GTA 5 RP його не видно. Щоб він там з’явився, зніміть його з гри та застосуйте заново.",
+    "This Astral set is already installed the old way, so it is not visible on GTA 5 RP. To get it there, remove it from the game and apply it again.",
+    "Dieser Astral-Satz ist schon auf die alte Weise installiert, deshalb ist er auf GTA 5 RP nicht zu sehen. Damit er dort erscheint, entferne ihn aus dem Spiel und wende ihn dann erneut an.",
+    "Ten zestaw Astral jest już zainstalowany starym sposobem, więc na GTA 5 RP go nie widać. Aby pojawił się tam, usuń go z gry i zastosuj ponownie.",
   ],
 };

@@ -38,7 +38,7 @@ const flightSource = () => document.querySelector("[data-part-root] img") || doc
  * `packages` — пакеты, что стоят на месте компонента сейчас (родные или замена), `also` — другие слоты сборки, закрытые тем же общим архивом (зоны),
  * `original` — первый родной пакет слота, `name` — ключ слота, `sourceId` — сборка, чьим слотом заменён компонент, `ownWorks` — сохранённые работы мастерской (`null`, пока не прочитаны).
  */
-export default function ComponentChoiceActions({ view, picked, bundle, packages, also = [], original, name, off, swapped, sourceId = "", workKey = "", ownWorks = null, menu = false }) {
+export default function ComponentChoiceActions({ view, picked, bundle, packages, also = [], original, name, off, swapped, sourceId = "", workKey = "", ownWorks = null, menu = false, tools = null }) {
   useTr();
   const [replacing, setReplacing] = useState(false);
   const [failure, setFailure] = useState("");
@@ -104,7 +104,8 @@ export default function ComponentChoiceActions({ view, picked, bundle, packages,
         {tr("Изменить")}
       </Button>
     );
-    if (!slotted) return editable ? toEditor : null;
+    /* Без слота заменять нечем: одна правка — сразу в редактор; есть что открыть, поставить или переключить (`tools`, `PartRowTools`) — то же меню, но без «Из каталога» и «Из мастерской». */
+    if (!slotted && !tools) return editable ? toEditor : null;
     const hasMine = mine.length > 0;
     const restorable = swapped || Boolean(workKey);
     return (
@@ -114,10 +115,12 @@ export default function ComponentChoiceActions({ view, picked, bundle, packages,
         </Button>
         {trayOpen && (
           <div className="xw-comp-tray" role="group" aria-label={tr("Заменить компонент")}>
-            <Button variant="secondary" size="sm" onClick={takeFromOther}>
-              {tr("Из каталога")}
-            </Button>
-            {(hasMine || canStart) && (
+            {slotted && (
+              <Button variant="secondary" size="sm" onClick={takeFromOther}>
+                {tr("Из каталога")}
+              </Button>
+            )}
+            {slotted && (hasMine || canStart) && (
               <Button variant="secondary" size="sm" onClick={() => (hasMine ? setReplacing(true) : start())}>
                 {tr("Из мастерской")}
               </Button>
@@ -127,6 +130,7 @@ export default function ComponentChoiceActions({ view, picked, bundle, packages,
                 {tr("В редактор")}
               </Button>
             )}
+            {tools}
             {restorable && (
               <Button variant="ghost" size="sm" className="xw-comp-restore" onClick={() => picked.restore(name, flightSource())}>
                 {tr("Вернуть родную часть")}

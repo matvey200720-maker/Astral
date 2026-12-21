@@ -397,7 +397,8 @@ function drawerWords(view, packKind) {
       };
 }
 
-// Окно «Компоненты» (3D, версии, полный список) — значок в шапке панели «Состав»; у сборки оно видит тот же выбор, что и панель (`ChoiceContext`). Замена и правка части — кнопка «Изменить» в её строке.
+/* Окно «Компоненты» (3D, версии, полный список) — значок в шапке панели «Состав» ганпака и пака звуков. У редукса и сборки окна нет (слово владельца 20.12.2026: панель справа — хорошо, окно
+   позади неё не нужно; оно и вставало позади, подложка окна ниже слоя панели): всё, что умело оно, — в меню «Изменить» строки (`PartRowTools`). */
 function DrawerComponents({ view }) {
   const inner = useContext(ChoiceContext) ?? view;
   return <ModComponents view={inner} size="sm" reopen={false} />;
@@ -1029,7 +1030,7 @@ export default function WideCard({ view, page, kind, opening, pageRef }) {
             label={words.title}
             title={words.title}
             hint={words.hint}
-            extra={<DrawerComponents view={view} />}
+            extra={packKind === WIDE_REDUX ? null : <DrawerComponents view={view} />}
             onClose={() => setDrawer(false)}
             footer={
               <>

@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import {
   cloneKeyframeDocument,
   findRegion,
-  parseKeyframeXml,
+  parseGameKeyframeXml,
   patchKeyframeXml,
 } from "./keyframe-xml.js";
 import { applyProject } from "./project.js";
@@ -112,6 +112,8 @@ export function compileSkyLook({ project, bases }) {
   const files = [];
   const missing = [];
   const skipped = [];
+  /* Файлы игры с параметром, записанным дважды (`parseGameKeyframeXml`): «w_clear.xml: GLOBAL/lod_mult_slod2». Не отказ — только в журнал. */
+  const repeats = [];
 
   /* Прежние точечные правки — сперва: вид ложится поверх них так же, как
      поверх файла игрока. */
@@ -123,7 +125,8 @@ export function compileSkyLook({ project, bases }) {
       missing.push(item.file);
       continue;
     }
-    let document = parseKeyframeXml(base.xml);
+    let document = parseGameKeyframeXml(base.xml);
+    for (const repeat of document.duplicates ?? []) repeats.push(`${item.file}: ${repeat}`);
     legacyApplied[item.id] = 0;
     if (findWeather(item.id) && project?.weathers?.[item.id]) {
       const result = applyProject(document, project, item.id);
@@ -412,6 +415,7 @@ export function compileSkyLook({ project, bases }) {
     files,
     missing,
     skipped,
+    repeats,
     applied: parameters,
     totalBytes: files.reduce((total, file) => total + file.size, 0),
   };

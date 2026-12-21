@@ -17,6 +17,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { carrierOfTarget, subpackCarriersOf } from "./carrier-targets.js";
 import { registerPackContainers, stripPackRegistrations } from "./pack-registration.js";
+import { MAP_CARRIER_LAYER } from "./places-map-carrier.js";
 import { exists } from "./storage-state.js";
 import { ownRecordValue, setRecordValue } from "./state-record.js";
 
@@ -65,7 +66,8 @@ export async function composePackCarrierRegistry({ target, archiveTarget, target
   if (!archive?.entries) return false;
   const existing = ownRecordValue(archive.entries, CONTENT_ENTRY);
   if (existing) {
-    existing.layers = (existing.layers || []).filter((layer) => layer?.modId !== PACK_CARRIER_LAYER);
+    /* Слой носителя мест (`places-map-carrier.js`) строится следом, заново и поверх этого: прошлый за основу брать нельзя — в нём прежние строки, и после снятия в `content.xml` оставались сдвинутые отступы. */
+    existing.layers = (existing.layers || []).filter((layer) => layer?.modId !== PACK_CARRIER_LAYER && layer?.modId !== MAP_CARRIER_LAYER);
     if (!existing.layers.length) delete archive.entries[CONTENT_ENTRY];
   }
   /* Свои контейнеры пакета — записи с пометкой astralContent под `x64/levels/gta5/astral_….rpf` (форма М); в регистрации нужно голое имя. */

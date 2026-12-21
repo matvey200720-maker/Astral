@@ -23,7 +23,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
   WEATHER_TYPES,
-  parseKeyframeXml,
+  parseGameKeyframeXml,
   serializeKeyframeXml,
   weatherArchivePath,
 } from "@modovik/timecycle";
@@ -198,7 +198,7 @@ async function materialize(input, context, stateDir, tools) {
         missing.push(weather.file);
         continue;
       }
-      const document = parseKeyframeXml(xml);
+      const document = parseGameKeyframeXml(xml);
       const report = applyWaterOptics(document, opticsEdits);
       skipped.push(...report.skipped.map((name) => `${weather.file}: ${name}`));
       if (!report.applied) continue;

@@ -340,12 +340,31 @@
     font-weight: 600;
   }
 
-  /* Под строкой — три пути на всю ширину: «Из каталога», «Из мастерской», «В редактор» (какого пути нет, того и кнопки нет). */
+  /* Под строкой — пути и действия на всю ширину: «Из каталога», «Из мастерской», «В редактор», «Открыть», «Установить», «Версии» (чего нет, того и кнопки нет); больше трёх — в следующий ряд. */
   .desktop-app .xw-drawer .xw-comp-tray {
     display: grid;
     flex: 0 0 100%;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
     gap: 8px;
+  }
+
+  /* Кнопка установки компонента из нескольких пакетов и меню версий — такие же ячейки сетки, как остальные кнопки; слой редукса (слово и действия) — на всю ширину. */
+  .desktop-app .xw-drawer .xw-comp-tray > .mod-part-actions {
+    display: contents;
+  }
+
+  .desktop-app .xw-drawer .xw-comp-tray .mod-part-versions {
+    display: flex;
+    min-width: 0;
+  }
+
+  .desktop-app .xw-drawer .xw-comp-tray .mod-part-versions .ui-button {
+    flex: 1 1 auto;
+  }
+
+  .desktop-app .xw-drawer .xw-comp-tray .mod-part-redux {
+    grid-column: 1 / -1;
+    padding-top: 8px;
   }
 
   .desktop-app .xw-drawer .xw-comp-tray .ui-button {

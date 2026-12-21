@@ -414,7 +414,7 @@ function openAppWindow(win) {
 function registerIpc() {
   onIpc(IPC.SET_TITLEBAR_THEME, (event, value) =>
     trusted(event, () => applyTitlebarTheme(BrowserWindow.fromWebContents(event.sender), value)));
-  registerDesktopAuthIPC({ IPC, handleIpc, trusted, auth: cloudAuth, dialog, catalogFeed: cloudCatalogFeed });
+  registerDesktopAuthIPC({ IPC, handleIpc: (channel, handler) => handleIpc(channel, handler, { hold: false }), trusted, auth: cloudAuth, dialog, catalogFeed: cloudCatalogFeed });
   startupRecovery.register({ IPC, handleIpc, trusted });
   windowAttention.register({ handleIpc, trusted });
   wireHiddenWindow({ handleIpc, trusted, windowAttention, activeOperations });

@@ -1,15 +1,20 @@
 /*
- * Файл игры, которого нет в update.rpf, но который игра читает из common.rpf (15.12.2026, разбор
- * `docs/beta/incident-2026-12-15-common-entry-absent.md`).
+ * Файл игры, которого нет в update.rpf, но который игра читает из штатного архива под ним: `common.rpf` или `x64a.rpf` (15.12.2026, разбор
+ * `docs/beta/incident-2026-12-15-common-entry-absent.md`; 20.12.2026 — `x64a.rpf`, `docs/beta/incident-2026-12-20-skydome-x64a-absent.md`).
  *
  * `common:/data/X` игра берёт из `common.rpf`; запись `common/data/X` в update.rpf её перекрывает. У штатной игры часть таких файлов лежит в обоих
  * архивах, а у переделанной сборки лишнее из update.rpf бывает убрано — игра при этом работает, читая common.rpf. Пакет каталога просит `replace`,
  * и проверка перед установкой отказывала «В архивах игры нет файла bloodfx.dat», хотя файл в игре есть.
  *
+ * То же с текстурами и моделями: `x64a:/textures/skydome.ytd` лежит в `x64a.rpf`, а запись корня `x64/textures/skydome.ytd` в update.rpf его перекрывает
+ * (`sky-moon-body.js` кладёт её сам, `Import`, «пурпурная ночь» проверена в сюжете 20.11.2026). В ЧИСТОМ update.rpf такой записи нет, и `replace` графических
+ * паков (urban-blues, project-v, network-horizon) на чистой игре отказывал «RPF preflight failed: x64/textures/skydome.ytd» (журнал игрока 20.12.2026, Epic,
+ * 1.0.3889). Раньше пак вставал только там, где кто-то уже положил запись в update.rpf.
+ *
  * Правило одно на план (`plan-install.js`), сборку (`resource-composition.js`) и очистку основы (`direct-base-cleanup.js`): записи нет в основе
- * update.rpf, но она есть в common.rpf этой же игры — слой кладёт её новой (`upsert`), а сборщики слоёв-правок берут текст-основу из common.rpf.
- * Решает проверка архивов, а не список имён: нет файла и в common.rpf — всё по-прежнему, отказ остаётся. Снятие мода убирает запись (в основе её нет),
- * и игра снова читает common.rpf.
+ * update.rpf, но она есть в штатном архиве этой же игры — слой кладёт её новой (`upsert`), а сборщики слоёв-правок берут текст-основу оттуда.
+ * Решает проверка архивов, а не список имён: нет файла и в штатном архиве — всё по-прежнему, отказ остаётся. Снятие мода убирает запись (в основе её нет),
+ * и игра снова читает штатный архив.
  *
  * Проверка — инструментом основы `entryProbe` (`direct-base-cleanup.js`), который приложение регистрирует при запуске; без него правило молчит.
  */
@@ -19,22 +24,46 @@ import { ensureStoredFile } from "./chunk-store.js";
 import { traceNote } from "./install-trace.js";
 
 export const COMMON_ARCHIVE = "common.rpf";
+export const X64A_ARCHIVE = "x64a.rpf";
 
 const UPDATE_ARCHIVE = "update/update.rpf";
-const COMMON_FOLDER = "common/";
 /* Реестр пакетов движок собирает сам поверх файла update.rpf: сюда он не приходит. */
 const COMPOSED_REGISTRY = "common/data/dlclist.xml";
-/* Запись внутри вложенного архива: новый вложенный архив с одним файлом перекрыл бы в игре весь архив common.rpf. */
+/* Запись внутри вложенного архива: новый вложенный архив с одним файлом перекрыл бы в игре весь архив штатного. */
 const INSIDE_NESTED = /\.rpf(?:\/|$)/;
+
+/*
+ * Папки update.rpf, которые перекрывают штатный архив: папка → архив игры и сколько отрезать от пути записи, чтобы получить путь в нём.
+ * `x64/textures/…` ↔ `x64a:/textures/…` (так же `combat-decals.js`: `update:/x64/textures/fxdecal.ytd` ↔ `x64a:/textures/fxdecal.ytd`); модели — там же.
+ * Остальное под `x64/` (уровни, звук, анимации) лежит в других архивах — их не трогаем, пока не доказано.
+ */
+const STOCK_FOLDERS = Object.freeze([
+  Object.freeze({ folder: "common/", archive: COMMON_ARCHIVE, strip: "common/".length }),
+  Object.freeze({ folder: "x64/textures/", archive: X64A_ARCHIVE, strip: "x64/".length }),
+  Object.freeze({ folder: "x64/models/", archive: X64A_ARCHIVE, strip: "x64/".length }),
+]);
 
 const canonical = (entry) => String(entry ?? "").replaceAll("\\", "/").replace(/^\/+/, "").toLowerCase();
 
-/** Путь той же записи внутри common.rpf (`data/effects/bloodfx.dat`) или `null`: запись не из `common/` update.rpf. */
-export function commonEntryOf(archiveTarget, entry) {
+/**
+ * Где та же запись у штатного архива: `{ archive: "x64a.rpf", entry: "textures/skydome.ytd" }` или `null` — запись не из перекрывающей папки update.rpf.
+ *
+ * @param {string} archiveTarget цель пакета (правило — только для `update/update.rpf`)
+ * @param {string} entry запись update.rpf (`x64/textures/skydome.ytd`)
+ */
+export function stockEntryOf(archiveTarget, entry) {
   if (canonical(archiveTarget) !== UPDATE_ARCHIVE) return null;
   const name = canonical(entry);
-  if (!name.startsWith(COMMON_FOLDER) || name === COMPOSED_REGISTRY || INSIDE_NESTED.test(name)) return null;
-  return name.slice(COMMON_FOLDER.length) || null;
+  if (name === COMPOSED_REGISTRY || INSIDE_NESTED.test(name)) return null;
+  const rule = STOCK_FOLDERS.find((item) => name.startsWith(item.folder));
+  const inner = rule ? name.slice(rule.strip) : "";
+  return rule && inner && !inner.endsWith("/") ? { archive: rule.archive, entry: inner } : null;
+}
+
+/** Путь той же записи внутри common.rpf (`data/effects/bloodfx.dat`) или `null`: запись не из `common/` update.rpf. */
+export function commonEntryOf(archiveTarget, entry) {
+  const where = stockEntryOf(archiveTarget, entry);
+  return where?.archive === COMMON_ARCHIVE ? where.entry : null;
 }
 
 /*
@@ -66,7 +95,7 @@ async function presentIn({ archivePath, archiveTarget, entries, entryProbe, edit
 }
 
 /**
- * Записи, которых нет в основе update.rpf, а в common.rpf игры они есть.
+ * Записи, которых нет в основе update.rpf, а в штатном архиве игры (`common.rpf`, `x64a.rpf`) они есть.
  *
  * @param {object} options
  * @param {string} options.archiveTarget цель пакета (правило — только для `update/update.rpf`)
@@ -80,27 +109,38 @@ async function presentIn({ archivePath, archiveTarget, entries, entryProbe, edit
  */
 export async function commonBaseEntries({ archiveTarget, baseArchive, entries, carried = [], gameRoot, edition = null, tools = null, signal = null }) {
   const found = new Map();
+  /* запись (как передана) → строчный путь в update.rpf и штатный архив, где игра её читает. */
   const wanted = new Map();
-  for (const entry of entries || []) if (commonEntryOf(archiveTarget, entry)) wanted.set(entry, canonical(entry));
+  for (const entry of entries || []) {
+    const where = stockEntryOf(archiveTarget, entry);
+    if (where) wanted.set(entry, { name: canonical(entry), ...where });
+  }
   if (!wanted.size || !baseArchive || !gameRoot || typeof tools?.entryProbe !== "function") return found;
-  const commonArchive = path.join(gameRoot, COMMON_ARCHIVE);
-  const common = await fs.stat(commonArchive).catch(() => null);
-  if (!common?.isFile()) return found;
+  /* Штатный архив есть в папке игры — иначе спрашивать не у кого (у части папок `x64a.rpf` нет вовсе). */
+  const archives = new Map();
+  for (const archive of new Set([...wanted.values()].map((item) => item.archive))) {
+    const archivePath = path.join(gameRoot, archive);
+    const stat = await fs.stat(archivePath).catch(() => null);
+    if (stat?.isFile()) archives.set(archive, archivePath);
+  }
+  for (const [entry, item] of wanted) if (!archives.has(item.archive)) wanted.delete(entry);
+  if (!wanted.size) return found;
   const request = { entryProbe: tools.entryProbe, edition, gameRoot, signal };
   try {
     if (!(await ensureStoredFile(baseArchive, { signal }))) return found;
-    const inBase = await presentIn({ ...request, archivePath: baseArchive, archiveTarget, entries: [...new Set(wanted.values())] });
+    const inBase = await presentIn({ ...request, archivePath: baseArchive, archiveTarget, entries: [...new Set([...wanted.values()].map((item) => item.name))] });
     for (const entry of carried) inBase.delete(canonical(entry));
-    const absent = [...new Set(wanted.values())].filter((entry) => !inBase.has(entry));
-    if (!absent.length) return found;
-    const inner = (entry) => entry.slice(COMMON_FOLDER.length);
-    const inCommon = await presentIn({ ...request, archivePath: commonArchive, archiveTarget: COMMON_ARCHIVE, entries: absent.map(inner) });
-    for (const [entry, name] of wanted)
-      if (!inBase.has(name) && inCommon.has(inner(name))) found.set(entry, { archivePath: commonArchive, archiveTarget: COMMON_ARCHIVE, entry: inner(name) });
+    const absent = [...wanted].filter(([, item]) => !inBase.has(item.name));
+    for (const [archive, archivePath] of archives) {
+      const here = absent.filter(([, item]) => item.archive === archive);
+      if (!here.length) continue;
+      const inStock = await presentIn({ ...request, archivePath, archiveTarget: archive, entries: [...new Set(here.map(([, item]) => item.entry))] });
+      for (const [entry, item] of here) if (inStock.has(item.entry)) found.set(entry, { archivePath, archiveTarget: archive, entry: item.entry });
+    }
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error;
     /* Проверить не вышло — правило не применяется, отказ (если он будет) остаётся прежним. */
-    traceNote("common.rpf не сверен", String(error?.message || error).slice(0, 200));
+    traceNote("штатный архив не сверен", String(error?.message || error).slice(0, 200));
     return new Map();
   }
   return found;
@@ -120,7 +160,7 @@ const asksBase = (top) => Boolean(top) && top.action !== "delete" && (Boolean(to
  * уходит, а не «возвращается». Запись появилась в основе (проверка файлов вернула штатный архив) — отметка снимается.
  */
 export async function settleCommonBase({ archive, archiveTarget, compositionBase, gameRoot, edition, tools, signal = null }) {
-  const records = Object.entries(archive?.entries || {}).filter(([entry, record]) => commonEntryOf(archiveTarget, entry) && asksBase(record?.layers?.at(-1)));
+  const records = Object.entries(archive?.entries || {}).filter(([entry, record]) => stockEntryOf(archiveTarget, entry) && asksBase(record?.layers?.at(-1)));
   if (!records.length || !compositionBase?.path) return new Map();
   const found = await commonBaseEntries({
     archiveTarget,
@@ -142,6 +182,6 @@ export async function settleCommonBase({ archive, archiveTarget, compositionBase
       layer.overCommon = true;
       if ((layer.action || "replace") === "replace") layer.action = "upsert";
     }
-  if (found.size) traceNote("основа из common.rpf", [...found.keys()].sort().join(", "));
+  if (found.size) traceNote("основа из штатного архива", [...found.keys()].sort().join(", "));
   return found;
 }

@@ -33,7 +33,7 @@ import { isRoadsContainerRefusal, roadsContainerRequest, roadsFellBackToPacks } 
 import { isVegetationContainerRefusal, vegetationContainerRequest, vegetationFellBackToPacks } from "./vegetation-update-install.js";
 import { annotateRpFallback, rpFallbackInfo } from "./rp-fallback.js";
 import { composedUnreadableError } from "./composed-source-error.js";
-import { PLACES_MAP_CARRIER_ENV, RP_SERVER_ENV, rpModeKindsOn, viaContainerOrOld } from "./rp-mode-channel.js";
+import { PLACES_MAP_CARRIER_ENV, PLACES_MAP_CARRIER_SETS_ENV, RP_SERVER_ENV, rpModeKindsOn, viaContainerOrOld } from "./rp-mode-channel.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -227,7 +227,7 @@ const routeNote = (source) => (line, level) => appLog.record({ level: level === 
  * движок отвергает носитель, у которого слов носителя в окружении уже нет. Слепок — виды, идущие контейнером, и включённые носители; сравнивается на «Применить».
  */
 /* Носитель сетевой карты Majestic (`ASTRAL_PLACES_MAP_CARRIER`, альфа) входит в отпечаток: план мест с ним и без него — разные пакеты. */
-const rpModeStamp = (env = process.env) => JSON.stringify([rpModeKindsOn(env), enabledCarrierIds(env), String(env?.[PLACES_MAP_CARRIER_ENV] ?? "").trim().toLowerCase()]);
+const rpModeStamp = (env = process.env) => JSON.stringify([rpModeKindsOn(env), enabledCarrierIds(env), String(env?.[PLACES_MAP_CARRIER_ENV] ?? "").trim().toLowerCase(), String(env?.[PLACES_MAP_CARRIER_SETS_ENV] ?? "").trim().toLowerCase()]);
 /* Сервер для слов окна (`rp-mode-channel.js`: `ASTRAL_RP_SERVER=majestic` в режиме Majestic): план с частью «видно / не видно» или откатом несёт его, окно называет сервер. */
 const rpServerOf = (built, env = process.env) =>
   String(env?.[RP_SERVER_ENV] ?? "").trim().toLowerCase() === "majestic" && (built?.summary?.viaUpdate || built?.summary?.rpFallback) ? { rpServer: "majestic" } : {};

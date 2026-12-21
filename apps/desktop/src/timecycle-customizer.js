@@ -36,7 +36,7 @@ import {
   SNOW_PARTICLE_FILES,
   appliedMoonBody,
   normalizeLook,
-  parseKeyframeXml,
+  parseGameKeyframeXml,
   parseProject,
   projectIsEmpty,
   rainbowSkyStops,
@@ -53,6 +53,7 @@ import {
   archiveKeysDirectory,
   provisionArchiveSupport,
 } from "./loader-provisioner.js";
+import { appLog } from "./app-log.js";
 import { callNativeEngine } from "./native-engine.js";
 import { registerPatchRecomposer, writeRecomposeSidecar } from "./patch-recompose.js";
 import {
@@ -583,9 +584,27 @@ const CLEAR_SKY_KEY = `timecycle/${
 function skyStopsFromXml(xml) {
   if (!xml) return null;
   try {
-    return rainbowSkyStops({ document: parseKeyframeXml(xml) });
+    return rainbowSkyStops({ document: parseGameKeyframeXml(xml) });
   } catch {
     return null;
+  }
+}
+
+/*
+ * Файл неба в игре игрока с параметром, записанным дважды (20.12.2026, `lod_mult_slod2` в `w_*.xml` из `update.rpf` игрока RAGE MP: работа
+ * не вставала 25 раз), — не отказ, а строка предупреждения в журнал: одна на одинаковый набор повторов за запуск.
+ */
+const reportedRepeats = new Set();
+export function reportSkyRepeats(repeats, tools) {
+  if (!repeats?.length) return;
+  const rest = repeats.length > 8 ? `; ещё ${repeats.length - 8}` : "";
+  const message = `небо игры: параметр записан в файле дважды — взят первый, правка ложится в оба (${repeats.slice(0, 8).join("; ")}${rest})`;
+  if (reportedRepeats.has(message)) return;
+  reportedRepeats.add(message);
+  try {
+    (tools?.log || ((entry) => appLog.record(entry)))({ level: "warn", source: "install", message });
+  } catch {
+    /* Строка журнала — не часть установки. */
   }
 }
 
@@ -597,6 +616,7 @@ async function materialize(input, context, stateDir, tools) {
   const { gameRoot, directory, bases, meta } = await loadCleanBases(input, context, stateDir, tools);
   /* `input.variants` — виды для отдельных типов погоды (только наборы для стенда): `{ ТИП: вид }`; у людей их нет. */
   const compiled = compileSkyLookVariants({ project, variants: input.variants || {}, bases: compileInput(bases) });
+  reportSkyRepeats(compiled.repeats, tools);
   const editorFiles = [...compiled.files, ...restoreFiles({ bases, meta, compiled })];
   /* Снизу файлы автора, сверху файлы редактора; ключи килл-эффекта ложатся поверх файлов автора (`part-author-files.js`). */
   const author = skyAuthorPatch({

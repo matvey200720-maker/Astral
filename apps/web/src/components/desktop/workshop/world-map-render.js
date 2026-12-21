@@ -23,6 +23,7 @@ import {
   exportTileSpec,
   mapOpaqueBounds,
   paintMapScene,
+  radarRasterScene,
   sceneTileGrid,
 } from "@modovik/vector-map";
 import { textureSideFor } from "./world-map-pixels.js";
@@ -310,6 +311,8 @@ export async function renderMapTiles(scene, options = {}) {
      * подложка + формат + размер) сжимаются один раз.
      */
     const rendered = new Map();
+    /* Плитки радара (`minimap_r_c`) без текста — как у штатного радара; сцена без подписей считается один раз. */
+    let radarScene = null;
     for (const tile of grid.tiles) {
       // Плитка игрока диктует формат и размер; общий выбор работает там, где
       // заменять нечего — то есть до того, как карта прочитана из игры. Те же
@@ -326,6 +329,7 @@ export async function renderMapTiles(scene, options = {}) {
         tile.underlay || "",
         tile.underlay ? options.seaColor || "" : "",
         tile.opaque ? pauseSea : "",
+        tile.family || "",
       ].join(":");
       let dds = rendered.get(key);
       if (!dds) {
@@ -347,7 +351,8 @@ export async function renderMapTiles(scene, options = {}) {
             await processed(own, Math.max(1, pixels / own.pixels.width)),
           );
         const { canvas, context, compositeContext } = canvasFor(pixels);
-        paintMapScene(context, scene, {
+        if (tile.family === "land" && !radarScene) radarScene = radarRasterScene(scene);
+        paintMapScene(context, tile.family === "land" ? radarScene : scene, {
           view: tile.view,
           width: pixels,
           height: pixels,

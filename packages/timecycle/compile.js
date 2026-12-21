@@ -1,7 +1,7 @@
 // Сборка файлов погоды w_<погода>.xml из проекта неба поверх базовых файлов
 // игрока, отчёт о сборке и манифест патча для нативного установщика.
 import { createHash } from "node:crypto";
-import { parseKeyframeXml, serializeKeyframeXml } from "./keyframe-xml.js";
+import { parseGameKeyframeXml, serializeKeyframeXml } from "./keyframe-xml.js";
 import { applyProject, changedWeathers } from "./project.js";
 import { findWeather, weatherArchivePath } from "./samples.js";
 
@@ -20,7 +20,7 @@ export function compileWeather({ weather, baseXml, project }) {
   const entry = findWeather(weather);
   if (entry === null) throw new Error(`Неизвестный тип погоды: ${weather}`);
 
-  const patched = applyProject(parseKeyframeXml(baseXml), project, entry.id);
+  const patched = applyProject(parseGameKeyframeXml(baseXml), project, entry.id);
   const xml = serializeKeyframeXml(patched.document);
   const bytes = Buffer.from(xml, "utf8");
   return {

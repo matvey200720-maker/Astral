@@ -6,14 +6,14 @@ import {
   useState,
 } from "react";
 import { CaretDown, CaretRight, Check, WeaponModelGlyph } from "../../../../ui/icons.jsx";
+import Button from "../../../../ui/Button.jsx";
 import Checkbox from "../../../../ui/Checkbox.jsx";
 import SelectionMark from "../../../../ui/SelectionMark.jsx";
 import { tr } from "../../../../../locales/ui.js";
 import { ROW_ART_PX } from "../../../../../utils/cover-thumb.js";
 import { useTileThumb } from "../../../../../utils/tile-thumb.js";
 import { partFace, partIcon } from "../part-face.jsx";
-import ModComponents from "../ModComponents.jsx";
-import { componentGroupTitle, useComponentEntries } from "../ModContents.jsx";
+import { componentGroupTitle, focusedKey, useComponentEntries } from "../ModContents.jsx";
 import { InstallAll } from "../MappingSet.jsx";
 import { mappingSetWords } from "../../../../../features/catalog/mapping-sets.js";
 import { RowPen, RowPlay, RowStudio } from "./WideRowButtons.jsx";
@@ -25,7 +25,7 @@ import useWholeRows from "./use-whole-rows.js";
  * тумблер. Нажатие на строку показывает её кадр на сцене (у части редукса без кадра, но с предпросмотром, открывает предпросмотр); строка кадра на сцене подсвечена. Панель
  * занимает остаток высоты правой колонки и листается внутри. Строки — те же записи, что в окне «Компоненты» (`useComponentEntries`): у редукса отметка — настоящий выбор
  * частей (`useComponentChoice`: выключенная часть при установке пропускается), у ганпака — галочки стволов (`gunSelection`), у пака звуков — галочки звуков (`soundSelection`).
- * Окно «Компоненты» с заменой частей, правкой и 3D остаётся: его значок стоит в заголовке панели.
+ * Большого окна «Компоненты» у редукса нет (20.12.2026): всё, что умело оно, — в меню «Изменить» строки (`PartRowTools`, `ComponentChoiceActions`); у ганпака и пака звуков значок окна стоит в заголовке панели.
  */
 
 /* Картинка строки — прямоугольник с малым углом по токену, не овал и не плашка (владелец, 22.11.2026: «Не надо закруглять их»). Вырезанный ствол — кадр модели на прозрачном
@@ -33,7 +33,7 @@ import useWholeRows from "./use-whole-rows.js";
    Пустого места нет (слово владельца «пустое не оставлять»): пока картинка не пришла или не придёт вовсе, в ячейке стоит спокойный значок вида; картинка встаёт поверх, когда
    загрузилась, значок в тот же кадр уходит — мигания нет. Грузится сразу, не лениво: диагностика 22.11.2026 показала, что `loading="lazy"` внутри панели не стартует (все 10 картинок
    стояли «не загружены» 24 с, после `eager` пришли за секунды); картинки строк — мелкие превью, строк десятки, а не сотни. */
-function RowArt({ face }) {
+function RowArt({ face, hint = "" }) {
   const src = useTileThumb(face.cover || "", ROW_ART_PX);
   const image = useRef(null);
   const [shown, setShown] = useState(false);
@@ -60,6 +60,7 @@ function RowArt({ face }) {
   return (
     <span
       className={`xw-row-art${face.fit === "contain" ? " is-contain" : ""}${src && shown ? " is-shown" : ""}`}
+      title={hint || undefined}
       aria-hidden="true"
     >
       {!(src && shown) && face.media}
@@ -93,7 +94,7 @@ function Row({ row, selected, canShow, onShow, preview }) {
       : undefined;
   const copy = (
     <>
-      <b title={row.fullName || undefined}>{row.title}</b>
+      <b title={[row.fullName, row.meta].filter(Boolean).join(" — ") || undefined}>{row.title}</b>
       {(off || row.sub) && (
         <small>{off ? tr("Выключено, останется как в игре") : row.sub}</small>
       )}
@@ -104,7 +105,7 @@ function Row({ row, selected, canShow, onShow, preview }) {
       className={`xw-row xw-comp${off ? " is-off" : ""}${row.installed ? " is-installed" : ""}${selected ? " is-selected" : ""}`}
       data-row={row.key}
     >
-      {check ? (
+      {row.separate ? null : check ? (
         <span className="xw-comp-check" title={check.hint || undefined}>
           <Checkbox
             ariaLabel={check.label}
@@ -118,7 +119,7 @@ function Row({ row, selected, canShow, onShow, preview }) {
           <SelectionMark on />
         </span>
       )}
-      {row.face && <RowArt face={row.face} />}
+      {row.face && <RowArt face={row.face} hint={row.hint} />}
       {act ? (
         <button
           type="button"
@@ -185,32 +186,65 @@ export function gunRows(view, selection, onToggleGun, pen) {
   });
 }
 
-// Строки редукса: записи окна «Компоненты», без отдельных модов того же поста (сборка их не ставит) и без развёрнутых групп.
+/* Строка без выбора по компоненту (нет слота): то же «Изменить» с остальным меню строки. */
+function RowTray({ tools }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="secondary" size="sm" className={`xw-comp-btn${open ? " is-active" : ""}`} aria-expanded={open} onClick={() => setOpen((now) => !now)}>
+        {tr("Изменить")}
+      </Button>
+      {open && (
+        <div className="xw-comp-tray" role="group" aria-label={tr("Заменить компонент")}>
+          {tools}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* Строки редукса: записи вида «Компоненты» без развёрнутых групп. Отдельные моды того же поста (ганпак к редуксу; сборка их не ставит) стоят в конце без галочки, «Отдельно от сборки»:
+   прежде их можно было открыть и поставить только в большом окне «Компоненты», которого у редукса больше нет. */
 function reduxRows(built, separate) {
-  return built.entries
-    .filter((entry) => !separate.has(entry.key))
-    .map((entry) => ({
-      key: entry.key,
-      face: entry.face,
-      title: entry.title,
-      fullName: entry.fullName || "",
-      /* Замена и отключение видны в строке: «Заменён частью другой сборки · …», «Отключён: …». Иначе вторая строка — только размер (владелец 16.12.2026: слово вида
-         под именем было чужим — «Зоны · 377 КБ» у звуков и оптимизации, «Маппинг · 32 МБ» у кусков маппинга; у строк, названных видом, его и так нет). */
-      sub: entry.note || ("weight" in entry ? entry.weight : entry.sub),
-      installed: Boolean(entry.installed),
-      menu: entry.menu ? cloneElement(entry.menu, { menu: "tray" }) : null,
-      group: entry.group || "",
-      mappingSet: entry.mappingSet || null,
-      check: entry.check
-        ? {
-            checked: entry.check.checked,
-            disabled: false,
-            hint: "",
-            label: entry.check.label,
-            onChange: entry.check.onChange,
-          }
-        : null,
-    }));
+  const rows = built.entries.map((entry) => ({
+    separate: separate.has(entry.key),
+    key: entry.key,
+    face: entry.face,
+    title: entry.title,
+    fullName: entry.fullName || "",
+    /* Откуда кадр (мини-карту под полосами рисует Astral): слово только в подсказке у картинки строки, подписи на кадре нет (CLAUDE.md, «Что показывать нельзя»). */
+    hint: entry.hint || "",
+    /* Что за строка, когда это не ясно из названия («Остальные файлы» — файлы автора без своего раздела): подсказкой у названия; у отдельных частей слова уже во второй строке. */
+    meta: separate.has(entry.key) ? "" : entry.meta || "",
+    /* Замена и отключение видны в строке: «Заменён частью другой сборки · …», «Отключён: …». Иначе вторая строка — только размер (владелец 16.12.2026: слово вида
+       под именем было чужим — «Зоны · 377 КБ» у звуков и оптимизации, «Маппинг · 32 МБ» у кусков маппинга; у строк, названных видом, его и так нет). */
+    sub: separate.has(entry.key)
+      ? [entry.meta, entry.weight].filter(Boolean).join(" · ")
+      : entry.note || [entry.aside, "weight" in entry ? entry.weight : entry.sub].filter(Boolean).join(" · ") || null,
+    installed: Boolean(entry.installed),
+    /* «Изменить» открывает меню строки: заменить часть, править, а ещё открыть, поставить только её, версии, слой (`rowTools`, `PartRowTools`) — всё, что умело большое окно «Компоненты». */
+    menu: entry.menu ? (
+      cloneElement(entry.menu, { menu: "tray", tools: entry.rowTools || null })
+    ) : entry.rowTools ? (
+      <RowTray tools={entry.rowTools} />
+    ) : entry.onOpen ? (
+      <Button variant="secondary" size="sm" className="xw-comp-btn" onClick={entry.onOpen}>
+        {entry.openLabel || tr("Открыть")}
+      </Button>
+    ) : null,
+    group: entry.group || "",
+    mappingSet: entry.mappingSet || null,
+    check: entry.check
+      ? {
+          checked: entry.check.checked,
+          disabled: false,
+          hint: "",
+          label: entry.check.label,
+          onChange: entry.check.onChange,
+        }
+      : null,
+  }));
+  return [...rows.filter((row) => !row.separate), ...rows.filter((row) => row.separate)];
 }
 
 /*
@@ -263,10 +297,16 @@ function GroupHead({ row }) {
   );
 }
 
-function Rows({ rows, items, current, onShow, preview }) {
+function Rows({ rows, items, current, onShow, preview, focusKey = "" }) {
   /* Список листается внутри панели: в покое нижняя строка видна целиком, до подвала — зазор. */
   const list = useRef(null);
   useWholeRows(list, ":scope > li", [rows.length]);
+  /* Вернулись из каталога («Из каталога», `use-pick-return.js`): панель открывается на строке слота, который только что заменили. */
+  useEffect(() => {
+    if (!focusKey) return;
+    const row = [...(list.current?.children ?? [])].find((one) => one.dataset.row === focusKey);
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [focusKey]);
   return (
     <ul className="xw-rows" role="list" ref={list}>
       {rows.map((row) =>
@@ -289,7 +329,7 @@ function Rows({ rows, items, current, onShow, preview }) {
   );
 }
 
-function Panel({ title, rows, items, current, onShow, preview, children }) {
+function Panel({ title, rows, items, current, onShow, preview, focusKey = "", children }) {
   return (
     <section className="xw-card xw-components" aria-label={title}>
       <Rows
@@ -298,6 +338,7 @@ function Panel({ title, rows, items, current, onShow, preview, children }) {
         current={current}
         onShow={onShow}
         preview={preview}
+        focusKey={focusKey}
       />
       {children}
     </section>
@@ -358,7 +399,7 @@ export function ReduxComponents({
     const separate = new Set(
       built.shown.filter((tile) => tile.separate).map((tile) => tile.mod.id),
     );
-    const rows = reduxRows(built, separate);
+    const rows = reduxRows(built, separate).filter((row) => !row.separate);
     onCounts?.({
       total: rows.length,
       marked: rows.filter((row) => !row.check || row.check.checked).length,
@@ -378,7 +419,10 @@ export function ReduxComponents({
       current={current}
       onShow={onShow}
       preview={onPreview}
-    />
+      focusKey={focusedKey(built.shown, view.pickedSlot)}
+    >
+      {built.overlays}
+    </Panel>
   );
 }
 
@@ -437,10 +481,5 @@ export function SoundComponents({
     />
   );
 }
-
-/** Окно «Компоненты» (замена частей, правка, 3D) — `ModComponents`: кнопка стоит в шапке панели «Состав». */
-export const ComponentsTools = ({ view }) => (
-  <ModComponents view={view} size="md" reopen={false} />
-);
 
 export { RowPen, RowPlay, RowStudio };

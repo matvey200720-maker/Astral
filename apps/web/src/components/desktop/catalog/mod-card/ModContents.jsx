@@ -15,6 +15,7 @@ import { coverFor } from "../../../../utils/catalogMedia.js";
 import { tr } from "../../../../locales/ui.js";
 import ComponentsSplit from "./ComponentsSplit.jsx";
 import PartActions from "./PartActions.jsx";
+import PartRowTools from "./PartRowTools.jsx";
 import "./redux-sections.css";
 import MappingSet, { InstallAll, mappingSetEntry } from "./MappingSet.jsx";
 import { mappingSetWords } from "../../../../features/catalog/mapping-sets.js";
@@ -137,11 +138,13 @@ function tileWords(item, part, view, copy) {
   return { kicker: covered ? null : kind, title, kind };
 }
 
+// Сборка, чьей общей частью стала запись («общая с …»): только у общей части.
+const sharedOwnerOf = (item, part, view) =>
+  isSharedPart(item, part, view.mod) ? view.rails.allMods.find((one) => isCatalogBundle(one) && one.origin?.url === part.origin.url)?.name : undefined;
+
 // Слова под вторую строку: «отдельно», «общая с…», обвесы; у «Основы редукса» — пояснение, что это за файлы.
 function tileCaption(item, part, view, copy) {
-  const owner = isSharedPart(item, part, view.mod)
-    ? view.rails.allMods.find((one) => isCatalogBundle(one) && one.origin?.url === part.origin.url)?.name
-    : undefined;
+  const owner = sharedOwnerOf(item, part, view);
   const attachments = item.weapon?.kind === "attachments" ? (item.weapon.hidden ? copy.hidden : copy.detailCount(item.weapon.count)) : "";
   const base = isReduxBase(part) ? tr("Файлы автора без своего раздела в каталоге: ставятся вместе с редуксом") : "";
   return joined([item.separate && copy.separate, owner && copy.shared(owner), attachments, base], GLUE);
@@ -207,6 +210,19 @@ const PART_FIELDS = [
     ),
   ],
   ["menu", (p) => p.choice.menu],
+  /* Что отличает строку панели «Состав» от соседей: чья вещь («Мужское» и «Женское» у пары масок с одним именем) и «общая с …» у части из чужого поста. Вес и «Заменит …» — отдельно. */
+  [
+    "aside",
+    (p) => {
+      const owner = sharedOwnerOf(p.item, p.part, p.view);
+      return joined([GENDER_WORDS.has(p.part.domain?.clothing?.gender) ? p.kicker : "", owner && p.copy.shared(owner)], GLUE) || null;
+    },
+  ],
+  /* Остальное из окна «Компоненты» — в меню строки панели «Состав»: открыть, поставить только эту часть, версии, слой редукса (`PartRowTools`). */
+  [
+    "rowTools",
+    (p) => <PartRowTools part={p.part} parts={p.parts} copy={p.copy} name={p.asKind ? p.kind : ""} work={p.work} packages={p.packages} multi={p.multi} versions={p.versions} onOpen={p.onOpen} />,
+  ],
   /* Куски набора маппинга, в который входит запись: заголовок группы на панели карточки ставит их все разом. */
   ["mappingSet", (p) => p.item.mappingSet || null],
   ["onOpen", (p) => p.onOpen],
@@ -411,15 +427,23 @@ const NO_VIEW_3D = () => {};
  */
 export function useComponentEntries(view, onView3D = NO_VIEW_3D) {
   const data = useWindowData(view);
-  const [, setPeek] = data.peekState;
-  const [, setEffectsOpen] = data.effectsState;
+  const [peek, setPeek] = data.peekState;
+  const [effectsOpen, setEffectsOpen] = data.effectsState;
   const effects = reduxEffectsOf(view.mod);
   if ((data.tiles.length === 0 && !effects) || data.tiles[0]?.piece || data.tiles[0]?.sound) return null;
   const copy = packContentsCopy(view.language);
   const openEffects = () => {
     setEffectsOpen(true);
   };
-  return buildEntries({ view, data, effects, copy, onView3D, setPeek, openEffects });
+  const built = buildEntries({ view, data, effects, copy, onView3D, setPeek, openEffects });
+  /* «Открыть» в меню строки (`PartRowTools`): быстрый просмотр оптимизации и окно эффектов автора рисует сама панель — большого окна «Компоненты», где они стояли, у редукса нет. */
+  const overlays = (
+    <>
+      {peek ? <OptimizationPeek {...peek} view={view} copy={copy} onClose={() => setPeek(null)} /> : null}
+      {effectsOpen && effects ? <ReduxEffectsDialog effects={effects} language={view.language} onClose={() => setEffectsOpen(false)} /> : null}
+    </>
+  );
+  return { ...built, overlays };
 }
 
 export default function ModContents({ view, onView3D }) {
@@ -462,7 +486,7 @@ export default function ModContents({ view, onView3D }) {
 }
 
 // Запись, на которой окно открывается после выбора из каталога (`use-pick-return.js`): компонент этого слота; ключ записи — первая часть, что стоит на его месте сейчас.
-function focusedKey(tiles, slot) {
+export function focusedKey(tiles, slot) {
   if (!slot) return "";
   const tile = tiles.find((one) => one.slotKey === slot || one.alsoKeys?.includes(slot));
   return tile?.mod.id || "";

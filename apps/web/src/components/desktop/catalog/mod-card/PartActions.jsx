@@ -77,13 +77,64 @@ const SHORT_WORD = {
   installed: () => tr("Установлено"),
 };
 
+/* Кнопка «Установить» части: состояние (стоит, ставится, упала), подпись целиком — в `aria-label`; одна у вида «Компоненты» и у меню строки панели «Состав». */
+const installButtonProps = (install, standard) => ({
+  variant: install.variant,
+  size: "md",
+  icon: install.icon,
+  ariaLabel: install.label,
+  title: install.label,
+  "aria-disabled": install.onClick ? undefined : "true",
+  "aria-busy": install.state === "running" || install.state === "queued" ? "true" : undefined,
+  progress: install.state === "running" ? standard.progress : null,
+  onClick: install.onClick ?? undefined,
+  className: `mod-part-action is-install is-labelled is-${install.state}`,
+});
+
+/**
+ * «Поставить только эту часть» в меню строки панели «Состав»: те же состояния и слова, что у кнопки вида «Компоненты» (`PartActions`), одной кнопкой своего размера.
+ * @param {{ part: object, parts: object, copy: object, work?: object|null, name?: string, size?: string }} props `copy` — слова `packContentsCopy`, `work` — своя карта вместо части.
+ */
+export function PartInstallButton({ part, parts, copy, work = null, name = "", size = "sm" }) {
+  const own = useOwnMap(work, parts, copy);
+  const standard = usePartInstall(part, parts, copy, name);
+  const install = own ?? standard;
+  return (
+    <Button {...installButtonProps(install, standard)} size={size}>
+      {SHORT_WORD[install.state]?.(standard.progress) ?? install.label}
+    </Button>
+  );
+}
+
+/**
+ * Выбор версии части в этой сборке (версии автора одной карточки или своя карта вместо неё): значок «Версии» с меню; `versions` — ответ `partVersions`.
+ * Общий у вида «Компоненты» и у меню строки панели «Состав».
+ */
+export function PartVersions({ versions, size = "md" }) {
+  return (
+    <MenuButton
+      className="mod-part-versions"
+      buttonClassName="mod-part-action is-versions"
+      variant="secondary"
+      size={size}
+      icon={bold(Stack)}
+      label={versions.count}
+      trailing={null}
+      ariaLabel={versions.label}
+      align="end"
+      value={versions.value}
+      options={[{ heading: versions.heading }, ...versions.options]}
+      onSelect={versions.onSelect}
+    />
+  );
+}
+
 export default function PartActions({ part, parts, copy, editorCopy, versions = null, work = null, view3D = null, editOptions = null, name = "" }) {
   const own = useOwnMap(work, parts, copy);
   const [failure, setFailure] = useState("");
   const [editing, setEditing] = useState(false);
   const standard = usePartInstall(part, parts, copy, name);
   const install = own ?? standard;
-  const running = install.state === "running";
   const editor = parts.edit && (modEditor(part) || catalogWorkEditor(part));
 
   const edit = () => {
@@ -95,32 +146,7 @@ export default function PartActions({ part, parts, copy, editorCopy, versions = 
       .finally(() => setEditing(false));
   };
 
-  const installProps = {
-    variant: install.variant,
-    size: "md",
-    icon: install.icon,
-    ariaLabel: install.label,
-    title: install.label,
-    "aria-disabled": install.onClick ? undefined : "true",
-    "aria-busy": running || install.state === "queued" ? "true" : undefined,
-    progress: running ? standard.progress : null,
-    onClick: install.onClick ?? undefined,
-    className: `mod-part-action is-install is-labelled is-${install.state}`,
-  };
-  const versionProps = versions && {
-    className: "mod-part-versions",
-    buttonClassName: "mod-part-action is-versions",
-    variant: "secondary",
-    size: "md",
-    icon: bold(Stack),
-    label: versions.count,
-    trailing: null,
-    ariaLabel: versions.label,
-    align: "end",
-    value: versions.value,
-    options: [{ heading: versions.heading }, ...versions.options],
-    onSelect: versions.onSelect,
-  };
+  const installProps = installButtonProps(install, standard);
   const editProps = editor && {
     variant: "secondary",
     size: "md",
@@ -138,7 +164,7 @@ export default function PartActions({ part, parts, copy, editorCopy, versions = 
     <Button {...installProps}>{SHORT_WORD[install.state]?.(standard.progress) ?? install.label}</Button>,
     /* Часть можно отложить в корзину, пока она не стоит и не ставится (владелец, 16.11.2026: «корзина везде»); своя карта (`work`) — не запись каталога, у неё корзины нет. */
     !work && install.state === "idle" ? <CartButton mod={part} owner={parts.owner} size="md" /> : null,
-    versions ? <MenuButton {...versionProps} /> : null,
+    versions ? <PartVersions versions={versions} /> : null,
     editor ? <Button {...editProps}>{tr("Изменить в мастерской")}</Button> : null,
     /* Редукс на новом пути (dlc + слой): состояние и «Выключить / Включить / Освободить место»; у остальных частей молчит. */
     install.state === "installed" && !work ? <ReduxLayerActions modId={part.id} /> : null,

@@ -21,7 +21,7 @@
  * Карта или типы района без префикса (`cs4_02_strm_7.ymap`), у которых есть двойник сетевой карты (`hei_…`, `lr_…`), в носитель не идут: на сетевой карте игра отключает архив района
  * и включает двойника, и наша копия под базовым именем добавила бы вторую копию вещей (`placesMapCarrierCarries`).
  *
- * Выключатель `ASTRAL_PLACES_MAP_CARRIER=mpairraces` ставит режим RP только на Majestic в канале alpha (`apps/desktop/src/rp-mode-channel.js`); без слова — поведение прежнее.
+ * Выключатель `ASTRAL_PLACES_MAP_CARRIER=mpairraces` ставит режим RP на всех каналах режима — alpha, beta, release (с 1.0.45; на GTA 5 RP им едет один ангар) (`apps/desktop/src/rp-mode-channel.js`); без слова — поведение прежнее.
  */
 
 import fs from "node:fs/promises";
@@ -34,6 +34,8 @@ import { ownRecordValue, setRecordValue } from "./state-record.js";
 export { MAP_CARRIER_PACK, MAP_CARRIER_ROOT, MAP_CARRIER_TARGET };
 export const PLACES_MAP_CARRIER_ENV = "ASTRAL_PLACES_MAP_CARRIER";
 export const PLACES_MAP_CARRIER_WORD = MAP_CARRIER_PACK;
+/** Список наборов через запятую, которым носитель разрешён (режим ставит его в бете и релизе, `rp-mode-channel.js`); пусто — все наборы носителя (альфа). Имя равно имени в режиме RP, равенство держит `tests/places-map-carrier.test.js`. */
+export const PLACES_MAP_CARRIER_SETS_ENV = "ASTRAL_PLACES_MAP_CARRIER_SETS";
 /** Право манифеста мест класть файлы в носитель сетевой карты (`manifest.js`); строгую форму держит `places-container-manifest-trust.js`. */
 export const PLACES_MAP_CARRIER_CAPABILITY = "places-map-carrier-v1";
 export const MAP_CARRIER_LAYER = "@astral-map-carrier-registry";
@@ -61,6 +63,25 @@ export const MAP_CARRIER_ENTRY_PATTERN = /^x64\/levels\/gta5\/_astral_map\/astra
 /** Наборы, что едут носителем (здания и интерьеры; арена и билборды — своими модулями, носителем не едут). */
 export const PLACES_MAP_CARRIER_SETS = Object.freeze(["factory", "hangar", "mapping", "megamall", "youtool", "shops"]);
 export const placesMapCarrierSet = (setId) => PLACES_MAP_CARRIER_SETS.includes(setId);
+/*
+ * На GTA 5 RP носителем едет только ангар (19.12.2026): контейнером от него не едет ничего (`map-set`), у остальных наборов часть в контейнере есть.
+ * Изменённый штатный пакет RAGE MP берёт (заходы 21–22.11: `mpbiker`, `mpairraces`), а включит ли он на сервере набор `GROUP_MAP` — ещё не проверено.
+ */
+export const PLACES_MAP_CARRIER_RP_SETS = Object.freeze(["hangar"]);
+/** Наборы из слова `PLACES_MAP_CARRIER_SETS_ENV` («hangar, factory» → [hangar, factory]); пустое слово — пустой список, то есть без сужения. */
+export const placesMapCarrierOnly = (word = "") =>
+  String(word ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+/**
+ * Едет ли набор носителем: на Majestic — все наборы носителя, на GTA 5 RP — только `PLACES_MAP_CARRIER_RP_SETS`. `only` — слово `PLACES_MAP_CARRIER_SETS_ENV`: непустое сужает до
+ * перечисленных наборов (в релизе 1.0.45 — один ангар, пока владелец не увидит на Majestic и остальное).
+ */
+export const placesMapCarrierFor = (setId, { majestic = false, only = "" } = {}) => {
+  const narrow = placesMapCarrierOnly(only);
+  return placesMapCarrierSet(setId) && (majestic || PLACES_MAP_CARRIER_RP_SETS.includes(setId)) && (!narrow.length || narrow.includes(setId));
+};
 
 /*
  * Типы района под базовым именем, у которых двойник сетевой карты есть только в игре (не в наборе): опись игры 05.12.2026 (`game-index.json`, архивы mpheist и mplowrider). На сетевой карте

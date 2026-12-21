@@ -7,6 +7,8 @@ import { textBytes } from "./text-bytes.js";
 import { xmlForParsing } from "./xml-declaration.js";
 
 const ROOT_NAME = "timecycle_keyframe_data";
+/** Код отказа «параметр региона записан дважды»: по нему файл игры перечитывается мягко (`parseGameKeyframeXml`). */
+export const KEYFRAME_REPEAT_CODE = "KEYFRAME_PARAMETER_REPEATED";
 const DEFAULT_VERSION = "1.000000";
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_REGIONS = 16;
@@ -38,7 +40,8 @@ const FAIL = {
   unexpectedRoot: (name) => `Неожиданный корень файла таймцикла: <${name}>.`,
   regionRepeats: (name) => `Регион таймцикла «${name}» повторяется.`,
   badParameterName: (name) => `Недопустимое имя параметра таймцикла: <${name}>.`,
-  parameterRepeats: (name) => `Параметр таймцикла «${name}» повторяется.`,
+  parameterRepeats: (name) =>
+    Object.assign(new Error(`Параметр таймцикла «${name}» повторяется.`), { code: KEYFRAME_REPEAT_CODE }),
   parameterTooLong: (name) => `Параметр таймцикла «${name}» слишком длинный.`,
   parameterEmpty: (name) => `Параметр таймцикла «${name}» пуст.`,
   tooManyValues: (name) => `Параметр таймцикла «${name}» содержит слишком много значений.`,
@@ -248,6 +251,22 @@ export function parseKeyframeXml(input, { lenient = false } = {}) {
   return reader.finish();
 }
 
+/**
+ * Файл погоды из игры игрока (20.12.2026: «vanilla v2 Timecycle» у игрока RAGE MP не вставала 25 раз — в `w_*.xml` его `update.rpf`
+ * параметр `lod_mult_slod2` записан дважды, а строгий разбор отказывал). Повтор — не причина отказа: файл читается мягко, берётся первый
+ * параметр, как у файлов мода (`lenient`, решение 11.10: игра ищет параметр по имени), повторы лежат в `duplicates` документа. Правка текста
+ * (`patchKeyframeXml`) пишет число в каждое вхождение, так что результат не зависит от того, какое прочтёт игра. Остальные сбои файла
+ * (оборван, DTD, нечисло, повтор региона) остаются отказами, как раньше.
+ */
+export function parseGameKeyframeXml(input) {
+  try {
+    return parseKeyframeXml(input);
+  } catch (error) {
+    if (error?.code !== KEYFRAME_REPEAT_CODE) throw error;
+    return parseKeyframeXml(input, { lenient: true });
+  }
+}
+
 // ---------------------------------------------------------------- сборка целиком
 
 const escapeAttribute = (value) =>
@@ -321,8 +340,8 @@ const ensure = (holds, message) => {
   if (!holds) throw new Error(message);
 };
 
-export function verifyKeyframeXml(xml, document) {
-  const parsed = parseKeyframeXml(xml);
+export function verifyKeyframeXml(xml, document, { allowRepeats = false } = {}) {
+  const parsed = allowRepeats ? parseGameKeyframeXml(xml) : parseKeyframeXml(xml);
   ensure(parsed.cycleName === document.cycleName, FAIL.renamedCycle);
   ensure(parsed.regions.length === document.regions.length, FAIL.lostRegions);
   for (const region of document.regions) {
@@ -354,13 +373,16 @@ function findRegionBody(text, regionName) {
   return null;
 }
 
-// Первый голый <имя>...</имя> в теле региона: без атрибутов и без вложенных тегов.
-function findBareParameter(text, body, name) {
+// Все голые <имя>...</имя> в теле региона: без атрибутов и без вложенных тегов. Обычно одно; у файла игры с повтором параметра
+// (`parseGameKeyframeXml`) их несколько — правка ложится в каждое, и игре всё равно, какое из них она прочтёт.
+function findBareParameters(text, body, name) {
   const inside = text.slice(body.start, body.end);
-  const found = new RegExp(`<${name}>([^<]*)</${name}>`).exec(inside);
-  if (!found) return null;
-  const start = body.start + found.index + name.length + 2;
-  return { start, end: start + found[1].length };
+  const slots = [];
+  for (const found of inside.matchAll(new RegExp(`<${name}>([^<]*)</${name}>`, "g"))) {
+    const start = body.start + found.index + name.length + 2;
+    slots.push({ start, end: start + found[1].length });
+  }
+  return slots;
 }
 
 // Параметры региона документа, чья запись с четырьмя знаками отличается от записи в файле.
@@ -384,24 +406,27 @@ function rewriteRegion(text, regionName, changed) {
   let result = text;
   for (const { name, next, missing } of changed) {
     if (missing) throw new Error(FAIL.cannotAdd(name));
-    const slot = findBareParameter(result, body, name);
-    if (!slot) throw new Error(FAIL.parameterNotInText(name));
+    const slots = findBareParameters(result, body, name);
+    if (slots.length === 0) throw new Error(FAIL.parameterNotInText(name));
     const content = ` ${next.join(" ")}`;
-    result = result.slice(0, slot.start) + content + result.slice(slot.end);
-    body.end += content.length - (slot.end - slot.start);
+    // С конца к началу: правка позднего вхождения не сдвигает ранние.
+    for (const slot of slots.reverse()) {
+      result = result.slice(0, slot.start) + content + result.slice(slot.end);
+      body.end += content.length - (slot.end - slot.start);
+    }
   }
   return result;
 }
 
 export function patchKeyframeXml(originalXml, document) {
   const original = String(originalXml || "");
-  const source = parseKeyframeXml(original);
+  const source = parseGameKeyframeXml(original);
   const patched = [...document.regions].reduce((text, region) => {
     const sourceRegion = findRegion(source, region.name);
     if (!sourceRegion) throw new Error(FAIL.noSourceRegion(region.name));
     const changed = changedParameters(region, sourceRegion);
     return changed.length > 0 ? rewriteRegion(text, region.name, changed) : text;
   }, original);
-  verifyKeyframeXml(patched, document);
+  verifyKeyframeXml(patched, document, { allowRepeats: (source.duplicates?.length ?? 0) > 0 });
   return patched;
 }

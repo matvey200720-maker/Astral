@@ -77,4 +77,11 @@ export const zoneRpPlaces2111 = {
     "Ein Teil der Außenfassaden (Parkplätze, Tankstellen)",
     "Część fasad na zewnątrz (parkingi, stacje paliw)",
   ],
+  "Ангар поставлен для сюжетной игры и на пробу для Majestic и GTA 5 RP: будет ли он виден на сервере, ещё не проверено. Если там обычный ангар, напишите в поддержку.":
+    [
+      "Ангар встановлено для сюжетної гри та на пробу для Majestic і GTA 5 RP: чи буде його видно на сервері, ще не перевірено. Якщо там звичайний ангар, напишіть у підтримку.",
+      "The hangar is installed for story mode and as a trial for Majestic and GTA 5 RP: whether it shows on a server is not checked yet. If the hangar there looks unchanged, write to support.",
+      "Der Hangar ist für den Story-Modus und zur Probe für Majestic und GTA 5 RP installiert: Ob er auf einem Server zu sehen ist, ist noch nicht geprüft. Sieht der Hangar dort unverändert aus, schreib dem Support.",
+      "Hangar jest zainstalowany dla trybu fabularnego i na próbę dla Majestic i GTA 5 RP: czy będzie widoczny na serwerze, jeszcze nie sprawdzono. Jeśli hangar jest tam zwykły, napisz do pomocy.",
+    ],
 };

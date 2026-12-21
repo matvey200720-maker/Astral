@@ -16,7 +16,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parseKeyframeXml, weatherArchivePath } from "@modovik/timecycle";
+import { parseGameKeyframeXml, weatherArchivePath } from "@modovik/timecycle";
 import { VISUAL_SETTINGS_ARCHIVE_PATH } from "@modovik/kill-effects";
 import { readVisualSettingsValue } from "@modovik/kill-effects/compile.js";
 import { isUnreadableEntry, readGameEntry } from "./ptfx-entry-locator.js";
@@ -111,7 +111,7 @@ export function sceneLightFromTexts({ weather = SCENE_LIGHT_WEATHER, timecycleXm
   const values = {};
   let region = null;
   if (timecycleXml) {
-    const document = parseKeyframeXml(timecycleXml);
+    const document = parseGameKeyframeXml(timecycleXml);
     const source =
       document.regions.find((item) => item.name.toUpperCase() === "GLOBAL") ||
       document.regions[0] ||

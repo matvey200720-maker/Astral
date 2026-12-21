@@ -538,6 +538,37 @@ export function registerInstallStateIpc({
       /* Папки игр ищутся один раз на запуск: их спрашивают и доводка журналов движка, и подмена архивов. */
       let found = null;
       const roots = () => (found ||= writableGameRoots({ withInstallState }).catch(() => []));
+      /* Что идёт после восстановления, уже при открытом окне (20.12.2026). Раньше сторож носителя стоял внутри цепочки, а вызовы окна ждали цепочку до конца: пересборка хозяина подпакета
+         (минуты) оставляла заставку на «Проверяем вход» (журнал владельца 19.12, `docs/beta/incident-2026-12-20-startup-hold.md`). */
+      const afterRecovery = async () => {
+        /* Носитель update2.rpf (RP): регистрации без контейнеров в нём снимаются до игры (`carriers-start-guard.js`); без выключателя ASTRAL_CARRIERS ничего не читается.
+           Режим RP включает носитель сам, но ищет клиент RAGE MP по реестру: проход ждёт, пока окружение готово (`settle`). */
+        try {
+          const { runCarrierStartPass } = await import("./carriers-start-guard.js");
+          await runCarrierStartPass({
+            settle: rpModeSettled,
+            /* Пока идёт пересборка, работа мастерской ждёт её конца, как ждёт подготовки игры (`trackPrepare`). */
+            run: () => (operations ? operations.trackPrepare(guardCarriersOnAppStart) : guardCarriersOnAppStart()),
+            busy: () => gameWriteBusy() || Boolean(operations?.isPreparing?.()),
+            gameRunning: async () => (await import("./legacy-runtime-guard.js")).gameProcessRunning({}),
+            log: (entry) => appLog.record(entry),
+          });
+        } catch (error) {
+          console.error("Astral carrier guard failed", error);
+        } finally {
+          /* Проход мог уступить (запись в игру, игра идёт): фокус окна зовёт сторожа сам, как до 08.12. */
+          startupGuardDone = true;
+        }
+        /* Что стоит в astral_weapons — rp-mode-majestic.js. */
+        void import("./rp-mode-majestic.js")
+          .then((m) => {
+            void m.noteWeaponPackStanding({ withInstallState }).catch(() => {});
+            /* Majestic пропускает `astral_audio` и `astral_places`: что в них стоит по записям установки — одной строкой в журнал (15.12.2026). */
+            m.setSkippedStandingSource(withInstallState);
+            return m.noteSkippedPackStanding();
+          })
+          .catch(() => {});
+      };
       /* Самое первое — оборванные записи движка в архивах игры: всё, что идёт дальше, читает архивы и должно видеть
          их целыми (`engine-journals.js`). Сбой доводки остальному восстановлению не мешает. */
       return settleJournalsOnStartup({ withInstallState, roots })
@@ -560,28 +591,17 @@ export function registerInstallStateIpc({
           await recoverInterruptedSwaps({ withInstallState, roots }).catch((error) =>
             console.error("Astral archive swap recovery failed", error),
           );
-          /* Носитель update2.rpf (RP): регистрации без контейнеров в нём снимаются до игры (`carriers-start-guard.js`); без выключателя ASTRAL_CARRIERS ничего не читается. */
-          /* Режим RP включает носитель сам, но ищет клиент RAGE MP по реестру: сторож ждёт, пока окружение готово. */
-          await rpModeSettled();
-          await guardCarriersOnAppStart().catch((error) => console.error("Astral carrier guard failed", error));
-          /* Что стоит в astral_weapons — rp-mode-majestic.js. */
-          void import("./rp-mode-majestic.js")
-            .then((m) => {
-              void m.noteWeaponPackStanding({ withInstallState }).catch(() => {});
-              /* Majestic пропускает `astral_audio` и `astral_places`: что в них стоит по записям установки — одной строкой в журнал (15.12.2026). */
-              m.setSkippedStandingSource(withInstallState);
-              return m.noteSkippedPackStanding();
-            })
-            .catch(() => {});
+          /* Дальше — не восстановление, а проверка до игры: она идёт уже под открытым окном и вызовы окна не держит (20.12.2026, `runCarrierStartPass`). */
+          void afterRecovery();
           return result?.recovered || null;
         })
         .catch((error) => {
           console.error("Astral library removal recovery failed", error);
+          /* Цепочка оборвалась до стартового прохода — фокус окна всё равно зовёт сторожа (как до 08.12). */
+          startupGuardDone = true;
           return "failed";
         })
         .finally(() => {
-          /* Цепочка оборвалась до сторожа — фокус окна всё равно его зовёт (как до 08.12). */
-          startupGuardDone = true;
           housekeeping.schedule();
         });
     },

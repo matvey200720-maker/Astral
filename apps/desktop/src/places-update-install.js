@@ -16,7 +16,7 @@ import {
 import { buildPlacesContainerManifest, isLocalPlacesContainerManifest } from "@modovik/install-engine/places-container-manifest-trust.js";
 import { RECOLOR_SETS } from "@modovik/install-engine/recolor-manifest-trust.js";
 import { PLACES_DLC_SETS } from "@modovik/install-engine/places-dlc.js";
-import { MAP_CARRIER_PACK, placesMapCarrierEnabled, placesMapCarrierSet } from "@modovik/install-engine/places-map-carrier.js";
+import { MAP_CARRIER_PACK, PLACES_MAP_CARRIER_SETS_ENV, placesMapCarrierEnabled, placesMapCarrierFor } from "@modovik/install-engine/places-map-carrier.js";
 import {
   PLACES_UPDATE_TARGET,
   PLACES_VIA_UPDATE_ENV,
@@ -36,7 +36,7 @@ import {
  * поведение прежнее байт в байт (для Majestic ничего не меняется). Набор едет целиком или отказ с кодом (`PlacesContainerRefusal`).
  * Если режим включён САМ (метка `ASTRAL_RP_MODE_AUTO`), отказ не доходит до человека: набор ставится прежним путём, а в журнал уходит строка с кодом (`placesViaUpdate`).
  * Арена (21.11.2026) едет ЧАСТЬЮ: четыре перекрытия типов игры и всё, что едет только с ними, на RP не кладутся (`arena-rp-parts.js`), остальное — контейнером; ответ плана несёт `chosen` / `refused` для слов окна.
- * Носитель сетевой карты Majestic (05.12.2026, альфа, выключатель `ASTRAL_PLACES_MAP_CARRIER=mpairraces` ставит режим RP на Majestic, `places-map-carrier.js`): здания и интерьеры кладут СНЯТОЕ с контейнера
+ * Носитель сетевой карты Majestic (05.12.2026, в релизе с 1.0.45, выключатель `ASTRAL_PLACES_MAP_CARRIER=mpairraces` ставит режим RP на Majestic, `places-map-carrier.js`): здания и интерьеры кладут СНЯТОЕ с контейнера
  * в свои архивы пакета mpairraces, которые игра включает набором `GROUP_MAP`; ангар с ним едет частью (без него — отказ, как раньше). Слова окна считают группы носителя видимыми.
  */
 
@@ -92,19 +92,20 @@ async function placesReclaimBytes({
  * Запрос режима для сборки набора мест: `{ setId, updateLength, auto }` или `null` (выключатель пуст или это не набор мест). Отказывает до сборки: набор с перекрытием карт и типов игры,
  * набор в архивах сетевой карты, набор уже стоит в пакете `astral_places`. Длину `update.rpf` не прочитать — ошибка: режим не гадает про бюджет.
  * Majestic (18.12.2026, журнал игрока 1.0.40): набор, уже стоящий в `astral_places`, не отказ, а переезд (`moved`): клиент этот пакет пропускает, и отказ запирал работу в месте, где её не видно. Прежняя запись
- * набора уходит той же транзакцией (`replaceModIds` в `recolor-customizer.js`), соседи в пакете остаются (`supersede-empty-direct-dlc.test.js`). Вне Majestic отказ прежний.
+ * набора уходит той же транзакцией (`replaceModIds` в `recolor-customizer.js`), соседи в пакете остаются (`supersede-empty-direct-dlc.test.js`). Так же переезжает набор, который
+ * везёт носитель на GTA 5 RP (ангар, 19.12.2026): этот пакет не подключает и RAGE MP. Иначе отказ прежний.
  */
 export async function placesContainerRequest({ env = process.env, setId, statUpdate, readState, targetId = "", stateDir = "" } = {}) {
   if (!placesUpdateRouteEnabled(env) || !PLACES_DLC_SETS.includes(setId)) return null;
   const answer = placesEligibility(setId);
   /* Набор с частичным маршрутом (арена, здания): `overrides` и `map-set` для него не отказ, а «часть едет, часть нет» (`finishPlacesContainer`). С носителем сетевой карты частью едет и ангар. */
-  const mapCarrier = placesMapCarrierEnabled(env) && placesMapCarrierSet(setId);
+  const mapCarrier = placesMapCarrierEnabled(env) && placesMapCarrierFor(setId, { majestic: isMajesticRoute(env), only: env?.[PLACES_MAP_CARRIER_SETS_ENV] });
   const partial = !answer.ok && (answer.code === "overrides" || answer.code === "map-set") && (placesPartialSet(setId) || mapCarrier);
   if (!answer.ok && !partial) throw new PlacesContainerRefusal(answer.code, { setId, count: answer.count });
   const state = await readState({ stateDir });
   const installed = state?.targets?.[targetId]?.installed || [];
   const moved = placesPacksStanding({ setId, installed });
-  if (moved && !isMajesticRoute(env)) throw new PlacesContainerRefusal("packs-standing", { setId });
+  if (moved && !isMajesticRoute(env) && !mapCarrier) throw new PlacesContainerRefusal("packs-standing", { setId });
   let updateLength;
   try {
     updateLength = Number(await statUpdate());
@@ -161,11 +162,11 @@ async function partialPlacesManifest({ setId, built, kept, compile }) {
 
 /** Строка журнала о переезде: набор стоял в пакете, который клиент Majestic пропускает, а ставится контейнером. */
 const placesMoveLine = (setId) =>
-  `Места на Majestic: набор ${setId} стоял в пакете astral_places, его клиент Majestic пропускает; ставится контейнером в update.rpf, прежняя запись уходит той же установкой.`;
+  `Места на сервере: набор ${setId} стоял в пакете astral_places, его клиент сервера не подключает; ставится заново через update.rpf, прежняя запись уходит той же установкой.`;
 
 /** Строка журнала про носитель сетевой карты: сколько файлов и что осталось «не видно». */
 const carrierLine = (setId, files, split) =>
-  `Места на Majestic: набор ${setId} — ${files.length} снятых файлов едут носителем сетевой карты (пакет ${MAP_CARRIER_PACK}, набор GROUP_MAP)${split?.refused?.length ? `; не видно: ${split.refused.map(({ id }) => id).join(", ")}` : ""}.`;
+  `Места на сервере: набор ${setId} — ${files.length} снятых файлов едут носителем сетевой карты (пакет ${MAP_CARRIER_PACK}, набор GROUP_MAP)${split?.refused?.length ? `; не видно: ${split.refused.map(({ id }) => id).join(", ")}` : ""}.`;
 
 /**
  * Проверка собранного по настоящим размерам и манифест контейнерной формы вместо манифеста пакета. До первой записи в игру: не влезло — `PlacesContainerRefusal("over-budget")`.

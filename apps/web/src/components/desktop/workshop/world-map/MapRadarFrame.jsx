@@ -127,14 +127,12 @@ export function radarFrameView(place, margin = 40) {
 }
 
 /**
- * Слои проекта для кадра: те же функции, что у установки, — на сцене в размере экспорта. Подписи доноров считаются
- * только для окна кадра (`place`): весь набор — секунды работы, а кадр показывает кусок в километр.
+ * Слои проекта для кадра: те же функции, что у установки, — на сцене в размере экспорта. Подписей донора на радаре нет
+ * (20.12.2026, как на штатной мини-карте): ни кадр, ни установка их не считают.
  */
 export function radarFrameOverlay(config, atlas, place = null, raster = null, scene = null) {
   return buildRadarOverlay(scene || buildMapScene(config, { atlas }), {
     tintAlpha: radarPlan(config).tint,
-    markers: config.markers,
-    ...(place ? { labels: { view: radarFrameView(place) } } : null),
     /* Свои надписи, значки и картинки (этап В): только те, что попали в окно кадра, — остальные не считаются. */
     ...(raster ? { items: { env: raster.env, textScale: radarPlan(config).textScale, ...(place ? { view: radarFrameView(place) } : null) } } : null),
   });

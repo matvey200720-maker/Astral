@@ -96,6 +96,16 @@ export function astralUiText() {
     configureServer(devServer) {
       server = devServer;
     },
+    /* Vitest (20.12.2026, ворота 1.0.45): первое обращение воркера к виртуальному модулю грузило весь словарь внутри ответа на его
+       запрос — под нагрузкой ПК это дольше 60 с, и до десятка файлов разом падали с «Timeout calling fetch … astral-ui-text/templates».
+       Словарь греется заранее, пока воркеры ещё не запущены. Не вышло — кэш сбрасывается, и первый запрос грузит его сам, как прежде. */
+    buildStart() {
+      if (!server || !process.env.VITEST) return;
+      const pending = data();
+      pending.catch(() => {
+        if (cached === pending) cached = null;
+      });
+    },
     resolveId(id) {
       return id.startsWith(PREFIX) ? `\0${id}` : null;
     },

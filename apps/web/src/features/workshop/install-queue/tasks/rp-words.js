@@ -1,4 +1,4 @@
-import { farCardsNote, rpFallbackNote, viaUpdateNote } from "./rp-update-notes.js";
+import { farCardsNote, rpCarriedNote, rpFallbackNote, viaUpdateNote } from "./rp-update-notes.js";
 import { rpPartialNote } from "./rp-partial-words.js";
 
 /*
@@ -32,6 +32,8 @@ export function rpRecordOf(set, plan) {
             droppedParts: Array.isArray(via.droppedParts) ? via.droppedParts.map(String) : [],
             /* Дальние листья деревьев и пальм сняты из-за места (общий цвет встал без них). */
             ...(via.farCardsDropped === true ? { farCardsDropped: true } : {}),
+            /* Часть работы лежит в носителе сетевой карты (ангар): окно говорит, для каких он серверов. */
+            ...(via.mapCarrier ? { carried: true } : {}),
             /* Билборды частью: сколько щитов работы видно на RP из скольких (числа, `billboards-rp-count.js`). */
             ...(Number.isInteger(via.shields?.seen) && Number.isInteger(via.shields?.total) ? { shields: { seen: via.shields.seen, total: via.shields.total, ...(Number.isInteger(via.shields.limited) && via.shields.limited > 0 ? { limited: via.shields.limited } : {}) } } : {}),
           },
@@ -47,6 +49,6 @@ export async function rpWordsOf(record) {
   if (!record || typeof record !== "object") return "";
   const part = (await rpPartialNote(record.set, record.via)) ?? viaUpdateNote(record.set, record.via);
   const far = farCardsNote(record.via);
-  const fallback = rpFallbackNote(record.fallback);
-  return withRpServer([part, far, fallback].filter(Boolean).join(" "), record.server);
+  const fallback = rpFallbackNote(record.fallback, record.set);
+  return [withRpServer([part, far, fallback].filter(Boolean).join(" "), record.server), rpCarriedNote(record.set, record.via)].filter(Boolean).join(" ");
 }

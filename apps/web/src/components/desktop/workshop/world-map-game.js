@@ -160,13 +160,13 @@ async function readIslandPalette(env, gameRoot) {
 }
 
 function overlayOptions(env, plan, pairs, painter) {
-  const { config, radarGeometry } = env;
+  const { radarGeometry } = env;
   const entries = [
     ["tintAlpha", plan.tint],
     ["backdrop", radarLandColour(pairs)],
   ];
   if (radarGeometry?.groups?.length) entries.push(["ground", { geometry: radarGeometry, pairs }]);
-  entries.push(["markers", config.markers]);
+  /* Подписей донора (`markers`) на радаре нет, как на штатной мини-карте (20.12.2026): `buildRadarOverlay` их без `donorLabels` не кладёт. */
   if (painter) entries.push(["items", { env: painter.env, textScale: plan.textScale }]);
   return Object.fromEntries(entries);
 }

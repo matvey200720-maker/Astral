@@ -34,8 +34,47 @@ export function farCardsNote(via) {
  */
 const STANDING_PACKS = "Дороги или растительность Astral уже установлены прежним способом, поэтому на GTA 5 RP их не видно. Чтобы они там появились, снимите их: {0} → {1} или {2} → «{3}» → «{4}», затем примените заново.";
 const standingPacksWords = () => trFill(STANDING_PACKS, tr("Мастерская"), tr("Дороги"), tr("Растительность"), tr("Ещё"), tr("Снять из игры"));
-/* Слова строки: ключ словаря или функция, которой нужны имена кнопок. */
-const said = (words) => (typeof words === "function" ? words() : tr(words));
+/*
+ * Слова «уже стоит прежним способом» называют то, что стоит (20.12.2026, правка текста: набор мест, например «Остановки», подпись называла «Дороги или растительность»): дороги и растительность — с путём к кнопке,
+ * набор мест — по имени из словаря окна. Что именно стоит, окно узнаёт из набора записи (`record.set`) или из начала строки отказа («Дороги|Растительность|Места через update.rpf, отказ…» и «набор <id>»). Не знаем —
+ * прежняя общая строка. Названия наборов — слова мастерской, уже переведённые в словаре; наборы без своего названия (зоны, Ашан и Икея и др.) — «этот набор».
+ */
+const STANDING_ROADS = "Дороги Astral уже установлены прежним способом, поэтому на GTA 5 RP их не видно. Чтобы они там появились, снимите их: {0} → {1} → «{2}» → «{3}», затем примените заново.";
+const STANDING_VEGETATION = "Растительность Astral уже установлена прежним способом, поэтому на GTA 5 RP её не видно. Чтобы она там появилась, снимите её: {0} → {1} → «{2}» → «{3}», затем примените заново.";
+const STANDING_SET = "Набор «{0}» Astral уже установлен прежним способом, поэтому на GTA 5 RP его не видно. Чтобы он там появился, снимите его из игры и примените заново.";
+const STANDING_SET_ANY = "Этот набор Astral уже установлен прежним способом, поэтому на GTA 5 RP его не видно. Чтобы он там появился, снимите его из игры и примените заново.";
+const PLACES_SET_NAMES = Object.freeze({
+  factory: "Завод",
+  hangar: "Ангар",
+  mapping: "Маппинг",
+  arenas: "Арены",
+  megamall: "Мегамолл",
+  vinewood: "Вайнвуд",
+  busstops: "Остановки",
+  airships: "Дирижабли",
+  shops: "Интерьеры",
+  billboards: "Билборды",
+  captzones: "Зоны каптов",
+  schedule: "Расписание",
+  flags: "Флаги",
+  atms: "Банкоматы",
+});
+/** Слова «уже стоит прежним способом» для того, что стоит: `roads`, `vegetation`, id набора мест, `places` (набор не назван) или пусто (не знаем — общая строка про дороги и растительность). */
+function standingWords(what = "") {
+  if (what === "roads") return trFill(STANDING_ROADS, tr("Мастерская"), tr("Дороги"), tr("Ещё"), tr("Снять из игры"));
+  if (what === "vegetation") return trFill(STANDING_VEGETATION, tr("Мастерская"), tr("Растительность"), tr("Ещё"), tr("Снять из игры"));
+  if (Object.hasOwn(PLACES_SET_NAMES, what)) return trFill(STANDING_SET, tr(PLACES_SET_NAMES[what]));
+  return what ? tr(STANDING_SET_ANY) : standingPacksWords();
+}
+/** Что стоит, по строке отказа маршрута: «Дороги» и «Растительность» называют себя, у «Места» — набор («набор <id> уже стоит…»). */
+function standingOf(text) {
+  const route = /(Дороги|Растительность|Места) через update2?\.rpf, отказ/.exec(text)?.[1];
+  if (route === "Дороги") return "roads";
+  if (route === "Растительность") return "vegetation";
+  return route === "Места" ? /набор ([a-z0-9]+) /.exec(text)?.[1] ?? "places" : "";
+}
+/* Слова строки: ключ словаря или функция, которой нужны имена кнопок и то, что стоит (`what`). */
+const said = (words, what = "") => (typeof words === "function" ? words(what) : tr(words));
 
 /*
  * Majestic (15.12.2026): клиент Majestic пропускает пакеты Astral `astral_audio` и `astral_places` (журнал игрока: «Skipping game DLC … not whitelisted»). Главный процесс отказывает до записи в игру строкой с кодом
@@ -58,17 +97,30 @@ const FALLBACK_REASONS = Object.freeze({
   budget: "Этот готовый вариант пока не помещается в файл игры.",
   global: "Общий цвет, яркость или износ касаются всего сразу, и на GTA 5 RP такая правка пока не помещается.",
   part: "В этой работе есть части, которые на GTA 5 RP пока не ставятся.",
-  "packs-standing": standingPacksWords,
-  places: "Эти места перекрывают файлы игры, которые на GTA 5 RP пока не ставятся.",
+  "packs-standing": standingWords,
+  places: "Эта работа переделывает саму карту игры, а такую переделку Astral на GTA 5 RP пока не ставит.",
   "no-visible": "Ни один щит этой работы на GTA 5 RP не виден: текстуры этих щитов лежат в файлах игры, которые Astral для GTA 5 RP пока не меняет.",
   other: "Эту работу пока нельзя поставить для GTA 5 RP.",
 });
 
 /** Строка о том, что работа ушла в прежний пакет и на GTA 5 RP не видна; `null` — признака нет (режим выключен, контейнер встал). */
-export function rpFallbackNote(info) {
+export function rpFallbackNote(info, set = "") {
   if (!info || typeof info !== "object" || info.container !== false) return null;
   const reason = FALLBACK_REASONS[info.reason] ?? FALLBACK_REASONS.other;
-  return `${said(reason)} ${tr("Установлено прежним способом: в сюжетной игре работа есть, на GTA 5 RP её не видно.")}`;
+  /* Что стоит прежним способом: набор записи, а без него — вид работы из признака (`kind`: дороги, растительность, места). */
+  const what = String(set || info.kind || "");
+  /* У мест — словами про само место: что видно, что нет (19.12.2026, прежнюю подпись не понял ни игрок, ни владелец). */
+  if (info.reason === "places") return `${said(reason)} ${tr("Она поставлена только для сюжетной игры: на сервере это место останется обычным.")}`;
+  return `${said(reason, what)} ${tr("Установлено прежним способом: в сюжетной игре работа есть, на GTA 5 RP её не видно.")}`;
+}
+
+/**
+ * Ангар, поставленный носителем сетевой карты (`via.carried`): для каких серверов он и что делать, если там его не видно.
+ * Оба сервера названы прямо — имя сервера записи (`withRpServer`) сюда не подставляется.
+ */
+export function rpCarriedNote(set, via) {
+  if (set !== "hangar" || via?.carried !== true) return "";
+  return tr("Ангар поставлен для сюжетной игры и на пробу для Majestic и GTA 5 RP: будет ли он виден на сервере, ещё не проверено. Если там обычный ангар, напишите в поддержку.");
 }
 
 /* Код отказа режима → слова человеку (те же коды, что у `apps/desktop/src/rp-fallback.js` и строк журнала дорог, растительности и мест): код, имя файла и числа остаются в журнале `[astral]`, окно их не показывает. */
@@ -111,5 +163,5 @@ export function viaUpdateRefusalText(message) {
   const found = REFUSAL_WORDS.find(([codes]) => codes.includes(hit[1]));
   /* Выбран Majestic: слова причины про Majestic и честный итог — прежним пакетом работу не поставить, ничего не записано. «Уже стоит» говорит про дороги и растительность, к местам не подходит: берём общую причину. */
   if (skipped?.[1] === "astral_places") return majesticPlacesWords(hit[1] === "packs-standing" ? tr(FALLBACK_REASONS.other) : said(found ? found[1] : FALLBACK_REASONS.other));
-  return said(found ? found[1] : FALLBACK_REASONS.other);
+  return said(found ? found[1] : FALLBACK_REASONS.other, standingOf(text));
 }

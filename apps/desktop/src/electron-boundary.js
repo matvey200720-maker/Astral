@@ -122,7 +122,9 @@ export function createElectronBoundary({
      замирание главного потока посреди обработчика — тоже (`main-watchdog.js`).
      Запрос к файлам игры, посреди которого Astral дважды умер, третий раз
      отказывает словами (`ipc-crash-guard.js`). */
-  const handleIpc = (channel, handler) => {
+  /* `hold: false` — канал не читает и не пишет файлы игры (вход, облако, журнал): он отвечает, не дожидаясь восстановления. Сессия, ждавшая сторожа
+     носителя, держала заставку на «Проверяем вход» и по-русски валила всё на сеть (журнал владельца 19.12.2026, `docs/beta/incident-2026-12-20-startup-hold.md`). */
+  const handleIpc = (channel, handler, { hold = true } = {}) => {
     const observed = watchHandler(
       channel,
       observeIpc(
@@ -136,7 +138,7 @@ export function createElectronBoundary({
     const guarded = (event, nonce, ...args) => {
       if (!validNonce(nonce)) throw new Error("Invalid IPC capability.");
       assertIpcArguments(channel, args);
-      if (held) return held.then(() => observed(event, ...args));
+      if (held && hold) return held.then(() => observed(event, ...args));
       return observed(event, ...args);
     };
     const pending = waiting.get(channel);

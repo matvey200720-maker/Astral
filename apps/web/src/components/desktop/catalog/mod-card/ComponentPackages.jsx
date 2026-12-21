@@ -31,7 +31,7 @@ function stateOf(packages, parts) {
 /**
  * @param {{ packages: object[], parts: object, copy: object, name: string }} props `copy` — слова окна «Компоненты» (`packContentsCopy`), `name` — имя компонента.
  */
-export default function ComponentPackages({ packages, parts, copy, name }) {
+export default function ComponentPackages({ packages, parts, copy, name, size = "md" }) {
   const found = stateOf(packages, parts);
   const source = () => document.querySelector("[data-part-root] img") || document.body;
   const look = {
@@ -55,7 +55,7 @@ export default function ComponentPackages({ packages, parts, copy, name }) {
     <span className="mod-part-actions is-panel">
       <Button
         variant={look.variant}
-        size="md"
+        size={size}
         icon={look.icon}
         ariaLabel={look.label}
         title={look.label}

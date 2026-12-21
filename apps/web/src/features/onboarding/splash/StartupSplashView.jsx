@@ -24,10 +24,13 @@ import { STAR_D, STAR_SW, STAR_VIEWBOX } from "./star-glyph.js";
 import {
   DONE_WORDS,
   FAIL_WORDS,
+  LONG_LOCAL_WORDS,
   LONG_WORDS,
   STAGE_WORDS,
+  STALL_WORDS,
   WAKE_WORDS,
 } from "./splash-words.js";
+import { STALL_POLL_MS, createStallWatch } from "./splash-stall.js";
 import { WAKE_FLY_MS, wakeFrames, wakeLayout } from "./wake-model.js";
 import { markLanding } from "./landing.js";
 import { getSeason } from "../../seasonal/season.js";
@@ -70,12 +73,16 @@ const Star = ({ children }) => (
   </svg>
 );
 
-/** Слова фазы: [заголовок, пояснение] — русские ключи словаря, переводятся здесь. */
-function wordsOf(phase) {
+/** Слова фазы: [заголовок, пояснение] — русские ключи словаря, переводятся здесь. `stalled` — ни одного нового этапа дольше 45 с (`splash-stall.js`). */
+function wordsOf(phase, stalled = false) {
   if (phase.kind === "error") return [FAIL_WORDS.title, FAIL_WORDS.detail];
   if (phase.kind === "done") return DONE_WORDS;
   const [title, detail] = STAGE_WORDS[phase.index];
-  return [title, phase.long ? LONG_WORDS : detail];
+  if (stalled) return [title, STALL_WORDS];
+  /* Игру и библиотеку Astral читает с диска: про сеть там не говорим (`LONG_LOCAL_WORDS`). */
+  const long =
+    phase.index === 1 || phase.index === 2 ? LONG_LOCAL_WORDS : LONG_WORDS;
+  return [title, phase.long ? long : detail];
 }
 
 function ContourSplash() {
@@ -88,10 +95,21 @@ function ContourSplash() {
   const [phase, setPhase] = useState(FIRST);
   const [live, setLive] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  /* Запуск стоит дольше 45 с без нового этапа: под словами появляются «Закрыть Astral» и «Написать в поддержку», запуск при этом не обрывается. */
+  const [stalled, setStalled] = useState(false);
 
   useEffect(() => {
     holdShell();
     return dropShell;
+  }, []);
+
+  useEffect(() => {
+    const look = createStallWatch({
+      closed: () => flow.closed(),
+      ready: () => flow.isReady(),
+    });
+    const timer = window.setInterval(() => setStalled(look()), STALL_POLL_MS);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -159,8 +177,9 @@ function ContourSplash() {
     };
   }, [calm]);
 
-  const [title, detail] = wordsOf(phase);
   const failed = phase.kind === "error";
+  const waiting = stalled && !failed && phase.kind === "stage";
+  const [title, detail] = wordsOf(phase, waiting);
   return (
     <div
       className="startup-splash"
@@ -204,13 +223,13 @@ function ContourSplash() {
         ) : null}
         <h2
           className="ss-title"
-          key={`t${phase.kind}${phase.index}${phase.long}`}
+          key={`t${phase.kind}${phase.index}${phase.long}${waiting}`}
         >
           {tr(title)}
         </h2>
         <p
           className="ss-desc"
-          key={`d${phase.kind}${phase.index}${phase.long}`}
+          key={`d${phase.kind}${phase.index}${phase.long}${waiting}`}
         >
           {tr(detail)}
         </p>
@@ -233,7 +252,7 @@ function ContourSplash() {
             <b />
           </i>
         </div>
-        {failed ? (
+        {failed || waiting ? (
           <Suspense fallback={null}>
             <SplashFailure />
           </Suspense>

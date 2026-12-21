@@ -687,6 +687,26 @@ function openScene(context, view, size, scale) {
   context.translate(-view.x, -view.y);
 }
 
+/*
+ * Растр радара без текста (решение владельца 20.12.2026, «как у штатного радара»). В плитки семьи `minimap_r_c` игра смотрит при
+ * отдалении (`fBitmapRequiredZoom`): плитка 1024² на 4500 м даёт 4,4 м на пиксель, метка в 20–70 м — 5–16 точек, а блоки BC1 размазывают
+ * тонкие штрихи, и запечённые надписи читаются кашей. Штатный радар текста в растре не несёт; подписи радара — векторные (`radar-labels.js`).
+ * Слои подписей (`label-mesh` — буквы доноров, `zone-labels`, `marker-labels`) в плитки радара не идут, как и любой предмет `text`
+ * в остальных слоях. Плитки карты паузы рисуют сцену целиком.
+ */
+export const RADAR_RASTER_TEXT_LAYERS = Object.freeze(["label-mesh", "zone-labels", "marker-labels"]);
+
+const isText = (item) => item?.kind === "text";
+
+export const radarRasterScene = (scene) => {
+  const layers = [];
+  for (const layer of scene.layers) {
+    if (RADAR_RASTER_TEXT_LAYERS.includes(layer.id)) continue;
+    layers.push(layer.items.some(isText) ? { ...layer, items: layer.items.filter((item) => !isText(item)) } : layer);
+  }
+  return { ...scene, layers };
+};
+
 export const paintMapScene = (context, scene, options = {}) => {
   const view = options.view || wholeScene(scene);
   const size = { width: options.width || view.width, height: options.height || view.height };
