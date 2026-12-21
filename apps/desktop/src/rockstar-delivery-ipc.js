@@ -64,6 +64,18 @@ export function registerRockstarDeliveryIpc({ IPC, handleIpc, trusted, safeInput
 
   handleIpc(IPC.ROCKSTAR_COPY_SYNC, (event, input) => trusted(event, async () => delivery.syncCopy({ path: safeInput(input).path })));
 
+  /* «Собрать заново» у самой второй папки: удалить и собрать из оригинала. Ход — событием `ROCKSTAR_COPY_PROGRESS` с id этой папки. */
+  handleIpc(IPC.ROCKSTAR_COPY_REBUILD, (event, input) =>
+    trusted(event, async () => {
+      assertIdle();
+      const value = safeInput(input);
+      return delivery.rebuildCopy({
+        path: value.path,
+        onProgress: (progress) => sendProgress({ targetId: typeof value.targetId === "string" ? value.targetId : "", mode: "rebuild", ...progress }),
+      });
+    }),
+  );
+
   handleIpc(IPC.ROCKSTAR_COPY_DELETE, (event, input) =>
     trusted(event, async () => {
       assertIdle();

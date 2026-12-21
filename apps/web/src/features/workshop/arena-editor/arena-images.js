@@ -39,7 +39,14 @@ async function assetData(asset, key) {
   return btoa(binary);
 }
 
-/** `{ emblems?, screens?, signs?, logos?, posters?, star?, finishes? }` (`emblems` — `{ <asset>: { data } }`, остальные — `{ data }`) или `null`. */
+/**
+ * `{ emblems?, screens?, signs?, logos?, posters?, star?, finishes? }` (`emblems` — `{ <asset>: { data } }`, остальные — `{ data }`) или `null`.
+ *
+ * Одна картинка — один раз (20.12.2026, «UZI PURPLE V2 Arena»: «payload exceeds the 64 MB IPC limit»): одну и ту же
+ * картинку человек кладёт на десятки листов мода (`mod:<лист>`) и элементов (`posters:show.3`), а каждый ключ нёс свою
+ * полную копию base64 — вход канала разбухал до предела, хотя в хранилище картинка одна. Теперь байты лежат под первым
+ * ключом, у остальных — `{ sameAs: <первый ключ> }`; главный процесс берёт байты по ссылке и разбирает картинку один раз.
+ */
 export async function arenaImages(project) {
   const normal = normalizeArenasProject(project);
   const settings = normal[normal.server];
@@ -49,6 +56,17 @@ export async function arenaImages(project) {
     out.emblems = {};
     for (const asset of emblems) out.emblems[asset] = { data: await assetData(asset, "emblem") };
   }
+  /* Ключ с байтами уже есть у этой картинки — остальным ключам хватает ссылки на него. */
+  const holders = new Map();
+  const put = async (key, asset, section) => {
+    const holder = holders.get(asset);
+    if (holder) {
+      out[key] = { sameAs: holder };
+      return;
+    }
+    out[key] = { data: await assetData(asset, section) };
+    holders.set(asset, key);
+  };
   for (const [key, asset] of Object.entries(pictures)) {
     /* Ключ раздела (`posters`), элемента (`posters:show.3`, задача 10) или надписи домика (`sign:stand`). */
     const [section] = key.split(":");
@@ -56,8 +74,8 @@ export async function arenaImages(project) {
     if (asset === "text") {
       const drawn = await drawEmblemText(arenaPictureText(settings, key));
       if (!drawn) throw new Error(`${LABELS[section] || tr("Надпись")}: нарисовать текст не вышло — нажмите «Применить» ещё раз.`);
-      out[key] = { data: await assetData(drawn.asset, section) };
-    } else out[key] = { data: await assetData(asset, section) };
+      await put(key, drawn.asset, section);
+    } else await put(key, asset, section);
   }
   const finishes = await finishImagesFor([settings.facade, settings.floor, settings.walls, settings.ceiling]);
   if (finishes) Object.assign(out, finishes);

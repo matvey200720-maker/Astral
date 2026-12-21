@@ -164,6 +164,7 @@ const CHANNELS = {
     STOCK_RESET_SCAN STOCK_RESET_PROGRESS STOCK_RESET_APPLY STOCK_RESET_VERIFY
     STOCK_QUARANTINE_LIST STOCK_QUARANTINE_RESTORE
   `),
+  "pack-leftovers": words("PACK_LEFTOVERS_STATUS PACK_LEFTOVERS_RESTORE PACK_LEFTOVERS_VERIFY"),
 };
 
 // ---------- сборка аргумента для фабрики регистрации ----------
@@ -473,6 +474,22 @@ const MODULES = [
         installOptions: () => context.desktopStorage().installOptions(),
         userDataDir: () => context.app.getPath("userData"),
         indexSignatureRequired: () => readBetaBuildConfig({ app: context.app }).stockIndexSigned === true,
+      }),
+    ),
+  ),
+  lazy(
+    "pack-leftovers",
+    () => import("./pack-leftovers/pack-leftover-ipc.js"),
+    "registerPackLeftoversIpc",
+    direct(
+      [
+        ["IPC", "IPC"], ["handleIpc", "guardedIpc"], ["trusted", "trusted"], ["safeInput", "safeInput"], ["shell", "shell"], ["app", "app"],
+        ["findGame", "findGame"], ["gameProcessRunning", "gameProcessRunning"],
+      ],
+      // Хранилище запрашивается при каждом вызове, без кэша (как у «Сбросить GTA до стандартной»).
+      (context) => ({
+        discover: () => context.discoverGames(),
+        installOptions: () => context.desktopStorage().installOptions(),
       }),
     ),
   ),

@@ -69,6 +69,19 @@ const ru = {
   copyCancel: "Отмена",
   copyOutdated: "Игра обновилась — нажмите «Обновить»",
   copyFresh: "Совпадает с оригиналом",
+  copyRebuild: "Собрать заново",
+  copyRebuilding: "Собираю заново…",
+  copyRebuildConfirm: "Удалить и собрать",
+  copyRebuildHint:
+    "Если установка отказывает или файлы папки испорчены: Astral удалит её и соберёт заново из оригинала.",
+  copyRebuildAsk:
+    "Папка будет удалена и собрана заново из оригинала. Моды Astral, поставленные в неё, пропадут — потом верните их в «Библиотеке». Файлы, которые вы клали сюда сами, тоже пропадут. Оригинал Rockstar и сохранения не трогаются. Закройте GTA V.",
+  copyRebuilt:
+    "Вторая папка собрана заново из оригинала. Моды Astral верните в «Библиотеке».",
+  copyRebuildLost: (reason, build) =>
+    `Папка удалена, а собрать новую не вышло (${reason}). Соберите её у оригинала: «${build}».`,
+  copySynced: (count) => `Файлов приведено в порядок: ${count}`,
+  copyNoUpdate: "В папке нет своего update.rpf — нажмите «Собрать заново».",
   chooseFolder: "Выбрать папку…",
   folder: (folder) => `Папка: ${folder}`,
   building: (done, total) => `Собираю: ${done} из ${total} файлов`,
@@ -169,6 +182,20 @@ const uk = {
   copyCancel: "Скасувати",
   copyOutdated: "Гра оновилася — натисніть «Оновити»",
   copyFresh: "Збігається з оригіналом",
+  copyRebuild: "Зібрати наново",
+  copyRebuilding: "Збираю наново…",
+  copyRebuildConfirm: "Видалити і зібрати",
+  copyRebuildHint:
+    "Якщо встановлення відмовляє або файли теки зіпсовано: Astral видалить її й збере наново з оригіналу.",
+  copyRebuildAsk:
+    "Теку буде видалено й зібрано наново з оригіналу. Моди Astral, поставлені в неї, зникнуть — потім поверніть їх у «Бібліотеці». Файли, які ви клали сюди самі, теж зникнуть. Оригінал Rockstar і збереження не чіпаються. Закрийте GTA V.",
+  copyRebuilt:
+    "Другу теку зібрано наново з оригіналу. Моди Astral поверніть у «Бібліотеці».",
+  copyRebuildLost: (reason, build) =>
+    `Теку видалено, а зібрати нову не вийшло (${reason}). Зберіть її для оригіналу: «${build}».`,
+  copySynced: (count) => `Файлів приведено до ладу: ${count}`,
+  copyNoUpdate:
+    "У теці немає власного update.rpf — натисніть «Зібрати наново».",
   chooseFolder: "Обрати теку…",
   folder: (folder) => `Тека: ${folder}`,
   building: (done, total) => `Збираю: ${done} з ${total} файлів`,
@@ -270,6 +297,19 @@ const en = {
   copyCancel: "Cancel",
   copyOutdated: "The game was updated — press Update",
   copyFresh: "Matches the original",
+  copyRebuild: "Rebuild",
+  copyRebuilding: "Rebuilding…",
+  copyRebuildConfirm: "Delete and rebuild",
+  copyRebuildHint:
+    "If installs are refused or the folder's files are damaged: Astral deletes it and builds it again from the original.",
+  copyRebuildAsk:
+    "The folder will be deleted and built again from the original. Astral mods installed in it will go away — restore them afterwards in the Library. Files you put here yourself will go too. The Rockstar original and your saves are not touched. Close GTA V.",
+  copyRebuilt:
+    "The second folder was rebuilt from the original. Restore your Astral mods in the Library.",
+  copyRebuildLost: (reason, build) =>
+    `The folder was deleted, but the new one could not be built (${reason}). Build it from the original: “${build}”.`,
+  copySynced: (count) => `Files fixed: ${count}`,
+  copyNoUpdate: "This folder has no update.rpf of its own — press “Rebuild”.",
   chooseFolder: "Choose folder…",
   folder: (folder) => `Folder: ${folder}`,
   building: (done, total) => `Building: ${done} of ${total} files`,
@@ -372,6 +412,20 @@ const de = {
   copyCancel: "Abbrechen",
   copyOutdated: "Das Spiel wurde aktualisiert — drücke „Aktualisieren“",
   copyFresh: "Stimmt mit dem Original überein",
+  copyRebuild: "Neu aufbauen",
+  copyRebuilding: "Baue neu auf…",
+  copyRebuildConfirm: "Löschen und neu aufbauen",
+  copyRebuildHint:
+    "Wenn Installationen abgelehnt werden oder die Dateien des Ordners beschädigt sind: Astral löscht ihn und baut ihn aus dem Original neu auf.",
+  copyRebuildAsk:
+    "Der Ordner wird gelöscht und aus dem Original neu aufgebaut. Astral-Mods darin gehen verloren — stelle sie danach in der Bibliothek wieder her. Dateien, die du selbst hineingelegt hast, gehen ebenfalls verloren. Das Rockstar-Original und deine Spielstände bleiben unberührt. Schließe GTA V.",
+  copyRebuilt:
+    "Der zweite Ordner wurde aus dem Original neu aufgebaut. Stelle deine Astral-Mods in der Bibliothek wieder her.",
+  copyRebuildLost: (reason, build) =>
+    `Der Ordner wurde gelöscht, aber der neue ließ sich nicht aufbauen (${reason}). Baue ihn beim Original: „${build}“.`,
+  copySynced: (count) => `Dateien in Ordnung gebracht: ${count}`,
+  copyNoUpdate:
+    "Der Ordner hat keine eigene update.rpf — drücke „Neu aufbauen“.",
   chooseFolder: "Ordner wählen…",
   folder: (folder) => `Ordner: ${folder}`,
   building: (done, total) => `Baue: ${done} von ${total} Dateien`,
@@ -473,6 +527,20 @@ const pl = {
   copyCancel: "Anuluj",
   copyOutdated: "Gra się zaktualizowała — naciśnij „Odśwież”",
   copyFresh: "Zgadza się z oryginałem",
+  copyRebuild: "Zbuduj ponownie",
+  copyRebuilding: "Buduję ponownie…",
+  copyRebuildConfirm: "Usuń i zbuduj",
+  copyRebuildHint:
+    "Gdy instalacje są odrzucane lub pliki folderu są uszkodzone: Astral usunie go i zbuduje od nowa z oryginału.",
+  copyRebuildAsk:
+    "Folder zostanie usunięty i zbudowany od nowa z oryginału. Mody Astral, które w nim są, znikną — potem przywróć je w Bibliotece. Pliki dodane tu ręcznie też znikną. Oryginał Rockstar i zapisy gry pozostają nietknięte. Zamknij GTA V.",
+  copyRebuilt:
+    "Drugi folder zbudowano ponownie z oryginału. Przywróć mody Astral w Bibliotece.",
+  copyRebuildLost: (reason, build) =>
+    `Folder usunięto, ale nowego nie udało się zbudować (${reason}). Zbuduj go przy oryginale: „${build}”.`,
+  copySynced: (count) => `Naprawionych plików: ${count}`,
+  copyNoUpdate:
+    "W folderze nie ma własnego update.rpf — naciśnij „Zbuduj ponownie”.",
   chooseFolder: "Wybierz folder…",
   folder: (folder) => `Folder: ${folder}`,
   building: (done, total) => `Buduję: ${done} z ${total} plików`,
@@ -578,6 +646,20 @@ const fr = {
   copyOutdated:
     "Le jeu a été mis à jour — cliquez sur «\u00a0Mettre à jour\u00a0»",
   copyFresh: "Identique à l'original",
+  copyRebuild: "Reconstruire",
+  copyRebuilding: "Reconstruction…",
+  copyRebuildConfirm: "Supprimer et reconstruire",
+  copyRebuildHint:
+    "Si les installations sont refusées ou si les fichiers du dossier sont endommagés\u00a0: Astral le supprime et le reconstruit à partir de l'original.",
+  copyRebuildAsk:
+    "Le dossier sera supprimé puis reconstruit à partir de l'original. Les mods Astral qui s'y trouvent disparaîtront — restaurez-les ensuite dans la Bibliothèque. Les fichiers que vous y avez placés vous-même disparaîtront aussi. L'original Rockstar et vos sauvegardes ne sont pas touchés. Fermez GTA V.",
+  copyRebuilt:
+    "Le second dossier a été reconstruit à partir de l'original. Restaurez vos mods Astral dans la Bibliothèque.",
+  copyRebuildLost: (reason, build) =>
+    `Le dossier a été supprimé, mais le nouveau n'a pas pu être construit (${reason}). Construisez-le depuis l'original\u00a0: «\u00a0${build}\u00a0».`,
+  copySynced: (count) => `Fichiers remis en ordre\u00a0: ${count}`,
+  copyNoUpdate:
+    "Le dossier n'a pas son propre update.rpf — cliquez sur «\u00a0Reconstruire\u00a0».",
   chooseFolder: "Choisir un dossier…",
   folder: (folder) => `Dossier\u00a0: ${folder}`,
   building: (done, total) =>

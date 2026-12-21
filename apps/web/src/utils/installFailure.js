@@ -25,15 +25,11 @@ const KEY_VERIFY_BY_FOLDER = {
   "Epic Games":
     "Epic Games — Библиотека → «…» у GTA V → Управление → Проверить.",
 };
-// Вторую папку Astral лаунчер не проверяет: она собирается заново. Имена кнопок — те же, что на кнопках раздела (`rockstar-delivery-copy.js`).
+// Вторую папку Astral лаунчер не проверяет: она собирается заново из оригинала. Имя кнопки — то же, что на кнопке у самой второй папки (`rockstar-delivery-copy.js`, `copyRebuild`): «Удалить» есть лишь у оригинала в списке вторых папок, а человек сидит в той, что выбрана (20.12.2026, жалоба игрока).
 const KEY_COPY_ADVICE =
-  "Это вторая папка Astral: лаунчер её не проверяет, и проверка целостности её не чинит. Откройте Настройки → Rockstar Games → «{copies}», у этой папки нажмите «{remove}», затем «{build}» — Astral соберёт её заново из оригинала. Моды второй папки после этого поставьте заново. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.";
-const KEY_COPIES = "Вторые папки этой игры";
-const KEY_REMOVE = "Удалить";
-const KEY_BUILD_BY_FOLDER = {
-  "вторая папка Astral": "Собрать вторую папку",
-  "полная копия Astral": "Собрать полную копию",
-};
+  "Это вторая папка Astral: лаунчер её не проверяет, и проверка целостности её не чинит. Откройте Настройки → Rockstar Games и нажмите «{rebuild}» — Astral удалит папку и соберёт её заново из оригинала. Моды второй папки после этого поставьте заново. Не помогло — скачайте журнал ({logs}) и пришлите в поддержку. В игру ничего не записано.";
+const KEY_REBUILD = "Собрать заново";
+const COPY_FOLDERS = new Set(["вторая папка Astral", "полная копия Astral"]);
 
 // Чья запись в отказе проверки (`preflight-refusal.js`, 09.12.2026): запись оставила работа Astral или сам Astral — проверка целостности игры её не лечит, а убрала бы все моды из update.rpf.
 const OWNER_WORK = /Запись оставила работа «([^»]+)»/;
@@ -128,6 +124,12 @@ const READABILITY = [
 
 // Слова семейств: что случилось и что делать. Ключи — русские строки словаря.
 const WORDS = [
+  /* Картинки работы вместе тяжелее потолка вызова «подготовить пакет» (`install-queue/tasks/recolor-payload.js`; игрок 1.0.44, «UZI PURPLE V2 Arena», 20.12.2026). */
+  [
+    "work-too-heavy",
+    "Работа слишком тяжёлая для установки",
+    "Картинки в работе вместе весят больше, чем Astral может передать за один раз. В игру ничего не записано. Уберите часть картинок или замените их меньшими по размеру (одинаковые считаются один раз) и нажмите «Повторить».",
+  ],
   /* Операция в главном процессе или очередь окна не отвечала дольше срока и сброшена (`workshop-operations.js`, `install-queue/queue.js`; «метки зависли», 16.12.2026). */
   [
     "operation-stalled",
@@ -366,7 +368,7 @@ const WORDS = [
   [
     "game-update-missing",
     "В папке игры нет основного файла GTA V — update\\update.rpf",
-    "Восстановите его проверкой целостности игры: {verify} Потом перезапустите Astral. Если это вторая папка Astral, после проверки удалите её и соберите заново — она повторяет файлы исходной игры. Или выберите другую игру: Настройки → GTA V → «Сделать основной». В игру ничего не записано.",
+    "Восстановите его проверкой целостности игры: {verify} Потом перезапустите Astral. Если это вторая папка Astral, после проверки оригинала нажмите у неё «Собрать заново» (Настройки → Rockstar Games) — она повторяет файлы исходной игры. Или выберите другую игру: Настройки → GTA V → «Сделать основной». В игру ничего не записано.",
   ],
   /* update.rpf нет, а рядом лаунчер RP (журнал игрока 11.12.2026, 1.0.29, Majestic: лаунчер держал update.rpf у себя, Astral собрал
      архив заново, а Majestic потом положил свою копию поверх — поставленное пропало). Метка главного процесса
@@ -647,6 +649,8 @@ const WORDS_BY_KIND = Object.fromEntries(
 // Правила распознавания по тексту движка. Побеждает первое подошедшее
 // правило, поэтому порядок менять нельзя.
 const RULES = [
+  /* Работа тяжелее потолка вызова: своя метка окна или отказ транспорта канала «подготовить пакет» (по каналу, чтобы чужие каналы не получили слова про картинки). */
+  ["work-too-heavy", /ASTRAL_RECOLOR_PAYLOAD_TOO_HEAVY|workshop-plan-recolor payload exceeds the \d+ MB IPC limit/i],
   /* Квота `localStorage`: Chromium («Failed to execute 'setItem' on 'Storage': Setting the value of '…' exceeded the quota»), Firefox, jsdom («…storage quota has been exceeded»). Имя исключения проверяет `describeInstallFailure`. */
   [
     "storage-full",
@@ -968,12 +972,9 @@ function refineGameFolder({ text, reason, advice, code }) {
   const refined = refineMissingEntry({ text, reason, advice });
   const folder = GAME_FOLDER.exec(text)?.[1];
   if (!folder) return refined;
-  const build = KEY_BUILD_BY_FOLDER[folder];
-  if (build) {
+  if (COPY_FOLDERS.has(folder)) {
     const copyAdvice = trIn(code, KEY_COPY_ADVICE)
-      .replace("{copies}", trIn(code, KEY_COPIES))
-      .replace("{remove}", trIn(code, KEY_REMOVE))
-      .replace("{build}", trIn(code, build))
+      .replace("{rebuild}", trIn(code, KEY_REBUILD))
       .replace("{logs}", trIn(code, KEY_LOGS));
     return { ...refined, advice: copyAdvice };
   }

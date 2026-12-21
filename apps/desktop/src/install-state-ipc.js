@@ -213,6 +213,8 @@ export function registerInstallStateIpc({
   quiet = null,
   /* Уборка кэша что-то освободила: опись «Хранилища» уточнится в фоне (`storage-usage.js`). */
   onTidied = null,
+  /* Паки игры без записи (`pack-leftovers/`): чем «Вернуть игру» их возвращает — `{ app, shell, discover, gameProcessRunning }` главного процесса; нет — шаг пропускается. */
+  packLeftoversDeps = null,
 }) {
   /* Сторож грузится по вызову (25.11.2026, потолок исходников старта): все его вызовы и так асинхронны.
      08.12.2026: отпечаток файлов прошлого чистого прохода (`carrierGuardMemo`) и чтение архивов в потоке (`runOffThread`): оглавления хозяев, подпакетов и
@@ -444,6 +446,14 @@ export function registerInstallStateIpc({
           assertRuntimeSafety,
         });
         laps.lap("settings");
+        /* Пак с заменёнкой без записи (20.12.2026, `pack-leftovers/`): «Вернуть игру» идёт по записям и его не видела. Человек просил игру без изменений — второй папке паки возвращаются штатными (только из описи и оригинала; сбой сброс не ломает). */
+        const leftovers = packLeftoversDeps
+          ? await (await import("./pack-leftovers/pack-leftover-ipc.js"))
+              .getPackLeftovers({ ...packLeftoversDeps, findGame, installOptions })
+              .afterReset(value.targetId)
+              .catch(() => null)
+          : null;
+        laps.lap("leftovers");
         const timings = {
           totalMs:
             (engineTimings?.totalMs || 0) +
@@ -461,7 +471,7 @@ export function registerInstallStateIpc({
           cancellable: false,
           timings,
         });
-        return result;
+        return leftovers && (leftovers.restored || leftovers.failed || leftovers.needVerify) ? { ...result, leftovers } : result;
       } finally {
         if (operationId) activeOperations.delete(operationId);
       }

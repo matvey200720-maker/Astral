@@ -481,7 +481,7 @@ function registerIpc() {
     activeOperations,
     operations: workshopOperations,
     findGame,
-    rockstarDelivery: rockstar.delivery,
+    rockstarDelivery: rockstar.delivery, packLeftoversDeps: { app, shell, discover: discoverGames, gameProcessRunning },
     /* Фоновая уборка кэша уступает человеку, игре, записи и обновлению (`housekeeping-gate.js`). */
     quiet: {
       systemIdleMs: () => powerMonitor.getSystemIdleTime() * 1000,

@@ -706,6 +706,10 @@ contextBridge.exposeInMainWorld("modovik", {
   openStockVerify: (input) => invoke(IPC.STOCK_RESET_VERIFY, input),
   listStockQuarantine: (input) => invoke(IPC.STOCK_QUARANTINE_LIST, input),
   restoreStockQuarantine: (input) => invoke(IPC.STOCK_QUARANTINE_RESTORE, input),
+  /* Паки игры с изменениями без записи Astral (`pack-leftovers/pack-leftover-ipc.js`). */
+  packLeftoversStatus: (input) => invoke(IPC.PACK_LEFTOVERS_STATUS, input),
+  restorePackLeftovers: (input) => invoke(IPC.PACK_LEFTOVERS_RESTORE, input),
+  verifyPackLeftovers: (input) => invoke(IPC.PACK_LEFTOVERS_VERIFY, input),
   readWeaponIcons: (input) => invoke(IPC.WORKSHOP_READ_WEAPON_ICONS, input),
   listGunpacks: () => invoke(IPC.WORKSHOP_LIST_GUNPACKS),
   chooseGunpack: () => invoke(IPC.WORKSHOP_CHOOSE_GUNPACK),
@@ -842,6 +846,7 @@ contextBridge.exposeInMainWorld("modovik", {
   createRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_CREATE, input),
   syncRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_SYNC, input),
   deleteRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_DELETE, input),
+  rebuildRockstarCopy: (input) => invoke(IPC.ROCKSTAR_COPY_REBUILD, input),
   checkLauncherPaths: (input) => invoke(IPC.ROCKSTAR_LAUNCH_CHECK, input),
   pointLauncherPaths: (input) => invoke(IPC.ROCKSTAR_LAUNCHERS_POINT, input),
   /* Режим Rockstar (05.11.2026). */

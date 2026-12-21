@@ -660,6 +660,13 @@ export async function syncRockstarCopy(input) {
     );
   return desktop.syncRockstarCopy(input);
 }
+/* «Собрать заново» у самой второй папки (20.12.2026): удалить и собрать из оригинала одним шагом. */
+export async function rebuildRockstarCopy(input) {
+  const desktop = desktopBridge();
+  if (!desktop?.rebuildRockstarCopy)
+    throw new Error("Вторая папка игры собирается только в приложении Astral.");
+  return desktop.rebuildRockstarCopy(input);
+}
 /* Режим Rockstar (05.11.2026): пересборка протухшего образа, ручные кнопки, журнал режима. */
 export async function rebuildRockstarMode(input) {
   const desktop = desktopBridge();
@@ -1637,6 +1644,16 @@ export async function listStockQuarantine(input) {
 }
 export async function restoreStockQuarantine(input) {
   return desktopBridge()?.restoreStockQuarantine?.(input) ?? null;
+}
+/* Паки игры с изменениями, которых нет в библиотеке (20.12.2026): без приложения — `null`, строка в библиотеке не показывается. */
+export async function getPackLeftovers(input) {
+  return (await desktopBridge()?.packLeftoversStatus?.(input)) ?? null;
+}
+export async function restorePackLeftovers(input) {
+  return (await desktopBridge()?.restorePackLeftovers?.(input)) ?? null;
+}
+export async function verifyPackLeftovers(input) {
+  return (await desktopBridge()?.verifyPackLeftovers?.(input)) ?? null;
 }
 export async function removeReshade(input) {
   const desktop = desktopBridge();

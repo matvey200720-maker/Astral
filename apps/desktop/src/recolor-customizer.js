@@ -919,6 +919,12 @@ const ARENA_PICTURE_LABELS = Object.freeze({
   sign: "Надпись на домике",
   mod: "Картинка листа мода",
 });
+/** Ключ, под которым лежат байты картинки ключа `key`: он сам или тот, на кого указывает `sameAs` (ссылка на ссылку не берётся). */
+export function arenaImageHolder(images, key) {
+  const target = images?.[key]?.sameAs;
+  return typeof target === "string" && target !== key && typeof images?.[target]?.data === "string" ? target : key;
+}
+
 async function decodeArenaImages(project, images) {
   const settings = project[project.server];
   const surfaces = ["facade", "floor", "walls", "ceiling"].map((id) => settings[id]);
@@ -928,13 +934,22 @@ async function decodeArenaImages(project, images) {
   const pictures = {};
   pictures.emblems = new Map();
   for (const asset of wanted.emblems || []) pictures.emblems.set(asset, await decodeEmblemImage(images?.emblems?.[asset]));
-  /* Картинки разделов и их элементов (задача 10: `<раздел>:<элемент>`). */
+  /* Картинки разделов и их элементов (задача 10: `<раздел>:<элемент>`). Одна картинка на десятках ключей (листы мода, элементы)
+     приходит один раз — у остальных `{ sameAs: <ключ с байтами> }` (`arena-images.js`, 20.12.2026) — и разбирается один раз: разбор
+     каждого ключа заново держал бы в памяти столько копий RGBA, сколько ключей. */
+  const decodedAt = new Map();
   for (const key of Object.keys(wanted)) {
     if (key === "emblems") continue;
     const [section, element] = key.split(":");
     const label = ARENA_PICTURE_LABELS[section];
     if (!label) continue;
-    pictures[key] = await decodeDecalImage(images?.[key], element && section !== "sign" ? `${label} (${element})` : label);
+    const holder = arenaImageHolder(images, key);
+    let picture = decodedAt.get(holder);
+    if (!picture) {
+      picture = await decodeDecalImage(images?.[holder], element && section !== "sign" ? `${label} (${element})` : label);
+      decodedAt.set(holder, picture);
+    }
+    pictures[key] = picture;
   }
   /* Свои модели вместо моделей сервера (Majestic) — тем же разбором, что «Модели» мест. */
   const models = arenaReplacementModels(project);

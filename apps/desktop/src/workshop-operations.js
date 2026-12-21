@@ -76,6 +76,8 @@ export const GAME_WRITING_CHANNELS = Object.freeze({
   /* «Сбросить GTA до стандартной»: лишнее из папки игры — в карантин и обратно. */
   STOCK_RESET_APPLY: "Сброс GTA до стандартной",
   STOCK_QUARANTINE_RESTORE: "Сброс GTA до стандартной",
+  /* Паки игры с изменениями без записи: возврат второй папки к штатным пишет в игру под тем же замком. */
+  PACK_LEFTOVERS_RESTORE: "Возврат штатных паков игры",
   WORKSHOP_APPLY_MAP: "Большая карта",
   WORKSHOP_REMOVE_MAP: "Большая карта",
   WORKSHOP_APPLY_MEGA_MALL: "Мегамолл",

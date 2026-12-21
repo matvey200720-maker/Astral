@@ -153,7 +153,10 @@ export async function planLinkedCopy({ source, destination, mode = "link", small
     } else copyBytes += file.size;
   }
   const freeBytes = parent ? await freeBytesAt(parent.folder) : null;
-  if (freeBytes !== null && freeBytes < copyBytes + SPARE_BYTES) problems.push("no-space");
+  /* Прежняя вторая папка при сборке стирается раньше, чем пишется новая: её копии (у полной копии — вся игра) места не отнимают. */
+  const old = existing?.includes(LINKED_COPY_MARKER) ? await readLinkedCopy(to) : null;
+  const reclaimed = (old?.files || []).filter((file) => file.kind === "copy").reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+  if (freeBytes !== null && freeBytes + reclaimed < copyBytes + SPARE_BYTES) problems.push("no-space");
   return { source: from, destination: to, mode, files: files.length, links, copies: files.length - links, linkBytes, copyBytes, freeBytes, sameVolume, problems };
 }
 
@@ -224,8 +227,11 @@ export async function readLinkedCopy(destination) {
  * осталась на старый), `added` / `removed` — новые и пропавшие файлы
  * оригинала, `updateChanged` — у оригинала новый update.rpf (игра обновилась:
  * моды второй папки пересобираются на новую основу).
+ *
+ * `verify` (20.12.2026, «Обновить» у самой второй папки) сверяет ещё и сами файлы папки (`damaged`, `updateMissing`) —
+ * код в `linked-copy-verify.js`, грузится по вызову; без `verify` — как раньше и без лишних обращений к диску.
  */
-export async function inspectLinkedCopy(destination) {
+export async function inspectLinkedCopy(destination, { verify = false } = {}) {
   const marker = await readLinkedCopy(destination);
   if (!marker) return null;
   if (isSelfLinkedCopy(destination, marker)) throw selfCopyError(destination, marker);
@@ -247,7 +253,10 @@ export async function inspectLinkedCopy(destination) {
     if (ALWAYS_COPY.has(file.relative.toLowerCase())) updateChanged = true;
     else changed.push(file.relative);
   }
-  return { marker, sourceMissing: false, changed, added, removed: [...known.values()].map((file) => file.relative), updateChanged };
+  const report = { marker, sourceMissing: false, changed, added, removed: [...known.values()].map((file) => file.relative), updateChanged };
+  if (!verify) return report;
+  const { verifyOwnFiles } = await import("./linked-copy-verify.js");
+  return { ...report, ...(await verifyOwnFiles(path.resolve(destination), marker, files, report, ALWAYS_COPY)) };
 }
 
 /**
@@ -275,9 +284,13 @@ async function placeFile(from, to, kind) {
  * папки (с модами) не трогается: обновлённый оригинал update.rpf
  * возвращается отдельно (`updateChanged`), чтобы Astral пересобрал моды на
  * новую основу. `{ relinked, added, removed }`.
+ *
+ * `repair` — «Обновить» у самой второй папки: заодно перекладывает файлы, что во второй папке пропали или лежат не
+ * ссылкой на оригинал там, где должна быть ссылка (`damaged`, `repaired` в ответе). Свой update.rpf с модами и
+ * мелкие файлы-копии не трогает.
  */
-export async function resyncLinkedCopy(destination) {
-  const report = await inspectLinkedCopy(destination);
+export async function resyncLinkedCopy(destination, { repair = false } = {}) {
+  const report = await inspectLinkedCopy(destination, { verify: repair });
   if (!report || report.sourceMissing) throw new Error("Оригинал второй папки не найден.");
   const { marker } = report;
   const root = path.resolve(destination);
@@ -288,7 +301,8 @@ export async function resyncLinkedCopy(destination) {
     const to = path.join(root, ...file.relative.split("/"));
     await placeFile(from, to, linkedCopyKind(file, marker.mode, marker.smallBytes));
   };
-  for (const relative of [...report.changed, ...report.added]) await place(relative);
+  const damaged = report.damaged || [];
+  for (const relative of [...report.changed, ...report.added, ...damaged]) await place(relative);
   for (const relative of report.removed) {
     if (ALWAYS_COPY.has(relative.toLowerCase())) continue;
     await fs.rm(path.join(root, ...relative.split("/")), { force: true });
@@ -299,7 +313,7 @@ export async function resyncLinkedCopy(destination) {
     return kept || { relative: file.relative, size: file.size, ino: file.ino, mtimeMs: file.mtimeMs, kind: linkedCopyKind(file, marker.mode, marker.smallBytes) };
   });
   await fs.writeFile(path.join(root, LINKED_COPY_MARKER), JSON.stringify({ ...marker, files: next, syncedAt: new Date().toISOString() }, null, 2));
-  return { relinked: report.changed.length, added: report.added.length, removed: report.removed.length, updateChanged: report.updateChanged };
+  return { relinked: report.changed.length, added: report.added.length, removed: report.removed.length, updateChanged: report.updateChanged, repaired: damaged.length, updateMissing: Boolean(report.updateMissing) };
 }
 
 /**

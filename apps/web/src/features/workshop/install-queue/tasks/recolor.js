@@ -24,6 +24,7 @@ import {
 import { locateLegacyTarget } from "../game-root.js";
 import { isRageMpCrashRefusal } from "../../../library/rage-crash-words.js";
 import { arenaModRefusalOf } from "../../arena-editor/arena-mod-refusal.js";
+import { assertRecolorPayloadFits } from "./recolor-payload.js";
 import { tr } from "../../../../locales/ui.js";
 import { humanRouteMessage, viaUpdateRefusalText } from "./rp-update-notes.js";
 import { rpRecordOf, rpWordsOf } from "./rp-words.js";
@@ -144,6 +145,8 @@ export async function installRecolor({ set, project, state, images = null, repor
           });
         })
       : () => {};
+  /* Работа тяжелее потолка канала — отказ словами до вызова, а не «payload exceeds the 64 MB IPC limit» (20.12.2026). */
+  assertRecolorPayloadFits({ project, state, images: pictures });
   let plan;
   try {
   plan = await planRecolor({

@@ -304,6 +304,10 @@ const IPC_CHANNELS = Object.freeze({
   STOCK_RESET_VERIFY: "astral:stock-reset-verify",
   STOCK_QUARANTINE_LIST: "astral:stock-quarantine-list",
   STOCK_QUARANTINE_RESTORE: "astral:stock-quarantine-restore",
+  /* «В игре остались изменения, которых нет в библиотеке» (20.12.2026): паки игры без записи Astral — что нашлось, вернуть штатные, проверка файлов магазином. */
+  PACK_LEFTOVERS_STATUS: "astral:pack-leftovers-status",
+  PACK_LEFTOVERS_RESTORE: "astral:pack-leftovers-restore",
+  PACK_LEFTOVERS_VERIFY: "astral:pack-leftovers-verify",
   WORKSHOP_LIST_GUNPACKS: "modovik:workshop-list-gunpacks",
   WORKSHOP_IMPORT_GUNPACK: "modovik:workshop-import-gunpack",
   WORKSHOP_GUNPACK_MODEL: "modovik:workshop-gunpack-model",
@@ -426,6 +430,7 @@ const IPC_CHANNELS = Object.freeze({
   ROCKSTAR_COPY_PROGRESS: "astral:rockstar-copy-progress",
   ROCKSTAR_COPY_SYNC: "astral:rockstar-copy-sync",
   ROCKSTAR_COPY_DELETE: "astral:rockstar-copy-delete",
+  ROCKSTAR_COPY_REBUILD: "astral:rockstar-copy-rebuild",
   /* Плашка «игра запущена не из папки с модами» (27.11.2026): где стоят лаунчеры и откуда запущена игра (чтение); «Переключить путь» (запись по нажатию). */
   ROCKSTAR_LAUNCH_CHECK: "astral:rockstar-launch-check",
   ROCKSTAR_LAUNCHERS_POINT: "astral:rockstar-launchers-point",

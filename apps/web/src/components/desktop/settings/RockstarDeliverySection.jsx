@@ -7,6 +7,7 @@ import {
   createRockstarCopy,
   deleteRockstarCopy,
   onRockstarCopyProgress,
+  rebuildRockstarCopy,
   syncRockstarCopy,
 } from "../../../api.js";
 import { copyText } from "../../../clipboard.js";
@@ -53,6 +54,7 @@ export default function RockstarDeliverySection({
   const [progress, setProgress] = useState(null);
   const [folders, setFolders] = useState({});
   const [armedDelete, setArmedDelete] = useState("");
+  const [armedRebuild, setArmedRebuild] = useState(false);
   const targetId = target?.id || "";
   const alive = useRef(true);
 
@@ -71,19 +73,39 @@ export default function RockstarDeliverySection({
     await onRefresh?.();
   };
 
+  /* Метка второй папки «на себя» (`ASTRAL_LINKED_COPY_SELF`) и отказы «Собрать заново» — словами, а не «Операция не удалась». */
+  const failureWords = (failure) => {
+    const raw = String(failure?.message || failure);
+    if (/ASTRAL_LINKED_COPY_SELF/.test(raw)) return text.copySelf;
+    const refused = /LINKED_COPY_REFUSED:\s*([\w,-]+)/.exec(raw);
+    if (refused)
+      return refused[1]
+        .split(",")
+        .map((code) => text.problems[code] || code)
+        .join(" ");
+    const lost = /ASTRAL_COPY_REBUILD_LOST:\s*([^\n]*)/.exec(raw);
+    if (lost) {
+      const build =
+        target?.linkedCopy?.mode === "copy"
+          ? text.methods.copy.build
+          : text.methods.linked.build;
+      return text.copyRebuildLost(
+        humanFailure(new Error(lost[1]), language),
+        build,
+      );
+    }
+    return (
+      modeFailureText(failure, language) || humanFailure(failure, language)
+    );
+  };
+
   const run = async (key, task) => {
     setBusy(key);
     setError("");
     try {
       await task();
     } catch (failure) {
-      /* Метка второй папки «на себя» (`ASTRAL_LINKED_COPY_SELF`): отказ словами, а не «Операция не удалась». */
-      setError(
-        /ASTRAL_LINKED_COPY_SELF/.test(String(failure?.message || failure))
-          ? text.copySelf
-          : modeFailureText(failure, language) ||
-              humanFailure(failure, language),
-      );
+      setError(failureWords(failure));
     } finally {
       if (alive.current) setBusy("");
       setProgress(null);
@@ -105,6 +127,38 @@ export default function RockstarDeliverySection({
     const copyPath = async () => {
       if (await copyText(target.path)) setNote(text.copied);
     };
+    /* Итог «Обновить»: что сверка нашла и поправила, а не одно «Совпадает» на всё. */
+    const syncWords = (report) => {
+      const count =
+        (report?.relinked || 0) +
+        (report?.added || 0) +
+        (report?.removed || 0) +
+        (report?.repaired || 0);
+      if (report?.updateMissing) return { error: text.copyNoUpdate };
+      if (report?.updateChanged) return { note: text.events.stale };
+      return { note: count ? text.copySynced(count) : text.copyFresh };
+    };
+    const rebuild = () =>
+      run("rebuild", async () => {
+        setArmedRebuild(false);
+        setNote("");
+        try {
+          const made = await rebuildRockstarCopy({
+            path: target.path,
+            targetId,
+          });
+          setNote(text.copyRebuilt);
+          await onRefreshGames?.(made?.target?.id || targetId);
+          await refresh();
+        } catch (failure) {
+          /* Папка уже удалена, а новая не собралась: список игр обновляем, чтобы окно не держало несуществующую цель. */
+          if (
+            /ASTRAL_COPY_REBUILD_LOST/.test(String(failure?.message || failure))
+          )
+            await onRefreshGames?.(targetId);
+          throw failure;
+        }
+      });
     return (
       <section className="settings-group" data-setting="rockstar-delivery">
         <span className="settings-group-title" data-audit-ignore="caps">
@@ -136,14 +190,56 @@ export default function RockstarDeliverySection({
                 disabled={Boolean(busy)}
                 onClick={() =>
                   run("sync", () =>
-                    syncRockstarCopy({ path: target.path }).then(() =>
-                      setNote(text.copyFresh),
-                    ),
+                    syncRockstarCopy({ path: target.path }).then((report) => {
+                      const words = syncWords(report);
+                      setNote(words.note || "");
+                      if (words.error) setError(words.error);
+                    }),
                   )
                 }
               >
                 {busy === "sync" ? text.copySyncing : text.copySync}
               </Button>
+            </span>
+          </div>
+          <div
+            className={`settings-row${armedRebuild ? " is-armed" : ""}`}
+            data-setting="copy-rebuild"
+          >
+            <span className="settings-row-copy">
+              <small data-tone={armedRebuild ? "attention" : undefined}>
+                {armedRebuild ? text.copyRebuildAsk : text.copyRebuildHint}
+              </small>
+              {busy === "rebuild" && progress && (
+                <small role="status">
+                  {text.building(progress.done, progress.total)}
+                </small>
+              )}
+            </span>
+            <span className="settings-row-control">
+              {armedRebuild ? (
+                <>
+                  <Button size="sm" onClick={() => setArmedRebuild(false)}>
+                    {text.copyCancel}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={Boolean(busy)}
+                    onClick={rebuild}
+                  >
+                    {text.copyRebuildConfirm}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={!desktop || Boolean(busy) || modeOn}
+                  onClick={() => setArmedRebuild(true)}
+                >
+                  {busy === "rebuild" ? text.copyRebuilding : text.copyRebuild}
+                </Button>
+              )}
             </span>
           </div>
         </div>

@@ -18,6 +18,7 @@ const LABELS = Object.freeze({
   cleanup: "история и уборка кэша",
   points: "точки отката",
   settings: "настройки GTA",
+  leftovers: "паки без записи",
   pristine: "лечение копии «до Astral»",
   "pristine-astral": "очистка копии «до Astral» от Astral",
   residual: "остаток по путям функций",
