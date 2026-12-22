@@ -71,6 +71,7 @@ export function registerRockstarDeliveryIpc({ IPC, handleIpc, trusted, safeInput
       const value = safeInput(input);
       return delivery.rebuildCopy({
         path: value.path,
+        from: typeof value.from === "string" ? value.from : "",
         onProgress: (progress) => sendProgress({ targetId: typeof value.targetId === "string" ? value.targetId : "", mode: "rebuild", ...progress }),
       });
     }),

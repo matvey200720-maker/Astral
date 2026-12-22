@@ -25,12 +25,12 @@ import { resolveBaseTools } from "./direct-base-cleanup.js";
 import { installTraceActive, traceNote } from "./install-trace.js";
 import { throwIfAborted } from "./runtime-guard.js";
 
-const ROOT = `${ASTRAL_CONTAINER_ROOT}/`;
+export const ROOT = `${ASTRAL_CONTAINER_ROOT}/`;
 /* Меняется, когда сверка начинает решать иначе при той же основе: 2 — отметка помнит набор известных записей. */
 const ORPHAN_SWEEP_FORMAT = 2;
 const MAX_ERROR_CHARS = 200;
 
-const entryKey = (entry) =>
+export const entryKey = (entry) =>
   String(entry ?? "")
     .replaceAll("\\", "/")
     .toLowerCase();
@@ -128,7 +128,7 @@ async function collectUnder(search, request, prefix, signs, levels, out) {
  * Файлы под `x64/astral/` основы: одним ответом, а если он упёрся в предел помощника — по контейнерам (корень без вложенных архивов,
  * затем каждый `x64/astral/<имя>.rpf/`, а усечённый контейнер — страницами по первым знакам имён). `truncated` — какие ответы усечены и после этого.
  */
-async function listOwnFiles(search, request) {
+export async function listOwnFiles(search, request) {
   const whole = await search({ ...request, query: ROOT });
   if (!whole?.truncated) return { entries: [...(whole || [])], truncated: [] };
   const top = await search({ ...request, query: ROOT, maxNestedDepth: 0 });

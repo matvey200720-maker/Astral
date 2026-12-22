@@ -86,7 +86,7 @@ export async function guardCarrierRegistrations({
   const owned = (await readOwned({ gameRoot }).catch(() => [])) || [];
   const stateLost = owned.filter((name) => !presentSet.has(String(name).toLowerCase()));
   if (verdict.unregistered.length)
-    log({ level: "info", source: "install", message: `Сторож носителя: контейнеры в update2.rpf без регистрации (${verdict.unregistered.join(", ")}) — безвредно, не трогаю.` });
+    log({ level: "info", source: "install", message: `Сторож носителя: контейнеры в update2.rpf без регистрации (${verdict.unregistered.join(", ")}) — на RAGE MP это не мерилось, не трогаю.` });
   if (!verdict.orphans.length && !stateLost.length) return { status: "ok", orphans: [], unregistered: verdict.unregistered };
   try {
     await heal({ presence: presentSet });
@@ -626,7 +626,7 @@ export async function guardSubpackHosts({
         results.push({ id: host.id, status: "unreadable" });
         continue;
       }
-      if (now.verdict.unregistered.length) say("info", `Сторож подпакетов ${host.id}: контейнеры без регистрации (${now.verdict.unregistered.join(", ")}) — безвредно, не трогаю.`);
+      if (now.verdict.unregistered.length) say("info", `Сторож подпакетов ${host.id}: контейнеры без регистрации (${now.verdict.unregistered.join(", ")}) — на RAGE MP это не мерилось, не трогаю.`);
       if (now.verdict.stockMissing.length) say("warn", `Сторож подпакетов ${host.id}: нет штатных подпакетов ${numbers(now.verdict.stockMissing)} — это не наш файл, не трогаю.`);
       if (now.verdict.garbage.kept.length) say("info", `Сторож подпакетов ${host.id}: подпакет ${numbers(now.verdict.garbage.kept)} лежит без числа, его работы запаркованы — файл не трогаю, «Починить» вернёт число и регистрацию.`);
       const foreign = now.verdict.foreign;

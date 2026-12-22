@@ -158,6 +158,13 @@ export async function withTransitionLock(folder, task, { timeoutMs = 30_000, pol
       await handle.close();
       break;
     } catch (error) {
+      /* Windows: пока прежний владелец удаляет замок, файл «ждёт удаления», и `wx` отвечает EPERM/EACCES,
+       * а не EEXIST (21.12, ворота альфы 170: два одновременных перехода). Это «занято»: ждём, как и EEXIST. */
+      if (process.platform === "win32" && (error?.code === "EPERM" || error?.code === "EACCES")) {
+        if (now() >= deadline) throw error;
+        await sleep(pollMs);
+        continue;
+      }
       if (error?.code !== "EEXIST") throw error;
       const holder = await readJson(file, {});
       const named = Number.isInteger(holder.pid);

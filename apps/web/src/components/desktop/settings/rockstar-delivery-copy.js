@@ -82,6 +82,13 @@ const ru = {
     `Папка удалена, а собрать новую не вышло (${reason}). Соберите её у оригинала: «${build}».`,
   copySynced: (count) => `Файлов приведено в порядок: ${count}`,
   copyNoUpdate: "В папке нет своего update.rpf — нажмите «Собрать заново».",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `Оригинал этой папки не найден: её собрали из «${source}», а такой папки больше нет. Сверять её с игрой и обновлять нечем.`,
+  copyRebuildFromHint: (source) =>
+    `Оригинал пропал. Astral удалит эту папку и соберёт её заново из найденной игры «${source}».`,
+  copyNoOriginal:
+    "Игры, из которой можно собрать эту папку заново, Astral не нашёл. Добавьте игру в «Настройки → Игра» и вернитесь сюда.",
   chooseFolder: "Выбрать папку…",
   folder: (folder) => `Папка: ${folder}`,
   building: (done, total) => `Собираю: ${done} из ${total} файлов`,
@@ -196,6 +203,13 @@ const uk = {
   copySynced: (count) => `Файлів приведено до ладу: ${count}`,
   copyNoUpdate:
     "У теці немає власного update.rpf — натисніть «Зібрати наново».",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `Оригінал цієї теки не знайдено: її зібрали з «${source}», а такої теки більше немає. Звіряти її з грою й оновлювати нічим.`,
+  copyRebuildFromHint: (source) =>
+    `Оригінал зник. Astral видалить цю теку й збере її наново зі знайденої гри «${source}».`,
+  copyNoOriginal:
+    "Гри, з якої можна зібрати цю теку наново, Astral не знайшов. Додайте гру в «Налаштування → Гра» і поверніться сюди.",
   chooseFolder: "Обрати теку…",
   folder: (folder) => `Тека: ${folder}`,
   building: (done, total) => `Збираю: ${done} з ${total} файлів`,
@@ -310,6 +324,13 @@ const en = {
     `The folder was deleted, but the new one could not be built (${reason}). Build it from the original: “${build}”.`,
   copySynced: (count) => `Files fixed: ${count}`,
   copyNoUpdate: "This folder has no update.rpf of its own — press “Rebuild”.",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `The original of this folder was not found: it was built from “${source}”, and that folder is gone. There is nothing to check it against or update it from.`,
+  copyRebuildFromHint: (source) =>
+    `The original is gone. Astral will delete this folder and rebuild it from the game it found: “${source}”.`,
+  copyNoOriginal:
+    "Astral found no game to rebuild this folder from. Add a game in Settings → Game and come back here.",
   chooseFolder: "Choose folder…",
   folder: (folder) => `Folder: ${folder}`,
   building: (done, total) => `Building: ${done} of ${total} files`,
@@ -426,6 +447,13 @@ const de = {
   copySynced: (count) => `Dateien in Ordnung gebracht: ${count}`,
   copyNoUpdate:
     "Der Ordner hat keine eigene update.rpf — drücke „Neu aufbauen“.",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `Das Original dieses Ordners wurde nicht gefunden: Er wurde aus „${source}“ gebaut, und dieser Ordner existiert nicht mehr. Es gibt nichts, womit er abgeglichen oder aktualisiert werden könnte.`,
+  copyRebuildFromHint: (source) =>
+    `Das Original ist weg. Astral löscht diesen Ordner und baut ihn aus dem gefundenen Spiel „${source}“ neu auf.`,
+  copyNoOriginal:
+    "Astral hat kein Spiel gefunden, aus dem sich dieser Ordner neu aufbauen lässt. Füge ein Spiel unter Einstellungen → Spiel hinzu und komm hierher zurück.",
   chooseFolder: "Ordner wählen…",
   folder: (folder) => `Ordner: ${folder}`,
   building: (done, total) => `Baue: ${done} von ${total} Dateien`,
@@ -541,6 +569,13 @@ const pl = {
   copySynced: (count) => `Naprawionych plików: ${count}`,
   copyNoUpdate:
     "W folderze nie ma własnego update.rpf — naciśnij „Zbuduj ponownie”.",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `Nie znaleziono oryginału tego folderu: zbudowano go z „${source}”, a takiego folderu już nie ma. Nie ma z czym go porównać ani z czego zaktualizować.`,
+  copyRebuildFromHint: (source) =>
+    `Oryginał zniknął. Astral usunie ten folder i zbuduje go ponownie ze znalezionej gry „${source}”.`,
+  copyNoOriginal:
+    "Astral nie znalazł gry, z której można ponownie zbudować ten folder. Dodaj grę w Ustawienia → Gra i wróć tutaj.",
   chooseFolder: "Wybierz folder…",
   folder: (folder) => `Folder: ${folder}`,
   building: (done, total) => `Buduję: ${done} z ${total} plików`,
@@ -660,6 +695,13 @@ const fr = {
   copySynced: (count) => `Fichiers remis en ordre\u00a0: ${count}`,
   copyNoUpdate:
     "Le dossier n'a pas son propre update.rpf — cliquez sur «\u00a0Reconstruire\u00a0».",
+  /* Оригинал второй папки пропал (тикет 8, 21.12.2026): слова вместо «собрать заново» из пустоты. */
+  copySourceGone: (source) =>
+    `L'original de ce dossier est introuvable\u00a0: il a été construit à partir de «\u00a0${source}\u00a0», et ce dossier n'existe plus. Il n'y a rien pour le comparer ni le mettre à jour.`,
+  copyRebuildFromHint: (source) =>
+    `L'original a disparu. Astral va supprimer ce dossier et le reconstruire depuis le jeu trouvé\u00a0: «\u00a0${source}\u00a0».`,
+  copyNoOriginal:
+    "Astral n'a trouvé aucun jeu à partir duquel reconstruire ce dossier. Ajoutez un jeu dans Paramètres → Jeu, puis revenez ici.",
   chooseFolder: "Choisir un dossier…",
   folder: (folder) => `Dossier\u00a0: ${folder}`,
   building: (done, total) =>

@@ -138,6 +138,9 @@ export default function RockstarDeliverySection({
       if (report?.updateChanged) return { note: text.events.stale };
       return { note: count ? text.copySynced(count) : text.copyFresh };
     };
+    /* Оригинал пропал (папку, из которой её собирали, удалили): собрать заново можно из другой найденной игры (тикет 8, 21.12.2026). */
+    const sourceGone = Boolean(target.linkedCopy.sourceMissing);
+    const rebuildFrom = sourceGone ? target.linkedCopy.alternatives?.[0] : null;
     const rebuild = () =>
       run("rebuild", async () => {
         setArmedRebuild(false);
@@ -146,6 +149,7 @@ export default function RockstarDeliverySection({
           const made = await rebuildRockstarCopy({
             path: target.path,
             targetId,
+            ...(rebuildFrom ? { from: rebuildFrom.path } : {}),
           });
           setNote(text.copyRebuilt);
           await onRefreshGames?.(made?.target?.id || targetId);
@@ -168,7 +172,11 @@ export default function RockstarDeliverySection({
           <div className="settings-row">
             <span className="settings-row-copy">
               <small>
-                {text.copyIntro(middlePath(target.linkedCopy.source, 60))}
+                {sourceGone
+                  ? text.copySourceGone(
+                      middlePath(target.linkedCopy.source, 60),
+                    )
+                  : text.copyIntro(middlePath(target.linkedCopy.source, 60))}
               </small>
               {note && (
                 <small data-tone="positive" role="status">
@@ -208,7 +216,15 @@ export default function RockstarDeliverySection({
           >
             <span className="settings-row-copy">
               <small data-tone={armedRebuild ? "attention" : undefined}>
-                {armedRebuild ? text.copyRebuildAsk : text.copyRebuildHint}
+                {armedRebuild
+                  ? text.copyRebuildAsk
+                  : sourceGone
+                    ? rebuildFrom
+                      ? text.copyRebuildFromHint(
+                          middlePath(rebuildFrom.path, 60),
+                        )
+                      : text.copyNoOriginal
+                    : text.copyRebuildHint}
               </small>
               {busy === "rebuild" && progress && (
                 <small role="status">
@@ -234,7 +250,12 @@ export default function RockstarDeliverySection({
               ) : (
                 <Button
                   size="sm"
-                  disabled={!desktop || Boolean(busy) || modeOn}
+                  disabled={
+                    !desktop ||
+                    Boolean(busy) ||
+                    modeOn ||
+                    (sourceGone && !rebuildFrom)
+                  }
                   onClick={() => setArmedRebuild(true)}
                 >
                   {busy === "rebuild" ? text.copyRebuilding : text.copyRebuild}

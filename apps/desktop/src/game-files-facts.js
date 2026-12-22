@@ -196,4 +196,5 @@ export async function noteGameFiles(games, record) {
   for (const root of unseenFolders(games)) {
     await logFolder(root, record);
   }
+  await (await import("./game-copy-compare.js")).noteCopyCompare(games, record).catch(() => {});
 }

@@ -46,7 +46,9 @@ export function resetTimingLine({ engine = null, extra = [] } = {}) {
     if (item.phase === "adopt" && Number.isFinite(item.settled) && item.settled)
       notes.push(`уже штатных ${item.settled}`);
     if (item.phase === "bases" && Number.isFinite(item.files))
-      notes.push(`файлов ${item.files}`);
+      notes.push(
+        `файлов ${item.files}${item.names?.length ? `: ${item.names.join(", ")}` : ""}`,
+      );
     /* Копия «до Astral» вылечена от сдвига громкости (`pristine-shift.js`): какие записи и из какой копии. */
     if (
       item.phase === "pristine" &&

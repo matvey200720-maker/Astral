@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import Button from "../../ui/Button.jsx";
 import ChoiceRadioGroup from "../../ui/ChoiceRadioGroup.jsx";
 import Switch from "../../ui/Switch.jsx";
@@ -10,6 +10,7 @@ import {
   setRockstarDelivery,
 } from "../../../api.js";
 import { useRememberedState } from "../../../section-memory.js";
+import { humanFailure } from "../../../utils/installFailure.js";
 import { middlePath } from "./middle-path.js";
 import {
   calmKey,
@@ -18,7 +19,7 @@ import {
   stateLine,
 } from "./rockstar-facts.js";
 import { rockstarDeliveryCopyFor } from "./rockstar-delivery-copy.js";
-import { rockstarModeCopyFor } from "./rockstar-mode-copy.js";
+import { modeFailureText, rockstarModeCopyFor } from "./rockstar-mode-copy.js";
 import { rockstarPanelCopyFor } from "./rockstar-panel-copy.js";
 import RockstarBothChoice from "./RockstarBothChoice.jsx";
 import RockstarDeliverySection from "./RockstarDeliverySection.jsx";
@@ -68,13 +69,24 @@ function Note({ children, tone, role }) {
 }
 
 export default function RockstarPanel({
-  target,
+  target: selected,
   games = [],
   language,
-  onSelectGame,
+  onSelectGame: selectInWindow,
   onRefreshGames,
   onOpenSection,
 }) {
+  /* «Перейти к основной копии» (21.12.2026): окно такой выбор не держит — у оригинала со второй папкой оно возвращает выбор на неё (`useLinkedCopyFollow`), и кнопка
+   * была мёртвой. Поэтому основную копию вкладка показывает у себя, не трогая выбор окна: выбор сменился где-то ещё — вкладка снова идёт за ним. */
+  const [viewId, setViewId] = useState("");
+  const selectedId = selected?.id || "";
+  useEffect(() => setViewId(""), [selectedId]);
+  const target =
+    (viewId && games.find((entry) => entry.id === viewId)) || selected;
+  const onSelectGame = (id) => {
+    setViewId("");
+    selectInWindow?.(id);
+  };
   const text = rockstarPanelCopyFor(language);
   const mode = rockstarModeCopyFor(language);
   const delivery = rockstarDeliveryCopyFor(language);
@@ -87,6 +99,23 @@ export default function RockstarPanel({
     "agent-same",
   );
   const desktop = Boolean(status);
+  /* «Перейти на режим»: спрашиваем ли подтверждение, чем кончился переход, подсвечена ли строка причины. */
+  const [asking, setAsking] = useState(false);
+  const [outcome, setOutcome] = useState(null);
+  const [lit, setLit] = useState(false);
+  const reasonRef = useRef(null);
+  const litTimer = useRef(0);
+  const carried = useRef("");
+  useEffect(() => () => window.clearTimeout(litTimer.current), []);
+  /* Сами перешли на основную копию — исход перехода остаётся на экране; иначе со сменой игры старое слово уходит. */
+  useEffect(() => {
+    setAsking(false);
+    if (carried.current === targetId) {
+      carried.current = "";
+      return;
+    }
+    setOutcome(null);
+  }, [targetId]);
 
   /* Включённый режим уже знает свой способ — запоминаем его, чтобы после выключения плитка осталась на нём. */
   const knownMethod = facts.methods.includes(facts.method);
@@ -119,9 +148,26 @@ export default function RockstarPanel({
     locked ||
     ((Boolean(special) || facts.copyBlocksMode) && !facts.enabled);
 
+  /* Нажатие на закрытый тумблер не молчит: строка причины подсвечивается и показывается на экране (21.12.2026). */
+  const reveal = () => {
+    const row = reasonRef.current;
+    if (!row) return;
+    const calm = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    )?.matches;
+    row.scrollIntoView?.({
+      block: "nearest",
+      behavior: calm ? "auto" : "smooth",
+    });
+    setLit(true);
+    window.clearTimeout(litTimer.current);
+    litTimer.current = window.setTimeout(() => setLit(false), 1800);
+  };
+
   /* Ключ занятости несёт и способ, который применяют: от него зависит, что сказать человеку (UAC спрашивает только «Автоматически»). */
   const toggle = (next) => {
     const method = chosen || facts.methods[0];
+    setOutcome(null);
     return run(next ? `on:${method}` : "off", async () =>
       accept(
         await setRockstarDelivery(
@@ -145,6 +191,7 @@ export default function RockstarPanel({
   /* «Оставить режим»: вторая папка уходит тем же вызовом, что кнопка «Удалить» в блоке вторых папок. */
   const keepMode = () =>
     run("delete", async () => {
+      setOutcome(null);
       for (const copy of status?.copies || [])
         await deleteRockstarCopy({ path: copy.path });
       await onRefreshGames?.(targetId);
@@ -160,12 +207,58 @@ export default function RockstarPanel({
       )
     : null;
 
+  /* «Перейти на режим»: вторая папка (у основной копии — её вторые папки, у самой второй папки — она сама) уходит, режим включается
+   * выбранным способом. Включаем раньше, чем окно сменит игру: новая вкладка сразу прочтёт готовое состояние. Отказ — словами, у тумблера:
+   * вторая папка уже удалена, а режим нет, и человек должен это прочесть, а не увидеть тумблер «выкл». */
+  const ownCopy = special === "linked";
+  const switchTargetId = ownCopy ? source?.id || "" : targetId;
+  const copyBlock = loaded && desktop && !special && facts.copyBlocksMode;
+  const canSwitch = copyBlock || (ownCopy && Boolean(switchTargetId));
+  const askText = [
+    text.switchAsk.replace("{method}", text[METHOD_TEXT[chosen]?.[0]] || ""),
+    chosen === "agent-same" ? text.switchUac : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const goMode = () => {
+    const method = chosen || facts.methods[0];
+    const folders = ownCopy
+      ? [target.path]
+      : (status?.copies || []).map((copy) => copy.path);
+    setAsking(false);
+    setOutcome(null);
+    return run(`switch:${method}`, async () => {
+      for (const folder of folders) await deleteRockstarCopy({ path: folder });
+      let refused = "";
+      try {
+        const next = await setRockstarDelivery({
+          targetId: switchTargetId,
+          mode: "swap",
+          method,
+        });
+        if (!ownCopy) accept(next);
+      } catch (failure) {
+        refused = `${text.switchDeleted} ${
+          modeFailureText(failure, language) || humanFailure(failure, language)
+        }`;
+      }
+      if (ownCopy) carried.current = switchTargetId;
+      await onRefreshGames?.(switchTargetId);
+      if (!ownCopy) await refresh();
+      setOutcome(
+        refused
+          ? { tone: "error", text: refused }
+          : { tone: "done", text: text.switchDone },
+      );
+    });
+  };
+
   const line = stateLine(facts);
   const [operation, appliedMethod] = String(busy).split(":");
   const lineText =
     operation === "off"
       ? text.turningOff
-      : operation === "on" || operation === "method"
+      : operation === "on" || operation === "method" || operation === "switch"
         ? appliedMethod === "agent-same"
           ? text.turningOn
           : text.turning
@@ -181,7 +274,7 @@ export default function RockstarPanel({
                   .join("; "),
               )
             : text[line.key];
-  const showState = loaded && desktop && !special;
+  const showState = loaded && desktop && (!special || operation === "switch");
   const waitingOnly = facts.waiting && facts.journal !== "armed";
   const options = facts.methods.map((id) => ({
     value: id,
@@ -207,7 +300,11 @@ export default function RockstarPanel({
         {text.openGame}
       </Button>
     ) : special === "linked" && source ? (
-      <Button size="sm" onClick={() => onSelectGame?.(source.id)}>
+      <Button
+        size="sm"
+        data-action="to-main"
+        onClick={() => setViewId(source.id)}
+      >
         {text.toMain}
       </Button>
     ) : null;
@@ -218,7 +315,7 @@ export default function RockstarPanel({
       ? facts.both
         ? { tone: "attention", text: text.bothOn }
         : facts.copyBlocksMode
-          ? { tone: "", text: text.hasCopy }
+          ? { tone: "attention", text: asking ? askText : text.hasCopy }
           : null
       : null;
 
@@ -231,19 +328,33 @@ export default function RockstarPanel({
     facts.stale.length ||
     note ||
     error ||
+    outcome ||
     (loaded && !desktop && target),
   );
 
+  /* Причина закрытого тумблера и то, что делать, — первой строкой под ним, заметным тоном; отказ включения — следом, там же. */
   const stateRow = hasState ? (
-    <div className="settings-row" data-setting="mode-state">
+    <div
+      className="settings-row"
+      data-setting="mode-state"
+      id="rockstar-mode-state"
+      ref={reasonRef}
+      data-lit={lit || undefined}
+    >
       <span className="settings-row-copy">
-        {showState && (
-          <Note tone={line.tone} role="status">
-            {lineText}
+        {specialText && (
+          <Note tone="attention">
+            {asking && ownCopy ? askText : specialText}
           </Note>
         )}
+        {facts.gameRunning && (
+          <Note tone="attention">{mode.errors.ROCKSTAR_MODE_GAME_RUNNING}</Note>
+        )}
+        {loaded && !desktop && target && (
+          <Note tone="attention">{delivery.desktopOnly}</Note>
+        )}
         {copyNote && (
-          <Note tone={copyNote.tone} role={copyNote.tone ? "alert" : undefined}>
+          <Note tone={copyNote.tone} role={facts.both ? "alert" : undefined}>
             {copyNote.text}
           </Note>
         )}
@@ -256,9 +367,23 @@ export default function RockstarPanel({
             onKeepCopy={() => toggle(false)}
           />
         )}
-        {specialText && <Note>{specialText}</Note>}
-        {facts.gameRunning && (
-          <Note tone="attention">{mode.errors.ROCKSTAR_MODE_GAME_RUNNING}</Note>
+        {error && (
+          <Note tone="attention" role="alert">
+            {error}
+          </Note>
+        )}
+        {outcome && (
+          <Note
+            tone={outcome.tone === "error" ? "attention" : "positive"}
+            role={outcome.tone === "error" ? "alert" : undefined}
+          >
+            {outcome.text}
+          </Note>
+        )}
+        {showState && (
+          <Note tone={line.tone} role="status">
+            {lineText}
+          </Note>
         )}
         {facts.stale.map((item) => (
           <Note tone="attention" role="alert" key={item.rel}>
@@ -292,15 +417,43 @@ export default function RockstarPanel({
           </Note>
         )}
         {note && <Note>{note}</Note>}
-        {error && (
-          <Note tone="attention" role="alert">
-            {error}
-          </Note>
-        )}
-        {loaded && !desktop && target && <Note>{delivery.desktopOnly}</Note>}
       </span>
       <span className="settings-row-control">
-        {specialAction}
+        {asking && canSwitch ? (
+          <>
+            <Button
+              size="sm"
+              data-action="switch-cancel"
+              onClick={() => setAsking(false)}
+            >
+              {text.switchCancel}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={!desktop || Boolean(busy) || facts.gameRunning}
+              data-action="switch-confirm"
+              onClick={goMode}
+            >
+              {text.switchConfirm}
+            </Button>
+          </>
+        ) : (
+          <>
+            {specialAction}
+            {canSwitch && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!desktop || Boolean(busy) || facts.gameRunning}
+                data-action="switch-go"
+                onClick={() => setAsking(true)}
+              >
+                {text.switchGo}
+              </Button>
+            )}
+          </>
+        )}
         {facts.stale.length > 0 && (
           <Button
             size="sm"
@@ -328,7 +481,11 @@ export default function RockstarPanel({
               checked={facts.enabled}
               onChange={toggle}
               label={text.modeTitle}
-              disabled={switchDisabled}
+              blocked={switchDisabled}
+              onBlocked={reveal}
+              describedBy={
+                switchDisabled && hasState ? "rockstar-mode-state" : ""
+              }
             />
           </span>
         </div>

@@ -208,6 +208,35 @@
   display: grid;
 }
 
+/* Закрытый тумблер выглядит закрытым и по нажатию показывает причину (21.12.2026): раньше он был похож на живой, а нажатие пропадало. */
+.settings-rockstar .ui-switch[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* Красные кнопки вкладки («Удалить и включить режим», «Удалить» у второй папки): красный текст общей кнопки на её розоватой заливке даёт 4,42:1 при норме 4,5 — светлее на пятую часть. */
+.settings-rockstar button.is-danger:not(:disabled) {
+  color: color-mix(in srgb, var(--astral-danger) 80%, white);
+}
+
+.settings-rockstar [data-setting="mode-state"] {
+  transition-property: background-color, box-shadow;
+  transition-duration: var(--astral-duration-fast);
+  transition-timing-function: var(--astral-ease);
+  border-radius: var(--astral-radius);
+}
+
+.settings-rockstar [data-setting="mode-state"][data-lit] {
+  background-color: color-mix(in srgb, var(--astral-warning) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--astral-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-rockstar [data-setting="mode-state"] {
+    transition-duration: 0s;
+  }
+}
+
 /* Два способа вместо четырёх плиток — на всю ширину карточки. */
 .settings-rockstar-methods .ui-choice-grid {
   grid-template-columns: repeat(2, minmax(0px, 1fr));

@@ -539,6 +539,8 @@ export async function installPackageBatch({
   overlaysUpdateRoute = null,
   /* Раскладка переполнения update.rpf (`overflow-update-install.js`). */
   overflowRoute = null,
+  /* Недостающие значки в фильме мини-карты пакета (`minimap-film-install.js`): `{ graft({ packageId, film, ytd }), note?(строка) }` приложения. Без него (по умолчанию) — пакет идёт как есть. */
+  minimapFilmRoute = null,
   /* Моды, которые уходят в той же транзакции, даже если с пакетами нет общих файлов и слотов (смена варианта сборки: «поставить A, снять B»).
      Общее с новым вариантом в список не кладут — оно остаётся как есть. Ненайденный id молча пропускается: снимать нечего. */
   removeModIds = [],
@@ -572,9 +574,13 @@ export async function installPackageBatch({
     /* Наложения тела (за `ASTRAL_OVERLAYS_VIA_UPDATE`): после одежды; плоские имена картинок, дозаписи не требует. */
     const overlaysTranslated = translateCheckedOverlays({ checked: clothingTranslated.checked, route: overlaysUpdateRoute, already: new Set([...weaponsTranslated.fullyTranslated, ...clothingTranslated.fullyTranslated]) });
     /* Переполнение update.rpf: перевод по раскладке, модуль по вызову. */
-    const checked = overflowRoute?.moves?.length
+    const checkedBeforeFilm = overflowRoute?.moves?.length
       ? (await import("./overflow-update-install.js")).translateCheckedOverflow({ checked: overlaysTranslated.checked, route: overflowRoute }).checked
       : overlaysTranslated.checked;
+    /* Фильм мини-карты с короткой таблицей значков: недостающие дописываются из штатного фильма игрока (`minimap-film-install.js`). */
+    const checked = minimapFilmRoute
+      ? await (await import("./minimap-film-install.js")).translateCheckedMinimapFilm({ checked: checkedBeforeFilm, route: minimapFilmRoute, fullyTranslated: overlaysTranslated.fullyTranslated })
+      : checkedBeforeFilm;
     refuseHeroWithoutContainer(checked);
     const fullyTranslated = overlaysTranslated.fullyTranslated;
     if (checked.length > 1 && checked.some(({ parsed }) => parsed.adapter !== "rpf-entry"))

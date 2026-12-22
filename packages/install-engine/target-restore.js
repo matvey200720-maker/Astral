@@ -33,6 +33,7 @@ import { orderForCarriers } from "./carrier-order.js";
 import { pruneEmptySubpackResources } from "./subpack-closure.js";
 import { astralMarkerGone, healPristineShift, originalShifted } from "./pristine-shift.js";
 import { healPristineAstral, originalHasAstral } from "./pristine-astral.js";
+import { isRootCarrierTarget } from "./carrier-orphans.js";
 
 /* Отказ возврата: оригинал собирался из кусков и живого архива, а живой архив изменили снаружи. Игра не тронута; `installFailure.js` даёт подсказку на всех языках. */
 export const ORIGINAL_UNAVAILABLE = "ASTRAL_ORIGINAL_UNAVAILABLE";
@@ -264,19 +265,31 @@ export async function restoreTargetBaseline({
           }).catch(() => ({ affected: [], stale: null }))
         : { affected: [], stale: null };
     const affected = [];
+    const retiredBases = [];
     let copyBytes = 0;
     for (const [relativePath, resource] of Object.entries(
       target.resources || {},
     )) {
       const livePath = resolveInside(target.gameRoot, relativePath);
-      /* Уже «до Astral»: те же байты не переписываются, а копию незачем и собирать. */
-      if (plan.settled.has(relativePath)) continue;
-      const source = await resolveBaselineSource({
+      /* «Уже до Astral» носитель тоже проверяется (тикет 8). */
+      const settled = plan.settled.has(relativePath);
+      if (settled && !(mode === "original" && isRootCarrierTarget(relativePath))) continue;
+      let source = await resolveBaselineSource({
         resource,
         relativePath,
         mode,
         paths,
+      }).catch((error) => {
+        if (settled) return null;
+        throw error;
       });
+      if (source && mode === "original" && isRootCarrierTarget(relativePath)) {
+        const { restoreCarrierSource } = await import("./carrier-restore-clean.js");
+        const clean = await restoreCarrierSource({ resource, retired: retiredBases, relativePath, source, paths, targetKey, target, edition: target.edition, gameRoot: target.gameRoot, signal });
+        if (clean) source = clean;
+        else if (settled) continue;
+      }
+      if (settled && !source) continue;
       if (!source) {
         if (!(await exists(livePath))) continue;
         affected.push({ relativePath, livePath, sourcePath: null });
@@ -305,7 +318,7 @@ export async function restoreTargetBaseline({
       for (const relativePath of await strayOwnDlcHosts(target.gameRoot))
         if (!affected.some((own) => own.relativePath === relativePath))
           affected.push({ relativePath, livePath: resolveInside(target.gameRoot, relativePath), sourcePath: null });
-    clock.mark("bases", { files: affected.length });
+    clock.mark("bases", { files: affected.length, names: affected.slice(0, 8).map((item) => item.relativePath) });
     /* Копия, к которой вернулась игра, — до того, как возврат переложит её в основу: заражена ли она (`restore-residual.js`).
        Модуль нужен только возврату и грузится здесь, а не на старте главного процесса (потолок исходников старта). */
     const { restoreCopyWasInfected, restoreResidual } = await import("./restore-residual.js");
@@ -377,6 +390,10 @@ export async function restoreTargetBaseline({
       onCommitted: () => clock.mark("swap"),
     });
     clock.mark("cleanup");
+    if (retiredBases.length) {
+      const { retireBaselineFiles } = await import("./carrier-restore-clean.js");
+      await retireBaselineFiles({ state: next, oldPaths: retiredBases, paths }).catch(() => []);
+    }
     await pruneEmptyManagedDirectories(
       target.gameRoot,
       affected.map((item) => item.relativePath),

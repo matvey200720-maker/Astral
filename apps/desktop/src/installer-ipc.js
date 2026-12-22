@@ -1032,6 +1032,9 @@ export function registerInstallerIpc({
           },
         });
         if (overlaysUpdateRoute) engineOptions.overlaysUpdateRoute = overlaysUpdateRoute;
+        /* Значки у мини-карт со старой таблицей (`minimap-old-blips-install.js`). */
+        const minimapFilmRoute = (await import("./minimap-old-blips-install.js")).minimapBlipsRouteOf({ game, stateDir: storageOptions.stateDir, appLog, sendProgress, operationId });
+        if (minimapFilmRoute) engineOptions.minimapFilmRoute = minimapFilmRoute;
         let roomManifests = items.map((item) => item.manifest);
         /* Размер модели в руках (библиотека v2): не штатный размер у пакета оружия — модели перешиваются, пакет ставится локальным пакетом ганпака (`catalog-model-scale.js`); 100 % — как раньше. */
         const modelScale = !many && !removing.length ? Number(common.modelScale) : 1;

@@ -26,7 +26,7 @@ import { callNativeEngine, withGameArchives } from "./native-engine.js";
 import { recomposePatch } from "./patch-recompose.js";
 import { getSettingsInstallProfile } from "./settings-package.js";
 import { groupTwoEngineRestore } from "./group-two-engine.js";
-import { forgetRemovedWorks, rebuildAfterRemoval, rebuildArenaOverMods } from "./layer-works.js";
+import { forgetRemovedWorks, rebuildArenaOverMods } from "./layer-works.js";
 import { isRoadsModId } from "@modovik/install-engine/roads-manifest-trust.js";
 import { isTexturesModId } from "@modovik/install-engine/textures-manifest-trust.js";
 import { isVegetationModId } from "@modovik/install-engine/vegetation-ids.js";
@@ -328,13 +328,14 @@ export function registerLibraryRemovalIpc({
    * 10.10.2026): иначе снятый облик оставался в игре издалека, если у окна не
    * было своей записи. Отказ пересборки снятие не отменяет — он в ответе.
    */
-  const withRebuiltAfterRemoval = async (result, game, tools) => {
+  const withRebuiltAfterRemoval = async (result, game, tools, engineBefore = null) => {
     const removed = (result?.mods || []).filter((item) => ["remove", "missing"].includes(item?.action)).map((item) => item.modId);
     if (!removed.length) return result;
     const { stateDir } = await installOptions();
     /* Работы снятых пакетов главному процессу больше не нужны (задача 10: оставались на диске). */
     await forgetRemovedWorks({ stateDir, targetId: game.id, removed }).catch(() => 0);
     const profile = await inspectProfile({ stateDir }).catch(() => null);
+    const { rebuildAfterRemoval } = await import("./layer-works-removal.js");
     const rebuilt = await rebuildAfterRemoval({
       stateDir,
       targetId: game.id,
@@ -343,6 +344,9 @@ export function registerLibraryRemovalIpc({
       installed: profile?.targets?.[game.id]?.installed || [],
       owners: { roads: isRoadsModId, textures: isTexturesModId, vegetation: isVegetationModId },
       assertRuntimeSafety: tools.assertRuntimeSafety,
+      /* Состояние движка до снятия: по нему видно, касаются ли снятые файлов пакета поверх (21.12.2026, «Убрать» у арены шло 25 минут). */
+      target: engineBefore,
+      note: (line) => appLog.record({ level: "info", source: "install", message: line }),
       /* Пока идёт пересборка поверх снятого (минуты), окно называет её словами, а не стоит на шаге «Подготовка» (22.11.2026). */
       onStage: (stage) => operations?.report({ dependent: { ...stage, base: "removal" } }),
     }).catch((error) => ({ dependentFailures: [{ set: "vegetation", message: String(error?.message || error) }] }));
@@ -392,9 +396,8 @@ export function registerLibraryRemovalIpc({
       /* Какие архивы затрагивал каждый мод — до снятия: после него слоёв в состоянии движка уже нет. */
       const { removeLibraryItems, removalOutcomeLog, removalSummaryLog } = await loadRemoval();
       const { archivesByMod, removalDetailLog, createPhaseTrail, removalArchiveLog, updateRpfStamp } = await loadRemovalDetail();
-      const archivesOfMod = archivesByMod(
-        await Promise.resolve(tools.readEngineState?.()).catch(() => null),
-      );
+      const engineBefore = await Promise.resolve(tools.readEngineState?.()).catch(() => null);
+      const archivesOfMod = archivesByMod(engineBefore);
       /* `update.rpf` до и после, ход по фазам с командами движка — одной строкой (14.12.2026, тикет «зоны крашат игру»): по общему «Rust: …» нельзя сказать, переписан ли архив. */
       const trail = createPhaseTrail();
       const archiveBefore = await updateRpfStamp(game.path);
@@ -412,7 +415,7 @@ export function registerLibraryRemovalIpc({
         for (const line of removalOutcomeLog(result)) appLog.record(line);
         const summary = removalSummaryLog(result);
         if (summary) appLog.record(summary);
-        const rebuilt = await trail.phase("пересборка поверх", () => withRebuiltAfterRemoval(result, game, tools));
+        const rebuilt = await trail.phase("пересборка поверх", () => withRebuiltAfterRemoval(result, game, tools, engineBefore));
         await trail.phase("сверка слоя", () => healAfter(game, tools, "удаления из библиотеки"));
         /* Снята «Большая карта» — в игре должна остаться штатная, а не наша прошлая из основы движка (21.12.2026); не вышло — строка в журнал, снятие уже сделано. */
         const stockMap = await trail.phase("штатная карта", () => checkStockMapAfter(result, game, tools));

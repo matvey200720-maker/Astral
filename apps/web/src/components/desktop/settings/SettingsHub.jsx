@@ -8,6 +8,7 @@ export default function SettingsHub({
   games,
   onSelectGame,
   onChooseGame,
+  onRefreshGames,
   onReset,
   resetItem,
   restoreMods,
@@ -28,6 +29,7 @@ export default function SettingsHub({
         games={games}
         onSelectGame={onSelectGame}
         onChooseGame={onChooseGame}
+        onRefreshGames={onRefreshGames}
         onReset={onReset}
         resetItem={resetItem}
         restoreMods={restoreMods}

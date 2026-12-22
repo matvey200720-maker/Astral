@@ -404,6 +404,8 @@ export function registerInstallStateIpc({
         await (await import("./game-update-missing.js")).assertUpdateNotHeld(
           game?.gameRoot || game?.path || game?.root || "",
         );
+        /* Архивы движка — до возврата. */
+        const afterReset = game?.linkedCopy ? await (await import("./game-copy-compare.js")).prepareCompareAfterReset({ game, stateDir: (await withInstallState()).stateDir, targetId: value.targetId }).catch(() => null) : null;
         /* Замер по фазам (сброс 12.10, `reset-timing.js`). */
         let engineTimings = null;
         const result = await restoreOriginalTarget({
@@ -465,6 +467,7 @@ export function registerInstallStateIpc({
           source: "install",
           message: resetTimingLine({ engine: engineTimings, extra: laps.phases }),
         });
+        void afterReset?.(discoverGames, (entry) => appLog.record(entry)).catch(() => {});
         sendProgress({
           phase: "complete",
           percent: 100,

@@ -250,34 +250,6 @@ export async function rebuildDependents({ stateDir, targetId, gameRoot, covered 
   return failures.length ? { ...out, dependentFailures: failures } : out;
 }
 
-/* Чьи файлы везут пакеты поверх (те же семьи, что у окна в `recolor.js`). */
-const UNDER_ROADS = /^local-legacy-(water|lamp-lights)-/;
-const UNDER_TEXTURES = /^local-legacy-(zones|factory|hangar|mapping|arenas|megamall|youtool|vinewood|busstops|atms|mslzones|floatlogo|airships|shops|billboards|water|lamp-lights|roads)-/;
-const UNDER_VEGETATION = /^local-legacy-(zones|factory|hangar|mapping|arenas|megamall|youtool|vinewood|busstops|atms|mslzones|floatlogo|airships|shops|billboards|water|lamp-lights|textures|opt-set|roads)-/;
-
-/**
- * Корзина библиотеки сняла работы (`removed` — их id), а пакеты поверх
- * собраны и на их файлах: каждый собирается заново уже без них — той же
- * работой, что стоит. `installed` — что стоит после снятия (`[{ modId }]`),
- * `owners` — как узнать пакет набора по id. Окно получает итоги
- * (`rebuilt`) и не собирает их второй раз; собрать нечем — то, что окно
- * соберёт по своей записи, как раньше.
- */
-export async function rebuildAfterRemoval({ stateDir, targetId, gameRoot, removed = [], installed = [], owners = {}, assertRuntimeSafety = null, onStage = null }) {
-  const gone = removed.map(String);
-  const standing = (set) => installed.find((item) => owners[set]?.(item?.modId))?.modId || "";
-  const covered = {};
-  const want = (set, family) => {
-    const modId = standing(set);
-    if (modId && !gone.includes(modId) && gone.some((id) => family.test(id))) covered[set] = { files: 1, modId };
-  };
-  want("roads", UNDER_ROADS);
-  want("textures", UNDER_TEXTURES);
-  want("vegetation", UNDER_VEGETATION);
-  if (!Object.keys(covered).length) return null;
-  return rebuildDependents({ stateDir, targetId, gameRoot, covered, assertRuntimeSafety, onStage });
-}
-
 /* Файлы арен мастерской (опись обоих серверов): мод каталога с таким файлом
    в update.rpf — основа сборки работы арены. */
 let arenaNames = null;

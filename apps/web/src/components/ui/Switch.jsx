@@ -13,7 +13,12 @@ export default function Switch({
   label,
   className = "",
   disabled = false,
+  blocked = false,
+  onBlocked,
+  describedBy,
 }) {
+  /* `blocked` — закрыт по причине, которую человеку надо показать (21.12.2026): кнопка не `disabled`, иначе нажатие пропадает молча.
+   * Она видна как закрытая (`aria-disabled`), по нажатию зовёт `onBlocked` — экран показывает причину, — и достаётся клавишей Tab. */
   return (
     <button
       type="button"
@@ -21,8 +26,10 @@ export default function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-describedby={describedBy || undefined}
+      aria-disabled={blocked ? "true" : undefined}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
+      onClick={() => (blocked ? onBlocked?.() : onChange(!checked))}
     >
       <i />
     </button>

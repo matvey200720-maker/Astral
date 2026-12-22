@@ -8,12 +8,33 @@
  * Отказ — `LINKED_COPY_REFUSED: коды`; сбой сборки после удаления — `ASTRAL_COPY_REBUILD_LOST: причина` (папки уже нет).
  * Модуль грузится по вызову (`rockstar-delivery.js`): на старте главного процесса он не нужен (потолок исходников старта).
  */
+import fs from "node:fs/promises";
+
 import {
   isSelfLinkedCopy,
   planLinkedCopy,
   readLinkedCopy,
 } from "@modovik/install-engine/linked-copy.js";
 import { rootKey } from "./rockstar-mode/settings.js";
+
+/* Оригинал второй папки на месте? Пропал (папку удалили) — какие найденные игры годятся, чтобы собрать её заново (`from`). */
+export async function copySourceState(game, games) {
+  const there = Boolean(
+    (await fs.stat(game.linkedCopy.source).catch(() => null))?.isDirectory(),
+  );
+  if (there) return { sourceMissing: false, alternatives: [] };
+  const alternatives = games
+    .filter(
+      (item) =>
+        item?.path &&
+        !item.linkedCopy &&
+        item.rockstarLauncher &&
+        rootKey(item.path) !== rootKey(game.path),
+    )
+    .slice(0, 3)
+    .map((item) => ({ id: item.id, path: item.path }));
+  return { sourceMissing: true, alternatives };
+}
 
 export async function rebuildLinkedCopy(
   {
@@ -27,7 +48,7 @@ export async function rebuildLinkedCopy(
     firstLine,
     swapMode,
   },
-  { path: folder, onProgress = null, signal = null },
+  { path: folder, onProgress = null, signal = null, from = "" },
 ) {
   const marker = await readLinkedCopy(folder);
   if (!marker) throw new Error("Это не вторая папка Astral.");
@@ -35,16 +56,17 @@ export async function rebuildLinkedCopy(
     throw new Error(
       "ASTRAL_LINKED_COPY_SELF: метка второй папки указывает на саму папку — пересобирать нечего.",
     );
+  /* Оригинал пропал (игрок удалил папку, из которой её собирали, тикет 8, 21.12.2026): собрать можно из другой найденной игры, `from`. */
+  const wanted = from ? rootKey(from) : rootKey(marker.source);
   const original = (await listGames().catch(() => [])).find(
-    (item) =>
-      item?.path &&
-      !item.linkedCopy &&
-      rootKey(item.path) === rootKey(marker.source),
+    (item) => item?.path && !item.linkedCopy && rootKey(item.path) === wanted,
   );
   if (!original)
     throw new Error(
       "Оригинал второй папки не найден среди игр Astral — соберите её заново, когда игра найдётся.",
     );
+  if (rootKey(original.path) === rootKey(folder))
+    throw new Error("Оригиналом второй папки не может быть она сама.");
   if (!original.rockstarLauncher)
     throw new Error(
       "Вторая папка нужна только игре из Rockstar Games Launcher.",

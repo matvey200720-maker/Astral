@@ -213,7 +213,8 @@ export function rageLineTime(line, mtimeMs) {
  *
  * Метки нет часов, поэтому время падения считается от даты изменения файла: файл дописывается до выхода процесса, то есть `t ≈ mtime − (последняя метка − метка падения)`.
  */
-const RAGE_SEH = /\bSE (EXCEPTION_[A-Z0-9_]+) \(0x([0-9a-f]{1,8})\) at address 0x([0-9a-f]+) \(0x([0-9a-f]+)\)(?: thread (\d+))? inside (.+?) loaded at base address 0x([0-9a-f]+)/i;
+/* У потока бывает имя, а `inside …` необязателен (тикет 8). */
+const RAGE_SEH = /\bSE (EXCEPTION_[A-Z0-9_]+) \(0x([0-9a-f]{1,8})\) at address 0x([0-9a-f]+)(?: \(0x([0-9a-f]+)\))?(?: thread (\d+)(?: \(([^)]*)\))?)?(?: inside (.+?) loaded at base address 0x([0-9a-f]+))?/i;
 const RAGE_SEH_OPERATION = /^Invalid operation:\s*([a-z ]+?) at address 0x([0-9a-f]+)/i;
 const RAGE_SEH_FRAME = /^0x([0-9a-f]+)(?: \(([^)]*)\))? at (.+?) 0x([0-9a-f]+)\s*$/i;
 const RAGE_MS_STAMP = /^\[+(\d{1,9})\]/;
@@ -242,7 +243,7 @@ export function parseRageMpSeh(lines) {
   }
   if (at < 0) return null;
   const head = RAGE_SEH.exec(list[at]);
-  const [, name, code, address, offset, thread, modulePath, base] = head;
+  const [, name, code, address, offset = "0", thread, threadName = "", modulePath = "", base = "0"] = head;
   const atMs = Number(RAGE_MS_STAMP.exec(list[at].trimStart())?.[1]);
   let operation = null;
   const frames = [];
@@ -268,7 +269,7 @@ export function parseRageMpSeh(lines) {
     const frame = RAGE_SEH_FRAME.exec(text);
     if (frame && frames.length < SEH_FRAMES) frames.push({ offset: `0x${frame[1].toUpperCase()}`, symbol: frame[2] || "", module: basenameOf(frame[3]), path: frame[3], base: `0x${frame[4].toUpperCase()}` });
   }
-  const faultModule = basenameOf(modulePath);
+  const faultModule = basenameOf(modulePath) || frames[0]?.module || "";
   /* Первый кадр стека — место исключения; «владелец» — первый кадр не из библиотек среды выполнения и системы: у memmove из VCRUNTIME140 это тот, кто его вызвал. */
   const owner = frames.find((frame) => !RUNTIME_MODULE.test(frame.module)) || null;
   return {
@@ -277,6 +278,7 @@ export function parseRageMpSeh(lines) {
     address: hexNumber(address),
     offset: hexNumber(offset),
     thread: thread ? Number(thread) : null,
+    threadName: String(threadName || "").trim().slice(0, 64),
     faultModule,
     faultPath: modulePath,
     faultBase: hexNumber(base),
@@ -293,7 +295,7 @@ export function parseRageMpSeh(lines) {
 /** Строки улики по разбору: заголовок, операция и стек модулей (путь — до имени файла, имя пользователя в пути в папке RAGE MP не бывает, но вычистка идёт всё равно). */
 export function rageMpSehEvidence(seh, { limit = EVIDENCE_LINES } = {}) {
   if (!seh) return [];
-  const lines = [`SE ${seh.name} (0x${seh.exception}) в ${seh.faultModule}${seh.faultSymbol ? ` (${seh.faultSymbol})` : ""}${seh.operation ? `; ${seh.operation.kind} по адресу ${seh.operation.address}` : ""}${seh.thread ? `; поток ${seh.thread}` : ""}`];
+  const lines = [`SE ${seh.name} (0x${seh.exception}) в ${seh.faultModule}${seh.faultSymbol ? ` (${seh.faultSymbol})` : ""}${seh.operation ? `; ${seh.operation.kind} по адресу ${seh.operation.address}` : ""}${seh.thread ? `; поток ${seh.thread}${seh.threadName ? ` (${seh.threadName})` : ""}` : ""}`];
   for (const frame of seh.frames) lines.push(`${frame.module}+${frame.offset}${frame.symbol ? ` (${frame.symbol})` : ""}`);
   return lines.slice(0, limit).map((line) => scrubLine(line));
 }
